@@ -96,8 +96,9 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     s = Srv()
     p.attach_status_server(s)
     p.attach_status_server(s)  # idempotent
-    # Trigger callback
-    for cb in list(p._status_callbacks.values()):
+    assert len(s._cbs) == 1
+    # Trigger the callback the server itself holds
+    for cb in list(s._cbs):
         await cb(S3Message("1", "Zc", None, [], ""))
     assert refreshed["count"] == 1
 
@@ -105,6 +106,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     p.detach_status_server(object())
     # Detach registered
     p.detach_status_server(s)
+    assert s._cbs == []
     assert not p._status_callbacks
 
 

@@ -61,9 +61,12 @@ def test_cli_text_arm_disarm_outputs_sensor(cli_panel: CliPanel, cli_cfg: Config
 
 def test_cli_config_yaml_parse_error(tmp_path: Path) -> None:
     bad = tmp_path / "bad.yaml"
-    bad.write_text("panel: [1, 2")  # malformed YAML to trigger parser error
+    # A tab-indented key line is a YAML error whose source snippet would echo the remote key.
+    bad.write_text("panel:\n  host: h\n\tremote_key: SECRET12\n")
     out = CliRunner().invoke(cli.cli, ["-c", str(bad), "arm", "1"])
-    assert out.exit_code != 0 and ("Error parsing config" in out.output or "Invalid config" in out.output)
+    assert out.exit_code != 0
+    assert "Error parsing config" in out.output
+    assert "SECRET12" not in out.output
 
 
 def test_cli_config_invalid_shape(tmp_path: Path) -> None:

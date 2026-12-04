@@ -97,8 +97,7 @@ def test_cli_output_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     cli_panel(_Panel)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on", "--json"])
     assert res.exit_code == 0
-    payload = json.loads(res.output)
-    assert payload["ok"] and payload["output"] == 1 and payload["mode"] == "on"
+    assert json.loads(res.output) == {"ok": True, "action": "output", "output": 1, "mode": "on"}
 
 
 def test_cli_output_error_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -131,7 +130,7 @@ def test_cli_zone_bypass_restore_ack(cli_panel: CliPanel, cli_cfg: ConfigFactory
     res = CliRunner().invoke(cli.cli, args)
     assert res.exit_code == 0
     if as_json:
-        assert json.loads(res.output)["ok"]
+        assert json.loads(res.output) == {"ok": True, "action": command, "zone": 5}
 
 
 def test_cli_zone_bypass_text_success(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:

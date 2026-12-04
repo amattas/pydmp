@@ -1,4 +1,5 @@
 import json
+from dataclasses import asdict
 
 import pytest
 from click.testing import CliRunner
@@ -6,7 +7,7 @@ from click.testing import CliRunner
 import pydmp.cli as cli
 from pydmp.profile import UserProfile
 from pydmp.user import UserCode
-from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, make_user_code
 
 
 def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -32,8 +33,14 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
         ["-c", str(cfg), "arm", "1,2", "--bypass-faulted", "--no-instant", "--json"],
     )
     assert r.exit_code == 0
-    payload = json.loads(r.output)
-    assert payload["ok"] and payload["areas"] == [1, 2]
+    assert json.loads(r.output) == {
+        "ok": True,
+        "action": "arm",
+        "areas": [1, 2],
+        "bypass_faulted": True,
+        "force_arm": False,
+        "instant": False,
+    }
     assert recorded == {"areas": [1, 2], "bypass": True, "force": False, "instant": False}
 
 
@@ -58,8 +65,13 @@ def test_cli_get_outputs_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> No
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "get-outputs", "--json"])
     assert r.exit_code == 0
-    data = json.loads(r.output)
-    assert data["ok"] and len(data["outputs"]) == 2
+    assert json.loads(r.output) == {
+        "ok": True,
+        "outputs": [
+            {"number": 1, "name": "Out1", "state": "ON"},
+            {"number": 2, "name": "Out2", "state": "ON"},
+        ],
+    }
 
 
 def test_cli_disarm_error_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -85,6 +97,7 @@ def test_cli_disarm_json_success(cli_panel: CliPanel, cli_cfg: ConfigFactory) ->
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "disarm", "1", "--json"])
     assert r.exit_code == 0
+    assert json.loads(r.output) == {"ok": True, "action": "disarm", "area": 1}
 
 
 def test_cli_get_areas_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -107,51 +120,56 @@ def test_cli_get_areas_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None
     runner = CliRunner()
     res = runner.invoke(cli.cli, ["--config", str(cfg), "get-areas", "--json"])
     assert res.exit_code == 0
-    data = json.loads(res.output)
-    assert data["ok"] and len(data["areas"]) == 2
+    assert json.loads(res.output) == {
+        "ok": True,
+        "areas": [
+            {"number": 1, "name": "Area 1", "state": "D"},
+            {"number": 2, "name": "Area 2", "state": "D"},
+        ],
+    }
+
+
+_USER = UserCode(
+    number="0001",
+    code="1234",
+    pin="",
+    profiles=("001", "002", "003", "004"),
+    temp_date="010125",
+    exp_date="0900",
+    start_date="010125",
+    end_date="310125",
+    flags="YYN",
+    active=True,
+    temporary=False,
+    name="USER",
+)
+_PROFILE = UserProfile(
+    number="001",
+    areas_mask="C3000000",
+    access_areas_mask="C3000000",
+    output_group="001",
+    menu_options="MENUOPTS",
+    rearm_delay="005",
+    name="ADMIN",
+)
 
 
 def _make_users_profiles_panel() -> type[MinimalPanel]:
     class P(MinimalPanel):
         async def get_user_codes(self) -> list[UserCode]:
-            return [
-                UserCode(
-                    number="0001",
-                    code="1234",
-                    pin="",
-                    profiles=("001", "002", "003", "004"),
-                    temp_date="010125",
-                    exp_date="0900",
-                    start_date="010125",
-                    end_date="310125",
-                    flags="YYN",
-                    active=True,
-                    temporary=False,
-                    name="USER",
-                )
-            ]
+            return [_USER]
 
         async def get_user_profiles(self) -> list[UserProfile]:
-            return [
-                UserProfile(
-                    number="001",
-                    areas_mask="C3000000",
-                    access_areas_mask="C3000000",
-                    output_group="001",
-                    menu_options="MENUOPTS",
-                    rearm_delay="005",
-                    name="ADMIN",
-                )
-            ]
+            return [_PROFILE]
 
     return P
 
 
 @pytest.mark.parametrize(
-    ("command", "key", "expected_text", "expected_value"),
+    ("command", "key", "expected_text", "record"),
     [
-        ("get-users", "users", "Users", "0001"),
-        ("get-profiles", "profiles", "Profiles", "001"),
+        ("get-users", "users", "Users", _USER),
+        ("get-profiles", "profiles", "Profiles", _PROFILE),
     ],
 )
 @pytest.mark.parametrize("as_json", [False, True])
@@ -162,7 +180,7 @@ def test_cli_get_users_profiles(
     command: str,
     key: str,
     expected_text: str,
-    expected_value: str,
+    record: UserCode | UserProfile,
 ) -> None:
     cli_panel(_make_users_profiles_panel())
     cfg = cli_cfg()
@@ -170,8 +188,7 @@ def test_cli_get_users_profiles(
     res = CliRunner().invoke(cli.cli, args)
     assert res.exit_code == 0
     if as_json:
-        data = json.loads(res.output)[key]
-        assert data and data[0]["number"] == expected_value
+        assert json.loads(res.output) == json.loads(json.dumps({"ok": True, key: [asdict(record)]}))
     else:
         assert expected_text in res.output
 
@@ -180,17 +197,7 @@ def _make_check_code_panel() -> type[MinimalPanel]:
     class P(MinimalPanel):
         async def check_code(self, code: str, include_pin: bool = True) -> UserCode | None:
             del include_pin
-            if code == "1234":
-                return UserCode(
-                    number="0001",
-                    code="1234",
-                    pin="",
-                    profiles=("001", "002", "003", "004"),
-                    temp_date="010125",
-                    exp_date="0900",
-                    name="USER",
-                )
-            return None
+            return make_user_code() if code == "1234" else None
 
     return P
 
@@ -216,12 +223,8 @@ def test_cli_check_code(
     res = CliRunner().invoke(cli.cli, args)
     assert res.exit_code == 0
     if as_json:
-        data = json.loads(res.output)
-        assert data["ok"] and data["found"] is found
-        if found:
-            assert data["user"]["number"] == "0001"
-        else:
-            assert data["user"] is None
+        user = asdict(make_user_code()) if found else None
+        assert json.loads(res.output) == json.loads(json.dumps({"ok": True, "found": found, "user": user}))
     else:
         assert ("Match" in res.output) if found else ("No match" in res.output)
 
@@ -243,4 +246,4 @@ def test_cli_sensor_reset_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> N
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "sensor-reset", "--json"])
     assert r.exit_code == 0
-    assert json.loads(r.output)["ok"]
+    assert json.loads(r.output) == {"ok": True, "action": "sensor_reset"}

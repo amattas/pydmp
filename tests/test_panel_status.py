@@ -18,9 +18,7 @@ from pydmp.protocol import (
 from .fakes import cast_transport
 
 
-async def test_update_status_merges_areas_and_zones_across_frames(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_update_status.py::test_update_status_merges_areas_and_zones
     # and test_panel_status_outputs.py::test_update_status_merges: exercises the
     # same merge path across multiple frames, including a trailing None frame.
@@ -116,9 +114,7 @@ async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -
     assert all(c == DMPCommand.GET_ZONE_STATUS_CONT.value for c in calls[1:])
 
 
-async def test_update_output_status_command_sequence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
     p = DMPPanel()
 
     class _Conn:

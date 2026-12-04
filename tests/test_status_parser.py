@@ -57,6 +57,11 @@ def _check_system_message(evt: ParsedEvent) -> None:
     assert isinstance(evt.system_text, str | type(None))
 
 
+def _check_unknown_category(evt: ParsedEvent) -> None:
+    assert evt.category is None
+    assert evt.code_enum is None
+
+
 EventCheck = Callable[[ParsedEvent], None]
 ParserCase = tuple[str, S3Message, DMPEventType | None, EventCheck | None]
 
@@ -116,6 +121,12 @@ PARSE_CASES: list[ParserCase] = [
         DMPEventType.SYSTEM_MESSAGE,
         _check_system_message,
     ),
+    (
+        "unknown-category",
+        _msg("Z?", None, ["Z?"]),
+        None,
+        _check_unknown_category,
+    ),
 ]
 
 
@@ -136,11 +147,3 @@ def test_parse_s3_message(
         assert evt.category == expected_category
     if extra_checks is not None:
         extra_checks(evt)
-
-
-def test_parse_z_body_no_typecode() -> None:
-    from pydmp.status_server import DMPStatusServer
-
-    msg = DMPStatusServer._parse_z_body("00001", "Za\\060\\foo\\bar")
-    assert msg.definition.startswith("Za")
-    assert msg.type_code is None

@@ -1,0 +1,598 @@
+# Wire protocol reference
+
+How DMP XR-series panels talk to an integrator over TCP/IP: the command protocol pydmp
+speaks, the event protocol the panel pushes, and panel discovery. Validated 2026-12-04. It
+replaces the earlier `commands.md`, which was derived from a Crestron module and was wrong
+about most reply formats.
+
+This page describes the protocol, not pydmp's current behaviour; where the library does not
+yet match, the gap is tracked as work to do.
+
+## Sources and confidence
+
+| Code | Source | What it proves |
+|------|--------|----------------|
+| F | XR150 v213 panel firmware (Binary Ninja analysis and raw flash) | What the panel accepts and emits |
+| L | DMP Remote Link 2.21 (Binary Ninja analysis, its built-in section tables) | The vendor client: exact requests, reply parsing, **field names** |
+| C4 | Control4 driver | A working client (XR550) |
+| CR | Crestron Simpl+ modules v1.4.0 and their help files | A working client (XR500) |
+| D | DMP documents (LT-0872, LT-1035, LT-1959, LT-1462, Remote Link help) | Serial 3 / PC Log event stream, panel options |
+
+Tags: **[F]** firmware-proven; **[F+L]** firmware and vendor client agree; **[name: L]**
+meaning taken from Remote Link's tables; **[bench]** still needs a real panel. Nothing here
+has been bench-tested in this pass.
+
+Scope: firmware evidence is XR150 **v213** (12/17/21); one image serves XR150/XR350/XR550.
+Row layouts are gated by the panel's firmware level, so other versions return narrower rows.
+The reconstructed C is wrong in places; where it and Binary Ninja disagree, Binary Ninja wins.
+
+## The two protocols
+
+The panel speaks two ASCII protocols, on separate connections:
+
+| | Command protocol | Event protocol (Serial 3 / PC Log) |
+|---|---|---|
+| Direction | Client connects **to** the panel | Panel connects **out** to a host |
+| Default port | 2001, 2011 and 8011 (three listeners, one parser) **[F]** | 8001 on the panel side **[F]**; Remote Link listens on 2001 **[L]** |
+| Content | `@acct` requests, `+`/`-`/`*` replies | `Z<letter>\…` events with user, area and zone names |
+| Section | [Framing](#framing) onward | [Realtime events](#realtime-events-serial-3-pc-log) |
+
+**On `\xFE … \xFF` framing** (seen in notes derived from the Crestron module, including the
+earlier `commands.md`). Neither firmware image and nowhere in
+Remote Link emits or parses `0xFE`/`0xFF` as delimiters (Binary Ninja constant and data
+scans; Remote Link's TCP reader deletes a leading byte above `0x7F` as "unexpected"). In the
+Crestron Control Processor module those bytes are written only to its internal
+`TO_AREA_MODULES$` output. What is real in those records is the **content**: user, area and
+zone names come from the event protocol, and the panel pads them to exactly 16 characters
+when a panel option is set. The Crestron module adds the `FE`/`FF` wrapper, the `A`/`Z`/`O`
+record letter and its own digit codes. A capture from a real panel showing `FE`/`FF` on
+either connection would overrule this.
+
+## Corrections to the earlier `commands.md`
+
+| Earlier claim | Actual |
+|----------------|--------|
+| Replies framed `\xFE … \xFF` | Wire reply is `STX @ SP <acct5> <body> CR`. See above |
+| Commands are bare `!X…\r` | Every request is `@<acct5>` + command + `CR` |
+| `!V2` replies `+V2<key>` / `-V2<key>` | Success `+V0…`/`+V1…`; failure `-VC`/`-VA`/`-VB`/`-VU`. Key never echoed; exact 8-byte compare |
+| `!H` replies `+H` / `-H` | `*H` |
+| `!E001` replies `+E001` / `-E001` | `+E` (no echo, no failure form) |
+| `!C<AA>,<B><F>` (two flags) | Three flags: bypass, force, instant |
+| `!C`/`!O`/`!Q`/`!X`/`!Y` reply with `A…`/`Z…` records | Short tokens (`+C`, `-CS…`, `+O`, `+Q`, `+X`, `+Y`). The records are event-protocol data |
+| `!O<AA>,` and `!Y<ZZZ>,` comma required | Comma optional on both |
+| `?WB<AA>Y001` = area status | Ordinary `*WB` zone page stream. Area status is `?WA<aa>` |
+| `?WB` `A<area>` "assigns zones" | `A<aaa><state><name>` is its own record (state `A` armed or `D` disarmed) |
+| `?WQ<ooo>` = single output | Stateless pager: `*WQ` + rows + `---` |
+| `?WS` = 7 contiguous chars | `*WS` + 14 chars, data at 7 fixed positions |
+| `? ` reply `0101XR500` | `* 213 X15012/17/21213 ` |
+| `?ZX1` serial "variable length" | Fixed: 12 hex MAC + 8 hex serial |
+| `?P=` / `?U` start `P=` / `U`; `----` = more | Start `*P=` / `*U`; `----` is fill on every reply |
+| "Home/Sleep/Away commands" | Just `!C` with different area lists |
+| Message-type 0-9 / zone-type 0-8 digit tables | Crestron-internal numbering of event letters and type codes |
+
+## Framing
+
+### Request
+```
+[STX] @ AAAAA <class> <root> [args] CR
+```
+- `AAAAA`: exactly 5 chars, right-justified account. A space is read as digit 0, so `    1`
+  and `00001` are equivalent. Non-digits are not rejected. **[F]** Remote Link sends spaces
+  and no STX: account 1, `!H` = `40 20 20 20 20 31 21 48 0D`. **[L]**
+- `<class>`: `!` command, `?` query, `=` programming write.
+- A leading `STX` (0x02) discards any partial frame; LF is ignored; CR on an empty buffer is
+  ignored. **[F]**
+- **Send one request at a time and wait for the reply.** Two requests in one TCP read can be
+  parsed as a single frame. **[F]**
+- Account mismatch or missing `@`: a frame with `V` in the root position gets `-VU`;
+  everything else is silently dropped.
+
+### Reply
+```
+STX @ SP AAAAA <body> CR [NUL]
+```
+- `AAAAA` is 5 wide, space-padded: account 1 → `02 40 20 20 20 20 20 31 … 0D 00`; account
+  12345 → `02 40 20 31 32 33 34 35 … 0D 00`. **[F]**
+- A NUL follows the CR on the normal socket path (one alternate path omits it). Treat `0x00`
+  between frames as optional. **[F][bench]**
+- Body is one of:
+  - `*<root><sub>…` data. Unwritten buffer bytes are `-`, so data replies carry a `-` tail
+    of fixed, per-command length. Names are trimmed (up to 32 chars) and end in `0x1E`.
+  - `+…` / `-…` status token.
+  - `*H` keep-alive reply.
+  - `--` generic reject: unknown class/root/sub-command, or a handler that produced nothing.
+- Remote Link also accepts type chars `%` `#` `$` as `+` `-` `*` with a "panel message
+  pending" flag. **[L]**
+
+### Session
+- Before login, any non-`V` frame (including `!H`) is answered `+V` on listeners that
+  require login. Listeners configured without a login requirement log the first frame in
+  implicitly with full rights. **[F]** Which mode port 2011 runs is panel configuration.
+  **[bench]**
+- A successful `!V2` grants everything: all queries, all `!` commands, **and all `=`
+  programming writes**. Session user is 32764 ("remote command"). Rights-failure replies
+  (`-C-V`, `-OV`, `-OP`, `-PV`, `-UV`, `-JV`, `-QV`, `-PA`) cannot occur on a `!V2` session.
+- Idle timeout 90 s, reloaded by login, `!H`, and any command not answered `--`. On expiry
+  the panel sends an unsolicited `+V` and logs the session out; the socket stays open.
+  **[F][bench]**
+- No command carries a user code on a `!V2` session.
+- `?WA`, `?WB` and `?WX` share per-session cursor state. Never run `?WA` or `?WX` in the
+  middle of a `?WB` scan.
+
+### Status tokens
+66 fixed tokens (F internal flash `0x6ccc0`, 5 bytes each):
+`--` `+C` `-CS` `+CF` `+CB` `-CA` `+D` `-D` `+E` `-E` `*H` `+H` `+I` `+J` `-JA` `+M` `-MB` `-MC` `+N` `+O` `-OA` `-OO` `+P` `+Q` `-Q` `+T0` `+RU` `-RU` `+U` `+V` `+VC` `-VA` `-VB` `-VC` `-VD` `-VN` `+V0` `-VR` `-XP` `-VU` `-RC` `-VV` `-OV` `-C-V` `-PV` `-NV` `-PA` `-OP` `+BC` `+BV` `-B` `-JV` `-QV` `-EV` `-UV` `-SF` `+S-` `-CL` `+K` `-Ei` `-Eb` `+Ec` `+Ed` `-Ea` `-Ez` `-RH`
+
+Built inline: `+X` `-XU` `+Y` `-YU` `+EM…` `+EI…` `+E213…`.
+Never emitted on the integrator listeners in v213: `+H`, `-H`, `-D`, `-MB`, `-VN`, `-VR`, `-VD`.
+
+Remote Link's error text for each **[L]**:
+
+| Reply | Text |
+|-------|------|
+| `-CA` | Unable to arm. Invalid area selection. |
+| `-CS`, `-CL` | Unable to arm. (+ bad-zone list) |
+| `-OA` | Unable to disarm. |
+| `-OO` | Command disabled in panel. |
+| `-XU`, `-YU` | Unused zone. |
+| `-XP` | Unable to bypass priority zone. |
+| `-Q` | Unable to send output command. / Unable to silence alarm. |
+| `-JA` | Unable to send door access. |
+| `-MC` / `-MB` | Printer not enabled. / No room in panel for message. |
+| `-VC` `-VU` `-VB` `-VA` | Invalid remote key. / Wrong account information. / Panel busy with other communication. / Receiver not authorized to connect. |
+
+## Session commands
+
+### Login `!V2`
+`!V2<KEY8>` — the key is compared as exactly 8 bytes. Right-pad shorter keys with spaces; a
+blank key is 8 spaces. No case conversion. **[F+L]**
+
+| Reply | Meaning |
+|-------|---------|
+| `+V0…` / `+V1…` | Success. Body: `+V`, a flag digit, `2`, the account as 5 zero-padded digits, then one 5-digit number per area (the per-area account numbers) |
+| `-VC` | Wrong key (session reset) |
+| `-VA` | Listener does not allow login (session reset) |
+| `-VB` | Busy, or a session is already logged in. A second `!V2` on a logged-in session gets this |
+| `-VU` | Account mismatch |
+
+### Logout `!V0`
+Reply `+V`, session reset. Send it before logging in again on the same socket.
+
+### Keep-alive `!H`
+Reply `*H`. Reloads the 90 s idle timer. Send every 10–30 s (C4: 10 s). **[F+L]**
+
+### Not for general use
+- `!V31<KEY8>`, `!V30<32 hex>`: alternate logins returning a `+V3…` banner, and `!T0`
+  ("enable checksum"). All switch the session to **checksum mode**: every later request must
+  append `<seq digit><4 uppercase hex>` before CR, where the hex is a mod-255 Fletcher check
+  over the command plus the digit (`c=(c+b)%255; s=(s+c)%255; hi=0xFF-((s+c)%255);
+  lo=0xFF-((hi+c)%255)`); otherwise the reply is `--`. Optional per-command re-auth tails
+  exist only here (`-VV` on failure). **[F+L]**
+- `!!S…`: AES-128 wrapper around the same text protocol on the same socket (panel passphrase
+  option). 7-byte packet head (seq u16, ack u16, type u8, len u16); key = MD5(16-byte
+  constant + passphrase). Passphrase padding and handshake contents are not established.
+
+## Status queries
+
+### Version `? `
+`? ` (question mark + space) → `* ` + version(3) + suffix(1) + model(4) + date(8,
+`MM/DD/YY`) + data version(3) + 1 char. v213: `* 213 X15012/17/21213 `. Model tokens: `X150`,
+`X350`, `X550`. **[F+L]**
+
+### Identity `?ZX1`
+→ `*ZX1` + 12 uppercase hex (MAC) + 8 uppercase hex (serial); 24 chars.
+C4 sample: `*ZX1000B9402C5A900035FE1`. **[F+L]**
+
+### System status `?WS`
+→ `*WS` + exactly 14 chars. Values: `N` (or `R`) normal, `T` trouble, `-` not used. **[F+L]**
+
+| Pos (0-based after `*WS`) | Item |
+|-----|------|
+| 3 | Telephone line 1 |
+| 5 | AC power |
+| 6 | Battery |
+| 8 | Tamper |
+| 9 | Printer |
+| 11 | Wireless |
+| 13 | Telephone line 2 |
+
+Other positions are always `-`. Positions 3 and 13 read `-` when no dialer path is
+programmed; 11 reads `-` when wireless is not enabled.
+
+### Inventory `?WX`
+→ `*WX1` + areas(2) + zones(3) + users(4) + count(3) + `000` + count(3). Counts of programmed
+objects, not capacity; the last two counts are unlabelled. Slow (scans 10000 user slots);
+needs a long timeout. **[F]**
+
+### Areas `?WA<aa>`
+`aa` = 2-digit start area (`01`). Stateless; there is **no** bare `?WA` continuation.
+→ `*WA` + up to 10 rows + `--`. Row: `<aa><s><f2><f3><f4><name>` + `0x1E`. **[F]**, field
+names **[name: L]**:
+
+| Field | Values |
+|-------|--------|
+| `s` armed status | `N` disarmed; `Y` armed; `B` armed (shown as "Armed"; set when an armed area has a burglary-type zone with a status bit set) |
+| `f2` alarm status | `Y` in alarm |
+| `f3` schedule status | `Y` in schedule |
+| `f4` late status | `Y` late |
+
+Loop: `?WA<last+1>` until the reply is exactly `*WA--`. Lists every enabled area, including
+areas with no zones. Use this to enumerate areas and read armed state.
+
+### Zones `?WB`
+Seed: `?WB<aa|**><f><zzz>`; continue with bare `?WB`.
+- `**` = all areas, else a 2-digit area.
+- `f` = `Y` adds a first phase listing all 24-hour-class zones (FI PN EM SV FV AR CO)
+  panel-wide, outside any area group. Any other char skips that phase.
+- `zzz` = 3-digit start zone. `001` = from the start; `000` or an invalid zone returns an
+  empty page.
+
+→ `*WB` + 0..11 records, each ending `0x1E`, + one `-`. **[F+L]**
+
+| Record | Layout |
+|--------|--------|
+| Area header | `A` + area(3 digits) + `A` armed \| `D` disarmed + name |
+| Zone | `L` + zone(3 digits) + status + name |
+
+Zone status, in precedence order: `X` bypassed; else by electrical state: `N` normal (`L`
+low battery), `S` short, `O` open (`M` missing); a fourth state writes nothing, leaving `-`.
+
+Rules:
+- **The only end-of-list signal is the empty page `*WB-`.** Every page ends in `-`. Pages
+  hold at most 11 records and about 144 bytes, so they are often short; a new area starts a
+  new page.
+- Area headers are emitted lazily before an area's first listed zone, so areas with no
+  (non-24-hour) zones never appear. Do not use `?WB` to enumerate areas.
+- `?WB<aa>Y001` is the same stream filtered to one area (after the 24-hour phase).
+
+### Outputs `?WQ<sss>`
+`sss` = 3-digit output, or `Dnn` (door). Stateless: bare `?WQ` and `?WQ000` return an empty
+page. → `*WQ` + 0..11 rows + `---`. Row: `<sss><letter><name>` + `0x1E` (unnamed outputs
+give 4-char rows). **[F]**
+
+| Letter | Meaning [name: L] |
+|--------|---------|
+| `O` | Off (also read back after momentary) |
+| `P` | Pulse |
+| `S` | Steady |
+| `T` | Temporal |
+| `W` | Wink |
+| `a` / `t` | Panic alarm / panic test (other models) |
+
+Walk order from `001`: 1–6, 450–474, 480–499, 500+, `D01`…, `D17`–`D96`.
+Loop: re-send `?WQ<last selector>` and drop the duplicate first row; done when nothing new
+comes back. (Remote Link instead requests the next valid output number for the model.)
+
+### Other queries
+| Wire | Reply | Notes |
+|------|-------|-------|
+| `?WR<sss>` | `*WR<sss>` + ≤50 letters + `-` | Output status on XT/XR10-class panels [L] |
+| `?WD` | `--` | Unimplemented in v213 |
+| `?K` | `*K0` / `*K1` | Flag set by `!K`; meaning unknown |
+| `?E012` / `?E013` | `*E012`/`*E013` + 2-char tokens + `--` | Initialized / changed programming sections [name: L]. `?E013` consumes state |
+
+## Control commands
+
+### Arm `!C`
+```
+!C<AA>[<AA>…],<B><F><I>
+```
+- Areas: concatenated 2-digit numbers. `00` matches nothing; there is no all-areas form.
+- Flags **[F+L]**: Remote Link's bad-zone choice maps Bypass → `YN`, Force → `NY`, Refuse →
+  `NN`; `I` is the Instant Arm checkbox. With `YY`, bypass wins. `I` takes effect only when
+  the panel option allows it, otherwise it is ignored.
+- The comma is required. Two flags are safe (the third byte read is the CR); send all three.
+
+| Reply | Meaning |
+|-------|---------|
+| `+C` | Armed (also when already armed) |
+| `+CB` / `+CF` | Armed with zones bypassed / forced |
+| `-CA` | No valid area |
+| `-CS` + rows | Refused, nothing armed. Faulted zones follow: up to 5 × (`zzz` + 16-char name), no separators |
+| `--` | Refused by a panel status gate (meaning not established) |
+
+Home/Sleep/Away is area selection, valid when System Arming Type = HSA: Home `!C01,…`,
+Sleep `!C0102,…`, Away `!C010203,…`. All/Perimeter: Perimeter `!C01`, All `!C0102` (area 1 =
+perimeter is inferred **[bench]**). The panel does not check arming type.
+
+### Disarm `!O`
+```
+!O<AA>[<AA>…][,]
+```
+Trailing comma optional (Remote Link and CR send it; C4 does not).
+
+| Reply | Meaning |
+|-------|---------|
+| `+O` | Disarmed |
+| `-OA` | No valid area |
+| `-OO` | Remote Disarm option is off (checked before areas are parsed) |
+
+### Zone bypass / reset `!X` `!Y`
+- `!X<ZZZ>` → `+X`; `-XU` unused zone; `-XP` priority zone.
+- `!Y<ZZZ>` → `+Y`; `-YU` unused zone. Trailing comma tolerated; Remote Link sends none.
+
+### Outputs `!Q`
+```
+!Q<SSS><M>
+```
+- `SSS`: 3-digit output, `Dnn` door, `Fnn` favorite. (`Gnn` output groups parse but v213
+  replies `-Q`.)
+- `M`: `O` off, `S` steady, `P` pulse, `M` momentary, `T` temporal. **The panel never
+  rejects on `M`** — any letter returns `+Q` — so the client must validate.
+- Valid numbers (XR150 v213): 001–006 on-board; 450–474 / 480–499 wireless; 500+ LX-Bus up
+  to the configured count; `D01`–`D<n>`, `D17`–`D96` doors; `F01`–`F20` favorites.
+- `F` only rewrites the first digit to 4, so `F50`–`F74` and `F80`–`F99` alias wireless
+  outputs 450–474 / 480–499. Limit `Fnn` to 01–20.
+
+Replies: `+Q`; `-Q` invalid selector.
+
+**Alarm silence**: `!Q000O` → `+Q` **[F+L]** (`!Q00O` on older 2-digit-output panels).
+
+### Sensor reset `!E001`
+→ `+E`. Always succeeds. **[F+L]**
+
+### Door access `!J<NN>`
+2-digit door (01..device count, 17–96). → `+J`; `-JA` invalid door. **[F+L]**
+
+**Never send `!J00`.** On a `!V2` session the panel indexes door row −1, writes outside the
+table and still replies `+J`. **[F]**
+
+### Keypad message `!M<NN><LL><text>`
+- `NN`: keypad 01..n; `00` = printer (v213 replies `-MC`); `S␠` = service.
+- `LL`: 2-digit text length (Remote Link sends it; v213 ignores these two bytes).
+- Text: upper-case, space-padded to 16 for keypads. `^` + 15 spaces clears the message.
+
+→ `+M`. A keypad number above the device count also replies `+M`, with no effect. **[F+L]**
+
+### Alarm cancel / verify `!BC` `!BV`
+`!BC` posts the same disarm message as `!O`, for the panel's alarmed areas; `!BV` posts a
+verify event. Both reply `-B` on a `!V2` session: the gate rejects session user 32764.
+Usable only on a user-code (`!V30`) session. **[F]**
+
+### Set time `!D`
+```
+!D hh mm ss MM DD YY w zz      (15 digits, no separators)
+```
+- `hh`: `01`–`11` AM, `12` midnight, `92` noon, `81`–`91` = 1–11 PM.
+- `w`: 1–7, Sunday = 1. `zz`: hour-offset code 00–23 — echo the `zz` from `?EM` for no shift.
+- Always replies `+D`, even when a non-digit made it a no-op. No range checks. **[F+L]**
+
+### Get time / event history `?EM` `?EI`
+1. `?EMS0000000001` → `+EM` + count(5) + `HHMMSS` (24-hour) + `MMDDYY` + `w` + `zz`. With
+   this argument the count is 0 and the call is a pure clock read.
+2. `?EM<m><UUUUU><LLLLL>` opens a window: `m` = `D` door-access buffer, else `S` standard;
+   `U` = older bound and `L` = newer bound, in minutes ago (0–65535). The reply has the same
+   layout with the record count. The window lives in the session; page on the same
+   connection.
+3. `?EI<NNNNN>` from `00000` → `+EI` + 5-digit index of the **last** row sent (`-----` = no
+   rows) + rows. Next request = last + 1; stop on `-----` or when the index reaches the count.
+
+Row: 5-char account (space-padded) + ` /` + 5-digit age in minutes + a Serial 3 frame with
+its CR stripped (`Z<e>\LLL\…`). Rows are concatenated with no separator and are split using
+each frame's `LLL` length field; the exact offset arithmetic differs between the F and L
+readings (CR counted or not) **[bench]**. **[F+L]**
+
+## User codes and profiles
+
+### `?P=<NNNN>` user codes
+→ `*P=` + 0..2 rows + `----`. Loop `?P=<last+1>` until a reply has no row, or last = 9999.
+
+Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
+
+| Off | Len | Field |
+|-----|-----|-------|
+| 0 | 4 | User number (clear) |
+| 4 | 12 | User code, hex, obfuscated; unused digits `F` (10 chars on firmware < 103) |
+| 16 | 6 | User PIN, hex, obfuscated |
+| 22 | 12 | Profiles 1–4, 3 digits each, obfuscated; 255 = none |
+| 34 | 6 | Expiration date |
+| 40 | 4 | `----` (expire time on v182–190) |
+| 44 | 1 | Active user, Y/N (firmware > 171) |
+| 45 | 1 | Send code to locks, Y/N (> 181) |
+| 46 | 1 | Temporary user, Y/N (> 190) |
+| 47 | 6 | Start date (> 190) |
+| 53 | … | User name + `0x1E` |
+
+Obfuscation **[F+L]**: 13 keystream bytes per row (6 code bytes, 3 PIN bytes, 4 profile
+bytes), reseeded per row.
+- LFSR: `s = (s>>1) | (((s ^ s>>2 ^ s>>3 ^ s>>4) & 1) << 7)`; 0 → 0xFF.
+- Seed = `((account & 0xFF) + user_number) ^ h(K[0],K[1]) ^ h(K[6],K[7])` mod 256. `K` is the
+  8-byte `!V2` key as sent (space-padded). `h(a,b) = (n(a)<<4)+n(b)`, with `n()` = index in
+  **uppercase** `0123456789ABCDEF` and `0xFF` for any other byte. A blank key contributes 0.
+- The seed uses the user **number**, not the user code.
+
+### `?U<NNN>` profiles
+→ `*U` + 0..2 rows + `----`. Profiles 000–100 (the number is truncated to 8 bits; never send
+above 100). Unpopulated profiles are skipped. Loop `?U<last+1>` until no rows or last ≥ 100.
+
+Row (v202+) **[F]**, names **[name: L]**:
+
+| Off | Len | Field |
+|-----|-----|-------|
+| 0 | 3 | Profile number |
+| 3 | 8 | Arm/disarm areas mask (hex, least-significant nibble first, bits reversed within each nibble) |
+| 11 | 8 | Access areas mask (same encoding) |
+| 19 | 3 | Output group |
+| 22 | 8 | Menu options masks 1–4 (2 hex each) |
+| 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
+| 46 | 3 | Re-arm delay |
+| 49 | 3 | Inactive user audit days (firmware > 171) |
+| 52 | 12 | Private doors 1–4, 3 digits each (> 201) |
+| 64 | … | Profile name + `0x1E` |
+
+Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
+
+### Writes (hazardous)
+- `!P=<rows>----` → `+P`. Rows mirror the read row with the same obfuscation. A decoded code
+  of `AA AA AA AA AA AA` keeps the existing code. **Delete** = a normal row carrying deleted
+  values: code and PIN all `F`, profiles 255, blank name **[L]** (the panel logs it as "code
+  deleted"). Up to 6 rows.
+- `!U<rows>---` → `+U`. Up to 6 rows.
+- On a `!V2` session the panel **skips** its duplicate-code and forbidden-code checks, so the
+  client must validate. A user number above 9999 hangs the panel's parse loop; a profile
+  number above 100 desynchronises it. **[F]**
+
+## Programming pages `?Z…`
+
+Read-only queries; reply `*Z<letter>` + rows. Field order and names from Remote Link's
+section tables for XR150/350/550 **[name: L]**, widths from firmware.
+
+**`?Za<NN>` area information** (≤6 rows + `--`; 28 fixed chars on v202+):
+number(2), account(5), auto arm, bad zones (`B`ypass/`F`orce/`R`efuse), auto disarm, armed
+output(3), bank/safe/vault, common area, dual authority (`N`/`R`/`D`/`A`), arm first, late
+output(3), late/arm delay(3), open/close reports, burglary bell output(3), card + PIN,
+name.
+
+**`?ZL<NNN>` one zone / `?Zl<NNN>` list** (98 fixed chars on v213, name at 98):
+number(3), type(2), area(2), swinger bypass, prewarn(8), retard, fire panel slave, priority,
+armed areas(8), wireless, report account(2), four message/output(3)/action groups
+(disarmed-open, disarmed-short, armed-open, armed-short), entry delay, fast response,
+cross zone, check-in, internal contact, EOL, normally open, wireless serial at 58–65,
+contact, supervision, LED, disarm disable, PIR pulse, PIR sensitivity, real-time status,
+follow area(2), audit days(3), traffic count, chime, pet immunity, lockdown, competitor
+wireless, expander serial(10), name.
+Zone type codes: `NT DY EX FI PN EM SV A1 A2 FV AR CO IN DB`; `UN` unused; `--` blank. This
+is the only source of zone **type** on the command port.
+
+**`?Zi<NNN>` outputs** (14 fixed): number(3), serial(8), supervision, real-time status, trip
+with bell, name.
+
+**`?ZF<NN>` device setup** (name at 52): number(2), type, fire exit, public door, access
+areas(8), egress areas(8), strike time(3), …, serial(8), supervision, comm type, private
+door, 1100T frequency, name. (Remote Link's "max partitions" use of `?ZF01` applies only to
+another panel family.)
+
+Others, existence confirmed, layouts partly decoded: `?ZG<NNN>` output groups, `?ZK<NNN>` key
+fobs, `?ZH1`/`?ZH2` holidays, `?Zr<NN>` schedules, `?ZY1` feature flags, `?ZQ` output options,
+`?Zw` `?Zs` `?ZP` `?ZV` Z-Wave.
+
+Sensitive — never log: `?ZZ` (programmer lockout code, plaintext), `?ZI1`/`?ZI2`/`?Zn`/`?Zn2`
+(network settings; key material in hex, or AES decryptable with the remote key).
+
+## Do not send
+
+A `!V2` session can execute all of these. A library must not emit them without an explicit,
+per-command opt-in:
+
+- **Any `=` command** (`=Z…`, `=A…`, `=C…`): programming writes, including the remote key
+  (`=ZI`), lockout code (`=ZZ`), network (`=Zn`), feature keys (`=ZY…`), MAC/serial (`=ZX1`),
+  boot erase (`=ZXE`).
+- `!E004` users (and profiles), `!E005` schedules, `!E006` zones, `!E007` areas: initialize
+  **[F+L]**. Destructive. Remote Link also sends `!E00<d>G` and, on one model, `!E000`
+  (harmless `-E` on v213, destructive elsewhere).
+- `!E014` lockdown; `!E009<p><uuuu>` forgive user; `!E010` (changes reply layouts and re-auth
+  requirements); `!E011`; `!E015`–`!E023`; `!E008`.
+- **Any `!E` selector not on an allow-list.** The selector is parsed without digit validation
+  and truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`.
+- `!J00` (out-of-bounds write).
+- `!RU` (firmware update), `!RZ…` (Z-Wave table transfer), `!RL…`, `!G0`–`!G3` (factory
+  test), `!T0` (switches framing).
+- `!P=`, `!U`, `!I`, `!Na`/`!Ne`/`!No` programming writes; `!S…` modem diagnostics; `!Z…`
+  Z-Wave passthrough; `!K`.
+- `!D` only with every field validated client-side.
+
+## Realtime events (Serial 3 / PC Log)
+
+The panel connects out and pushes events (PC Log reports, comm type NET). Zone alarms,
+arming changes, door access and realtime status arrive here — not as replies on the command
+port. Format reference: D (LT-0872, LT-1035); formatter located in F; parser in L.
+
+```
+STX <CRC4> SP SP <acct5> SP &<min5> Z<e>\<LLL>\<fields…>\ CR
+```
+- `CRC4`: 4 ASCII hex, CRC-16/ARC (poly `0xA001` reflected, init 0) over the rest of the
+  line after the CRC field. **[F+L]**
+- `acct5` right-justified, space-padded. `&<min5>` (or `/<min5>`): minutes since the event
+  occurred — the panel retries unacknowledged events for up to 45 days, so old events can
+  arrive late.
+- `LLL`: length from `Z` through CR.
+- Reply to each frame: ACK `STX <acct5> 0x06 CR` on success, NAK `STX <acct5> 0x15 CR` on a
+  bad CRC. **[L]** (D shows the ACK without STX; C4 and CR send it with.)
+- Fields are `\`-terminated sub-messages: `t "XX` type, `z ddd"NAME` zone, `a ddd"NAME` area,
+  `u ddddd"NAME` user, `v ddd"NAME` device/output, `e…` qualifiers, `c` path, `p`
+  programming, `n` names. Inside names `\` is sent as `/` and `"` as `'`.
+- **Names are padded to 16 characters when a panel option is set**, otherwise trimmed. **[F]**
+
+Example: `Za\042\t "BU\z 003"FRONT DOOR\a 001"MAIN\` + CR.
+
+| Event | Meaning | Type codes |
+|-------|---------|------------|
+| `Za` `Zr` `Zt` `Zw` `Zx` `Zy` `Zb` | Zone alarm, restore, trouble, fault, bypass, reset, force-arm | Zone type `BL FI BU SV PN EM A1 A2 CO` |
+| `Zd` `Zh` `Zf` `Zk` `Zp` `Zi` | Low battery, missing, walk-test fail/verify, trip count, tamper | |
+| `Zq` | Arming status | `OP` disarmed, `CL` armed, `LA` late to arm |
+| `Zc` | Realtime status | Zone/door `DO DC HO FO`; output `ON OF PL TP MO` |
+| `Zj` | Door access | `DA AA IA IT AP IC IL IN` |
+| `Zs` | System message | **Number is in the type field** (`\t 070`); 000–999, L names 000–151 and 201 |
+| `Zu` `Zl` `Zg` `Zm` `Ze` `Zn` | User code change, schedule, holiday, service code, equipment, lockdown | |
+
+Special user numbers: 32764 remote command, 32765 swinger bypass, 32766 schedule, 32767
+service. Special zones: 19/29/39 keypad panic/emergency/fire.
+
+Other event dialects Remote Link parses on the same connection: lines starting `z`
+("little z", where the zone type is a digit: `0` BL, `1` FI, `2` BU, `3` SV, `4` PN, `5` EM,
+`6` A1, `7` A2) and Serial 1. The Crestron module's own numbering differs (`BU`→1, `FI`→2,
+`BL`→3, `SV`→4, `PN`→5, `EM`→6, `A1`→7, `A2`→8; message type `x`→1, `a`→2, `r`→3, `t`→4,
+`w`→5, `y`→6, `b`→7, `Zc DO`→8, `Zc DC`→9).
+
+## Panel prerequisites and limits
+
+- Remote key set; Remote Disarm enabled (else `-OO`). For events: PC Log reports with NET
+  comm type, realtime status per zone, area open/close reports. **[CR help][D]**
+- Capacity (F preset): XR150 8 areas / 8 devices; XR350 16 / 16; XR550 32 / 16. Users
+  0001–9999, profiles 000–100 (wire limits). XT-series limits not established.
+- Zones: 1–10 on-board; `k1`–`k4` for keypad-bus device `k`; 500+ LX-Bus.
+
+## Discovery (SDDP)
+
+The panel implements Control4's SDDP (not SSDP) on UDP `239.255.255.250:1902`. **[F]** The Control4 driver has no discovery
+code of its own; it only declares `<search_type>dmp:security:XR550</search_type>`.
+
+- Always on; no panel option gates it. **Ethernet only** (not Wi-Fi or cellular), once the
+  link is up and the IP is non-zero.
+- The panel binds port 1902 and joins the group. TTL 32. Datagrams over 512 bytes are dropped.
+
+**Advertisement** — multicast, 1902 → 1902, once at start and again at 2/3 of `Max-Age`
+(about every 60 s **[bench]**). Lines end CRLF; no blank line or body follows:
+```
+NOTIFY ALIVE SDDP/1.0
+From: "192.168.1.50:1902"
+Host: "xr150-<12 hex MAC>"
+Max-Age: 90
+Type: "dmp:security:XR150"
+Primary-Proxy: "security"
+Proxies: "security"
+Manufacturer: "DMP"
+Model: "XR150"
+Driver: "dmp_security_panel.c4z"
+```
+No `OFFLINE` or `IDENTIFY` is ever sent, so a panel that goes away is only detected by
+`Max-Age` expiry.
+
+**Active search** — send `SEARCH <target> SDDP/1.0` + CRLF, optionally `Tran: <n>` + CRLF, to
+the group. `<target>` matches when it is `*`, the exact `Type`, or a prefix of it ending at a
+colon (`dmp:security`). The version must be exactly `1.0`.
+
+Reply: `SDDP/1.0 200 OK` + the same headers, with `Tran: <n>` echoed after `Host` when the
+request carried one. It is sent **unicast to the requester's address and port, and its
+source port is the requester's port, not 1902** — do not filter replies on source port.
+
+| Field | Value |
+|-------|-------|
+| `Type` / `Model` / host prefix | `dmp:security:XR150` / `XR150` / `xr150`, or `XR350`, or `XR550`, chosen from panel feature bits (which bit means which model is inferred **[bench]**) |
+| `Host` | `<prefix>-<MAC as 12 hex>` — the same MAC as `?ZX1`. The serial number is not advertised |
+| `From` | `<panel IP>:1902` |
+| Quoting | All values are double-quoted except `Tran`, `Max-Age`, `Timeout` |
+
+Needs a capture **[bench]**: the `Type` a real XR150 sends, the re-send interval in seconds,
+whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
+
+## Open items needing a real panel
+
+1. Trailing NUL on replies; which login mode port 2011 runs (pre-login `+V`).
+2. 90 s idle `+V`; `-VB` on double login.
+3. `!C` instant flag with the Instant Arm option on and off; the `--` arm gate.
+4. `?WQ` restart-from-last-selector paging on a panel with more than 11 outputs.
+5. `?P=` seed with short, lowercase and non-hex keys.
+6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
+7. `?ZL001`, `?Za01`, `?ZF01` against known programming.
+8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

@@ -13,13 +13,13 @@ class _FakeTransport:
         self.calls: list[bytes] = []
         self._fail_send = fail_send
 
-    async def connect(self) -> None:  # noqa: D401
+    async def connect(self) -> None:
         self.connected = True
 
-    async def disconnect(self) -> None:  # noqa: D401
+    async def disconnect(self) -> None:
         self.connected = False
 
-    async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+    async def send_and_receive(self, data: bytes) -> bytes:
         self.sent.append(bytes(data))
         self.calls.append(bytes(data))
         if self._fail_send:
@@ -27,7 +27,7 @@ class _FakeTransport:
         return b""
 
     @property
-    def is_connected(self) -> bool:  # noqa: D401
+    def is_connected(self) -> bool:
         return self.connected
 
 
@@ -43,6 +43,10 @@ def test_transport_sync_connect_disconnect(monkeypatch: pytest.MonkeyPatch) -> N
     # During connect, AUTH should be sent
     assert isinstance(t._transport, _FakeTransport)
     assert any(b"!V2" in s for s in t._transport.sent)
+
+    # A command goes out framed for the account; an empty reply decodes to None.
+    assert t.send_command("!H") is None
+    assert t._transport.sent[-1] == b"@    1!H\r"
 
     t.disconnect()
     # DISCONNECT should be sent
@@ -68,18 +72,18 @@ def test_sync_disconnect_exception_path_and_context_manager(monkeypatch: pytest.
             del host, port, timeout
             self.connected = False
 
-        async def connect(self) -> None:  # noqa: D401
+        async def connect(self) -> None:
             self.connected = True
 
-        async def disconnect(self) -> None:  # noqa: D401
+        async def disconnect(self) -> None:
             self.connected = False
 
-        async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+        async def send_and_receive(self, data: bytes) -> bytes:
             del data
             return b""
 
         @property
-        def is_connected(self) -> bool:  # noqa: D401
+        def is_connected(self) -> bool:
             return self.connected
 
     created: list[_OkTransport] = []
@@ -94,44 +98,3 @@ def test_sync_disconnect_exception_path_and_context_manager(monkeypatch: pytest.
     with DMPTransportSync("h", "1", "KEY"):
         assert created and created[0].connected
     assert not created[0].connected
-
-
-def test_send_command_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
-    import pydmp.transport_sync as ts
-
-    class _Proto:
-        def __init__(self, account_number: str, remote_key: str) -> None:
-            del account_number, remote_key
-
-        def encode_command(self, command: str, **kwargs: object) -> bytes:  # noqa: D401
-            del command, kwargs
-            return b"CMD"
-
-        def decode_response(self, raw: bytes) -> str:  # noqa: D401
-            del raw
-            return "ACK"
-
-    class _T:
-        def __init__(self, host: str, port: int, timeout: float) -> None:
-            del host, port, timeout
-
-        async def connect(self) -> None:  # noqa: D401
-            return None
-
-        async def disconnect(self) -> None:  # noqa: D401
-            return None
-
-        async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
-            del data
-            return b""
-
-        @property
-        def is_connected(self) -> bool:  # noqa: D401
-            return True
-
-    monkeypatch.setattr(ts, "DMPProtocol", _Proto)
-    monkeypatch.setattr(ts, "DMPTransport", _T)
-
-    s = DMPTransportSync("h", "1", "K")
-    out = s.send_command("!X", foo=123)
-    assert out == "ACK"

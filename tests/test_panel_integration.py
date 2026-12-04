@@ -21,11 +21,11 @@ from tests.fakes import cast_protocol, cast_transport, make_user_code
 
 
 class _DummyProtocol:
-    def encode_command(self, cmd: str, **kwargs: object) -> bytes:  # noqa: D401
+    def encode_command(self, cmd: str, **kwargs: object) -> bytes:
         del kwargs
         return b"KA" if cmd == DMPCommand.KEEP_ALIVE.value else b"X"
 
-    def decode_response(self, data: bytes) -> None:  # noqa: D401
+    def decode_response(self, data: bytes) -> None:
         del data
         return None
 
@@ -35,47 +35,28 @@ class _DummyTransport:
         self.is_connected = True
         self.sent: list[bytes] = []
 
-    async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+    async def send_and_receive(self, data: bytes) -> bytes:
         self.sent.append(bytes(data))
         return b""  # no response expected
 
 
-@pytest.mark.asyncio
 async def test_keepalive_start_stop() -> None:
-    # Merge of test_panel_misc.py::test_keepalive_start_stop (task lifecycle)
-    # and test_panel_keepalive.py::test_keepalive_start_stop (bytes sent).
+    # Starting twice leaves one live loop, so exactly one keep-alive goes out
+    # inside the first (clamped 1 s) interval; stop clears the task.
     p = DMPPanel()
     p._protocol = cast_protocol(_DummyProtocol())
-    p._connection = cast_transport(_DummyTransport())
+    conn = _DummyTransport()
+    p._connection = cast_transport(conn)
 
     await p.start_keepalive(interval=0.01)
-    assert p._keepalive_task is not None
+    await p.start_keepalive(interval=0.01)
     await asyncio.sleep(0.05)
-
-    # ensure at least one KA went out
-    assert isinstance(p._connection, _DummyTransport)
-    assert len(p._connection.sent) >= 1
+    assert conn.sent == [b"KA"]
 
     await p.stop_keepalive()
     assert p._keepalive_task is None
 
 
-@pytest.mark.asyncio
-async def test_keepalive_idempotent() -> None:
-    p = DMPPanel()
-    p._protocol = cast_protocol(_DummyProtocol())
-    p._connection = cast_transport(_DummyTransport())
-
-    # starting twice should not raise and should keep sending
-    await p.start_keepalive(interval=0.01)
-    await p.start_keepalive(interval=0.01)
-    await asyncio.sleep(0.03)
-    await p.stop_keepalive()
-    assert isinstance(p._connection, _DummyTransport)
-    assert len(p._connection.sent) >= 1
-
-
-@pytest.mark.asyncio
 async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_more.py::test_attach_status_server_idempotence_and_detach_unknown
     # and test_panel_status_server_integration.py::test_attach_detach_status_server:
@@ -84,19 +65,19 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     p = DMPPanel()
     refreshed = {"count": 0}
 
-    async def refresh() -> None:  # noqa: D401
+    async def refresh() -> None:
         refreshed["count"] += 1
 
     monkeypatch.setattr(p, "_refresh_user_cache", refresh)
 
     class Srv:
         def __init__(self) -> None:
-            self._cbs: list[Callable[[S3Message], Awaitable[None] | None]] = []
+            self._cbs: list[Callable[[S3Message], Awaitable[None]]] = []
 
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def register_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
             self._cbs.append(cb)
 
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
             if cb in self._cbs:
                 self._cbs.remove(cb)
 
@@ -108,8 +89,9 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     s = Srv()
     p.attach_status_server(s)
     p.attach_status_server(s)  # idempotent
-    # Trigger callback
-    for cb in list(p._status_callbacks.values()):
+    assert len(s._cbs) == 1
+    # Trigger the callback the server itself holds
+    for cb in list(s._cbs):
         await cb(S3Message("1", "Zc", None, [], ""))
     assert refreshed["count"] == 1
 
@@ -117,91 +99,43 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     p.detach_status_server(object())
     # Detach registered
     p.detach_status_server(s)
+    assert s._cbs == []
     assert not p._status_callbacks
 
 
-@pytest.mark.asyncio
-async def test_attach_detach_status_server_single_callback_registration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # test_panel_status_server_integration.py::test_attach_detach_status_server:
-    # a simpler status-server double that stores a single callback slot rather
-    # than a collection, covering the register/remove_callback contract shape.
-    p = DMPPanel()
-    refreshed = {"ok": False}
-
-    async def fake_refresh() -> None:
-        refreshed["ok"] = True
-
-    monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
-
-    class _Evt:
-        category = DMPEventType.USER_CODES
-
-    monkeypatch.setattr("pydmp.panel.parse_s3_message", lambda msg: _Evt())
-
-    class _Srv:
-        def __init__(self) -> None:
-            self.cb: Callable[[S3Message], Awaitable[None] | None] | None = None
-
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
-            self.cb = cb
-
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:  # noqa: D401
-            if self.cb == cb:
-                self.cb = None
-
-    s = _Srv()
-    p.attach_status_server(s)
-    assert s.cb is not None
-    result = s.cb(S3Message("1", "Zc", None, [], ""))
-    if result is not None:
-        await result
-    assert refreshed["ok"] is True
-    p.detach_status_server(s)
-    assert s.cb is None
-
-
-@pytest.mark.asyncio
-async def test_check_code_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    # test_panel_commands.py::test_check_code_refresh: successful refresh.
+@pytest.mark.parametrize(
+    ("refresh", "expected"),
+    [
+        pytest.param("loads", "0001", id="refresh-hit"),
+        pytest.param("off", None, id="miss-no-refresh"),
+        pytest.param("raises", None, id="refresh-raises"),
+    ],
+)
+async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: str | None) -> None:
+    # Empty cache: a refresh that loads the code finds it; a miss with
+    # refresh_if_missing=False resolves to None even though a second refresh
+    # would find the code; a refresh that raises resolves to None.
     p = DMPPanel()
     p._user_cache_by_code = {}
     p._user_cache_by_pin = {}
+    calls = 0
 
     async def fake_refresh() -> None:
-        u = make_user_code(code="1234", pin="1111")
-        p._user_cache_by_code = {"1234": u}
-        p._user_cache_by_pin = {"1111": u}
+        nonlocal calls
+        calls += 1
+        if refresh == "raises":
+            raise RuntimeError("boom")
+        if refresh == "loads" or calls > 1:
+            u = make_user_code(code="1234", pin="1111")
+            p._user_cache_by_code = {"1234": u}
+            p._user_cache_by_pin = {"1111": u}
 
     monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
 
-    got = await p.check_code("1234", include_pin=True)
-    assert got and got.number == "0001"
+    got = await p.check_code("1234", include_pin=True, refresh_if_missing=refresh != "off")
+    assert (got.number if got else None) == expected
 
 
-@pytest.mark.asyncio
-async def test_check_code_negative_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    # test_panel_more.py::test_check_code_negative_paths: no-refresh miss, and
-    # a refresh that raises still resolves to None.
-    p = DMPPanel()
-
-    # Case 1: refresh_if_missing=False returns None without refresh
-    p._user_cache_by_code = {}
-    p._user_cache_by_pin = {}
-    got = await p.check_code("9999", include_pin=True, refresh_if_missing=False)
-    assert got is None
-
-    # Case 2: refresh raises exception then None
-    async def bad_refresh() -> None:  # noqa: D401
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(p, "_refresh_user_cache", bad_refresh)
-    got2 = await p.check_code("9999", include_pin=True, refresh_if_missing=True)
-    assert got2 is None
-
-
-@pytest.mark.asyncio
 async def test_check_code_cached_short_circuit_during_concurrent_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -270,7 +204,6 @@ def _prof(num: str) -> UserProfile:
     ],
     ids=["user_codes", "user_profiles"],
 )
-@pytest.mark.asyncio
 async def test_get_user_codes_and_profiles_pagination(
     monkeypatch: pytest.MonkeyPatch,
     panel_method: str,

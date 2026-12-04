@@ -29,6 +29,7 @@ Example (Sync):
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _dist_version
 
+from . import _log as _log
 from . import const, exceptions
 from .area import Area, AreaSync
 from .crypto import DMPCrypto

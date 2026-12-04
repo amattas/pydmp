@@ -20,7 +20,7 @@ extra_css = ["stylesheets/extra.css"]
 nav = [
     { "Overview" = "index.md" },
     { "Guide" = [{ "Getting started" = "guide/getting-started.md" }, { "CLI" = "guide/cli.md" }, { "Realtime status (S3)" = "guide/realtime-status.md" }, { "Encryption & user data" = "guide/encryption.md" }, { "Migration" = "guide/migration.md" }] },
-    { "Reference" = [{ "Panel compatibility" = "compatibility.md" }, { "API reference" = "api/reference.md" }] },
+    { "Reference" = [{ "Panel compatibility" = "compatibility.md" }, { "Wire protocol" = "protocol.md" },{ "API reference" = "api/reference.md" }] },
 ]
 
 [project.extra.version]

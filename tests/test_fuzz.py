@@ -15,7 +15,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from pydmp.const.protocol import ZONE_DELIMITER
@@ -89,6 +89,7 @@ _protocol_text = st.text(
 
 
 @given(z_body=_protocol_text, account=st.one_of(st.none(), st.text(max_size=8)))
+@example(z_body="Za\\060\\foo\\bar", account="00001")
 def test_parse_z_body_properties(z_body: str, account: str | None) -> None:
     msg = DMPStatusServer._parse_z_body(account, z_body)
     assert msg.raw == z_body
@@ -96,6 +97,7 @@ def test_parse_z_body_properties(z_body: str, account: str | None) -> None:
     assert msg.definition == z_body[:2]
     assert msg.account == (account or "").strip()
     assert msg.type_code is None or " " not in msg.type_code
+    assert msg.type_code is None or any(part.startswith("t ") for part in msg.fields)
 
 
 @given(

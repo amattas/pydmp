@@ -34,7 +34,6 @@ def _connected_panel() -> DMPPanel:
         ([1, 8], False),
     ],
 )
-@pytest.mark.asyncio
 async def test_arm_disarm_area_validation(
     monkeypatch: pytest.MonkeyPatch,
     method: str,
@@ -58,7 +57,6 @@ async def test_arm_disarm_area_validation(
         await getattr(p, method)(areas)  # should not raise
 
 
-@pytest.mark.asyncio
 async def test_arm_areas_flag_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     p = _connected_panel()
     recorded: list[tuple[str, dict[str, object]]] = []
@@ -83,7 +81,6 @@ async def test_arm_areas_flag_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorded[2][1]["instant"] == "" and recorded[2][1]["bypass"] == "N" and recorded[2][1]["force"] == "N"
 
 
-@pytest.mark.asyncio
 async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_arming_flags.py::test_disarm_nak and
     # test_panel_commands.py::test_arm_areas_builds_and_handles_nak: NAK
@@ -123,48 +120,3 @@ async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(DMPPanel, "_send_command", ok_send)
     await p.disarm_areas([3, 4])
-
-
-@pytest.mark.asyncio
-async def test_arm_disarm_areas_multi_and_nak_via_connection_routing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # test_panel_update_status.py::test_arm_disarm_areas_multi_and_nak: exercises
-    # the same arm-ok/disarm-NAK behavior through send_command routing on the
-    # connection object itself (rather than patching _send_command directly).
-    from pydmp.protocol import AreaStatus, StatusResponse, ZoneStatus
-
-    class FakeConnection:
-        def __init__(self) -> None:
-            self.is_connected = True
-            self._toggle = False
-            self.host = "h"
-            self.port = 0
-            self.account = "a"
-
-        async def send_command(self, cmd: str, **kwargs: object) -> str | StatusResponse:
-            del kwargs
-            if cmd == DMPCommand.ARM.value and not self._toggle:
-                self._toggle = True
-                return "ACK"
-            if cmd == DMPCommand.DISARM.value:
-                return "NAK"
-            if cmd in (DMPCommand.GET_ZONE_STATUS.value, DMPCommand.GET_ZONE_STATUS_CONT.value):
-                return StatusResponse(
-                    areas={"1": AreaStatus("1", "D", "Main")},
-                    zones={"001": ZoneStatus("001", "N", "Front")},
-                )
-            return "ACK"
-
-        async def keep_alive(self) -> None:
-            return None
-
-    panel = DMPPanel()
-    connection = FakeConnection()
-    panel._connection = cast_transport(connection)
-    monkeypatch.setattr(panel, "_send_command", connection.send_command)
-
-    await panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
-
-    with pytest.raises(DMPConnectionError):
-        await panel.disarm_areas([1, 2])

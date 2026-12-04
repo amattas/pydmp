@@ -5,7 +5,6 @@ from pydmp.status_server import DMPStatusServer, S3Message
 from .fakes import FakeReader, FakeWriter, as_stream_reader, as_stream_writer, frame_with_header
 
 
-@pytest.mark.asyncio
 async def test_start_stop_idempotence() -> None:
     srv = DMPStatusServer(host="127.0.0.1", port=0)
     await srv.start()
@@ -16,7 +15,6 @@ async def test_start_stop_idempotence() -> None:
     await srv.stop()
 
 
-@pytest.mark.asyncio
 async def test_handle_client_multiple_lines() -> None:
     srv = DMPStatusServer()
     got: list[S3Message] = []
@@ -35,7 +33,6 @@ async def test_handle_client_multiple_lines() -> None:
     assert writer.buffer.count(b"\x06\r") == 2
 
 
-@pytest.mark.asyncio
 async def test_real_panel_frame_with_header_bytes() -> None:
     """Frames from real panels have 6 header bytes between STX and account."""
     srv = DMPStatusServer()
@@ -58,7 +55,6 @@ async def test_real_panel_frame_with_header_bytes() -> None:
     assert got[0].type_code == "CL"
 
 
-@pytest.mark.asyncio
 async def test_process_line_sends_ack_and_dispatches() -> None:
     server = DMPStatusServer()
 
@@ -90,16 +86,15 @@ async def test_process_line_sends_ack_and_dispatches() -> None:
     assert evt.area == "01"
 
 
-@pytest.mark.asyncio
 async def test_dispatch_handles_coroutines_and_exceptions(caplog: pytest.LogCaptureFixture) -> None:
     srv = DMPStatusServer()
     got = {"ok": False}
 
-    async def good_cb(msg: S3Message) -> None:  # noqa: D401
+    async def good_cb(msg: S3Message) -> None:
         del msg
         got["ok"] = True
 
-    async def bad_cb(msg: S3Message) -> None:  # noqa: D401
+    async def bad_cb(msg: S3Message) -> None:
         del msg
         raise RuntimeError("boom")
 
@@ -135,7 +130,6 @@ def test_extract_account(line: bytes, expected: bytes | None) -> None:
     assert DMPStatusServer._extract_account(line) == expected
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("reader_chunks", "expected_ack_count", "expect_callback", "exact_ack"),
     [

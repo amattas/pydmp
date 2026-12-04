@@ -88,7 +88,7 @@ that tag here, with its open-item number.
 | `!C<AA>[<AA>…],<B><F><I>` (bypass, force, instant) | `+C`, `+CB`, `+CF`, `-CA`, `-CS` + rows, `--`; instant flag and the `--` gate **[bench]** (open item 3) | Arm `!C` |
 | `!O<AA>[<AA>…][,]` | `+O`, `-OA`, `-OO` | Disarm `!O` |
 | `!X<ZZZ>` / `!Y<ZZZ>` | `+X`, `-XU`, `-XP` / `+Y`, `-YU` | Zone bypass / reset `!X` `!Y` |
-| `!Q<SSS><M>` (`M` in `O S P M T`; `F01`–`F20` only) | `+Q`, `-Q`; the panel never rejects on `M`, so the client validates it | Outputs `!Q` |
+| `!Q<SSS><M>` (`SSS` = 3-digit output, `Dnn` door or `Fnn` favorite with `Fnn` limited to `F01`–`F20`; `M` in `O S P M T`) | `+Q`, `-Q`; the panel never rejects on `M`, so the client validates it | Outputs `!Q` |
 | `!Q000O` (alarm silence) | `+Q` **[bench]** (open item 6) | Outputs `!Q` |
 | `!E001` (sensor reset) | `+E` | Sensor reset `!E001` |
 | `!J<NN>` (never `!J00`) | `+J`, `-JA` **[bench]** (open item 6) | Door access `!J<NN>` |

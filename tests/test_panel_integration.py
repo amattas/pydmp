@@ -41,24 +41,17 @@ class _DummyTransport:
 
 
 async def test_keepalive_start_stop() -> None:
-    # Starting twice leaves one live loop (the first task is cancelled, nothing
-    # raises), the loop sends keep-alives, and stop clears the task.
+    # Starting twice leaves one live loop, so exactly one keep-alive goes out
+    # inside the first (clamped 1 s) interval; stop clears the task.
     p = DMPPanel()
     p._protocol = cast_protocol(_DummyProtocol())
     conn = _DummyTransport()
     p._connection = cast_transport(conn)
 
     await p.start_keepalive(interval=0.01)
-    first = p._keepalive_task
     await p.start_keepalive(interval=0.01)
-    assert first is not None
-    assert first.cancelled()
-    assert p._keepalive_task is not None
-    assert not p._keepalive_task.done()
     await asyncio.sleep(0.05)
-
-    # ensure at least one KA went out
-    assert len(conn.sent) >= 1
+    assert conn.sent == [b"KA"]
 
     await p.stop_keepalive()
     assert p._keepalive_task is None

@@ -74,29 +74,39 @@ def test_cli_commands_propagate_configured_port_and_timeout(
     assert recorded == {"port": 4242, "timeout": 7.5}
 
 
-@pytest.mark.parametrize(
-    ("command", "extra_args"),
-    [
-        ("arm", ["1", "--json"]),
-        ("get-areas", ["--json"]),
-        ("get-zones", ["--json"]),
-    ],
-)
+# Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
+_PANEL_COMMANDS = [
+    *_BARE_PANEL_COMMANDS,
+    ("disarm", ["1"]),
+    ("set-output", ["1", "on"]),
+    ("get-areas", []),
+    ("get-zones", []),
+]
+
+
+@pytest.mark.parametrize(("command", "extra_args"), _PANEL_COMMANDS)
 def test_cli_commands_emit_json_error_contract_on_failure(
     cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
 ) -> None:
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
+    assert registered == {name for name, _ in _PANEL_COMMANDS}
+    calls: list[str] = []
+
     class FailingPanel(MinimalPanel):
         async def connect(self, host: str, account_number: str, remote_key: str) -> None:
             del host, account_number, remote_key
             raise RuntimeError("boom")
 
+        async def disconnect(self) -> None:
+            calls.append("disconnect")
+
     cli_panel(FailingPanel)
     cfg = cli_cfg()
-    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args])
+    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args, "--json"])
 
-    assert result.exit_code != 0
-    data = json.loads(result.output)
-    assert data == {"ok": False, "error": "boom"}
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"ok": False, "error": "boom"}
+    assert calls == ["disconnect"]
 
 
 def test_cli_set_output_text_mode_error_is_clean(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:

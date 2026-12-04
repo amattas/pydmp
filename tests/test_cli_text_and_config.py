@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
@@ -69,12 +70,20 @@ def test_cli_config_yaml_parse_error(tmp_path: Path) -> None:
     assert "SECRET12" not in out.output
 
 
-def test_cli_config_invalid_shape(tmp_path: Path) -> None:
-    # Invalid shape triggers invalid config message
-    inv = tmp_path / "inv.yaml"
-    inv.write_text("[1, 2, 3]")
-    out2 = CliRunner().invoke(cli.cli, ["-c", str(inv), "arm", "1"])
-    assert out2.exit_code != 0 and "Invalid config" in out2.output
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("[1, 2, 3]", "Invalid config", id="invalid-shape"),
+        pytest.param(None, "Config file not found", id="missing-file"),
+    ],
+)
+def test_cli_config_errors(tmp_path: Path, content: str | None, expected: str) -> None:
+    cfg = tmp_path / "cfg.yaml"
+    if content is not None:
+        cfg.write_text(content)
+    out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+    assert out.exit_code == 1
+    assert expected in out.output
 
 
 def test_cli_debug_flag_executes(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:

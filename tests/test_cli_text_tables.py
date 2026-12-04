@@ -35,7 +35,7 @@ def test_cli_get_areas_zones_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: Conf
             self.has_fault = fault
 
         @property
-        def state(self) -> str:  # noqa: D401
+        def state(self) -> str:
             return self._state
 
     class P(MinimalPanel):

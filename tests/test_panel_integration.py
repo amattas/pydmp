@@ -21,11 +21,11 @@ from tests.fakes import cast_protocol, cast_transport, make_user_code
 
 
 class _DummyProtocol:
-    def encode_command(self, cmd: str, **kwargs: object) -> bytes:  # noqa: D401
+    def encode_command(self, cmd: str, **kwargs: object) -> bytes:
         del kwargs
         return b"KA" if cmd == DMPCommand.KEEP_ALIVE.value else b"X"
 
-    def decode_response(self, data: bytes) -> None:  # noqa: D401
+    def decode_response(self, data: bytes) -> None:
         del data
         return None
 
@@ -35,12 +35,11 @@ class _DummyTransport:
         self.is_connected = True
         self.sent: list[bytes] = []
 
-    async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+    async def send_and_receive(self, data: bytes) -> bytes:
         self.sent.append(bytes(data))
         return b""  # no response expected
 
 
-@pytest.mark.asyncio
 async def test_keepalive_start_stop() -> None:
     # Merge of test_panel_misc.py::test_keepalive_start_stop (task lifecycle)
     # and test_panel_keepalive.py::test_keepalive_start_stop (bytes sent).
@@ -60,7 +59,6 @@ async def test_keepalive_start_stop() -> None:
     assert p._keepalive_task is None
 
 
-@pytest.mark.asyncio
 async def test_keepalive_idempotent() -> None:
     p = DMPPanel()
     p._protocol = cast_protocol(_DummyProtocol())
@@ -75,7 +73,6 @@ async def test_keepalive_idempotent() -> None:
     assert len(p._connection.sent) >= 1
 
 
-@pytest.mark.asyncio
 async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_more.py::test_attach_status_server_idempotence_and_detach_unknown
     # and test_panel_status_server_integration.py::test_attach_detach_status_server:
@@ -84,7 +81,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     p = DMPPanel()
     refreshed = {"count": 0}
 
-    async def refresh() -> None:  # noqa: D401
+    async def refresh() -> None:
         refreshed["count"] += 1
 
     monkeypatch.setattr(p, "_refresh_user_cache", refresh)
@@ -120,7 +117,6 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     assert not p._status_callbacks
 
 
-@pytest.mark.asyncio
 async def test_attach_detach_status_server_single_callback_registration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -147,7 +143,7 @@ async def test_attach_detach_status_server_single_callback_registration(
         def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
             self.cb = cb
 
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:  # noqa: D401
+        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
             if self.cb == cb:
                 self.cb = None
 
@@ -162,7 +158,6 @@ async def test_attach_detach_status_server_single_callback_registration(
     assert s.cb is None
 
 
-@pytest.mark.asyncio
 async def test_check_code_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     # test_panel_commands.py::test_check_code_refresh: successful refresh.
     p = DMPPanel()
@@ -180,7 +175,6 @@ async def test_check_code_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
     assert got and got.number == "0001"
 
 
-@pytest.mark.asyncio
 async def test_check_code_negative_paths(monkeypatch: pytest.MonkeyPatch) -> None:
     # test_panel_more.py::test_check_code_negative_paths: no-refresh miss, and
     # a refresh that raises still resolves to None.
@@ -193,7 +187,7 @@ async def test_check_code_negative_paths(monkeypatch: pytest.MonkeyPatch) -> Non
     assert got is None
 
     # Case 2: refresh raises exception then None
-    async def bad_refresh() -> None:  # noqa: D401
+    async def bad_refresh() -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(p, "_refresh_user_cache", bad_refresh)
@@ -201,7 +195,6 @@ async def test_check_code_negative_paths(monkeypatch: pytest.MonkeyPatch) -> Non
     assert got2 is None
 
 
-@pytest.mark.asyncio
 async def test_check_code_cached_short_circuit_during_concurrent_refresh(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -270,7 +263,6 @@ def _prof(num: str) -> UserProfile:
     ],
     ids=["user_codes", "user_profiles"],
 )
-@pytest.mark.asyncio
 async def test_get_user_codes_and_profiles_pagination(
     monkeypatch: pytest.MonkeyPatch,
     panel_method: str,

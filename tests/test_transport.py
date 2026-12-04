@@ -45,7 +45,6 @@ class _FakeWriter:
         return None
 
 
-@pytest.mark.asyncio
 async def test_transport_connect_send_receive(monkeypatch: pytest.MonkeyPatch) -> None:
     async def fake_open_connection(host: str, port: int) -> tuple[_FakeReader, _FakeWriter]:
         del host, port
@@ -65,14 +64,12 @@ async def test_transport_connect_send_receive(monkeypatch: pytest.MonkeyPatch) -
     assert not t.is_connected
 
 
-@pytest.mark.asyncio
 async def test_transport_send_without_connect_raises() -> None:
     t = DMPTransport("example", 1234, timeout=1.0)
     with pytest.raises(DMPConnectionError):
         await t.send_and_receive(b"PING")
 
 
-@pytest.mark.asyncio
 async def test_send_raw_redacts_remote_key(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
     async def fake_open_connection(host: str, port: int) -> tuple[_FakeReader, _FakeWriter]:
         del host, port
@@ -95,7 +92,6 @@ async def test_send_raw_redacts_remote_key(monkeypatch: pytest.MonkeyPatch, capl
     await t.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_transport_connect_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
     async def raise_timeout(host: str, port: int) -> None:
         del host, port
@@ -107,7 +103,6 @@ async def test_transport_connect_timeouts(monkeypatch: pytest.MonkeyPatch) -> No
         await t.connect()
 
 
-@pytest.mark.asyncio
 async def test_transport_connect_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
     async def raise_oserror(host: str, port: int) -> None:
         del host, port
@@ -120,14 +115,13 @@ async def test_transport_connect_oserror(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 class _R:
-    async def read(self, n: int) -> bytes:  # noqa: D401
+    async def read(self, n: int) -> bytes:
         del n
         # Simulate a long read that times out quickly inside this coroutine
         await asyncio.wait_for(asyncio.sleep(10), timeout=0.01)
         return b"data"
 
 
-@pytest.mark.asyncio
 async def test_receive_timeout_breaks_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     t = DMPTransport("h", 1, timeout=0.01)
     # Install reader directly; no need to connect

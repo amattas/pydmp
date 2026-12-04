@@ -69,16 +69,16 @@ def test_cli_output_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory
             self.number = n
             self._state = "OF"
 
-        async def pulse(self) -> None:  # noqa: D401
+        async def pulse(self) -> None:
             self._state = "PL"
 
-        async def toggle(self) -> None:  # noqa: D401
+        async def toggle(self) -> None:
             self._state = "TP"
 
-        async def turn_on(self) -> None:  # noqa: D401
+        async def turn_on(self) -> None:
             self._state = "ON"
 
-        async def turn_off(self) -> None:  # noqa: D401
+        async def turn_off(self) -> None:
             self._state = "OF"
 
     class P(MinimalPanel):

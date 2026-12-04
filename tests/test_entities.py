@@ -71,7 +71,6 @@ class _SyncPanel:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "entity_cls,valid_number,invalid_number",
     [
@@ -142,7 +141,6 @@ def test_entity_sync_accessors_and_repr(
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_area_arm_disarm_error_paths() -> None:
     p = cast_panel(_FakePanel(reply="NAK"))
     a = Area(p, 1, name="A1", state="D")
@@ -159,7 +157,6 @@ async def test_area_arm_disarm_error_paths() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "action,reply,expect_error",
     [
@@ -184,7 +181,6 @@ async def test_zone_bypass_restore(action: str, reply: str, expect_error: bool) 
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_output_set_modes_and_toggle() -> None:
     p = cast_panel(_FakePanel())
     o = Output(p, 1, "R1")
@@ -195,7 +191,6 @@ async def test_output_set_modes_and_toggle() -> None:
     assert o.is_off
 
 
-@pytest.mark.asyncio
 async def test_output_nak_error() -> None:
     p = cast_panel(_FakePanel(reply="NAK"))
     o = Output(p, 1, "R1")
@@ -203,7 +198,6 @@ async def test_output_nak_error() -> None:
         await o.pulse()
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "mode,expected_state",
     [
@@ -224,7 +218,6 @@ async def test_output_set_mode_mapping(mode: str, expected_state: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
 async def test_area_basic_states_and_commands(monkeypatch: pytest.MonkeyPatch) -> None:
     panel = DMPPanel()
     connection = FakeConnection()
@@ -248,7 +241,6 @@ async def test_area_basic_states_and_commands(monkeypatch: pytest.MonkeyPatch) -
     assert a.state == "disarming"
 
 
-@pytest.mark.asyncio
 async def test_zone_bypass_restore_and_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     panel = DMPPanel()
     connection = FakeConnection()
@@ -272,7 +264,6 @@ async def test_zone_bypass_restore_and_helpers(monkeypatch: pytest.MonkeyPatch) 
     await z.restore()
 
 
-@pytest.mark.asyncio
 async def test_output_modes_and_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
     panel = DMPPanel()
     connection = FakeConnection()

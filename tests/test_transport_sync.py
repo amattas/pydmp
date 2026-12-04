@@ -13,13 +13,13 @@ class _FakeTransport:
         self.calls: list[bytes] = []
         self._fail_send = fail_send
 
-    async def connect(self) -> None:  # noqa: D401
+    async def connect(self) -> None:
         self.connected = True
 
-    async def disconnect(self) -> None:  # noqa: D401
+    async def disconnect(self) -> None:
         self.connected = False
 
-    async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+    async def send_and_receive(self, data: bytes) -> bytes:
         self.sent.append(bytes(data))
         self.calls.append(bytes(data))
         if self._fail_send:
@@ -27,7 +27,7 @@ class _FakeTransport:
         return b""
 
     @property
-    def is_connected(self) -> bool:  # noqa: D401
+    def is_connected(self) -> bool:
         return self.connected
 
 
@@ -68,18 +68,18 @@ def test_sync_disconnect_exception_path_and_context_manager(monkeypatch: pytest.
             del host, port, timeout
             self.connected = False
 
-        async def connect(self) -> None:  # noqa: D401
+        async def connect(self) -> None:
             self.connected = True
 
-        async def disconnect(self) -> None:  # noqa: D401
+        async def disconnect(self) -> None:
             self.connected = False
 
-        async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+        async def send_and_receive(self, data: bytes) -> bytes:
             del data
             return b""
 
         @property
-        def is_connected(self) -> bool:  # noqa: D401
+        def is_connected(self) -> bool:
             return self.connected
 
     created: list[_OkTransport] = []
@@ -103,11 +103,11 @@ def test_send_command_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, account_number: str, remote_key: str) -> None:
             del account_number, remote_key
 
-        def encode_command(self, command: str, **kwargs: object) -> bytes:  # noqa: D401
+        def encode_command(self, command: str, **kwargs: object) -> bytes:
             del command, kwargs
             return b"CMD"
 
-        def decode_response(self, raw: bytes) -> str:  # noqa: D401
+        def decode_response(self, raw: bytes) -> str:
             del raw
             return "ACK"
 
@@ -115,18 +115,18 @@ def test_send_command_pass_through(monkeypatch: pytest.MonkeyPatch) -> None:
         def __init__(self, host: str, port: int, timeout: float) -> None:
             del host, port, timeout
 
-        async def connect(self) -> None:  # noqa: D401
+        async def connect(self) -> None:
             return None
 
-        async def disconnect(self) -> None:  # noqa: D401
+        async def disconnect(self) -> None:
             return None
 
-        async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+        async def send_and_receive(self, data: bytes) -> bytes:
             del data
             return b""
 
         @property
-        def is_connected(self) -> bool:  # noqa: D401
+        def is_connected(self) -> bool:
             return True
 
     monkeypatch.setattr(ts, "DMPProtocol", _Proto)

@@ -17,7 +17,6 @@ from pydmp.protocol import (
 from .fakes import cast_transport
 
 
-@pytest.mark.asyncio
 async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_update_status.py::test_update_status_merges_areas_and_zones
     # and test_panel_status_outputs.py::test_update_status_merges: exercises the
@@ -66,7 +65,6 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
         ("t", "MO"),
     ],
 )
-@pytest.mark.asyncio
 async def test_update_output_status_maps_modes(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
@@ -96,7 +94,6 @@ async def test_update_output_status_maps_modes(
         assert o1._state == expected_state
 
 
-@pytest.mark.asyncio
 async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
     p = DMPPanel()
 
@@ -119,7 +116,6 @@ async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -
     assert all(c == DMPCommand.GET_ZONE_STATUS_CONT.value for c in calls[1:])
 
 
-@pytest.mark.asyncio
 async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
     p = DMPPanel()
 
@@ -141,7 +137,6 @@ async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyP
     assert all(c == DMPCommand.GET_OUTPUT_STATUS_CONT.value for c in calls[1:])
 
 
-@pytest.mark.asyncio
 async def test_sensor_reset_sends_command(monkeypatch: pytest.MonkeyPatch) -> None:
     p = DMPPanel()
 
@@ -161,21 +156,18 @@ async def test_sensor_reset_sends_command(monkeypatch: pytest.MonkeyPatch) -> No
     assert calls == [DMPCommand.SENSOR_RESET.value]
 
 
-@pytest.mark.asyncio
 async def test_start_keepalive_not_connected() -> None:
     p = DMPPanel()
     with pytest.raises(DMPConnectionError):
         await p.start_keepalive(0.1)
 
 
-@pytest.mark.asyncio
 async def test_sensor_reset_not_connected() -> None:
     p = DMPPanel()
     with pytest.raises(DMPConnectionError):
         await p.sensor_reset()
 
 
-@pytest.mark.asyncio
 async def test_get_area_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     p = DMPPanel()
 

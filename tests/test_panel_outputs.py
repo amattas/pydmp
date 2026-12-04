@@ -7,7 +7,6 @@ from pydmp.protocol import StatusResponse
 from tests.fakes import cast_transport
 
 
-@pytest.mark.asyncio
 async def test_get_outputs_creates_defaults_without_connection() -> None:
     p = DMPPanel()
     outs = await p.get_outputs()
@@ -16,7 +15,6 @@ async def test_get_outputs_creates_defaults_without_connection() -> None:
     assert nums[:4] == [1, 2, 3, 4]
 
 
-@pytest.mark.asyncio
 async def test_get_output_invalid_number_raises() -> None:
     p = DMPPanel()
     with pytest.raises(KeyError):
@@ -25,7 +23,6 @@ async def test_get_output_invalid_number_raises() -> None:
         await p.get_output(1000)
 
 
-@pytest.mark.asyncio
 async def test_get_outputs_and_missing_area_zone(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_outputs_edges.py::test_get_outputs_creates_defaults_without_connection
     # (via a live-but-empty connection this time) with the missing-area/zone

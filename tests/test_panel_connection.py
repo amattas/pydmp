@@ -52,7 +52,6 @@ def _install(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fake_transport(monkeypatch, _FakeTransport, _FakeProtocol)
 
 
-@pytest.mark.asyncio
 async def test_disconnect_releases_guard_after_socket_drop(monkeypatch: pytest.MonkeyPatch) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnect.
     import pydmp.panel as panel_mod
@@ -80,7 +79,6 @@ async def test_disconnect_releases_guard_after_socket_drop(monkeypatch: pytest.M
     assert key not in panel_mod._ACTIVE_CONNECTIONS
 
 
-@pytest.mark.asyncio
 async def test_reconnect_same_instance_after_drop_without_disconnect(monkeypatch: pytest.MonkeyPatch) -> None:
     # PYDMP-001: connect() directly after a drop (no disconnect) must succeed;
     # the instance's own stale registration must not block it.
@@ -97,7 +95,6 @@ async def test_reconnect_same_instance_after_drop_without_disconnect(monkeypatch
     await p.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_second_live_instance_same_key_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
     # PYDMP-001: a genuinely different live panel with the same (host, port,
     # account) is still rejected.
@@ -112,7 +109,6 @@ async def test_second_live_instance_same_key_rejected(monkeypatch: pytest.Monkey
         await p1.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_single_connection_guard(monkeypatch: pytest.MonkeyPatch) -> None:
     # test_panel_update_status.py::test_single_connection_guard: an already
     # active connection key (registered out-of-band) blocks a fresh connect().
@@ -135,7 +131,6 @@ async def test_single_connection_guard(monkeypatch: pytest.MonkeyPatch) -> None:
         panel_mod._ACTIVE_CONNECTIONS.discard(key)
 
 
-@pytest.mark.asyncio
 async def test_disconnect_cleanup_and_send_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     # test_panel_more.py::test_disconnect_cleanup_and_send_fail: disconnect()
     # must swallow a failing send (e.g. the drop-connection command erroring)
@@ -149,15 +144,15 @@ async def test_disconnect_cleanup_and_send_fail(monkeypatch: pytest.MonkeyPatch)
             self.is_connected = True
             self.closed = False
 
-        async def send_and_receive(self, data: bytes) -> bytes:  # noqa: D401
+        async def send_and_receive(self, data: bytes) -> bytes:
             del data
             raise RuntimeError("send fail")
 
-        async def disconnect(self) -> None:  # noqa: D401
+        async def disconnect(self) -> None:
             self.is_connected = False
 
     class Proto:
-        def encode_command(self, command: str, **kwargs: object) -> bytes:  # noqa: D401
+        def encode_command(self, command: str, **kwargs: object) -> bytes:
             del command, kwargs
             return b"DISC"
 
@@ -181,7 +176,6 @@ async def test_disconnect_cleanup_and_send_fail(monkeypatch: pytest.MonkeyPatch)
         (b"@    1+!V0\r@    1-V2KEY\r", True),
     ],
 )
-@pytest.mark.asyncio
 async def test_connect_auth_rejection(monkeypatch: pytest.MonkeyPatch, response: bytes, rejected: bool) -> None:
     # A '-V2' NAK means the panel rejected the remote key: connect() raises
     # DMPAuthenticationError (a DMPConnectionError), tears down the transport,
@@ -214,7 +208,6 @@ async def test_connect_auth_rejection(monkeypatch: pytest.MonkeyPatch, response:
 
 
 @pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
-@pytest.mark.asyncio
 async def test_keepalive_failure_disconnects_and_notifies(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback

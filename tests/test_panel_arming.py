@@ -34,7 +34,6 @@ def _connected_panel() -> DMPPanel:
         ([1, 8], False),
     ],
 )
-@pytest.mark.asyncio
 async def test_arm_disarm_area_validation(
     monkeypatch: pytest.MonkeyPatch,
     method: str,
@@ -58,7 +57,6 @@ async def test_arm_disarm_area_validation(
         await getattr(p, method)(areas)  # should not raise
 
 
-@pytest.mark.asyncio
 async def test_arm_areas_flag_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     p = _connected_panel()
     recorded: list[tuple[str, dict[str, object]]] = []
@@ -83,7 +81,6 @@ async def test_arm_areas_flag_variants(monkeypatch: pytest.MonkeyPatch) -> None:
     assert recorded[2][1]["instant"] == "" and recorded[2][1]["bypass"] == "N" and recorded[2][1]["force"] == "N"
 
 
-@pytest.mark.asyncio
 async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) -> None:
     # Merge of test_panel_arming_flags.py::test_disarm_nak and
     # test_panel_commands.py::test_arm_areas_builds_and_handles_nak: NAK
@@ -125,7 +122,6 @@ async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) 
     await p.disarm_areas([3, 4])
 
 
-@pytest.mark.asyncio
 async def test_arm_disarm_areas_multi_and_nak_via_connection_routing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

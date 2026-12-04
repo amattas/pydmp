@@ -160,7 +160,8 @@ def test_layers(layer: Layer | None) -> None:
             for key in LEGACY_MODULES
             if key not in _sources() or ((row := _classify(key)) is not None and not _violations(key, row))
         )
-        assert not unmatched and not stale, f"modules in no layer row: {unmatched}; stale legacy keys: {stale}"
+        report = {"modules in no layer row": unmatched, "stale legacy keys": stale}
+        assert not any(report.values()), report
         return
     members = sorted(module for module, row in _layered().items() if row is layer)
     if not members:

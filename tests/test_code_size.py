@@ -80,4 +80,5 @@ def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, int]
     found = measure()
     new = {item: n for item, n in found.items() if item not in exempt}
     stale = sorted(set(exempt) - set(found))
-    assert not new and not stale, f"new violators (item: lines): {new}; stale exemptions: {stale}"
+    report = {"new violators (item: lines)": new, "stale exemptions": stale}
+    assert not any(report.values()), report

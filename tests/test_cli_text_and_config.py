@@ -1,10 +1,9 @@
 from pathlib import Path
 
-import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from tests.fakes import ConfigFactory, MinimalPanel
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 
 def test_cli_help_sections() -> None:
@@ -13,7 +12,7 @@ def test_cli_help_sections() -> None:
     assert "Panel Control" in r.output and "Status & Query" in r.output
 
 
-def test_cli_text_arm_disarm_outputs_sensor(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_text_arm_disarm_outputs_sensor(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class OutputStub:
         def __init__(self, n: int) -> None:
             self.number = n
@@ -45,7 +44,7 @@ def test_cli_text_arm_disarm_outputs_sensor(monkeypatch: pytest.MonkeyPatch, cli
         async def sensor_reset(self) -> None:
             return None
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r1 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1,2"])  # text mode
     assert r1.exit_code == 0 and "Arming areas" in r1.output
@@ -75,13 +74,13 @@ def test_cli_config_invalid_shape(tmp_path: Path) -> None:
     assert out2.exit_code != 0 and "Invalid config" in out2.output
 
 
-def test_cli_debug_flag_executes(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_debug_flag_executes(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class P(MinimalPanel):
         async def arm_areas(self, areas: list[int], **kwargs: object) -> None:
             del areas, kwargs
             return None
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-d", "-c", str(cfg), "arm", "1"])  # debug flag
     assert r.exit_code == 0

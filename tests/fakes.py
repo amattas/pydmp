@@ -21,6 +21,7 @@ from pydmp.transport import DMPTransport
 from pydmp.user import UserCode
 
 ConfigFactory = Callable[..., Path]
+CliPanel = Callable[[type[object]], None]
 PanelResponse = str | StatusResponse | OutputsResponse | UserCodesResponse | UserProfilesResponse | None
 
 

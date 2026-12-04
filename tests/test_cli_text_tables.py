@@ -1,11 +1,10 @@
-import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from tests.fakes import ConfigFactory, MinimalPanel
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 
-def test_cli_get_areas_zones_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_get_areas_zones_text(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class Area:
         def __init__(self, n: int, name: str, state: str, disarmed: bool) -> None:
             self.number = n
@@ -51,7 +50,7 @@ def test_cli_get_areas_zones_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: Conf
                 Zone(2, "Z2", "O", normal=False, fault=True),
             ]
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r1 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "get-areas"])  # text
     assert r1.exit_code == 0 and "Areas" in r1.output
@@ -60,13 +59,13 @@ def test_cli_get_areas_zones_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: Conf
     assert r2.exit_code == 0 and "Zones" in r2.output
 
 
-def test_cli_quiet_and_debug_flags_via_arm(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_quiet_and_debug_flags_via_arm(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class P(MinimalPanel):
         async def arm_areas(self, areas: list[int], **kwargs: object) -> None:
             del areas, kwargs
             return None
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg(top_level=True)
     r_quiet = CliRunner().invoke(cli.cli, ["-q", "-c", str(cfg), "arm", "1"])  # quiet
     assert r_quiet.exit_code == 0

@@ -12,7 +12,7 @@ import pydmp.cli as cli
 from pydmp.output import Output
 from pydmp.profile import UserProfile
 from pydmp.user import UserCode
-from tests.fakes import ConfigFactory, MinimalPanel
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 # Commands (with a minimal valid argv tail) that PYDMP-009 found constructing DMPPanel() bare.
 _BARE_PANEL_COMMANDS = [
@@ -29,7 +29,7 @@ _BARE_PANEL_COMMANDS = [
 
 @pytest.mark.parametrize(("command", "extra_args"), _BARE_PANEL_COMMANDS)
 def test_cli_commands_propagate_configured_port_and_timeout(
-    monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
 ) -> None:
     recorded: dict[str, object] = {}
 
@@ -66,7 +66,7 @@ def test_cli_commands_propagate_configured_port_and_timeout(
             del code, include_pin
             return None
 
-    monkeypatch.setattr(cli, "DMPPanel", RecordingPanel)
+    cli_panel(RecordingPanel)
     cfg = cli_cfg(port=4242, timeout=7.5)
     result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args, "--json"])
 
@@ -83,14 +83,14 @@ def test_cli_commands_propagate_configured_port_and_timeout(
     ],
 )
 def test_cli_commands_emit_json_error_contract_on_failure(
-    monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
 ) -> None:
     class FailingPanel(MinimalPanel):
         async def connect(self, host: str, account_number: str, remote_key: str) -> None:
             del host, account_number, remote_key
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(cli, "DMPPanel", FailingPanel)
+    cli_panel(FailingPanel)
     cfg = cli_cfg()
     result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args])
 
@@ -99,7 +99,7 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     assert data == {"ok": False, "error": "boom"}
 
 
-def test_cli_set_output_text_mode_error_is_clean(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_set_output_text_mode_error_is_clean(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     """set-output (deprecated alias) failures still print a clean error, not a traceback."""
 
     class FailingPanel(MinimalPanel):
@@ -107,7 +107,7 @@ def test_cli_set_output_text_mode_error_is_clean(monkeypatch: pytest.MonkeyPatch
             del host, account_number, remote_key
             raise RuntimeError("boom")
 
-    monkeypatch.setattr(cli, "DMPPanel", FailingPanel)
+    cli_panel(FailingPanel)
     cfg = cli_cfg()
     result = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on"])
 
@@ -117,7 +117,7 @@ def test_cli_set_output_text_mode_error_is_clean(monkeypatch: pytest.MonkeyPatch
     assert "Traceback" not in result.output
 
 
-def test_cli_output_is_hidden_deprecated_alias(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_output_is_hidden_deprecated_alias(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     """'output' is hidden from help, forwards to 'set-output' (incl. --json), warns on stderr."""
     import re
 
@@ -136,7 +136,7 @@ def test_cli_output_is_hidden_deprecated_alias(monkeypatch: pytest.MonkeyPatch, 
             calls["output"] = n
             return Out()
 
-    monkeypatch.setattr(cli, "DMPPanel", Panel)
+    cli_panel(Panel)
     cfg = cli_cfg()
     result = CliRunner().invoke(cli.cli, ["-c", str(cfg), "output", "1", "on", "--json"])
 

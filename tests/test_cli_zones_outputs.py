@@ -5,7 +5,7 @@ from click.testing import CliRunner
 
 import pydmp.cli as cli
 from pydmp.protocol import DMPProtocol
-from tests.fakes import ConfigFactory, MinimalPanel, PanelResponse
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
 
 class _Out:
@@ -63,7 +63,7 @@ class _Panel(MinimalPanel):
         return _Out(n)
 
 
-def test_cli_output_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_output_text(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class Out:
         def __init__(self, n: int) -> None:
             self.number = n
@@ -85,23 +85,23 @@ def test_cli_output_text(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory
         async def get_output(self, n: int) -> Out:
             return Out(n)
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "3", "pulse"])  # text
     assert r.exit_code == 0 and "Setting output 3 to pulse" in r.output
 
 
-def test_cli_output_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_output_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     """JSON-mode output command returns a payload describing the applied mode."""
     cfg = cli_cfg()
-    monkeypatch.setattr(cli, "DMPPanel", _Panel)
+    cli_panel(_Panel)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on", "--json"])
     assert res.exit_code == 0
     payload = json.loads(res.output)
     assert payload["ok"] and payload["output"] == 1 and payload["mode"] == "on"
 
 
-def test_cli_output_error_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_output_error_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     cfg = cli_cfg()
 
     class OutputStub(_Out):
@@ -114,7 +114,7 @@ def test_cli_output_error_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigF
         async def get_output(self, n: int) -> _Out:
             return OutputStub(n)
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on", "--json"])
     assert r.exit_code != 0
     data = json.loads(r.output)
@@ -123,12 +123,10 @@ def test_cli_output_error_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigF
 
 @pytest.mark.parametrize("as_json", [False, True])
 @pytest.mark.parametrize("command", ["set-zone-bypass", "set-zone-restore"])
-def test_cli_zone_bypass_restore_ack(
-    monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory, command: str, as_json: bool
-) -> None:
+def test_cli_zone_bypass_restore_ack(cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, as_json: bool) -> None:
     """ACK path (no NAK) succeeds for both bypass and restore, text and JSON."""
     cfg = cli_cfg()
-    monkeypatch.setattr(cli, "DMPPanel", _Panel)  # nak=False by default
+    cli_panel(_Panel)  # nak=False by default
     args = ["-c", str(cfg), command, "5"] + (["--json"] if as_json else [])
     res = CliRunner().invoke(cli.cli, args)
     assert res.exit_code == 0
@@ -136,9 +134,9 @@ def test_cli_zone_bypass_restore_ack(
         assert json.loads(res.output)["ok"]
 
 
-def test_cli_zone_bypass_text_success(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_zone_bypass_text_success(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     cfg = cli_cfg()
-    monkeypatch.setattr(cli, "DMPPanel", _Panel)
+    cli_panel(_Panel)
     r1 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-bypass", "5"])  # text
     assert r1.exit_code == 0 and "bypassed" in r1.output
 
@@ -151,7 +149,7 @@ def test_cli_zone_bypass_text_success(monkeypatch: pytest.MonkeyPatch, cli_cfg: 
     ],
 )
 def test_cli_zone_bypass_restore_nak_json(
-    monkeypatch: pytest.MonkeyPatch,
+    cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
     command: str,
     expect_phrase: str,
@@ -166,7 +164,7 @@ def test_cli_zone_bypass_restore_nak_json(
     class NakPanel(_Panel):
         nak = True
 
-    monkeypatch.setattr(cli, "DMPPanel", NakPanel)
+    cli_panel(NakPanel)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5", "--json"])
     assert res.exit_code != 0
     data = json.loads(res.output)
@@ -176,7 +174,7 @@ def test_cli_zone_bypass_restore_nak_json(
     assert "(undefined)" in data["error"]
 
 
-def test_cli_zone_restore_text_nak_detail(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     """Restore failure with a stubbed NAK detail exercises the text-mode error path."""
     cfg = cli_cfg()
 
@@ -189,6 +187,6 @@ def test_cli_zone_restore_text_nak_detail(monkeypatch: pytest.MonkeyPatch, cli_c
             del command, kwargs
             return "NAK"
 
-    monkeypatch.setattr(cli, "DMPPanel", P2)
+    cli_panel(P2)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
     assert r2.exit_code != 0 and "restore zone" in r2.output

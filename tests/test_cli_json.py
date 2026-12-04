@@ -6,10 +6,10 @@ from click.testing import CliRunner
 import pydmp.cli as cli
 from pydmp.profile import UserProfile
 from pydmp.user import UserCode
-from tests.fakes import ConfigFactory, MinimalPanel
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 
-def test_cli_arm_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     recorded: dict[str, object] = {}
 
     class P(MinimalPanel):
@@ -25,7 +25,7 @@ def test_cli_arm_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -
             recorded["force"] = force_arm
             recorded["instant"] = instant
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(
         cli.cli,
@@ -37,7 +37,7 @@ def test_cli_arm_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -
     assert recorded == {"areas": [1, 2], "bypass": True, "force": False, "instant": False}
 
 
-def test_cli_get_outputs_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_get_outputs_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class OutputStub:
         def __init__(self, n: int) -> None:
             self.number = n
@@ -54,7 +54,7 @@ def test_cli_get_outputs_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFa
         async def get_outputs(self) -> list[OutputStub]:
             return [OutputStub(1), OutputStub(2)]
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "get-outputs", "--json"])
     assert r.exit_code == 0
@@ -62,13 +62,13 @@ def test_cli_get_outputs_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFa
     assert data["ok"] and len(data["outputs"]) == 2
 
 
-def test_cli_disarm_error_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_disarm_error_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class P(MinimalPanel):
         async def disarm_areas(self, areas: list[int] | tuple[int, ...]) -> None:
             del areas
             raise Exception("cannot disarm")
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "disarm", "1", "--json"])
     assert r.exit_code != 0
@@ -76,18 +76,18 @@ def test_cli_disarm_error_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigF
     assert "cannot disarm" in r.output
 
 
-def test_cli_disarm_json_success(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_disarm_json_success(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class P(MinimalPanel):
         async def disarm_areas(self, areas: list[int] | tuple[int, ...]) -> None:
             del areas
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "disarm", "1", "--json"])
     assert r.exit_code == 0
 
 
-def test_cli_get_areas_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_get_areas_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class A:
         def __init__(self, n: int) -> None:
             self.number = n
@@ -103,7 +103,7 @@ def test_cli_get_areas_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFact
             return [A(1), A(2)]
 
     cfg = cli_cfg()
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     runner = CliRunner()
     res = runner.invoke(cli.cli, ["--config", str(cfg), "get-areas", "--json"])
     assert res.exit_code == 0
@@ -156,7 +156,7 @@ def _make_users_profiles_panel() -> type[MinimalPanel]:
 )
 @pytest.mark.parametrize("as_json", [False, True])
 def test_cli_get_users_profiles(
-    monkeypatch: pytest.MonkeyPatch,
+    cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
     as_json: bool,
     command: str,
@@ -164,7 +164,7 @@ def test_cli_get_users_profiles(
     expected_text: str,
     expected_value: str,
 ) -> None:
-    monkeypatch.setattr(cli, "DMPPanel", _make_users_profiles_panel())
+    cli_panel(_make_users_profiles_panel())
     cfg = cli_cfg()
     args = ["-c", str(cfg), command] + (["--json"] if as_json else [])
     res = CliRunner().invoke(cli.cli, args)
@@ -204,13 +204,13 @@ def _make_check_code_panel() -> type[MinimalPanel]:
 )
 @pytest.mark.parametrize("as_json", [False, True])
 def test_cli_check_code(
-    monkeypatch: pytest.MonkeyPatch,
+    cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
     as_json: bool,
     code: str,
     found: bool,
 ) -> None:
-    monkeypatch.setattr(cli, "DMPPanel", _make_check_code_panel())
+    cli_panel(_make_check_code_panel())
     cfg = cli_cfg()
     args = ["-c", str(cfg), "check-code", "--code", code] + (["--json"] if as_json else [])
     res = CliRunner().invoke(cli.cli, args)
@@ -226,20 +226,20 @@ def test_cli_check_code(
         assert ("Match" in res.output) if found else ("No match" in res.output)
 
 
-def test_cli_check_code_prompts_for_code(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_check_code_prompts_for_code(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     """PYDMP-015: code is no longer a positional argv argument; it is prompted securely."""
-    monkeypatch.setattr(cli, "DMPPanel", _make_check_code_panel())
+    cli_panel(_make_check_code_panel())
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "check-code"], input="1234\n")
     assert r.exit_code == 0 and "Match" in r.output
 
 
-def test_cli_sensor_reset_json(monkeypatch: pytest.MonkeyPatch, cli_cfg: ConfigFactory) -> None:
+def test_cli_sensor_reset_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     class P(MinimalPanel):
         async def sensor_reset(self) -> None:
             return None
 
-    monkeypatch.setattr(cli, "DMPPanel", P)
+    cli_panel(P)
     cfg = cli_cfg()
     r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "sensor-reset", "--json"])
     assert r.exit_code == 0

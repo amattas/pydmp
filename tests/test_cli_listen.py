@@ -27,7 +27,7 @@ def test_cli_listen(monkeypatch: pytest.MonkeyPatch, as_json: bool) -> None:
         async def stop(self) -> None:
             return None
 
-    monkeypatch.setattr(cli, "DMPStatusServer", Srv)
+    monkeypatch.setattr(cli.events, "DMPStatusServer", Srv)
 
     @dataclass
     class Parsed:
@@ -38,7 +38,7 @@ def test_cli_listen(monkeypatch: pytest.MonkeyPatch, as_json: bool) -> None:
         device: str
         system_text: str
 
-    monkeypatch.setattr(cli, "parse_s3_message", lambda msg: Parsed("Zc", "ON", "1", "2", "3", "OK"))
+    monkeypatch.setattr(cli.events, "parse_s3_message", lambda msg: Parsed("Zc", "ON", "1", "2", "3", "OK"))
 
     async def no_sleep(_: float) -> None:
         return None

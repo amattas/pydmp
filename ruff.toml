@@ -38,7 +38,19 @@ convention = "google"
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
 # rewrites or deletes the file; new files get no entry.
 # baseline: PR 2
-"src/pydmp/cli.py" = ["ANN401", "ARG001", "ASYNC110", "BLE001", "C901", "D102", "D107", "FBT001", "ICN001", "PLR0917", "PTH123", "T201"]
+"src/pydmp/cli/__init__.py" = ["FBT001", "T201"]
+# baseline: PR 2
+"src/pydmp/cli/_config.py" = ["ANN401", "PTH123"]
+# baseline: PR 2
+"src/pydmp/cli/_render.py" = ["ANN401", "BLE001", "C901", "ICN001"]
+# baseline: PR 2
+"src/pydmp/cli/control.py" = ["ARG001", "FBT001", "PLR0917"]
+# baseline: PR 2
+"src/pydmp/cli/events.py" = ["ANN401", "ASYNC110", "FBT001"]
+# baseline: PR 2
+"src/pydmp/cli/status.py" = ["FBT001"]
+# baseline: PR 2
+"src/pydmp/cli/users.py" = ["FBT001"]
 # baseline: PR 2
 "tests/test_cli_helpers.py" = ["ARG001", "PT018"]
 # baseline: PR 2

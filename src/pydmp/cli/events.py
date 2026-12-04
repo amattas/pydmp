@@ -2,51 +2,42 @@
 
 import asyncio
 import json
-from typing import Any, Final
+from dataclasses import asdict
+from typing import Final
 
 import click
 
 from ..status_parser import parse_s3_message
-from ..status_server import DMPStatusServer
+from ..status_server import DMPStatusServer, S3Message
 from ._render import console
 
 
-@click.command("listen", context_settings={"help_option_names": ["-h", "--help"]})
+@click.command("listen")
 @click.option("--host", "-H", default="127.0.0.1", show_default=True, help="Listen host")
 @click.option("--port", "-p", default=5001, show_default=True, type=int, help="Listen port")
 @click.option("--duration", "-t", default=0, type=int, help="Seconds to run (0=until Ctrl+C)")
 @click.option("--json", "-j", "as_json", is_flag=True, help="Output events as JSON (NDJSON)")
-def listen(host: str, port: int, duration: int, as_json: bool) -> None:
+def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
     """Run realtime S3 status server and print parsed events."""
+
+    def on_event(msg: S3Message) -> None:
+        evt = parse_s3_message(msg)
+        if as_json:
+            click.echo(json.dumps(asdict(evt)))
+        else:
+            console.print(
+                f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
+                f"{evt.system_text or ''}"
+            )
 
     async def run() -> None:
         server = DMPStatusServer(host=host, port=port)
-
-        def on_event(msg: Any) -> None:
-            evt = parse_s3_message(msg)
-            if not as_json:
-                console.print(
-                    f"[blue]{evt.category}[/blue] {evt.type_code} "
-                    f"a={evt.area} z={evt.zone} v={evt.device} "
-                    f"{evt.system_text or ''}"
-                )
-            else:
-                from dataclasses import asdict
-
-                # Emit newline-delimited JSON events
-                click.echo(json.dumps(asdict(evt)))
-
         server.register_callback(on_event)
         await server.start()
-        if duration > 0:
-            await asyncio.sleep(duration)
-        else:
-            try:
-                while True:
-                    await asyncio.sleep(3600)
-            except KeyboardInterrupt:
-                pass
-        await server.stop()
+        try:
+            await (asyncio.sleep(duration) if duration > 0 else asyncio.Event().wait())
+        finally:
+            await server.stop()
 
     asyncio.run(run())
 

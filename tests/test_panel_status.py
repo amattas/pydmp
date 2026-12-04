@@ -8,6 +8,7 @@ from pydmp.exceptions import DMPConnectionError
 from pydmp.panel import DMPPanel
 from pydmp.protocol import (
     AreaStatus,
+    DMPProtocol,
     OutputsResponse,
     OutputStatus,
     StatusResponse,
@@ -17,7 +18,9 @@ from pydmp.protocol import (
 from .fakes import cast_transport
 
 
-async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_update_status_merges_areas_and_zones_across_frames(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     # Merge of test_panel_update_status.py::test_update_status_merges_areas_and_zones
     # and test_panel_status_outputs.py::test_update_status_merges: exercises the
     # same merge path across multiple frames, including a trailing None frame.
@@ -35,7 +38,9 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
     ]
     state = {"i": 0}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> StatusResponse | None:
+    async def fake_send(
+        self: DMPPanel, command: str, **kwargs: object
+    ) -> StatusResponse | None:
         del self, command, kwargs
         i = state["i"]
         state["i"] = min(i + 1, len(frames) - 1)
@@ -81,7 +86,9 @@ async def test_update_output_status_maps_modes(
 
     outs = {"001": OutputStatus(number="001", mode=mode, name="O1")}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> OutputsResponse:
+    async def fake_send(
+        self: DMPPanel, command: str, **kwargs: object
+    ) -> OutputsResponse:
         del self, command, kwargs
         return OutputsResponse(outputs=outs)
 
@@ -113,7 +120,9 @@ async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -
     assert all(c == DMPCommand.GET_ZONE_STATUS_CONT.value for c in calls[1:])
 
 
-async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_update_output_status_command_sequence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     p = DMPPanel()
 
     class _Conn:
@@ -132,6 +141,27 @@ async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyP
     assert len(calls) == 6
     assert calls[0] == DMPCommand.GET_OUTPUT_STATUS.value
     assert all(c == DMPCommand.GET_OUTPUT_STATUS_CONT.value for c in calls[1:])
+
+
+async def test_sensor_reset_wire_bytes() -> None:
+    # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
+    p = DMPPanel()
+    p._protocol = DMPProtocol("1", "KEY")
+
+    class _Recorder:
+        is_connected = True
+
+        def __init__(self) -> None:
+            self.sent: list[bytes] = []
+
+        async def send_and_receive(self, data: bytes) -> bytes:
+            self.sent.append(data)
+            return b""
+
+    conn = _Recorder()
+    p._connection = cast_transport(conn)
+    await p.sensor_reset()
+    assert conn.sent == [b"@    1!E001\r"]
 
 
 @pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset"])

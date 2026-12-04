@@ -81,10 +81,14 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
         def __init__(self) -> None:
             self._cbs: list[Callable[[S3Message], Awaitable[None] | None]] = []
 
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def register_callback(
+            self, cb: Callable[[S3Message], Awaitable[None] | None]
+        ) -> None:
             self._cbs.append(cb)
 
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def remove_callback(
+            self, cb: Callable[[S3Message], Awaitable[None] | None]
+        ) -> None:
             if cb in self._cbs:
                 self._cbs.remove(cb)
 
@@ -116,25 +120,32 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
         pytest.param("raises", None, id="refresh-raises"),
     ],
 )
-async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: str | None) -> None:
+async def test_check_code(
+    monkeypatch: pytest.MonkeyPatch, refresh: str, expected: str | None
+) -> None:
     # Empty cache: a refresh that loads the code finds it; a miss with
-    # refresh_if_missing=False (the panel's own initial refresh fails while not
-    # connected), or a refresh that raises, resolves to None.
+    # refresh_if_missing=False resolves to None even though a second refresh
+    # would find the code; a refresh that raises resolves to None.
     p = DMPPanel()
     p._user_cache_by_code = {}
     p._user_cache_by_pin = {}
+    calls = 0
 
     async def fake_refresh() -> None:
+        nonlocal calls
+        calls += 1
         if refresh == "raises":
             raise RuntimeError("boom")
-        u = make_user_code(code="1234", pin="1111")
-        p._user_cache_by_code = {"1234": u}
-        p._user_cache_by_pin = {"1111": u}
+        if refresh == "loads" or calls > 1:
+            u = make_user_code(code="1234", pin="1111")
+            p._user_cache_by_code = {"1234": u}
+            p._user_cache_by_pin = {"1111": u}
 
-    if refresh != "off":
-        monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
+    monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
 
-    got = await p.check_code("1234", include_pin=True, refresh_if_missing=refresh != "off")
+    got = await p.check_code(
+        "1234", include_pin=True, refresh_if_missing=refresh != "off"
+    )
     assert (got.number if got else None) == expected
 
 
@@ -226,17 +237,25 @@ async def test_get_user_codes_and_profiles_pagination(
         user_page = cast(Callable[[str], list[ProtoUserCode]], make_page)
         pages: list[UserCodesResponse | UserProfilesResponse] = [
             UserCodesResponse(users=user_page("001"), has_more=True, last_number="001"),
-            UserCodesResponse(users=user_page("002"), has_more=False, last_number="002"),
+            UserCodesResponse(
+                users=user_page("002"), has_more=False, last_number="002"
+            ),
         ]
     else:
         profile_page = cast(Callable[[str], list[UserProfile]], make_page)
         pages = [
-            UserProfilesResponse(profiles=profile_page("001"), has_more=True, last_number="001"),
-            UserProfilesResponse(profiles=profile_page("002"), has_more=False, last_number="002"),
+            UserProfilesResponse(
+                profiles=profile_page("001"), has_more=True, last_number="001"
+            ),
+            UserProfilesResponse(
+                profiles=profile_page("002"), has_more=False, last_number="002"
+            ),
         ]
     state = {"i": 0}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> UserCodesResponse | UserProfilesResponse:
+    async def fake_send(
+        self: DMPPanel, command: str, **kwargs: object
+    ) -> UserCodesResponse | UserProfilesResponse:
         del self, command, kwargs
         i = state["i"]
         state["i"] = min(i + 1, len(pages) - 1)

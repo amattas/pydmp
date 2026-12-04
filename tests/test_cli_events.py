@@ -51,7 +51,7 @@ async def _no_sleep(_: float) -> None:
 
 @pytest.mark.parametrize("ending", ["duration", "sigint"])
 @pytest.mark.parametrize("as_json", [False, True])
-def test_cli_listen(monkeypatch: pytest.MonkeyPatch, as_json: bool, ending: str) -> None:
+def test_cli_listen(monkeypatch: pytest.MonkeyPatch, ending: str, *, as_json: bool) -> None:
     monkeypatch.setattr(_Srv, "interrupt", ending == "sigint")
     monkeypatch.setattr(_Srv, "instances", [], raising=False)
     monkeypatch.setattr(cli.events, "DMPStatusServer", _Srv)

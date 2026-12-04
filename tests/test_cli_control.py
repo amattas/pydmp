@@ -1,9 +1,12 @@
+"""Control verbs: arm, set-output and zone bypass/restore."""
+
 import json
 
 import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
+from pydmp.exceptions import DMPOutputError
 from pydmp.protocol import DMPProtocol
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
@@ -51,78 +54,97 @@ class _Panel(MinimalPanel):
         raw = ("\x02" + line + "\r").encode()
         return self._protocol.decode_response(raw)
 
-    async def update_output_status(self) -> None:
-        return None
-
-    async def get_outputs(self) -> list[_Out]:
-        o = _Out(1)
-        o._state = "ON"
-        return [o]
-
     async def get_output(self, n: int) -> _Out:
         return _Out(n)
 
 
-def test_cli_output_text(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    class Out:
-        def __init__(self, n: int) -> None:
-            self.number = n
-            self._state = "OF"
+class _FailingOut(_Out):
+    async def turn_on(self) -> None:
+        raise DMPOutputError("fail")
 
-        async def pulse(self) -> None:
-            self._state = "PL"
 
-        async def toggle(self) -> None:
-            self._state = "TP"
+class _FailingOutputPanel(_Panel):
+    async def get_output(self, n: int) -> _Out:
+        return _FailingOut(n)
 
-        async def turn_on(self) -> None:
-            self._state = "ON"
 
-        async def turn_off(self) -> None:
-            self._state = "OF"
+class _FailingConnectPanel(MinimalPanel):
+    async def connect(self, host: str, account_number: str, remote_key: str) -> None:
+        del host, account_number, remote_key
+        raise RuntimeError("boom")
+
+
+def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    recorded: dict[str, object] = {}
 
     class P(MinimalPanel):
-        async def get_output(self, n: int) -> Out:
-            return Out(n)
+        async def arm_areas(
+            self,
+            areas: list[int] | tuple[int, ...],
+            *,
+            bypass_faulted: bool = False,
+            force_arm: bool = False,
+            instant: bool | None = None,
+        ) -> None:
+            recorded["areas"] = list(areas)
+            recorded["bypass"] = bypass_faulted
+            recorded["force"] = force_arm
+            recorded["instant"] = instant
 
     cli_panel(P)
     cfg = cli_cfg()
-    r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "3", "pulse"])  # text
-    assert r.exit_code == 0 and "Setting output 3 to pulse" in r.output
+    r = CliRunner().invoke(
+        cli.cli,
+        ["-c", str(cfg), "arm", "1,2", "--bypass-faulted", "--no-instant", "--json"],
+    )
+    assert r.exit_code == 0
+    assert json.loads(r.output) == {
+        "ok": True,
+        "action": "arm",
+        "areas": [1, 2],
+        "bypass_faulted": True,
+        "force_arm": False,
+        "instant": False,
+    }
+    assert recorded == {"areas": [1, 2], "bypass": True, "force": False, "instant": False}
 
 
-def test_cli_output_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """JSON-mode output command returns a payload describing the applied mode."""
-    cfg = cli_cfg()
-    cli_panel(_Panel)
-    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on", "--json"])
-    assert res.exit_code == 0
-    assert json.loads(res.output) == {"ok": True, "action": "output", "output": 1, "mode": "on"}
-
-
-def test_cli_output_error_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    cfg = cli_cfg()
-
-    class OutputStub(_Out):
-        async def turn_on(self) -> None:
-            from pydmp.exceptions import DMPOutputError
-
-            raise DMPOutputError("fail")
-
-    class P(_Panel):
-        async def get_output(self, n: int) -> _Out:
-            return OutputStub(n)
-
-    cli_panel(P)
-    r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-output", "1", "on", "--json"])
-    assert r.exit_code != 0
-    data = json.loads(r.output)
-    assert not data["ok"] and "fail" in data["error"]
+@pytest.mark.parametrize(
+    ("panel", "argv", "exit_code", "expected"),
+    [
+        pytest.param(_Panel, ["3", "pulse"], 0, "Setting output 3 to pulse", id="text-ok"),
+        pytest.param(
+            _Panel, ["1", "on", "--json"], 0, {"ok": True, "action": "output", "output": 1, "mode": "on"}, id="json-ok"
+        ),
+        pytest.param(_FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": "fail"}, id="json-error"),
+        pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
+    ],
+)
+def test_cli_set_output(
+    cli_panel: CliPanel,
+    cli_cfg: ConfigFactory,
+    *,
+    panel: type[MinimalPanel],
+    argv: list[str],
+    exit_code: int,
+    expected: str | dict[str, object],
+) -> None:
+    cli_panel(panel)
+    r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), "set-output", *argv])
+    assert r.exit_code == exit_code
+    assert r.exc_info is None or r.exc_info[0] in (SystemExit, None)
+    assert "Traceback" not in r.output
+    if isinstance(expected, dict):
+        assert json.loads(r.output) == expected
+    else:
+        assert expected in r.output
 
 
 @pytest.mark.parametrize("as_json", [False, True])
-@pytest.mark.parametrize("command", ["set-zone-bypass", "set-zone-restore"])
-def test_cli_zone_bypass_restore_ack(cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, as_json: bool) -> None:
+@pytest.mark.parametrize(("command", "done"), [("set-zone-bypass", "bypassed"), ("set-zone-restore", "restored")])
+def test_cli_zone_bypass_restore_ack(
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, done: str, *, as_json: bool
+) -> None:
     """ACK path (no NAK) succeeds for both bypass and restore, text and JSON."""
     cfg = cli_cfg()
     cli_panel(_Panel)  # nak=False by default
@@ -131,13 +153,8 @@ def test_cli_zone_bypass_restore_ack(cli_panel: CliPanel, cli_cfg: ConfigFactory
     assert res.exit_code == 0
     if as_json:
         assert json.loads(res.output) == {"ok": True, "action": command, "zone": 5}
-
-
-def test_cli_zone_bypass_text_success(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    cfg = cli_cfg()
-    cli_panel(_Panel)
-    r1 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-bypass", "5"])  # text
-    assert r1.exit_code == 0 and "bypassed" in r1.output
+    else:
+        assert done in res.output
 
 
 @pytest.mark.parametrize(
@@ -150,12 +167,13 @@ def test_cli_zone_bypass_text_success(cli_panel: CliPanel, cli_cfg: ConfigFactor
 def test_cli_zone_bypass_restore_nak_json(
     cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
+    *,
     command: str,
     expect_phrase: str,
     expect_detail: str,
 ) -> None:
     """NAK path is decoded via the real DMPProtocol.decode_response() and the
-    '(-XU)'/'(undefined)' detail rendering (cli.py ~319-330/358-369) is exercised genuinely
+    '(-XU)'/'(undefined)' detail rendering in cli/control.py is exercised genuinely
     (PYDMP-023), not through a stubbed last_nak_detail.
     """
     cfg = cli_cfg()
@@ -188,4 +206,5 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
 
     cli_panel(P2)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
-    assert r2.exit_code != 0 and "restore zone" in r2.output
+    assert r2.exit_code != 0
+    assert "restore zone" in r2.output

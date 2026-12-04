@@ -1,0 +1,225 @@
+"""Public-API gate: the import surface and call shapes that consumers rely on.
+
+Pins hass-dmp's contract and the 1.x sync-script surface by call shape, not by full-signature equality:
+each row imports a path, optionally builds the object hass-dmp holds, binds every call with exactly the
+arguments the consumer passes, checks which members are coroutine functions, and checks readable
+attributes, ``str``-typed values, exception bases and enum member names. A compatible change (wider
+annotations, booleans made keyword-only) passes; one that would break a consumer fails. A row changes only
+together with a ``docs/guide/migration.md`` entry.
+"""
+
+import importlib
+import inspect
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Final
+
+import pytest
+
+from pydmp import Area, DMPPanel, S3Message, Zone, parse_s3_message
+from pydmp.const.events import DMPEventType
+from pydmp.exceptions import DMPConnectionError, DMPError
+
+type Call = tuple[str, tuple[object, ...], dict[str, object]]
+
+
+def _call(member: str, *args: object, **kwargs: object) -> Call:
+    """Describe one consumer call; an empty ``member`` calls the imported object itself."""
+    return member, args, kwargs
+
+
+@dataclass(frozen=True)
+class ApiRow:
+    """One pinned import path and what consumers do with it."""
+
+    path: str
+    make: Callable[[], object] | None = None
+    calls: tuple[Call, ...] = ()
+    awaited: frozenset[str] = frozenset()
+    attrs: tuple[str, ...] = ()
+    values: tuple[tuple[str, object], ...] = ()
+    bases: tuple[type, ...] = ()
+    members: tuple[str, ...] = ()
+
+
+async def _callback(*_: object) -> None:
+    return None
+
+
+def _updated[E: (Zone, Area)](entity: E, letter: str) -> E:
+    entity.update_state(letter)
+    return entity
+
+
+def _realtime_example() -> S3Message:
+    """The docs/protocol.md "Realtime events" example frame, as the status server splits it."""
+    return S3Message(
+        account="00001",
+        definition="Za",
+        type_code="BU",
+        fields=["Za", "042", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN'],
+        raw='Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\',
+    )
+
+
+_PANEL_AWAITED: Final = frozenset(
+    {
+        "connect",
+        "disconnect",
+        "start_keepalive",
+        "stop_keepalive",
+        "update_status",
+        "get_zones",
+        "get_areas",
+        "arm_areas",
+        "disarm_areas",
+    }
+)
+
+CONTRACT: Final[tuple[ApiRow, ...]] = (
+    ApiRow(
+        "pydmp:DMPPanel",
+        make=lambda: DMPPanel(port=2011),
+        calls=(
+            _call("connect", "h", "1", "k"),
+            _call("disconnect"),
+            _call("start_keepalive", on_disconnect=_callback),
+            _call("stop_keepalive"),
+            _call("update_status"),
+            _call("get_zones"),
+            _call("get_areas"),
+            _call("arm_areas", [1, 2, 3], instant=True),
+            _call("disarm_areas", [1, 2, 3]),
+        ),
+        awaited=_PANEL_AWAITED,
+        attrs=("is_connected",),
+        values=(("_zones", {}),),
+    ),
+    ApiRow(
+        "pydmp:Zone",
+        make=lambda: _updated(Zone(DMPPanel(), 1), "X"),
+        calls=(_call("update_state", "X"), _call("bypass"), _call("restore")),
+        awaited=frozenset({"bypass", "restore"}),
+        attrs=("number", "name", "state", "is_bypassed"),
+        values=(("state", "X"), ("is_bypassed", True)),
+    ),
+    ApiRow(
+        "pydmp:Area",
+        make=lambda: _updated(Area(DMPPanel(), 1), "A"),
+        calls=(_call("update_state", "A"),),
+        attrs=("number", "name", "state"),
+        values=(("state", "A"),),
+    ),
+    ApiRow(
+        "pydmp:DMPStatusServer",
+        calls=(
+            _call("", "0.0.0.0", 5001),  # noqa: S104 - hass-dmp's bind address, only bound here
+            _call("register_callback", _callback),
+            _call("start"),
+            _call("stop"),
+        ),
+        awaited=frozenset({"start", "stop"}),
+    ),
+    ApiRow("pydmp:S3Message", make=_realtime_example, attrs=("raw",)),
+    ApiRow(
+        "pydmp:parse_s3_message",
+        make=lambda: parse_s3_message(_realtime_example()),
+        values=(
+            ("account", "00001"),
+            ("type_code", "BU"),
+            ("area", "001"),
+            ("area_name", "MAIN"),
+            ("zone", "003"),
+            ("category", DMPEventType.ZONE_ALARM),
+        ),
+    ),
+    ApiRow(
+        "pydmp.const.events:DMPEventType",
+        members=(
+            "WIRELESS_LOW_BATTERY",
+            "ZONE_BYPASS",
+            "ZONE_FAIL",
+            "WIRELESS_ZONE_MISSING",
+            "ZONE_TROUBLE",
+            "ZONE_FAULT",
+            "ZONE_RESET",
+            "ZONE_RESTORE",
+            "ZONE_ALARM",
+            "ZONE_FORCE_ARM",
+            "ARMING_STATUS",
+            "REAL_TIME_STATUS",
+            "SYSTEM_MESSAGE",
+            "DOOR_ACCESS",
+            "SCHEDULES",
+        ),
+    ),
+    ApiRow("pydmp:DMPAuthenticationError", bases=(DMPConnectionError,)),
+    ApiRow("pydmp.exceptions:DMPConnectionError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPError", bases=(Exception,)),
+    ApiRow("pydmp.exceptions:DMPZoneError", bases=(DMPError,)),
+    ApiRow(
+        "pydmp:DMPPanelSync",
+        calls=(
+            _call("", port=2011),
+            _call("connect", "h", "1", "k"),
+            _call("disconnect"),
+            _call("update_status"),
+            _call("get_areas"),
+            _call("get_area", 1),
+            _call("get_zones"),
+            _call("get_zone", 1),
+            _call("get_outputs"),
+            _call("get_output", 1),
+        ),
+        attrs=("is_connected",),
+    ),
+    ApiRow(
+        "pydmp:AreaSync",
+        calls=(
+            _call("", "area", "panel_sync"),
+            _call("arm_sync"),
+            _call("arm_sync", True, False),  # noqa: FBT003
+            _call("disarm_sync"),
+            _call("get_state_sync"),
+        ),
+        attrs=("number", "name", "state", "is_armed", "is_disarmed"),
+    ),
+    ApiRow(
+        "pydmp:ZoneSync",
+        calls=(_call("", "zone", "panel_sync"), _call("bypass_sync"), _call("restore_sync"), _call("get_state_sync")),
+        attrs=("number", "name", "state", "is_open", "is_normal", "is_bypassed", "has_fault", "formatted_number"),
+    ),
+    ApiRow(
+        "pydmp:OutputSync",
+        calls=(
+            _call("", "output", "panel_sync"),
+            _call("turn_on_sync"),
+            _call("turn_off_sync"),
+            _call("pulse_sync"),
+            _call("toggle_sync"),
+        ),
+        attrs=("number", "name", "state", "is_on", "is_off"),
+    ),
+)
+
+
+@pytest.mark.parametrize("row", [pytest.param(row, id=row.path) for row in CONTRACT])
+def test_hass_dmp_contract(row: ApiRow) -> None:
+    module, _, name = row.path.partition(":")
+    target = getattr(importlib.import_module(module), name)
+    subject = row.make() if row.make else target
+    # Without an instance, methods are bound on the class, so ``self`` takes a placeholder.
+    self_arg = (None,) if subject is target and inspect.isclass(target) else ()
+    for member, args, kwargs in row.calls:
+        func = getattr(subject, member) if member else target
+        inspect.signature(func).bind(*(self_arg if member else ()), *args, **kwargs)
+        assert inspect.iscoroutinefunction(func) == (member in row.awaited), f"{member}: awaitable mismatch"
+    for attr in row.attrs:
+        assert hasattr(subject, attr), attr
+        assert not callable(getattr(subject, attr)), f"{attr} must be readable, not called"
+    for attr, expected in row.values:
+        actual = getattr(subject, attr)
+        assert actual == expected, (attr, actual)
+        assert isinstance(actual, type(expected)), (attr, type(actual))
+    assert all(issubclass(target, base) for base in row.bases)
+    assert set(row.members) <= set(getattr(target, "__members__", {}))

@@ -38,9 +38,7 @@ async def test_update_status_merges_areas_and_zones_across_frames(
     ]
     state = {"i": 0}
 
-    async def fake_send(
-        self: DMPPanel, command: str, **kwargs: object
-    ) -> StatusResponse | None:
+    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> StatusResponse | None:
         del self, command, kwargs
         i = state["i"]
         state["i"] = min(i + 1, len(frames) - 1)
@@ -86,9 +84,7 @@ async def test_update_output_status_maps_modes(
 
     outs = {"001": OutputStatus(number="001", mode=mode, name="O1")}
 
-    async def fake_send(
-        self: DMPPanel, command: str, **kwargs: object
-    ) -> OutputsResponse:
+    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> OutputsResponse:
         del self, command, kwargs
         return OutputsResponse(outputs=outs)
 

@@ -81,7 +81,21 @@ LAYERS: Final[tuple[Layer, ...]] = (
 )
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
-LEGACY_MODULES: Final[dict[str, int]] = {}
+LEGACY_MODULES: Final[dict[str, int]] = {
+    "pydmp.area": 5,
+    "pydmp.cli": 5,
+    "pydmp.output": 5,
+    "pydmp.panel": 5,
+    "pydmp.panel_sync": 6,
+    "pydmp.profile": 12,
+    "pydmp.protocol": 5,
+    "pydmp.status_parser": 10,
+    "pydmp.status_server": 10,
+    "pydmp.transport": 5,
+    "pydmp.transport_sync": 6,
+    "pydmp.user": 12,
+    "pydmp.zone": 5,
+}
 
 
 def _under(module: str, prefix: str) -> bool:

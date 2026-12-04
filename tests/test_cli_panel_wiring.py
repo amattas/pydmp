@@ -127,30 +127,13 @@ def test_cli_set_output_text_mode_error_is_clean(cli_panel: CliPanel, cli_cfg: C
     assert "Traceback" not in result.output
 
 
-def test_cli_output_is_hidden_deprecated_alias(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """'output' is hidden from help, forwards to 'set-output' (incl. --json), warns on stderr."""
-    import re
-
+def test_cli_output_alias_removed(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    """The hidden deprecated 'output' command is gone in 2.0; 'set-output' replaces it."""
+    cli_panel(MinimalPanel)  # never touch the network, whichever way the command resolves
     help_result = CliRunner().invoke(cli.cli, ["--help"])
     assert "set-output" in help_result.output
-    assert not re.search(r"^\s+output\b", help_result.output, re.MULTILINE)
 
-    calls: dict[str, object] = {}
+    result = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), "output", "1", "on", "--json"])
 
-    class Out:
-        async def turn_on(self) -> None:
-            calls["on"] = True
-
-    class Panel(MinimalPanel):
-        async def get_output(self, n: int) -> Out:
-            calls["output"] = n
-            return Out()
-
-    cli_panel(Panel)
-    cfg = cli_cfg()
-    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), "output", "1", "on", "--json"])
-
-    assert result.exit_code == 0
-    assert calls == {"output": 1, "on": True}
-    assert json.loads(result.stdout) == {"ok": True, "action": "output", "output": 1, "mode": "on"}
-    assert "deprecated" in result.stderr.lower()
+    assert result.exit_code == 2
+    assert "No such command 'output'" in result.output

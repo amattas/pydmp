@@ -156,8 +156,24 @@ async def test_sensor_reset_wire_bytes() -> None:
     assert conn.sent == [b"@    1!E001\r"]
 
 
-@pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset"])
+@pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset", "get_user_codes"])
 async def test_requires_connection(method: str) -> None:
+    # A transport and protocol are attached but the link is down, so only the
+    # method's own is_connected guard can raise; nothing may reach the wire.
+    class _Dropped:
+        is_connected = False
+
+        def __init__(self) -> None:
+            self.sent: list[bytes] = []
+
+        async def send_and_receive(self, data: bytes) -> bytes:
+            self.sent.append(data)
+            return b""
+
     p = DMPPanel()
+    conn = _Dropped()
+    p._connection = cast_transport(conn)
+    p._protocol = DMPProtocol("1")
     with pytest.raises(DMPConnectionError):
         await getattr(p, method)()
+    assert conn.sent == []

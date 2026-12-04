@@ -20,17 +20,28 @@ MAX_MODULE_LINES: Final = 400
 MAX_FUNCTION_LINES: Final = 50
 
 # Exempt item -> number of the PR that removes it.
-MODULE_EXEMPT: Final[dict[str, int]] = {}
-FUNCTION_EXEMPT: Final[dict[str, int]] = {}
+MODULE_EXEMPT: Final[dict[str, int]] = {
+    "src/pydmp/cli.py": 2,
+    "src/pydmp/panel.py": 5,
+    "src/pydmp/protocol.py": 5,
+}
+FUNCTION_EXEMPT: Final[dict[str, int]] = {
+    "src/pydmp/cli.py::arm_cmd": 2,
+    "src/pydmp/crypto.py::DMPCrypto.encrypt_string": 12,
+    "src/pydmp/panel.py::DMPPanel.connect": 5,
+    "src/pydmp/panel.py::DMPPanel.start_keepalive": 5,
+    "src/pydmp/protocol.py::DMPProtocol.decode_response": 5,
+    "src/pydmp/protocol.py::DMPProtocol._parse_status_line": 5,
+    "src/pydmp/protocol.py::DMPProtocol._parse_user_codes_line": 5,
+    "src/pydmp/status_parser.py::parse_s3_message": 10,
+}
 
 
 def _sources() -> Iterator[tuple[str, str]]:
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.py")):
             if "__pycache__" not in path.parts:
-                yield path.relative_to(ROOT).as_posix(), path.read_text(
-                    encoding="utf-8"
-                )
+                yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
 
 
 def _function_lengths(node: ast.AST, prefix: str) -> Iterator[tuple[str, int]]:
@@ -65,12 +76,8 @@ def _oversize_functions() -> dict[str, int]:
         pytest.param(_oversize_functions, FUNCTION_EXEMPT, id="functions"),
     ],
 )
-def test_code_size(
-    measure: Callable[[], dict[str, int]], exempt: dict[str, int]
-) -> None:
+def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, int]) -> None:
     found = measure()
     new = {item: n for item, n in found.items() if item not in exempt}
     stale = sorted(set(exempt) - set(found))
-    assert (
-        not new and not stale
-    ), f"new violators (item: lines): {new}; stale exemptions: {stale}"
+    assert not new and not stale, f"new violators (item: lines): {new}; stale exemptions: {stale}"

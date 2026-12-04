@@ -7,4 +7,10 @@ import pydmp
 
 def test_package_imports() -> None:
     assert pydmp.__name__ == "pydmp"
-    assert any(isinstance(h, logging.NullHandler) for h in logging.getLogger("pydmp").handlers)
+    assert (
+        sum(
+            isinstance(h, logging.NullHandler)
+            for h in logging.getLogger("pydmp").handlers
+        )
+        == 1
+    )

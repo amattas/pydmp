@@ -79,12 +79,12 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
 
     class Srv:
         def __init__(self) -> None:
-            self._cbs: list[Callable[[S3Message], Awaitable[None] | None]] = []
+            self._cbs: list[Callable[[S3Message], Awaitable[None]]] = []
 
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def register_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
             self._cbs.append(cb)
 
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
+        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
             if cb in self._cbs:
                 self._cbs.remove(cb)
 

@@ -2,9 +2,10 @@
 
 Every module under ``src/pydmp``, ``scripts`` and ``fuzz`` stays within ``MAX_MODULE_LINES`` lines and
 every function or method within ``MAX_FUNCTION_LINES`` lines (``def`` line to ``end_lineno``, decorators
-excluded). Today's oversize items are listed in the exemption maps, keyed to the PR that splits or deletes
-them. The maps may only shrink: the test asserts exact equality, so an item that is fixed but keeps its
-exemption fails as well.
+excluded). Today's oversize items are listed in the exemption maps with the PR that splits or deletes them
+and a line ceiling measured when the gate was adopted. The maps may only shrink: the test asserts exact
+equality, so an item that is fixed but keeps its exemption fails as well, and an exempt item that grows past
+its ceiling fails. A later PR may lower a ceiling, never raise it.
 """
 
 import ast
@@ -19,21 +20,21 @@ SCANNED: Final = ("src/pydmp", "scripts", "fuzz")
 MAX_MODULE_LINES: Final = 400
 MAX_FUNCTION_LINES: Final = 50
 
-# Exempt item -> number of the PR that removes it.
-MODULE_EXEMPT: Final[dict[str, int]] = {
-    "src/pydmp/cli.py": 2,
-    "src/pydmp/panel.py": 5,
-    "src/pydmp/protocol.py": 5,
+# Exempt item -> (number of the PR that removes it, line ceiling).
+MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {
+    "src/pydmp/cli.py": (2, 842),
+    "src/pydmp/panel.py": (5, 681),
+    "src/pydmp/protocol.py": (5, 482),
 }
-FUNCTION_EXEMPT: Final[dict[str, int]] = {
-    "src/pydmp/cli.py::arm_cmd": 2,
-    "src/pydmp/crypto.py::DMPCrypto.encrypt_string": 12,
-    "src/pydmp/panel.py::DMPPanel.connect": 5,
-    "src/pydmp/panel.py::DMPPanel.start_keepalive": 5,
-    "src/pydmp/protocol.py::DMPProtocol.decode_response": 5,
-    "src/pydmp/protocol.py::DMPProtocol._parse_status_line": 5,
-    "src/pydmp/protocol.py::DMPProtocol._parse_user_codes_line": 5,
-    "src/pydmp/status_parser.py::parse_s3_message": 10,
+FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {
+    "src/pydmp/cli.py::arm_cmd": (2, 57),
+    "src/pydmp/crypto.py::DMPCrypto.encrypt_string": (12, 65),
+    "src/pydmp/panel.py::DMPPanel.connect": (5, 56),
+    "src/pydmp/panel.py::DMPPanel.start_keepalive": (5, 51),
+    "src/pydmp/protocol.py::DMPProtocol.decode_response": (5, 131),
+    "src/pydmp/protocol.py::DMPProtocol._parse_status_line": (5, 68),
+    "src/pydmp/protocol.py::DMPProtocol._parse_user_codes_line": (5, 78),
+    "src/pydmp/status_parser.py::parse_s3_message": (10, 90),
 }
 
 
@@ -76,9 +77,14 @@ def _oversize_functions() -> dict[str, int]:
         pytest.param(_oversize_functions, FUNCTION_EXEMPT, id="functions"),
     ],
 )
-def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, int]) -> None:
+def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, tuple[int, int]]) -> None:
     found = measure()
     new = {item: n for item, n in found.items() if item not in exempt}
+    grown = {item: n for item, n in found.items() if item in exempt and n > exempt[item][1]}
     stale = sorted(set(exempt) - set(found))
-    report = {"new violators (item: lines)": new, "stale exemptions": stale}
+    report = {
+        "new violators (item: lines)": new,
+        "exempt items grown (item: lines)": grown,
+        "stale exemptions": stale,
+    }
     assert not any(report.values()), report

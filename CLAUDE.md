@@ -135,8 +135,8 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
 - Quality bar: PEP 8; Google-style docstrings with `Raises:` on public items; no `Any` in public
   signatures; modules <= 400 lines, functions <= 50 lines, complexity <= 10.
 - Structural gates (each exemption list may only shrink; the tests assert exact equality):
-  - `tests/test_code_size.py`: `MODULE_EXEMPT` / `FUNCTION_EXEMPT`, each item tagged with the PR that
-    removes it.
+  - `tests/test_code_size.py`: `MODULE_EXEMPT` / `FUNCTION_EXEMPT`, each item mapped to `(PR that removes
+    it, line ceiling)`; an exempt item may not grow past its ceiling, and a ceiling may be lowered, never raised.
   - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;
     `front` and `testing` see public names only); not-yet-layered modules sit in `LEGACY_MODULES`.
   - `tests/test_public_api.py`: hass-dmp's and the 1.x sync script's import paths and call shapes. A row

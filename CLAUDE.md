@@ -48,6 +48,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `panel.py` / `panel_sync.py` | `DMPPanel` controller / `DMPPanelSync` facade |
 | `area.py`, `zone.py`, `output.py` | `Area`, `Zone`, `Output` entities and their `*Sync` wrappers |
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
+| `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |
 | `cli.py` | `pydmp` command-line tool (`pydmp[cli]`) |
 | `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |

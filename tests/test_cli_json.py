@@ -51,6 +51,10 @@ def test_cli_get_outputs_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> No
             self.name = f"Out{n}"
             self._state = "ON"
 
+        @property
+        def state(self) -> str:
+            return self._state
+
         def to_dict(self) -> dict[str, object]:
             return {"number": self.number, "name": self.name, "state": self._state}
 
@@ -104,6 +108,9 @@ def test_cli_get_areas_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None
     class A:
         def __init__(self, n: int) -> None:
             self.number = n
+            self.name = f"Area {n}"
+            self.state = "D"
+            self.is_disarmed = True
 
         def to_dict(self) -> dict[str, object]:
             return {"number": self.number, "name": f"Area {self.number}", "state": "D"}

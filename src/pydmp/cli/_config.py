@@ -1,79 +1,94 @@
-"""YAML configuration loading for the PyDMP CLI."""
+"""YAML configuration of the PyDMP CLI: one typed `PanelSettings` per config file.
 
-import sys
+Imports only the standard library, ``yaml`` and ``pydmp.const`` (no click or rich), so other front ends can
+share it.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Final
 
 import yaml
 
 from ..const.protocol import DEFAULT_PORT
-from ._render import console
+
+DEFAULT_TIMEOUT: Final = 10.0
+_INVALID_SHAPE: Final = (
+    "Invalid config. Expected mapping with 'panel' section, e.g.\n"
+    "panel:\n  host: 192.168.1.100\n  account: '00001'\n  remote_key: 'YOURKEY'"
+)
+_INVALID_NUMBER: Final = "Invalid config: 'port' must be an integer and 'timeout' a number"
 
 
-def load_config(config_path: Path) -> dict[str, Any]:
-    """Load configuration from YAML file.
+class ConfigError(ValueError):
+    """The CLI configuration file cannot be read, parsed or understood."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PanelSettings:
+    """Connection settings for one panel; the remote key never appears in ``repr``."""
+
+    host: str
+    account: str
+    remote_key: str = field(repr=False)
+    port: int
+    timeout: float
+
+
+def load_settings(path: Path) -> PanelSettings:
+    """Read the panel settings from the YAML file at ``path``.
 
     Args:
-        config_path: Path to config file
+        path: The configuration file.
 
     Returns:
-        Configuration dictionary
+        The settings of the one configured panel.
+
+    Raises:
+        ConfigError: The file is missing, is not valid YAML (the message names only the line and column, never
+            the offending text, which may hold the remote key) or has an unknown shape.
     """
     try:
-        with open(config_path) as f:
-            raw = yaml.safe_load(f)
+        with path.open(encoding="utf-8") as stream:
+            raw: object = yaml.safe_load(stream)
     except FileNotFoundError:
-        console.print(f"[red]Config file not found: {config_path}[/red]")
-        sys.exit(1)
-    except yaml.YAMLError as e:
-        console.print(f"[red]Error parsing config: {e}[/red]")
-        sys.exit(1)
-    # Normalize common shapes
-    cfg = _normalize_config(raw)
-    if cfg is None:
-        console.print(
-            "[red]Invalid config. Expected mapping with 'panel' section, e.g.\n"
-            "panel:\n  host: 192.168.1.100\n  account: '00001'\n  remote_key: 'YOURKEY'[/red]"
-        )
-        sys.exit(1)
-    return cfg
+        raise ConfigError(f"Config file not found: {path}") from None
+    except yaml.YAMLError as exc:
+        raise ConfigError(_parse_error(exc)) from None
+    settings = _normalize_config(raw)
+    if settings is None:
+        raise ConfigError(_INVALID_SHAPE)
+    return settings
 
 
-def _normalize_config(raw: Any) -> dict[str, Any] | None:
-    """Normalize YAML into a dict with a 'panel' mapping.
+def _parse_error(exc: yaml.YAMLError) -> str:
+    mark = exc.problem_mark if isinstance(exc, yaml.MarkedYAMLError) else None
+    if mark is None:
+        return "Error parsing config"
+    return f"Error parsing config: line {mark.line + 1}, column {mark.column + 1}"
 
-    Accepts these shapes:
-    - {panel: {host, account, remote_key}}
-    - {host, account, remote_key}
-    - [{...}] (list with a single mapping)
-    Returns None if unknown.
-    """
-    data = raw
-    if isinstance(raw, list) and raw:
-        data = raw[0]
+
+def _normalize_config(raw: object) -> PanelSettings | None:
+    """Accept ``{panel: {...}}``, a top-level mapping or a one-element list of either; ``None`` otherwise."""
+    data = raw[0] if isinstance(raw, list) and raw else raw
     if not isinstance(data, dict):
         return None
-    if "panel" in data and isinstance(data["panel"], dict):
-        # Coerce types
-        p = data["panel"]
-        if not {"host", "account"}.issubset(p.keys()):
-            return None
-        p = {
-            "host": str(p.get("host", "")),
-            "account": str(p.get("account", "")),
-            "remote_key": str(p.get("remote_key", "")),
-            "port": (int(p.get("port", DEFAULT_PORT)) if str(p.get("port", "")).strip() != "" else DEFAULT_PORT),
-            "timeout": float(p.get("timeout", 10.0)),
-        }
-        return {"panel": p}
-    # Top-level keys
-    if {"host", "account"}.issubset(data.keys()):
-        p = {
-            "host": str(data.get("host", "")),
-            "account": str(data.get("account", "")),
-            "remote_key": str(data.get("remote_key", "")),
-            "port": (int(data.get("port", DEFAULT_PORT)) if str(data.get("port", "")).strip() != "" else DEFAULT_PORT),
-            "timeout": float(data.get("timeout", 10.0)),
-        }
-        return {"panel": p}
-    return None
+    panel = data.get("panel")
+    return _coerce(panel if isinstance(panel, dict) else data)
+
+
+def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
+    if not {"host", "account"}.issubset(mapping.keys()):
+        return None
+    port = str(mapping.get("port", "")).strip()
+    try:
+        return PanelSettings(
+            host=str(mapping["host"]),
+            account=str(mapping["account"]),
+            remote_key=str(mapping.get("remote_key", "")),
+            port=int(port) if port else DEFAULT_PORT,
+            timeout=float(str(mapping.get("timeout", DEFAULT_TIMEOUT))),
+        )
+    except ValueError:
+        raise ConfigError(_INVALID_NUMBER) from None

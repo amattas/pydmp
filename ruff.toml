@@ -37,20 +37,10 @@ convention = "google"
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
 # rewrites or deletes the file; new files get no entry.
-# baseline: PR 2
-"src/pydmp/cli/__init__.py" = ["FBT001", "T201"]
-# baseline: PR 2
-"src/pydmp/cli/_config.py" = ["ANN401", "PTH123"]
-# baseline: PR 2
-"src/pydmp/cli/_render.py" = ["ANN401", "BLE001", "C901", "ICN001"]
-# baseline: PR 2
-"src/pydmp/cli/control.py" = ["ARG001", "FBT001", "PLR0917"]
+# Documentation marker (SLF is selected from PR 5): the private reach in _zone_command; removed by PR 5.
+"src/pydmp/cli/control.py" = ["SLF001"]
 # baseline: PR 2
 "src/pydmp/cli/events.py" = ["ANN401", "ASYNC110", "FBT001"]
-# baseline: PR 2
-"src/pydmp/cli/status.py" = ["FBT001"]
-# baseline: PR 2
-"src/pydmp/cli/users.py" = ["FBT001"]
 # baseline: PR 2
 "tests/test_cli_helpers.py" = ["ARG001", "PT018"]
 # baseline: PR 2

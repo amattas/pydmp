@@ -16,6 +16,9 @@ def test_cli_get_areas_zones_text(cli_panel: CliPanel, cli_cfg: ConfigFactory) -
         def state(self) -> str:
             return self._state
 
+        def to_dict(self) -> dict[str, object]:
+            return {"number": self.number, "name": self.name, "state": self._state}
+
     class Zone:
         def __init__(
             self,
@@ -36,6 +39,9 @@ def test_cli_get_areas_zones_text(cli_panel: CliPanel, cli_cfg: ConfigFactory) -
         @property
         def state(self) -> str:
             return self._state
+
+        def to_dict(self) -> dict[str, object]:
+            return {"number": self.number, "name": self.name, "state": self._state}
 
     class P(MinimalPanel):
         async def update_status(self) -> None:

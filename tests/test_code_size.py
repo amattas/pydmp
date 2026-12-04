@@ -26,7 +26,6 @@ MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {
     "src/pydmp/protocol.py": (5, 482),
 }
 FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {
-    "src/pydmp/cli/control.py::arm_cmd": (2, 57),
     "src/pydmp/crypto.py::DMPCrypto.encrypt_string": (12, 65),
     "src/pydmp/panel.py::DMPPanel.connect": (5, 56),
     "src/pydmp/panel.py::DMPPanel.start_keepalive": (5, 51),

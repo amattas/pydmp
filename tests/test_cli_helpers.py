@@ -2,10 +2,10 @@ from pydmp.cli import _config, _render
 
 
 def test_fmt_ddmmyy_valid_and_invalid() -> None:
-    assert _render._fmt_ddmmyy("010125") == "01 Jan 2025"
-    assert _render._fmt_ddmmyy("000000") == ""
-    assert _render._fmt_ddmmyy(None) == ""
-    assert _render._fmt_ddmmyy("bad") == ""
+    assert _render.fmt_ddmmyy("010125") == "01 Jan 2025"
+    assert _render.fmt_ddmmyy("000000") == ""
+    assert _render.fmt_ddmmyy(None) == ""
+    assert _render.fmt_ddmmyy("bad") == ""
 
 
 def test_normalize_config_shapes() -> None:

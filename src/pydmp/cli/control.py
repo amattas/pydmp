@@ -104,16 +104,6 @@ async def sensor_reset(panel: DMPPanel, out: Reporter) -> None:
     out.done("Sensor reset sent", {"action": "sensor_reset"})
 
 
-@click.command("output", hidden=True, deprecated="Use 'set-output' instead.")
-@click.argument("output", type=int)
-@click.argument("action", type=click.Choice(["on", "off", "pulse", "toggle"]))
-@click.option("--json", "-j", "as_json", is_flag=True, help="Output JSON instead of text")
-@click.pass_context
-def output(ctx: click.Context, /, **_params: object) -> None:
-    """Control an output (deprecated alias for 'set-output')."""
-    ctx.forward(set_output)
-
-
 COMMANDS: Final[tuple[click.Command, ...]] = (
     arm,
     disarm,
@@ -121,5 +111,4 @@ COMMANDS: Final[tuple[click.Command, ...]] = (
     set_zone_restore,
     set_output,
     sensor_reset,
-    output,
 )

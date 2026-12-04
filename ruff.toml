@@ -62,7 +62,7 @@ convention = "google"
 # baseline: PR 3
 "tests/fakes.py" = ["TC002", "TC006"]
 # baseline: PR 3
-"tests/test_panel_connection.py" = ["ARG001", "ARG002", "ARG005", "FBT001", "PT018"]
+"tests/test_panel_connection.py" = ["ARG001", "ARG002", "FBT001", "PT018"]
 # baseline: PR 3
 "tests/test_transport.py" = ["ARG002", "TC006"]
 # baseline: PR 4
@@ -94,7 +94,7 @@ convention = "google"
 # baseline: PR 6
 "tests/test_transport_sync.py" = ["FBT001", "FBT002", "PT018", "TC002"]
 # baseline: PR 7
-"tests/test_panel_integration.py" = ["ARG005", "PT018", "RET501", "TC006"]
+"tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
 # baseline: PR 8
 "src/pydmp/const/__init__.py" = ["RUF022"]
 # baseline: PR 8

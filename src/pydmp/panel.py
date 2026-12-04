@@ -31,8 +31,8 @@ _LOGGER = logging.getLogger(__name__)
 # Active connection guard: one connection per (host, port, account)
 _ACTIVE_CONNECTIONS: set[tuple[str, int, str]] = set()
 
-# The panel answers a rejected login (!V2<key>) with a NAK frame such as
-# "@    1-V2<key>" (see commands.md, "Login"); a successful login is "+V2<key>".
+# Legacy NAK match kept unchanged; docs/protocol.md "Login !V2" lists the real
+# replies (success +V0/+V1, failure -VC/-VA/-VB/-VU), pending the login rework.
 _AUTH_NAK_RE = re.compile(rb"@[ 0-9]*-V2")
 
 

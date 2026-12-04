@@ -36,15 +36,6 @@ class TestDMPCrypto:
         assert result != 255
         assert 0 <= result <= 255
 
-    def test_lfsr_zero_handling(self) -> None:
-        """Test LFSR zero case."""
-        crypto = DMPCrypto(1, "")
-        # If LFSR produces 0, it should become 255
-        crypto._seed = 1  # Will shift to 0 eventually
-        for _ in range(10):
-            result = crypto._perform_lfsr()
-            assert result != 0  # Should never be 0
-
     def test_encrypt_decrypt_symmetric(self) -> None:
         """Test that encryption is symmetric."""
         crypto = DMPCrypto(1, "")

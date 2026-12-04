@@ -77,34 +77,6 @@ def frame_with_header(account: bytes, z_body: bytes) -> bytes:
     return header + account + z_body + b"\r"
 
 
-class FakePanelConnection:
-    """Scriptable stand-in for a live panel connection."""
-
-    def __init__(
-        self,
-        responses: list[PanelResponse] | None = None,
-        *,
-        host: str = "h",
-        port: int = 0,
-        account: str = "a",
-    ) -> None:
-        self.is_connected = True
-        self._responses = list(responses or [])
-        self.calls: list[tuple[str, dict[str, object]]] = []
-        self.host = host
-        self.port = port
-        self.account = account
-
-    async def send_command(self, cmd: str, **kwargs: object) -> PanelResponse:
-        self.calls.append((cmd, kwargs))
-        if self._responses:
-            return self._responses.pop(0)
-        return "ACK"
-
-    async def keep_alive(self) -> None:
-        self.calls.append(("!H", {}))
-
-
 def cast_transport(fake: object) -> DMPTransport:
     """Cast a structurally compatible test transport at an injection boundary."""
     return cast(DMPTransport, fake)

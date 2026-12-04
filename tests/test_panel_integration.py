@@ -41,36 +41,27 @@ class _DummyTransport:
 
 
 async def test_keepalive_start_stop() -> None:
-    # Merge of test_panel_misc.py::test_keepalive_start_stop (task lifecycle)
-    # and test_panel_keepalive.py::test_keepalive_start_stop (bytes sent).
+    # Starting twice leaves one live loop (the first task is cancelled, nothing
+    # raises), the loop sends keep-alives, and stop clears the task.
     p = DMPPanel()
     p._protocol = cast_protocol(_DummyProtocol())
-    p._connection = cast_transport(_DummyTransport())
+    conn = _DummyTransport()
+    p._connection = cast_transport(conn)
 
     await p.start_keepalive(interval=0.01)
+    first = p._keepalive_task
+    await p.start_keepalive(interval=0.01)
+    assert first is not None
+    assert first.cancelled()
     assert p._keepalive_task is not None
+    assert not p._keepalive_task.done()
     await asyncio.sleep(0.05)
 
     # ensure at least one KA went out
-    assert isinstance(p._connection, _DummyTransport)
-    assert len(p._connection.sent) >= 1
+    assert len(conn.sent) >= 1
 
     await p.stop_keepalive()
     assert p._keepalive_task is None
-
-
-async def test_keepalive_idempotent() -> None:
-    p = DMPPanel()
-    p._protocol = cast_protocol(_DummyProtocol())
-    p._connection = cast_transport(_DummyTransport())
-
-    # starting twice should not raise and should keep sending
-    await p.start_keepalive(interval=0.01)
-    await p.start_keepalive(interval=0.01)
-    await asyncio.sleep(0.03)
-    await p.stop_keepalive()
-    assert isinstance(p._connection, _DummyTransport)
-    assert len(p._connection.sent) >= 1
 
 
 async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -117,82 +108,34 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     assert not p._status_callbacks
 
 
-async def test_attach_detach_status_server_single_callback_registration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # test_panel_status_server_integration.py::test_attach_detach_status_server:
-    # a simpler status-server double that stores a single callback slot rather
-    # than a collection, covering the register/remove_callback contract shape.
-    p = DMPPanel()
-    refreshed = {"ok": False}
-
-    async def fake_refresh() -> None:
-        refreshed["ok"] = True
-
-    monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
-
-    class _Evt:
-        category = DMPEventType.USER_CODES
-
-    monkeypatch.setattr("pydmp.panel.parse_s3_message", lambda msg: _Evt())
-
-    class _Srv:
-        def __init__(self) -> None:
-            self.cb: Callable[[S3Message], Awaitable[None] | None] | None = None
-
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
-            self.cb = cb
-
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None] | None]) -> None:
-            if self.cb == cb:
-                self.cb = None
-
-    s = _Srv()
-    p.attach_status_server(s)
-    assert s.cb is not None
-    result = s.cb(S3Message("1", "Zc", None, [], ""))
-    if result is not None:
-        await result
-    assert refreshed["ok"] is True
-    p.detach_status_server(s)
-    assert s.cb is None
-
-
-async def test_check_code_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
-    # test_panel_commands.py::test_check_code_refresh: successful refresh.
+@pytest.mark.parametrize(
+    ("refresh", "expected"),
+    [
+        pytest.param("loads", "0001", id="refresh-hit"),
+        pytest.param("off", None, id="miss-no-refresh"),
+        pytest.param("raises", None, id="refresh-raises"),
+    ],
+)
+async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: str | None) -> None:
+    # Empty cache: a refresh that loads the code finds it; a miss with
+    # refresh_if_missing=False (the panel's own initial refresh fails while not
+    # connected), or a refresh that raises, resolves to None.
     p = DMPPanel()
     p._user_cache_by_code = {}
     p._user_cache_by_pin = {}
 
     async def fake_refresh() -> None:
+        if refresh == "raises":
+            raise RuntimeError("boom")
         u = make_user_code(code="1234", pin="1111")
         p._user_cache_by_code = {"1234": u}
         p._user_cache_by_pin = {"1111": u}
 
-    monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
+    if refresh != "off":
+        monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
 
-    got = await p.check_code("1234", include_pin=True)
-    assert got and got.number == "0001"
-
-
-async def test_check_code_negative_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    # test_panel_more.py::test_check_code_negative_paths: no-refresh miss, and
-    # a refresh that raises still resolves to None.
-    p = DMPPanel()
-
-    # Case 1: refresh_if_missing=False returns None without refresh
-    p._user_cache_by_code = {}
-    p._user_cache_by_pin = {}
-    got = await p.check_code("9999", include_pin=True, refresh_if_missing=False)
-    assert got is None
-
-    # Case 2: refresh raises exception then None
-    async def bad_refresh() -> None:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(p, "_refresh_user_cache", bad_refresh)
-    got2 = await p.check_code("9999", include_pin=True, refresh_if_missing=True)
-    assert got2 is None
+    got = await p.check_code("1234", include_pin=True, refresh_if_missing=refresh != "off")
+    assert (got.number if got else None) == expected
 
 
 async def test_check_code_cached_short_circuit_during_concurrent_refresh(

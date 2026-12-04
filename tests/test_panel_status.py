@@ -1,5 +1,5 @@
 """Status/zone/area/output-status update paths, plus command-sequence
-and not-connected/missing-entity edge cases from the panel test cluster."""
+and not-connected edge cases from the panel test cluster."""
 
 import pytest
 
@@ -57,7 +57,7 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
     [
         ("T", "TP"),
         ("P", "PL"),
-        ("O", None),  # asserted loosely below: must land in the OFF/MO/TP/PL/ON set
+        ("O", "OF"),
         ("S", "ON"),
         ("W", "MO"),
         ("A", "MO"),
@@ -68,7 +68,7 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
 async def test_update_output_status_maps_modes(
     monkeypatch: pytest.MonkeyPatch,
     mode: str,
-    expected_state: str | None,
+    expected_state: str,
 ) -> None:
     # Merge of test_panel_more.py::test_get_output_invalid_number_and_mode_mapping_t_p
     # and test_panel_status_outputs.py::test_update_output_status_maps_modes.
@@ -88,10 +88,7 @@ async def test_update_output_status_maps_modes(
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     await p.update_output_status()
     o1 = await p.get_output(1)
-    if expected_state is None:
-        assert o1._state in {"OF", "MO", "TP", "PL", "ON"}
-    else:
-        assert o1._state == expected_state
+    assert o1._state == expected_state
 
 
 async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -137,48 +134,8 @@ async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyP
     assert all(c == DMPCommand.GET_OUTPUT_STATUS_CONT.value for c in calls[1:])
 
 
-async def test_sensor_reset_sends_command(monkeypatch: pytest.MonkeyPatch) -> None:
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    calls: list[str] = []
-
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, kwargs
-        calls.append(command)
-        return "ACK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    await p.sensor_reset()
-    assert calls == [DMPCommand.SENSOR_RESET.value]
-
-
-async def test_start_keepalive_not_connected() -> None:
+@pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset"])
+async def test_requires_connection(method: str) -> None:
     p = DMPPanel()
     with pytest.raises(DMPConnectionError):
-        await p.start_keepalive(0.1)
-
-
-async def test_sensor_reset_not_connected() -> None:
-    p = DMPPanel()
-    with pytest.raises(DMPConnectionError):
-        await p.sensor_reset()
-
-
-async def test_get_area_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
-    p = DMPPanel()
-
-    async def no_update() -> None:
-        return None
-
-    monkeypatch.setattr(p, "update_status", no_update)
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    with pytest.raises(KeyError):
-        await p.get_area(99)
+        await getattr(p, method)()

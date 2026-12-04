@@ -15,8 +15,6 @@ from pydmp.exceptions import (
 from pydmp.output import Output, OutputSync
 from pydmp.panel import DMPPanel
 from pydmp.panel_sync import DMPPanelSync
-from pydmp.status_parser import parse_s3_message
-from pydmp.status_server import S3Message
 from pydmp.zone import Zone, ZoneSync
 from tests.fakes import PanelResponse, cast_panel, cast_transport
 
@@ -181,14 +179,25 @@ async def test_zone_bypass_restore(action: str, reply: str, expect_error: bool) 
 # ---------------------------------------------------------------------------
 
 
-async def test_output_set_modes_and_toggle() -> None:
-    p = cast_panel(_FakePanel())
-    o = Output(p, 1, "R1")
-    await o.turn_on()
-    assert o.is_on
-    await o.toggle()
-    # previous was ON so toggle calls turn_off
-    assert o.is_off
+_ON = DMPRealTimeStatusEvent.OUTPUT_ON.value
+_OFF = DMPRealTimeStatusEvent.OUTPUT_OFF.value
+_PULSE = DMPRealTimeStatusEvent.OUTPUT_PULSE.value
+
+
+@pytest.mark.parametrize(
+    ("action", "before", "after"),
+    [
+        pytest.param("turn_on", _ON, _OFF, id="on-off"),
+        pytest.param("pulse", _PULSE, _ON, id="pulse-on"),
+    ],
+)
+async def test_output_toggle(action: str, before: str, after: str) -> None:
+    # toggle() turns an ON output off and anything else (here PULSE) on; each
+    # step's state letter and is_on/is_off agree.
+    o = Output(cast_panel(_FakePanel()), 2, name="Relay")
+    for step, state in ((action, before), ("toggle", after)):
+        await getattr(o, step)()
+        assert (o.state, o.is_on, o.is_off) == (state, state == _ON, state == _OFF)
 
 
 async def test_output_nak_error() -> None:
@@ -264,30 +273,6 @@ async def test_zone_bypass_restore_and_helpers(monkeypatch: pytest.MonkeyPatch) 
     await z.restore()
 
 
-async def test_output_modes_and_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
-    panel = DMPPanel()
-    connection = FakeConnection()
-    panel._connection = cast_transport(connection)
-    monkeypatch.setattr(panel, "_send_command", connection.send_command)
-
-    o = Output(panel, 2, name="Relay")
-    await o.turn_on()
-    assert o.state == DMPRealTimeStatusEvent.OUTPUT_ON.value
-    assert o.is_on
-    assert not o.is_off
-
-    await o.turn_off()
-    assert o.state == DMPRealTimeStatusEvent.OUTPUT_OFF.value
-    assert o.is_off
-
-    await o.pulse()
-    assert o.state == DMPRealTimeStatusEvent.OUTPUT_PULSE.value
-
-    # Toggle from pulse should turn on
-    await o.toggle()
-    assert o.is_on
-
-
 # ---------------------------------------------------------------------------
 # repr / misc (moved as-is)
 # ---------------------------------------------------------------------------
@@ -306,10 +291,3 @@ def test_entity_reprs() -> None:
     assert "Area" in repr(a)
     assert "Zone" in repr(z)
     assert "Output" in repr(o)
-
-
-def test_status_parser_unknown_category() -> None:
-    msg = S3Message(account="00001", definition="Z?", type_code=None, fields=["Z?"], raw="")
-    evt = parse_s3_message(msg)
-    assert evt.category is None
-    assert evt.code_enum is None

@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from .fakes import (
-    FakePanelConnection,
     FakeReader,
     FakeWriter,
     MinimalPanel,
@@ -18,7 +17,6 @@ from .fakes import (
 )
 
 __all__ = [
-    "FakePanelConnection",
     "FakeReader",
     "FakeWriter",
     "MinimalPanel",

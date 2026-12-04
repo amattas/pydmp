@@ -92,25 +92,23 @@ async def test_send_raw_redacts_remote_key(monkeypatch: pytest.MonkeyPatch, capl
     await t.disconnect()
 
 
-async def test_transport_connect_timeouts(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def raise_timeout(host: str, port: int) -> None:
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        pytest.param(TimeoutError(), DMPTimeoutError, id="timeout"),
+        pytest.param(OSError("no route"), DMPConnectionError, id="oserror"),
+    ],
+)
+async def test_transport_connect_errors(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, expected: type[DMPConnectionError]
+) -> None:
+    async def fail(host: str, port: int) -> None:
         del host, port
-        raise TimeoutError()
+        raise error
 
-    monkeypatch.setattr(asyncio, "open_connection", raise_timeout)
+    monkeypatch.setattr(asyncio, "open_connection", fail)
     t = DMPTransport("h", 1, timeout=0.01)
-    with pytest.raises(DMPTimeoutError):
-        await t.connect()
-
-
-async def test_transport_connect_oserror(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def raise_oserror(host: str, port: int) -> None:
-        del host, port
-        raise OSError("no route")
-
-    monkeypatch.setattr(asyncio, "open_connection", raise_oserror)
-    t = DMPTransport("h", 1, timeout=0.01)
-    with pytest.raises(DMPConnectionError):
+    with pytest.raises(expected):
         await t.connect()
 
 

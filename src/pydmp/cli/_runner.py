@@ -48,8 +48,8 @@ def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
             asyncio.run(_execute(name, body, state=state, out=Reporter(as_json=as_json), params=params))
 
         json_option = click.Option(["--json", "-j", "as_json"], is_flag=True, help="Output JSON instead of text")
-        params = [*reversed(getattr(body, "__click_params__", ())), json_option]
-        return click.Command(name, callback=callback, params=params, help=body.__doc__)
+        click_params = [*reversed(getattr(body, "__click_params__", ())), json_option]
+        return click.Command(name, callback=callback, params=click_params, help=body.__doc__)
 
     return decorate
 

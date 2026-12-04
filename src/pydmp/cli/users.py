@@ -4,10 +4,9 @@ from dataclasses import asdict
 from typing import Final
 
 import click
-from rich.table import Table
 
 from ..panel import DMPPanel
-from ._render import Reporter, fmt_ddmmyy
+from ._render import Reporter, fmt_ddmmyy, listing
 from ._runner import panel_command
 
 _FLAG: Final[dict[bool | None, str]] = {True: "Y", False: "N", None: ""}
@@ -17,11 +16,7 @@ _FLAG: Final[dict[bool | None, str]] = {True: "Y", False: "N", None: ""}
 async def get_users(panel: DMPPanel, out: Reporter) -> None:
     """List panel user codes (decrypted)."""
     users = await panel.get_user_codes()
-    table = Table(title="Users")
-    table.add_column("Number", style="cyan")
-    table.add_column("Name", style="magenta")
-    for header in ("Code", "PIN", "Start", "End", "Active", "Temporary"):
-        table.add_column(header, style="yellow")
+    table = listing("Users", "Code", "PIN", "Start", "End", "Active", "Temporary")
     for user in users:
         table.add_row(
             user.number,
@@ -40,11 +35,7 @@ async def get_users(panel: DMPPanel, out: Reporter) -> None:
 async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
     """List user profiles."""
     profiles = await panel.get_user_profiles()
-    table = Table(title="Profiles")
-    table.add_column("Number", style="cyan")
-    table.add_column("Name", style="magenta")
-    for header in ("Output Group", "Areas", "Access Areas", "Menu", "Rearm"):
-        table.add_column(header, style="yellow")
+    table = listing("Profiles", "Output Group", "Areas", "Access Areas", "Menu", "Rearm")
     for profile in profiles:
         table.add_row(
             profile.number,

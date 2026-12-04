@@ -3,11 +3,10 @@
 from typing import Final
 
 import click
-from rich.table import Table
 
 from ..const.strings import AREA_STATUS, OUTPUT_STATUS, ZONE_STATUS
 from ..panel import DMPPanel
-from ._render import Reporter
+from ._render import Reporter, listing
 from ._runner import panel_command
 
 
@@ -16,10 +15,7 @@ async def get_areas(panel: DMPPanel, out: Reporter) -> None:
     """List areas and their state."""
     await panel.update_status()
     areas = await panel.get_areas()
-    table = Table(title="Areas")
-    table.add_column("Number", style="cyan")
-    table.add_column("Name", style="magenta")
-    table.add_column("State", style="yellow")
+    table = listing("Areas", "State")
     for area in areas:
         state_style = "green" if area.is_disarmed else "red"
         state_text = AREA_STATUS.get(area.state, area.state)
@@ -32,11 +28,7 @@ async def get_zones(panel: DMPPanel, out: Reporter) -> None:
     """List zones and their state."""
     await panel.update_status()
     zones = await panel.get_zones()
-    table = Table(title="Zones")
-    table.add_column("Number", style="cyan")
-    table.add_column("Name", style="magenta")
-    for header in ("Code", "State", "Bypassed", "Fault"):
-        table.add_column(header, style="yellow")
+    table = listing("Zones", "Code", "State", "Bypassed", "Fault")
     for zone in zones:
         state_style = "green" if zone.is_normal else "red"
         state_text = ZONE_STATUS.get(zone.state, zone.state)
@@ -56,11 +48,7 @@ async def get_outputs(panel: DMPPanel, out: Reporter) -> None:
     """List outputs (1-4) and last-known state."""
     await panel.update_output_status()
     outputs = await panel.get_outputs()
-    table = Table(title="Outputs")
-    table.add_column("Number", style="cyan")
-    table.add_column("Name", style="magenta")
-    table.add_column("Code", style="yellow")
-    table.add_column("State", style="yellow")
+    table = listing("Outputs", "Code", "State")
     for output in outputs:
         code = output.state
         table.add_row(str(output.number), output.name or f"Output {output.number}", code, OUTPUT_STATUS.get(code, code))

@@ -84,6 +84,16 @@ class Reporter:
         raise SystemExit(1) from exc
 
 
+def listing(title: str, *details: str) -> Table:
+    """Return an empty listing table: ``Number`` and ``Name`` columns, then one column per detail header."""
+    table = Table(title=title)
+    table.add_column("Number", style="cyan")
+    table.add_column("Name", style="magenta")
+    for header in details:
+        table.add_column(header, style="yellow")
+    return table
+
+
 def fmt_ddmmyy(value: str | None) -> str:
     """Format a panel ``DDMMYY`` date as ``31 Jul 2025``; empty for a missing, zero or invalid date.
 

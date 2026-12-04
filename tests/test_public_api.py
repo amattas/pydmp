@@ -57,7 +57,7 @@ def _realtime_example() -> S3Message:
         account="00001",
         definition="Za",
         type_code="BU",
-        fields=["Za", "042", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN'],
+        fields=["Za", "042", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', ""],
         raw='Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\',
     )
 

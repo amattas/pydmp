@@ -255,13 +255,44 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "areas-trailing-bad-row (Areas ?WA<aa>: ?WA<last+1> steps past a page's last readable aa, read once)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=_areas(*_PAGED_AREAS[:11]),
+                sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+                scripts=(("?WA11", "*WA11N--YYARD\x1e12Q---BAD\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-duplicate-page (Areas ?WA<aa>: a page of already-listed rows only ends the walk)",
+            ScanCase(
+                Scenario(),
+                areas=_areas(FakeArea(1, "A")),
+                sent={"?WA": ("?WA01", "?WA02")},
+                scripts=(("?WA01", "*WA01N---A\x1e--"), ("?WA02", "*WA01N---A\x1e--")),
+            ),
+        ),
+        _scan(
+            "areas-no-advance (Areas ?WA<aa> is stateless: a step back to the request just sent raises at once)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="did not advance past 2",
+                sent={"?WA": ("?WA01", "?WA02")},
+                scripts=(("?WA01", "*WA01N---A\x1e--"), ("?WA02", "*WA01Q---BAD\x1e--")),
+            ),
+        ),
+        _scan(
             "areas-bound (33 ?WA pages without *WA-- raise; nothing is kept)",
             ScanCase(
                 Scenario(),
                 error=DMPInvalidResponseError,
                 match="did not end within 33 pages",
-                sent={"?WA": ("?WA01", *("?WA02",) * 32)},
-                scripts=(("?WA", "*WA01N---A\x1e--"),) * 33,
+                sent={"?WA": ("?WA01", *("?WA06", "?WA04") * 16)},
+                scripts=(
+                    ("?WA", "*WA05N---A\x1e--"),
+                    *(("?WA", "*WA03Q---BAD\x1e--"), ("?WA", "*WA05Q---BAD\x1e--")) * 16,
+                ),
             ),
         ),
         _scan(

@@ -71,10 +71,8 @@ FRAME_CASES = {
     "crc-lowercase-hex": FrameCase(((s3_frame(ARMED, lower_hex=True), ()),), (ACK_1,), (("Zq", "1", 0, False),)),
     # Only the first line that is not a frame is a WARNING (the rest DEBUG), across connections too.
     "no-stx": FrameCase(((s3_frame(ARMED)[1:] * 2, ()),), warnings=1, connections=2),
-    # A valid frame re-arms the WARNINGs: junk after it is reported again.
-    "warning-rearmed-by-valid-frame": FrameCase(
-        ((b"x\r" + REFERENCE_S3_FRAME + b"x\r", ()),), (ACK_1,), (("Za", "1", 0, False),), warnings=2
-    ),
+    # A valid frame (anyone can compute the CRC) does not re-arm the WARNING: one per kind per minute.
+    "warning-not-rearmed-by-valid-frames": FrameCase(((s3_frame("za\\") + b"x\r", ()),) * 5, (ACK_1,) * 5, warnings=1),
     "too-short": FrameCase(((b"\x02F14D  1\r", ()),), warnings=1),
     # "Other event dialects": a little-z line (only its leading z is from the reference) is ACKed, not dispatched.
     "valid-non-event-line": FrameCase(((s3_frame("za\\"), ()),), (ACK_1,)),

@@ -170,8 +170,8 @@ the supervisor or your own reconnect loop, not both.
    `ParsedEvent` and `parse_s3_message` from `pydmp` (unchanged) or from `pydmp.events.server`,
    `pydmp.events.model` and `pydmp.events.parser`.
 2. `DMPStatusServer` now verifies each frame's CRC-16/ARC. A frame with a bad CRC is answered with NAK
-   (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply. The
-   first of each since the last valid frame is logged as a WARNING, so frames that never verify are visible.
+   (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply. Each
+   is logged as a WARNING at most once a minute (DEBUG otherwise), so frames that never verify are visible.
    Before 2.0 every line with an account was ACKed and delivered.
 3. Callbacks run after the ACK from a bounded queue (256 events by default, `queue_size=`); when it is
    full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its

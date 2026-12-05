@@ -65,8 +65,8 @@ The listener answers before anything is dispatched:
 |---|---|---|
 | Valid CRC, a `Z` event | ACK `STX <acct5> 0x06 CR` | yes, after the ACK |
 | Valid CRC, not a `Z` event (another dialect) | ACK | no |
-| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel is expected to resend **[bench]**); a WARNING for the first since the last valid frame | no |
-| Not a frame (no STX, short or malformed header) | none; a WARNING for the first since the last valid frame | no |
+| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel is expected to resend **[bench]**); a WARNING at most once a minute | no |
+| Not a frame (no STX, short or malformed header) | none; a WARNING at most once a minute | no |
 
 Events wait in a bounded queue (`queue_size=256`); when it is full the oldest event is dropped and one WARNING
 is logged per overflow. At most `max_connections` (8) panel connections are served at once, a line longer than
@@ -74,8 +74,9 @@ is logged per overflow. At most `max_connections` (8) panel connections are serv
 seconds (300) is closed; the panel reconnects for its next event. Each limit must be at least 1 (`idle_timeout`
 above 0), or the constructor raises `DMPInvalidParameterError`. Whether the panel keeps an idle connection
 open is not yet confirmed on a real panel **[bench]**. The junk WARNINGs (bad CRC, not a frame, over-long
-line) are counted across connections, so a host that reconnects for every junk line cannot flood the log; the
-next valid frame re-arms them. `stop()` aborts open connections rather than waiting to flush their replies.
+line) and the refused-connection WARNING are logged at most once a minute per kind, across connections, and at
+DEBUG otherwise, so a host sending junk (between valid frames, or reconnecting for each line) cannot flood the
+log. `stop()` aborts open connections rather than waiting to flush their replies.
 
 Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing the
 panel, or restrict it with firewall rules.

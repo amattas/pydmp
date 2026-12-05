@@ -6,9 +6,10 @@ dropped; a valid frame is answered ACK ``STX <acct5> 0x06 CR`` (the 5 account by
 if it is a ``Z`` event, queued. One worker task parses each queued message once and calls the subscribers in
 subscription order, so a slow callback never delays an ACK. The queue is bounded (oldest dropped, one WARNING
 per overflow), and so are the line length, the number of connections and the time a connection may go
-without a valid frame. Junk (a line that is not a frame, a bad CRC, an over-long line) is a WARNING once per
-kind until the next valid frame, across connections, so a host reconnecting for every junk line cannot flood
-the log.
+without a valid frame. Junk (a line that is not a frame, a bad CRC, an over-long line) and refused connections
+are a WARNING at most once a minute per kind, across connections, and DEBUG otherwise: the window is time,
+which no peer controls, so a host sending junk (between valid frames, or reconnecting for each line) cannot
+flood the log.
 
 Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing
 the panel, or restrict it with firewall rules.
@@ -16,6 +17,7 @@ the panel, or restrict it with firewall rules.
 
 import asyncio
 import logging
+import math
 import threading
 from datetime import UTC, datetime
 from enum import Enum, auto
@@ -38,6 +40,7 @@ MAX_FRAME: Final = 1024
 """Longest line accepted without CR: ``LLL`` is at most 999 and the header 19 bytes."""
 _CR: Final = b"\r"
 _READ_SIZE: Final = 4096
+_WARN_INTERVAL: Final = 60.0  # seconds between two WARNINGs of one kind; the others are DEBUG
 
 
 def _as_message(event: ParsedEvent) -> S3Message:
@@ -102,8 +105,8 @@ class DMPStatusServer:
         self._legacy: dict[MessageCallback, Unsubscribe] = {}
         self._subscribe_lock = threading.Lock()
         self._last_event_at: datetime | None = None
-        self._cap_warned = self._overflow_warned = False
-        self._warned: set[str] = set()  # junk kinds already logged at WARNING since the last valid frame
+        self._overflow_warned = False
+        self._warned_at: dict[str, float] = {}  # kind -> loop time of its last WARNING
 
     @property
     def last_event_at(self) -> datetime | None:
@@ -206,9 +209,7 @@ class DMPStatusServer:
             writer.close()
             return
         if len(self._writers) >= self._max_connections:
-            if not self._cap_warned:
-                self._cap_warned = True
-                _LOGGER.warning("Serial 3 connection refused: %d connections open", len(self._writers))
+            self._warn("cap", "Serial 3 connection refused: %d connections open", len(self._writers))
             writer.close()
             return
         self._writers.add(writer)
@@ -218,13 +219,15 @@ class DMPStatusServer:
             _LOGGER.debug("Serial 3 connection lost: %s", type(exc).__name__)
         finally:
             self._writers.discard(writer)
-            self._cap_warned = self._cap_warned and len(self._writers) >= self._max_connections
             writer.close()
 
     def _warn(self, kind: str, message: str, *args: object) -> None:
-        """Log ``message`` at WARNING the first time ``kind`` occurs since the last valid frame, at DEBUG after."""
-        _LOGGER.log(logging.DEBUG if kind in self._warned else logging.WARNING, message, *args)
-        self._warned.add(kind)
+        """Log ``message`` at WARNING if ``kind`` had none for :data:`_WARN_INTERVAL` seconds, else at DEBUG."""
+        now = asyncio.get_running_loop().time()
+        due = now - self._warned_at.get(kind, -math.inf) >= _WARN_INTERVAL
+        if due:
+            self._warned_at[kind] = now
+        _LOGGER.log(logging.WARNING if due else logging.DEBUG, message, *args)
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Read CR-terminated lines until the panel closes, a line runs too long or no valid frame comes in time.
@@ -253,8 +256,7 @@ class DMPStatusServer:
     async def _answer(self, line: bytes, writer: asyncio.StreamWriter) -> _Outcome:
         """Reply to one line and queue its event.
 
-        A line that is not a frame and a bad CRC are WARNINGs once each until the next valid frame (see
-        :meth:`_warn`); a valid frame re-arms them.
+        A line that is not a frame and a bad CRC are WARNINGs at most once a minute each (see :meth:`_warn`).
         """
         log_frame("<<< s3", line, sensitive=False)
         try:
@@ -273,7 +275,6 @@ class DMPStatusServer:
         if not frame.crc_valid:
             self._warn("bad-crc", "Serial 3: CRC mismatch, frame NAKed and not dispatched (%d bytes)", len(line))
             return _Outcome.IGNORED
-        self._warned.clear()
         if frame.minutes_ago is None or not frame.body.startswith("Z"):
             _LOGGER.debug("Serial 3: not a Z event, not dispatched")
             return _Outcome.VALID

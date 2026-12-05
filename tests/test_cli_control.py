@@ -260,3 +260,14 @@ def test_cli_control_over_fake(
         assert json.loads(res.output) == expected
     else:
         assert expected in res.output
+
+
+@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
+@pytest.mark.parametrize("command", ["get-areas", "get-zones"])
+def test_cli_status_reads_no_outputs(fake_panel: FakePanel, cli_cfg: ConfigFactory, command: str) -> None:
+    """get-areas/get-zones keep the 1.x ?WA + ?WB scope: a refused ?WQ cannot fail them."""
+    fake_panel.script("?WQ001", "--")
+    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
+    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "--json"])
+    assert res.exit_code == 0, res.output
+    assert [r for r in fake_panel.requests if r[6:9] == b"?WQ"] == []

@@ -90,8 +90,6 @@ class _PanelCore:
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
-            if self._session is not session:
-                raise DMPConnectionError("Disconnected while connecting")
         except BaseException:
             # Any failed login closes the socket and releases the guard (unless a newer connection holds
             # them), so connect() can be retried.
@@ -100,6 +98,9 @@ class _PanelCore:
                 self._release()
             await session.close()
             raise
+        if self._session is not session:  # disconnect() (or a newer connect()) ran meanwhile
+            await session.close()
+            raise DMPConnectionError("Disconnected while connecting")
         self._crypto = DMPCrypto(int(account), remote_key)
         _LOGGER.info("Panel connected")
 

@@ -28,6 +28,29 @@ before any connection is opened; 1.x sent it to the panel as is.
 Requests no longer wait an extra second each, so a full status scan is several times faster. `DMPTransport`
 is now an alias of the internal transport and leaves the public API later in 2.0.
 
+### Typed command registry
+
+- **`DMPCommand` and `pydmp.const.commands` removed.** Commands are frozen `CommandSpec`s in
+  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. Hand-written command strings can no
+  longer be sent.
+- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
+  only from `CommandSpec.build`.
+- **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
+  **kwargs)` with `send_command(registry.X.build(**values))`.
+- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
+  arm), which is what the panel did before.
+- **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
+  with no duplicates and raise `DMPInvalidParameterError` (a `ValueError`) otherwise; `Area(panel, n)`
+  accepts 1-32.
+- **The remote key is sent as exactly 8 bytes.** Trailing spaces are stripped, then the key is
+  right-padded with spaces; a key longer than 8 characters or holding a control or non-ASCII character
+  (including a trailing tab or CR) raises `DMPInvalidParameterError` (a `ValueError`, not a
+  `DMPConnectionError`) before connecting. A blank key of any length becomes 8 spaces. Integrations that
+  stored a longer key must validate it at input and treat this error as an authentication failure.
+- **Unsafe values are rejected client-side.** `!E` selectors other than `001`, output favorites outside
+  `F01`-`F20`, door `D00`, user numbers above 9999, profiles above 100 and output modes other than
+  `O S P M T` raise `DMPInvalidParameterError`.
+
 ## Removed Aliases
 
 - `DMPConnection` - use `DMPTransport`

@@ -25,7 +25,10 @@ from pydmp.wire.spec import CommandSpec
 from .fakes import FakeWriter, as_stream_writer
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from pydmp import DMPPanel
+    from pydmp.session.transport import ConnectionFactory
     from pydmp.testing import FakePanel
 
     from .bench import PanelTarget
@@ -42,6 +45,21 @@ async def _session(fake: FakePanel, *, reply_timeout: float = 1.0, login: bool =
 async def _wait_for_request(fake: FakePanel, count: int) -> None:
     while len(fake.requests) < count:  # noqa: ASYNC110 - the fake records requests on its own thread
         await asyncio.sleep(0.01)
+
+
+def _fed_connection() -> tuple[ConnectionFactory, Callable[[str], None], FakeWriter]:
+    """A connection whose replies the test feeds by hand (``feed(body)``), and the writer it records into."""
+    reader = asyncio.StreamReader()
+    writer = FakeWriter()
+
+    def feed(body: str) -> None:
+        reader.feed_data(b"\x02@     1" + body.encode() + b"\r\x00")
+
+    async def connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        del host, port
+        return reader, as_stream_writer(writer)
+
+    return connect, feed, writer
 
 
 @pytest.mark.parametrize("interruption", ["timeout", "cancel"])
@@ -64,6 +82,25 @@ async def test_request_interrupted_closes_session(fake_panel: FakePanel, interru
     with pytest.raises(DMPConnectionError):
         await session.request(registry.KEEP_ALIVE.build())
     assert fake_panel.requests[-1] == b"@    1!E001\r"
+
+
+@pytest.mark.parametrize("row", ["overlapping-close", "cancelled-close"])
+async def test_close_always_closes_the_socket(row: str) -> None:
+    # A close() that overlaps another (a request's own close on timeout and the panel's teardown) returns only
+    # once the socket is closed, and a close() cancelled while it waits for the reader never leaks the socket.
+    connect, _feed, writer = _fed_connection()
+    session = Session(account="1", pacer=IntervalPacer(0), connection_factory=connect)
+    await session.open("panel", 2011, timeout=1.0)
+    first = asyncio.create_task(session.close())
+    await asyncio.sleep(0)  # the first close() now waits for the reader task to end
+    if row == "overlapping-close":
+        await session.close()
+    else:
+        first.cancel()
+        await asyncio.wait([first])
+        await asyncio.sleep(0.01)
+    assert writer.closed
+    await asyncio.wait([first])
 
 
 @pytest.mark.parametrize("case", ["unregistered-spec", "cursor-without-lock"])
@@ -96,15 +133,28 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
 
 
 @pytest.mark.bench
-@pytest.mark.parametrize("row", ["logout-first", "raw-second-v2", "logout-answered-by-another-command"])
+@pytest.mark.parametrize(
+    "row", ["logout-first", "raw-second-v2", "logout-answered-by-another-command", "keep-alive-waits-for-relogin"]
+)
 async def test_relogin_on_open_socket_sends_logout_first(panel_target: PanelTarget, row: str) -> None:
     # Logout !V0: "Send it before logging in again on the same socket"; Login !V2 [bench] open item 2: a
     # second !V2 on a logged-in session gets -VB. A !V0 reply that is not +V fails the login as a
-    # connection error.
+    # connection error. !V0 and !V2 go out back to back: a request queued meanwhile would meet a logged-out
+    # session.
     session = Session(account=panel_target.account)
     await session.open(panel_target.host, panel_target.port, timeout=2.0)
     try:
         await session.login(panel_target.key)
+        if row == "keep-alive-waits-for-relogin":
+            relogin = asyncio.create_task(session.login(panel_target.key))
+            await asyncio.sleep(0)  # the re-login now holds the wire for its !V0
+            keep_alive = asyncio.create_task(session.request(registry.KEEP_ALIVE.build()))
+            relogged, kept = await asyncio.gather(relogin, keep_alive, return_exceptions=True)
+            assert isinstance(relogged, LoginAccepted)
+            assert kept == KeepAlive()
+            if panel_target.fake is not None:
+                assert [frame[6:9] for frame in panel_target.fake.requests] == [b"!V2", b"!V0", b"!V2", b"!H\r"]
+            return
         if row == "raw-second-v2":
             if panel_target.fake is not None:
                 pytest.skip("bench only: the fake's -VB rule is pinned by test_fake_session_rules")
@@ -163,14 +213,7 @@ async def _stray_during_pacing(session: Session, fake: FakePanel, caplog: pytest
     # A stray frame that arrives while the next request still waits for its send turn is dropped: the
     # request's reply slot opens only when its frame goes on the wire.
     del session, fake, caplog
-    reader = asyncio.StreamReader()
-
-    def feed(body: str) -> None:
-        reader.feed_data(b"\x02@     1" + body.encode() + b"\r\x00")
-
-    async def connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-        del host, port
-        return reader, as_stream_writer(FakeWriter())
+    connect, feed, _writer = _fed_connection()
 
     class _StrayPacer:
         async def wait_turn(self) -> None:
@@ -192,6 +235,44 @@ async def _late_keep_alive_reply(session: Session, fake: FakePanel, caplog: pyte
     assert await session.request(registry.BYPASS_ZONE.build(zone=1)) == Ack(AckCode.X)
 
 
+async def _after_keep_alive_timeout(*, late: bool) -> None:
+    # Keep-alive !H: a timed-out !H leaves the session open, but its late reply (any kind: a -- counts as a
+    # keep-alive miss as well) must never answer the next request. That request first waits for it, and if it
+    # never comes the session closes with nothing sent.
+    connect, feed, writer = _fed_connection()
+    fed = Session(account="1", pacer=IntervalPacer(0), connection_factory=connect)
+    await fed.open("panel", 2011, timeout=0.2)
+    try:
+        with pytest.raises(DMPTimeoutError):
+            await fed.request(registry.KEEP_ALIVE.build())
+        assert fed.is_connected
+        if late:
+            asyncio.get_running_loop().call_later(0.05, feed, "--")
+            asyncio.get_running_loop().call_later(0.1, feed, "+X")
+            assert await fed.request(registry.BYPASS_ZONE.build(zone=1)) == Ack(AckCode.X)
+            return
+        with pytest.raises(DMPTimeoutError):
+            await fed.request(registry.BYPASS_ZONE.build(zone=1))
+        assert not fed.is_connected
+        assert b"!X001" not in writer.buffer
+    finally:
+        await fed.close()
+
+
+async def _late_reject_after_keep_alive_timeout(
+    session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture
+) -> None:
+    del session, fake, caplog
+    await _after_keep_alive_timeout(late=True)
+
+
+async def _no_late_reply_after_keep_alive_timeout(
+    session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture
+) -> None:
+    del session, fake, caplog
+    await _after_keep_alive_timeout(late=False)
+
+
 async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
     del caplog
     fake.script("!E001", "+V")
@@ -203,6 +284,8 @@ _SCRIPTED = {
     "stray-after-reply": (_stray_after_reply, None),
     "stray-during-pacing": (_stray_during_pacing, None),
     "late-*H-while-pending": (_late_keep_alive_reply, None),
+    "late-reject-after-keep-alive-timeout": (_late_reject_after_keep_alive_timeout, None),
+    "no-late-reply-after-keep-alive-timeout": (_no_late_reply_after_keep_alive_timeout, None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
     "drop-while-sending": (_drop_while_sending, DMPConnectionError),
 }

@@ -135,6 +135,15 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         await _until(lambda: b"@    1!V0\r" in fake.requests)
         await p.disconnect()
         return
+    if path == "disconnect-during-!H":
+        # disconnect() does not wait for a !H already on the wire (nor send !V0 after it): it returns at once.
+        fake.script("!H")
+        await p.start_keepalive(1.0, on_disconnect=lost.append)
+        await _until(lambda: b"@    1!H\r" in fake.requests)
+        async with asyncio.timeout(0.25):  # under the 0.5 s reply timeout
+            await p.disconnect()
+        assert b"@    1!V0\r" not in fake.requests
+        return
     if path == "under-keepalive":
         await p.start_keepalive(1.0, on_disconnect=lost.append)
     fake.expire_session() if path == "reconnect-after-+V" else fake.drop()
@@ -159,6 +168,7 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         pytest.param("reconnect-after-+V", [], id="reconnect-after-+V"),
         pytest.param("under-keepalive", [], id="under-keepalive"),
         pytest.param("stale-teardown", [DMPTimeoutError], id="stale-teardown"),
+        pytest.param("disconnect-during-!H", [], id="disconnect-during-!H"),
     ],
 )
 async def test_disconnect_releases_guard_after_socket_drop(

@@ -27,7 +27,7 @@ A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH
 class Row:
     """One supervisor scenario: login replies scripted after (or before) start, a trigger, what follows."""
 
-    trigger: str  # none | drop | expire | stop | restart
+    trigger: str  # none | drop | expire | stop | restart | restart-in-resync
     states: tuple[Availability, ...]
     sleeps: tuple[float, ...] = ()
     resyncs: int = 0
@@ -35,7 +35,7 @@ class Row:
     scripted: tuple[str, ...] = ()
     start_refused: AuthFailure | None = None
     idle: float = 0.0  # seconds the session lived before the trigger
-    fault: str = ""  # drop-in-resync | raise-in-resync | drop-in-callback | stop-in-callback | stop-in-connect
+    fault: str = ""  # drop-, raise-, block-in-resync | drop-, stop-in-callback | stop-in-connect
 
 
 ROWS = {
@@ -54,6 +54,8 @@ ROWS = {
     "stop-from-callback": Row("drop", (A, U, S), fault="stop-in-callback"),
     "stop-during-start": Row("none", (), fault="stop-in-connect"),  # never leaves STOPPED
     "restart-mid-backoff": Row("restart", (A, U, A, U), (10.0, 10.0), logins=2),
+    # start() again (refused -VB) while the reconnect's resync waits for a reply: nothing reconnects after it.
+    "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
 }
 
 
@@ -73,6 +75,7 @@ class _Observer:
 
     row: Row
     fake: FakePanel
+    panel: DMPPanel
     supervisor: PanelSupervisor | None = None
     states: list[Availability] = field(default_factory=list)
     resyncs: int = 0
@@ -84,6 +87,9 @@ class _Observer:
             await asyncio.sleep(0.1)  # the new connection is lost before resync returns
         if self.resyncs == 1 and self.row.fault == "raise-in-resync":
             raise RuntimeError("resync bug")
+        if self.resyncs == 1 and self.row.fault == "block-in-resync":
+            self.fake.script("!E001")  # recorded, never answered
+            await self.panel.sensor_reset()
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
         self.states.append(state)
@@ -108,11 +114,31 @@ async def _start(supervisor: PanelSupervisor, fake: FakePanel, row: Row) -> None
     assert isinstance(supervisor.last_error, DMPError)
 
 
+async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: ManualClock) -> None:
+    row, fake = observer.row, observer.fake
+    if row.trigger in {"drop", "stop", "restart", "restart-in-resync"}:
+        fake.drop()
+    elif row.trigger == "expire":
+        clock.now += row.idle
+        fake.expire_session()
+    if row.trigger in {"stop", "restart"}:
+        await _until(lambda: clock.sleeps == [10.0])
+        await (supervisor.stop() if row.trigger == "stop" else supervisor.start())
+    if row.trigger == "restart-in-resync":
+        await _until(lambda: b"@    1!E001\r" in fake.requests)
+        fake.script("!V2", "-VB")
+        with pytest.raises(DMPAuthenticationError):
+            await supervisor.start()
+    if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
+        await _until(lambda: observer.states.count(A) == 2)
+        fake.drop()
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("row", [pytest.param(row, id=name) for name, row in ROWS.items()])
 async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypatch: pytest.MonkeyPatch) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=1.0)
-    observer = _Observer(row, fake_panel)
+    observer = _Observer(row, fake_panel, panel)
     clock = ManualClock(gated=row.trigger in {"stop", "restart"})
     credentials = PanelCredentials(host=fake_panel.host, account="1", remote_key=fake_panel.scenario.key)
     supervisor = observer.supervisor = PanelSupervisor(panel, credentials, resync=observer.resync, clock=clock)
@@ -128,17 +154,7 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
 
         monkeypatch.setattr(panel, "connect", stopped_then_connect)
     await _start(supervisor, fake_panel, row)
-    if row.trigger in {"drop", "stop", "restart"}:
-        fake_panel.drop()
-    elif row.trigger == "expire":
-        clock.now += row.idle
-        fake_panel.expire_session()
-    if row.trigger in {"stop", "restart"}:
-        await _until(lambda: clock.sleeps == [10.0])
-        await (supervisor.stop() if row.trigger == "stop" else supervisor.start())
-    if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
-        await _until(lambda: observer.states.count(A) == 2)
-        fake_panel.drop()
+    await _trigger(supervisor, observer, clock)
     await _until(lambda: tuple(observer.states) == row.states and observer.resyncs == row.resyncs)
     await asyncio.sleep(0.05)  # nothing further happens
     assert (tuple(observer.states), tuple(clock.sleeps), observer.resyncs, _logins(fake_panel)) == (

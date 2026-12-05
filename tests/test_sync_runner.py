@@ -11,9 +11,9 @@ import warnings
 from typing import TYPE_CHECKING
 
 import pytest
-from pydmp.sync._runner import LoopThread
 
 from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
+from pydmp.sync._runner import LoopThread
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -85,9 +85,7 @@ def _after_close(runner: LoopThread) -> None:
         with pytest.raises(DMPConnectionError, match="closed"):
             runner.run(_answer())
         gc.collect()
-    assert [
-        str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)
-    ] == []
+    assert [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)] == []
 
 
 def _close_cancels_background(runner: LoopThread) -> None:
@@ -101,12 +99,10 @@ def _close_cancels_background(runner: LoopThread) -> None:
 
 def _interpreter_exit(runner: LoopThread) -> None:
     del runner
-    done = subprocess.run(
-        [sys.executable, "-c", _EXIT_SCRIPT],
-        timeout=10,
-        check=False,
-        capture_output=True,
-    )  # noqa: S603
+    argv = [sys.executable, "-c", _EXIT_SCRIPT]
+    done = subprocess.run(  # noqa: S603 - fixed argv
+        argv, timeout=10, check=False, capture_output=True
+    )
     assert (done.returncode, done.stderr) == (0, b"")
 
 
@@ -129,7 +125,5 @@ def runner() -> Iterator[LoopThread]:
         pytest.param(_interpreter_exit, id="interpreter-exit"),
     ],
 )
-def test_loop_thread_contract(
-    runner: LoopThread, scenario: Callable[[LoopThread], None]
-) -> None:
+def test_loop_thread_contract(runner: LoopThread, scenario: Callable[[LoopThread], None]) -> None:
     scenario(runner)

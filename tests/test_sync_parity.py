@@ -281,7 +281,7 @@ def _transport_request(fake: FakePanel) -> None:
         assert transport.is_connected
         transport.connect()  # already connected: a no-op, as in 1.x
         # A ?WA/?WB/?WX request holds the status cursor for that one call, as send_command() did.
-        areas = transport.request(registry.AREA_STATUS.build(area="01"))
+        areas = transport.request(registry.AREA_STATUS.build(area=1))
         reply = transport.request(registry.SENSOR_RESET.build(selector="001"))
     assert isinstance(areas, Data)
     assert reply == Ack(AckCode.E)

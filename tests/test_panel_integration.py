@@ -158,8 +158,10 @@ async def _concurrent_refresh_no_empty_window(panel: DMPPanel, fake: FakePanel) 
 )
 async def test_check_code(
     make_fake_panel: Callable[..., FakePanel],
+    rate_limit_off: None,
     row: Callable[[DMPPanel, FakePanel], Awaitable[None]],
 ) -> None:
+    del rate_limit_off
     fake = make_fake_panel()
     panel = DMPPanel(port=fake.port, timeout=0.3)
     await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)

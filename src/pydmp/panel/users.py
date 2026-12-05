@@ -117,27 +117,26 @@ class UsersMixin(_PanelCore):
     async def check_code(
         self, code: str, *, include_pin: bool = True, refresh_if_missing: bool = True
     ) -> UserCode | None:
-        """Check if a user code (or PIN) exists in the panel.
+        """Look a user code (or PIN) up in the user cache, reading the users first when the cache is empty.
+
+        The cache is replaced in one step after a complete read, so a concurrent caller never sees it emptied.
 
         Args:
-            code: The code/PIN string to validate
-            include_pin: If True, also match against PIN codes
-            refresh_if_missing: If True, refresh cache on miss and retry once
+            code: The code or PIN to look up.
+            include_pin: Also match PINs.
+            refresh_if_missing: On a miss, read the users again and look once more.
 
         Returns:
-            Matching UserCode or None if not found (also when a refresh fails).
+            The matching user, or ``None`` when no user has it.
+
+        Raises:
+            DMPError: Whatever :meth:`get_user_codes` raises when the cache must be read (for example
+                ``DMPCommandRejectedError`` or ``DMPTimeoutError``); a failed read leaves the cache as it was.
         """
         if not (self._user_cache_by_code or self._user_cache_by_pin):
-            try:
-                await self._refresh_user_cache()
-            except Exception as e:  # noqa: BLE001 - a failed refresh reads as "not found" (1.x contract)
-                _LOGGER.debug("Initial user cache refresh failed: %s", e)
-        user = self._cached(code, include_pin=include_pin)
-        if user or not refresh_if_missing:
-            return user
-        try:
             await self._refresh_user_cache()
-        except Exception as e:  # noqa: BLE001 - a failed refresh reads as "not found" (1.x contract)
-            _LOGGER.debug("User cache refresh on miss failed: %s", e)
-            return None
+        user = self._cached(code, include_pin=include_pin)
+        if user is not None or not refresh_if_missing:
+            return user
+        await self._refresh_user_cache()
         return self._cached(code, include_pin=include_pin)

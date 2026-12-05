@@ -64,6 +64,7 @@ from .model.snapshot import (
     ZoneInfo,
 )
 from .model.state import AreaState, OutputState, SystemItemState, ZoneState
+from .model.users import UserCode, UserProfile
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
@@ -123,6 +124,9 @@ __all__ = [
     "SystemStatus",
     "SystemItemState",
     "Inventory",
+    # User codes and profiles
+    "UserCode",
+    "UserProfile",
     # Results and reply codes
     "ArmResult",
     "FaultedZone",

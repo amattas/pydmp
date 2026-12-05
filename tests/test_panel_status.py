@@ -558,8 +558,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
 
 
 # Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no
-# connection: connect, disconnect and stop_keepalive manage it; get_output creates a handle locally;
-# check_code answers from its cache and reads a failed refresh as "not found".
+# connection: connect, disconnect and stop_keepalive manage it; get_output creates a handle locally.
 _IO_METHODS: dict[str, tuple[object, ...]] = {
     "refresh": (),
     "update_status": (),
@@ -580,6 +579,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "sensor_reset": (),
     "get_user_codes": (),
     "get_user_profiles": (),
+    "check_code": ("1234",),  # an empty cache is read first
 }
 _LOCAL_METHODS = frozenset(
     {
@@ -587,7 +587,6 @@ _LOCAL_METHODS = frozenset(
         "disconnect",
         "stop_keepalive",
         "get_output",
-        "check_code",
     }
 )
 

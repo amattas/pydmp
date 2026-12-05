@@ -266,10 +266,11 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "areas-duplicate-page (Areas ?WA<aa>: a page of already-listed rows only ends the walk)",
+            "areas-duplicate-page (Areas ?WA<aa>: only *WA-- ends the walk; a page of already-listed rows raises)",
             ScanCase(
                 Scenario(),
-                areas=_areas(FakeArea(1, "A")),
+                error=DMPInvalidResponseError,
+                match="repeated already-listed records",
                 sent={"?WA": ("?WA01", "?WA02")},
                 scripts=(("?WA01", "*WA01N---A\x1e--"), ("?WA02", "*WA01N---A\x1e--")),
             ),

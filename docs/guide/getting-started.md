@@ -52,6 +52,8 @@ await o.pulse()
 
 `connect()` reads the panel's version (`? `) and identity (`?ZX1`) once and keeps them as `panel.identity`;
 reading it sends nothing, it is read again on every new connection, and it stays readable after `disconnect()`.
+A failed `connect()` clears it (reading it then raises `DMPConnectionError`), so it never describes an earlier
+panel.
 
 ```python
 identity = panel.identity

@@ -94,10 +94,11 @@ class _PanelCore:
         """MAC, serial, model, firmware level and build date, read once by each successful ``connect()``.
 
         Reading it sends nothing. It stays readable after ``disconnect()`` (for diagnostics) and is read again on
-        every new connection, so a reconnect refreshes it.
+        every new connection, so a reconnect refreshes it. Every ``connect()`` call clears it first, so after a
+        failed one it never describes an earlier panel.
 
         Raises:
-            DMPConnectionError: If the panel has never connected.
+            DMPConnectionError: If no ``connect()`` has succeeded, or the latest one failed.
         """
         if self._identity is None:
             raise DMPConnectionError("not connected")
@@ -130,7 +131,7 @@ class _PanelCore:
         session = Session(account=account)
         registry.LOGIN.build(key=remote_key)
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
-        self._last_snapshot = None
+        self._last_snapshot = self._identity = None
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:

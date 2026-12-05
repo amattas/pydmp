@@ -9,13 +9,14 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import replace
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
+from pydmp.testing.s3 import s3_body, s3_frame
 
 from .bench import PanelTarget, select_bench_target
 from .fake_client import BANNER, LOGIN, PLUS_V, SILENCE, STAR_H, H, MakeFake, Step, raw_exchange
@@ -24,6 +25,17 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
+
+REFERENCE_S3_BODY: Final = 'Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\'
+"""The docs/protocol.md "Realtime events" example body (41 characters; with CR, ``LLL`` = 042)."""
+REFERENCE_S3_FRAME: Final = b'\x02F14D      1 &00000Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\\r'
+"""That body in a full PC Log frame: account ``    1``, ``&00000``.
+
+The CRC ``F14D`` was computed by hand with ``testing.crc.crc16_arc`` (pinned by the catalogue check value)
+over the bytes after the CRC field: from the first ``SP`` after ``CRC4`` through the final ``\\``, CR
+excluded ("CRC-16/ARC … over the rest of the line after the CRC field"). It was never produced by
+``s3_frame``, so the builder and ``events.frame`` cannot share a misreading of the span.
+"""
 
 
 @pytest.mark.parametrize(
@@ -210,6 +222,16 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             data("12345", "WQ", ["001OSIREN"], "---", nul=False),
             b"\x02@ 12345*WQ001OSIREN\x1e---\r",
             id="Outputs ?WQ: data rows end in 0x1E, fixed tail, NUL optional",
+        ),
+        pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN').encode("ascii"),
+            REFERENCE_S3_BODY.encode("ascii"),
+            id="Realtime events: reference example body, LLL 042 counts Z through CR",
+        ),
+        pytest.param(
+            s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
+            REFERENCE_S3_FRAME,
+            id="Realtime events: STX CRC4 SP SP acct5 SP &min5 body CR, CRC over the rest of the line",
         ),
     ],
 )

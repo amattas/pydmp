@@ -1,7 +1,11 @@
 """Protocol-accurate fake DMP panel for tests (public).
 
-Semver-stable: the names in ``__all__``, ``frames.reply``/``nak``/``data`` and ``crc.crc16_arc``;
-every other name in this package is an implementation detail.
+Semver-stable: the names in ``__all__``, ``frames.reply``/``nak``/``data``, ``crc.crc16_arc`` and
+``s3.s3_body``/``s3_frame``; every other name in this package is an implementation detail.
+
+``S3Client`` plays the panel's side of a Serial 3 connection against a ``DMPStatusServer``: frames
+built with ``s3.s3_frame`` (this package's own CRC-16/ARC) go out, the listener's ACK/NAK replies come
+back.
 
 ``FakePanel`` serves a :class:`Scenario` on a loopback socket from its own thread, applying the session
 rules and paging of docs/protocol.md, and records every request and every protocol violation
@@ -31,7 +35,8 @@ Example:
     ...     panel = DMPPanel(port=fake.port)
 """
 
+from .s3 import S3Client
 from .scenario import FakeArea, FakeOutput, FakeZone, Scenario
 from .server import FakePanel
 
-__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeZone", "Scenario"]
+__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeZone", "S3Client", "Scenario"]

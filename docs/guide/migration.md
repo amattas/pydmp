@@ -108,12 +108,13 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    `DMPAuthenticationError` with `reason` set to `AuthFailure.WRONG_KEY`, `NOT_ALLOWED`, `BUSY` or
    `ACCOUNT_MISMATCH`. Start a re-authentication only when `exc.requires_reauth` is true (wrong key);
    treat `BUSY` and `NOT_ALLOWED` as "retry later" and `ACCOUNT_MISMATCH` as a configuration error.
-2. **Other login replies are connection errors.** An empty reply, `--` or any unexpected reply raises
+2. **Other login replies are connection errors.** An empty reply, `--`, `+V` or any unexpected reply raises
    `DMPConnectionError`; no reply raises `DMPTimeoutError`. The socket is closed and `connect()` can be
    called again on the same instance.
 3. **Session expiry is reported.** When the panel ends an idle session (unsolicited `+V`), the
    keep-alive disconnects and calls `on_disconnect` with `DMPSessionExpiredError` (a
    `DMPConnectionError`); a command sent on an expired session raises it without reaching the panel.
+   `is_connected` is False from the `+V` on, and `connect()` logs in again on a new socket.
 4. **The keep-alive checks the panel's answer.** `start_keepalive()` now requires `*H`; after 3
    consecutive missing or wrong replies it disconnects and calls `on_disconnect` with
    `DMPTimeoutError`. The interval is measured from send to send.

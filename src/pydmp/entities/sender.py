@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING, Protocol
 
 from ..model.results import ArmResult
+from ..model.state import OutputState
 
 if TYPE_CHECKING:
     from ..model.snapshot import PanelSnapshot
@@ -30,7 +31,7 @@ class CommandSender(Protocol):
     async def restore_zone(self, zone: int) -> None:
         """Restore a zone (``!Y``)."""
 
-    async def set_output(self, selector: int | str, mode: str) -> None:
+    async def set_output(self, selector: int | str, mode: OutputState) -> None:
         """Set an output (``!Q``)."""
 
     async def refresh(self) -> "PanelSnapshot":

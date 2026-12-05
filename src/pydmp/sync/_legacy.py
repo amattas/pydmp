@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Concatenate, Self, final
 
 from .._compat import deprecated
 from ..entities import Area, Output, Zone
-from ..model.state import AreaState, ZoneState
+from ..model.state import AreaState, OutputState, ZoneState
 from ..panel import DMPPanel
 from ._adapter import _sync_property
 from ._runner import LoopThread
@@ -203,7 +203,7 @@ class OutputSync(_EntityShim):
     is_on = _sync_property(Output.is_on)
     is_off = _sync_property(Output.is_off)
 
-    @deprecated('DMPPanelSync.set_output(n, "S")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.STEADY)")
     def turn_on_sync(self) -> None:
         """Turn this output on (steady, ``!Q<SSS>S``).
 
@@ -211,9 +211,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, "S")
+        self._facade.set_output(self._target.selector, OutputState.STEADY)
 
-    @deprecated('DMPPanelSync.set_output(n, "O")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.OFF)")
     def turn_off_sync(self) -> None:
         """Turn this output off (``!Q<SSS>O``).
 
@@ -221,9 +221,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, "O")
+        self._facade.set_output(self._target.selector, OutputState.OFF)
 
-    @deprecated('DMPPanelSync.set_output(n, "P")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.PULSE)")
     def pulse_sync(self) -> None:
         """Pulse this output (``!Q<SSS>P``).
 
@@ -231,9 +231,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, "P")
+        self._facade.set_output(self._target.selector, OutputState.PULSE)
 
-    @deprecated("DMPPanelSync.set_output(n, mode)")
+    @deprecated("DMPPanelSync.set_output(selector, mode)")
     def set_mode_sync(self, mode: str) -> None:
         """Set this output's mode (``!Q<SSS><M>``).
 
@@ -241,17 +241,19 @@ class OutputSync(_EntityShim):
             mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal.
 
         Raises:
-            DMPInvalidParameterError: If the mode is invalid (nothing is sent).
+            ValueError: If the mode is not an output letter (nothing is sent).
+            DMPInvalidParameterError: If the letter is not a command mode (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, mode)
+        self._facade.set_output(self._target.selector, OutputState(mode))
 
-    @deprecated("DMPPanelSync.set_output(n, …) with the mode chosen from output.is_on")
+    @deprecated("DMPPanelSync.set_output(selector, …) with the mode chosen from output.state")
     def toggle_sync(self) -> None:
-        """Turn this output off when it is on, else on (steady).
+        """Turn this output off when it is active, on (steady) when it is off.
 
         Raises:
+            DMPInvalidParameterError: If the state is unknown or a panic state (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """

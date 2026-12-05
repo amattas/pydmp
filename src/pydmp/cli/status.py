@@ -64,8 +64,8 @@ async def get_outputs(panel: DMPPanel, out: Reporter) -> None:
     outputs = await panel.get_outputs()
     table = listing("Outputs", "Code", "State")
     for output in outputs:
-        code = output.state
-        table.add_row(str(output.number), output.name or f"Output {output.number}", code, OUTPUT_STATUS.get(code, code))
+        state = _state_text(OUTPUT_STATUS, output.state)
+        table.add_row(output.selector, output.name or f"Output {output.selector}", output.state or "", state)
     out.table(table, "outputs", [output.to_dict() for output in outputs])
 
 

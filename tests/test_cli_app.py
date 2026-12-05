@@ -17,6 +17,7 @@ import pydmp.cli as cli
 from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
+from pydmp.model.state import OutputState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
@@ -249,8 +250,9 @@ class _Zone:
 class _Output:
     def __init__(self, n: int) -> None:
         self.number = n
+        self.selector = f"{n:03d}"
         self.name = f"Out{n}"
-        self.state = "ON"
+        self.state = OutputState.STEADY
 
     def to_dict(self) -> dict[str, object]:
         return {"number": self.number, "name": self.name, "state": self.state}
@@ -280,9 +282,6 @@ class _StatusPanel(MinimalPanel):
     async def get_zones(self) -> list[_Zone]:
         return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
 
-    async def update_output_status(self) -> None:
-        return None
-
     async def get_outputs(self) -> list[_Output]:
         return [_Output(1), _Output(2)]
 
@@ -290,7 +289,7 @@ class _StatusPanel(MinimalPanel):
         return None
 
 
-_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "ON"}, {"number": 2, "name": "Out2", "state": "ON"}]
+_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
 _AREAS_JSON = [
     {

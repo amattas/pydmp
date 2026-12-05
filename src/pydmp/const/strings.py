@@ -6,7 +6,7 @@ exposes English strings. A future enhancement could expose
 per‑locale mappings and a simple selection mechanism.
 """
 
-from ..model.state import AreaState, ZoneState
+from ..model.state import AreaState, OutputState, ZoneState
 
 # Status text, split by entity to avoid ambiguity (e.g., 'S'); keyed by the state enums, which are the
 # wire letters, so a letter looks up the same text.
@@ -29,13 +29,16 @@ ZONE_STATUS: dict[ZoneState, str] = {
 }
 
 
-# Outputs: ON/OF/PL/TP/MO (derived from *WQ and realtime)
-OUTPUT_STATUS: dict[str, str] = {
-    "ON": "On",
-    "OF": "Off",
-    "PL": "Pulse",
-    "TP": "Temporal",
-    "MO": "Momentary/Wink",
+# Outputs: the ?WQ letters O/S/P/T/W/a/t, and M, a command mode only (docs/protocol.md "Outputs ?WQ<sss>").
+OUTPUT_STATUS: dict[OutputState, str] = {
+    OutputState.OFF: "Off",
+    OutputState.STEADY: "Steady",
+    OutputState.PULSE: "Pulse",
+    OutputState.TEMPORAL: "Temporal",
+    OutputState.WINK: "Wink",
+    OutputState.PANIC_ALARM: "Panic Alarm",
+    OutputState.PANIC_TEST: "Panic Test",
+    OutputState.MOMENTARY: "Momentary",
 }
 
 

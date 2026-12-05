@@ -115,6 +115,18 @@ def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violat
     return [wq_page(scenario, body[3:]) or "--"]
 
 
+def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!Q<sss><m>``: ``+Q`` for a listed output or door and for ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+
+    The panel accepts any mode letter, so the fake does too; favorites and groups are not modelled.
+    """
+    del session, violate
+    selector, mode = body[2:-1], body[-1:]
+    silence = selector == "000" and mode == "O"
+    listed = len(body) == len("!Q000O") and selector in {output.selector for output in scenario.outputs}
+    return ["+Q" if silence or listed else "-Q"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "!V2": _login,
     "!V0": _logout,
@@ -123,4 +135,5 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "?WA": _areas,
     "?WX": _inventory,
     "?WQ": _outputs,
+    "!Q": _set_output,
 }

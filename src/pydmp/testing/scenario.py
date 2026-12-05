@@ -189,7 +189,7 @@ DEFAULT_ZONES: Final = (
     FakeZone(2, "BACK DOOR", area=1),
     FakeZone(3, "HALL MOTION", area=2),
 )
-DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"))
+DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
 
 
 @dataclass(frozen=True)

@@ -120,6 +120,7 @@ class DMPPanelSync:
     bypass_zone = _sync(DMPPanel.bypass_zone)
     restore_zone = _sync(DMPPanel.restore_zone)
     set_output = _sync(DMPPanel.set_output)
+    silence_alarm = _sync(DMPPanel.silence_alarm)
     sensor_reset = _sync(DMPPanel.sensor_reset)
     get_user_codes = _sync(DMPPanel.get_user_codes)
     get_user_profiles = _sync(DMPPanel.get_user_profiles)

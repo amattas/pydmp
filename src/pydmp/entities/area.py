@@ -79,7 +79,7 @@ class Area:
         old_state, self._state = self._state, parse_state(AreaState, state)
         if name:
             self.name = name
-        if old_state != self._state:
+        if old_state is not None and old_state != self._state:  # the first read is not a change
             _LOGGER.info("Area %s state changed: %s → %s", self.number, old_state, self._state)
 
     def update_from(self, info: "AreaInfo") -> None:

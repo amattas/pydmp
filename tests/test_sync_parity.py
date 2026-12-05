@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import threading
 from dataclasses import dataclass, field
@@ -12,6 +13,7 @@ import pytest
 from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
+from pydmp.status_server import S3Message
 from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
@@ -21,6 +23,7 @@ from tests.fakes import wait_until
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pydmp.panel.events import EventCallback
     from pydmp.testing import FakePanel
 
 
@@ -41,7 +44,6 @@ PAIRS = [
         "panel",
         DMPPanel,
         DMPPanelSync,
-        excluded={"attach_status_server": "Task 4", "detach_status_server": "Task 4"},
         sync_only=frozenset({"close"}),
     ),
     ParityCase(
@@ -171,6 +173,44 @@ def _legacy_script(fake: FakePanel) -> None:
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
 
 
+class _ListenerDouble:
+    """A Serial 3 listener on its own thread and loop, with just the two subscription methods."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[EventCallback] = []
+
+    def register_callback(self, cb: EventCallback) -> None:
+        self.callbacks.append(cb)
+
+    def remove_callback(self, cb: EventCallback) -> None:
+        self.callbacks.remove(cb)
+
+    def deliver(self, msg: S3Message) -> None:
+        """Run every callback on a fresh event loop in a second thread, as a listener would."""
+
+        async def run() -> None:
+            for cb in list(self.callbacks):
+                await cb(msg)
+
+        thread = threading.Thread(target=asyncio.run, args=(run(),))
+        thread.start()
+        thread.join()
+
+
+def _panel_status_server(fake: FakePanel) -> None:
+    fake.script("?P=0000", "*P=----")
+    listener = _ListenerDouble()
+    with _panel(fake) as panel:
+        panel.attach_status_server(listener)
+        panel.attach_status_server(listener)  # idempotent
+        # A user-code change (Zu) refreshes the user cache: ?P= paging runs on the panel loop.
+        listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
+        wait_until(lambda: b"?P=0000" in _bodies(fake))
+        panel.detach_status_server(listener)
+        assert listener.callbacks == []
+    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
+
+
 def _transport_request(fake: FakePanel) -> None:
     fake.script("!E001", "+E")
     idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
@@ -192,6 +232,7 @@ def _transport_request(fake: FakePanel) -> None:
     [
         pytest.param(_panel_control, None, id="panel-control"),
         pytest.param(_panel_keepalive, None, id="panel-keepalive"),
+        pytest.param(_panel_status_server, None, id="panel-status-server"),
         pytest.param(_legacy_script, None, id="legacy-script"),
         pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),
     ],

@@ -4,9 +4,9 @@ from typing import Final, Literal
 
 import click
 
+from .. import DMPPanel
 from ..const.commands import DMPCommand
 from ..exceptions import DMPZoneError
-from ..panel import DMPPanel
 from ._render import Reporter
 from ._runner import panel_command
 

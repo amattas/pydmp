@@ -1,7 +1,6 @@
 from __future__ import annotations
 
-import asyncio
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -11,18 +10,12 @@ from pydmp.exceptions import (
     DMPInvalidParameterError,
 )
 from pydmp.panel import DMPPanel
-from pydmp.panel_sync import AreaSync, OutputSync, ZoneSync
 from tests.fakes import cast_panel
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
-
-    from pydmp.panel_sync import DMPPanelSync
     from pydmp.testing import FakePanel
 
-T = TypeVar("T")
 EntityClass = type[Area] | type[Zone] | type[Output]
-SyncEntityClass = type[AreaSync] | type[ZoneSync] | type[OutputSync]
 
 
 class _FakePanel:
@@ -33,13 +26,6 @@ class _FakePanel:
 
     async def update_status(self) -> None:
         self.updated = True
-
-
-class _SyncPanel:
-    """Fake sync panel that drives coroutines via the default event loop."""
-
-    def _run(self, coro: Coroutine[object, object, T]) -> T:
-        return asyncio.run(coro)
 
 
 # ---------------------------------------------------------------------------
@@ -85,40 +71,6 @@ async def test_entity_constructor_validation_and_state_updates(
     e2 = entity_cls(p2, valid_number, name="Orig2")
     await cast("Area | Zone", e2).get_state()
     assert raw_panel.updated is True
-
-
-# ---------------------------------------------------------------------------
-# Sync-wrapper accessor/repr trio
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("entity_cls", "sync_cls", "class_name"),
-    [
-        (Area, AreaSync, "AreaSync"),
-        (Zone, ZoneSync, "ZoneSync"),
-        (Output, OutputSync, "OutputSync"),
-    ],
-)
-def test_entity_sync_accessors_and_repr(
-    entity_cls: EntityClass,
-    sync_cls: SyncEntityClass,
-    class_name: str,
-) -> None:
-    p = cast_panel(_FakePanel())
-    e = entity_cls(p, 2, name="Two", state="D")
-    sync_panel = cast("DMPPanelSync", _SyncPanel())
-    if sync_cls is AreaSync:
-        s: AreaSync | ZoneSync | OutputSync = AreaSync(cast("Area", e), sync_panel)
-    elif sync_cls is ZoneSync:
-        s = ZoneSync(cast("Zone", e), sync_panel)
-    else:
-        s = OutputSync(cast("Output", e), sync_panel)
-    assert s.number == 2
-    assert s.name == "Two"
-    assert s.state == "D"
-    assert isinstance(repr(s), str)
-    assert class_name in repr(s)
 
 
 # ---------------------------------------------------------------------------

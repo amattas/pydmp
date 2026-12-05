@@ -380,6 +380,7 @@ def _io_coroutines() -> list[str]:
     return sorted(public - _LOCAL_METHODS)
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
 @pytest.mark.parametrize("method", _io_coroutines())
 async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
     # The panel was connected and is now down, so only the method's own connection guard can

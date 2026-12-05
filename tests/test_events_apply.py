@@ -114,11 +114,14 @@ async def _load_users(panel: DMPPanel, fake: FakePanel) -> None:
 
 
 async def _zx(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
-    del fake
     panel.attach_status_server(server)
     await client.send(ZX_1)
     await _until(lambda: panel.zone(1).state == "X")
     assert panel.zone(1).name == "FRONT DOOR"
+    # No consumer loaded the user cache: a Zu (forgeable, like any frame) sets off no ?P= scan.
+    await client.send(ZU)
+    await asyncio.sleep(0.2)
+    assert _user_scans(fake) == 0
 
 
 async def _zu(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
@@ -226,7 +229,7 @@ async def listener() -> AsyncIterator[DMPStatusServer]:
 @pytest.mark.parametrize(
     "scenario",
     [
-        pytest.param(_zx, id="Zx"),
+        pytest.param(_zx, id="Zx-and-Zu-without-loaded-cache"),
         pytest.param(_zu, id="Zu"),
         pytest.param(_detach, id="detach"),
         pytest.param(_foreign_account, id="foreign-account-ignored"),

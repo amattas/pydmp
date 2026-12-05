@@ -1,126 +1,44 @@
 """``PanelSupervisor``: keep a panel connected, with backoff, re-login after ``+V`` and availability.
 
-The first :meth:`PanelSupervisor.start` connects once and raises on failure (it never retries). Once
-connected, the keep-alive reports a lost connection; the supervisor then reconnects on its own task: at
-once after the panel's ``+V`` on a session that lived at least the first backoff delay (idle expiry,
-availability stays ``AVAILABLE``), otherwise after each :class:`Backoff` delay. A loss of the new
-connection while the reconnect still runs (during ``resync`` or an availability callback) is not dropped:
-it starts the next round. A wrong key or account (``-VC``, ``-VU``) is terminal (``AUTH_FAILED``);
-``-VB``, ``-VA`` and every other error retry. :meth:`PanelSupervisor.stop` ends reconnecting, even when
-called from a callback or ``resync``.
+:meth:`PanelSupervisor.start` connects once and raises on failure (never retried). A connection the keep-alive
+reports lost is reconnected on the supervisor's own task: at once after a ``+V`` on a session that lived at least
+the first backoff delay (idle expiry; availability stays ``AVAILABLE``), else after each :class:`Backoff` delay.
+A loss of the new connection while the reconnect still runs (``resync``, a callback) starts the next round.
+``-VC``/``-VU`` are terminal (``AUTH_FAILED``); every other error retries. :meth:`PanelSupervisor.stop` ends
+reconnecting, even from a callback or ``resync``.
 """
 
 import asyncio
 import logging
-import math
-from collections.abc import Awaitable, Callable, Iterator
-from dataclasses import dataclass, field
-from enum import StrEnum
-from typing import Final, Protocol, Self, final
+from collections.abc import Awaitable, Callable
+from typing import Self, final
 
-from ..exceptions import (
-    DMPAuthenticationError,
-    DMPConnectionError,
-    DMPError,
-    DMPInvalidParameterError,
-    DMPSessionExpiredError,
-)
+from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
 from ..model.types import Unsubscribe
-from ..wire.codes import AuthFailure
-from .keepalive import Clock, MonotonicClock, call_maybe_async
+from ._supervision import (
+    TERMINAL,
+    Availability,
+    AvailabilityCallback,
+    AvailabilityReporter,
+    Backoff,
+    PanelCredentials,
+    SupervisedPanel,
+    failed_availability,
+    run_resync,
+)
+from .keepalive import Clock, MonotonicClock
+
+__all__ = [
+    "TERMINAL",
+    "Availability",
+    "AvailabilityCallback",
+    "Backoff",
+    "PanelCredentials",
+    "PanelSupervisor",
+    "SupervisedPanel",
+]
 
 _LOGGER = logging.getLogger(__name__)
-
-TERMINAL: Final = frozenset({AuthFailure.WRONG_KEY, AuthFailure.ACCOUNT_MISMATCH})
-"""Login refusals that retrying never fixes."""
-
-type AvailabilityCallback = Callable[[Availability, DMPError | None], Awaitable[None] | None]
-"""Called with the new availability and the error behind it (``None`` when available or stopped)."""
-
-
-class Availability(StrEnum):
-    """Whether the supervised panel can be used."""
-
-    STOPPED = "stopped"
-    AVAILABLE = "available"
-    UNAVAILABLE = "unavailable"
-    AUTH_FAILED = "auth_failed"
-
-
-@final
-@dataclass(frozen=True, slots=True, kw_only=True)
-class PanelCredentials:
-    """Where and how to log in; the key never appears in ``repr``.
-
-    Attributes:
-        host: Panel IP address or hostname.
-        account: Panel account, 1-5 digits.
-        remote_key: Remote key, at most 8 printable ASCII bytes.
-    """
-
-    host: str
-    account: str
-    remote_key: str = field(repr=False)
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Backoff:
-    """Reconnect delays: ``initial``, multiplied by ``factor`` after each failure, capped at ``maximum``.
-
-    Attributes:
-        initial: First delay in seconds (also how long a session must live before a ``+V`` re-logs in at once).
-        maximum: Largest delay in seconds.
-        factor: Growth factor per failed attempt.
-
-    Raises:
-        DMPInvalidParameterError: Unless ``0 < initial <= maximum`` and ``factor >= 1``, all finite (a zero or
-            shrinking delay would send ``!V2`` as fast as connections fail).
-    """
-
-    initial: float = 10.0
-    maximum: float = 300.0
-    factor: float = 2.0
-
-    def __post_init__(self) -> None:
-        """Reject delays that never back off."""
-        finite = all(math.isfinite(value) for value in (self.initial, self.maximum, self.factor))
-        if not (finite and 0 < self.initial <= self.maximum and self.factor >= 1):
-            raise DMPInvalidParameterError("backoff: need finite 0 < initial <= maximum and factor >= 1")
-
-    def delays(self) -> Iterator[float]:
-        """Yield the delays forever: 10, 20, 40, 80, 160, 300, 300, … with the defaults.
-
-        Yields:
-            The next delay in seconds.
-        """
-        delay = self.initial
-        while True:
-            yield min(delay, self.maximum)
-            delay *= self.factor
-
-
-class SupervisedPanel(Protocol):
-    """What the supervisor needs from a panel (``DMPPanel`` satisfies it)."""
-
-    @property
-    def is_connected(self) -> bool:
-        """Whether the panel is connected."""
-        ...
-
-    async def connect(self, host: str, account: str, remote_key: str) -> None:
-        """Connect and log in."""
-        ...
-
-    async def disconnect(self) -> None:
-        """Disconnect (safe when not connected)."""
-        ...
-
-    async def start_keepalive(
-        self, interval: float = ..., on_disconnect: Callable[[Exception], Awaitable[None] | None] | None = ...
-    ) -> None:
-        """Start the keep-alive; ``on_disconnect`` is called once after the connection is lost."""
-        ...
 
 
 @final
@@ -151,9 +69,7 @@ class PanelSupervisor:
         self._backoff = backoff or Backoff()
         self._resync = resync
         self._clock: Clock = clock or MonotonicClock()
-        self._availability = Availability.STOPPED
-        self._last_error: DMPError | None = None
-        self._callbacks: list[AvailabilityCallback] = []
+        self._reporter = AvailabilityReporter()
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
         self._lost_again: Exception | None = None
@@ -162,12 +78,12 @@ class PanelSupervisor:
     @property
     def availability(self) -> Availability:
         """The current availability."""
-        return self._availability
+        return self._reporter.availability
 
     @property
     def last_error(self) -> DMPError | None:
         """The error behind the current availability (``None`` when available or stopped)."""
-        return self._last_error
+        return self._reporter.last_error
 
     def on_availability_change(self, callback: AvailabilityCallback) -> Unsubscribe:
         """Call ``callback`` (sync or async) on every availability change; its errors are logged.
@@ -178,13 +94,7 @@ class PanelSupervisor:
         Returns:
             A function that removes the callback.
         """
-        self._callbacks.append(callback)
-
-        def unsubscribe() -> None:
-            if callback in self._callbacks:
-                self._callbacks.remove(callback)
-
-        return unsubscribe
+        return self._reporter.subscribe(callback)
 
     async def start(self) -> None:
         """Connect once and start the keep-alive; a failure is raised, never retried.
@@ -205,7 +115,7 @@ class PanelSupervisor:
             await self._connect()
         except DMPError as exc:
             await self._panel.disconnect()
-            await self._set(_failed(exc), exc)
+            await self._set(failed_availability(exc), exc)
             raise
         if self._stopping:  # stop() ran while connecting
             await self._panel.disconnect()
@@ -242,7 +152,7 @@ class PanelSupervisor:
             The representation.
         """
         creds = self._credentials
-        return f"<PanelSupervisor {creds.host} account {creds.account} {self._availability}>"
+        return f"<PanelSupervisor {creds.host} account {creds.account} {self.availability}>"
 
     async def _cancel_reconnect(self) -> None:
         task, self._task = self._task, None
@@ -257,10 +167,7 @@ class PanelSupervisor:
         self._connected_at = self._clock.monotonic()
 
     def _on_lost(self, error: Exception) -> None:
-        """Keep-alive callback: it runs inside the keep-alive task, so it only spawns the reconnect.
-
-        A loss reported while the reconnect still runs is the new connection's: it is kept for that task.
-        """
+        """Keep-alive callback (in its task: only spawn); a loss during a running reconnect is kept for it."""
         if self._stopping:
             return
         if self._task is not None and not self._task.done():
@@ -297,7 +204,7 @@ class PanelSupervisor:
             await self._resync_checked()
         except DMPError as exc:
             await self._panel.disconnect()
-            state = _failed(exc)
+            state = failed_availability(exc)
             await self._set(state, exc)
             return state if state is Availability.AUTH_FAILED else None
         _LOGGER.info("Panel reconnected")
@@ -311,13 +218,7 @@ class PanelSupervisor:
             DMPError: From ``resync``, the reported loss, or ``DMPConnectionError`` for any other failure.
         """
         if self._resync is not None:
-            try:
-                await self._resync()
-            except DMPError:
-                raise
-            except Exception as exc:  # task boundary (spec §5.4): consumer code must not end the reconnect
-                _LOGGER.exception("Supervisor resync failed")
-                raise DMPConnectionError(f"resync failed: {type(exc).__name__}") from exc
+            await run_resync(self._resync)
         lost = self._lost_again
         if not self._stopping and (lost is not None or not self._panel.is_connected):
             raise lost if isinstance(lost, DMPError) else DMPConnectionError("Connection lost during resync")
@@ -325,19 +226,4 @@ class PanelSupervisor:
     async def _set(self, availability: Availability, error: DMPError | None) -> None:
         if self._stopping and availability is not Availability.STOPPED:  # stop() ran inside resync
             return
-        self._last_error = error
-        if availability is self._availability:
-            return
-        self._availability = availability
-        for callback in list(self._callbacks):
-            if self._availability is not availability:  # a callback stopped the supervisor: no stale news
-                return
-            try:
-                await call_maybe_async(callback, availability, error)
-            except Exception:  # task boundary (spec §5.4): a failing user callback is logged, never raised
-                _LOGGER.exception("Availability callback failed")
-
-
-def _failed(error: DMPError) -> Availability:
-    terminal = isinstance(error, DMPAuthenticationError) and error.reason in TERMINAL
-    return Availability.AUTH_FAILED if terminal else Availability.UNAVAILABLE
+        await self._reporter.report(availability, error)

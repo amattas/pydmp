@@ -19,7 +19,6 @@ from pydmp.const import (
     DMPUserCodeEvent,
     DMPZoneEvent,
 )
-from pydmp.const.strings import SYSTEM_MESSAGES
 from pydmp.events.model import S3Message
 from pydmp.events.parser import parse_s3_message
 
@@ -51,12 +50,12 @@ PARSE_CASES: list[ParserCase] = [
         "Zc",
         {"code_enum": DMPRealTimeStatusEvent.OUTPUT_ON, "device": "002", "device_name": "OUT2"},
     ),
-    # Zs: "Number is in the type field" (\t 072); the type code carries no quote.
+    # Zs: "Number is in the type field" (\t 070); the type code carries no quote. 070 has no known text.
     (
         "system-message",
-        _msg("Zs", "072", "t 072"),
+        _msg("Zs", "070", "t 070"),
         "Zs",
-        {"system_code": "072", "system_text": SYSTEM_MESSAGES["072"], "code_enum": None},
+        {"system_code": "070", "system_text": None, "code_enum": None},
     ),
     ("unknown-category", _msg("Z?", None), None, {"code_enum": None}),
     (
@@ -79,6 +78,8 @@ PARSE_CASES: list[ParserCase] = [
         "Zq",
         {"code_enum": DMPArmingEvent.DISARMED, "user": 123, "user_name": "JOHN", "area": "002", "area_number": 2},
     ),
+    # The reference names "e… qualifiers" but gives no layout after the e: `e "AC` (all areas armed, from
+    # the LT-1959 constant) is an assumption **[bench]** until a Zq capture confirms it (bench item 8).
     (
         "qualifier-e",
         _msg("Zq", "CL", 't "CL', 'u 00001"ADMIN', 'a 001"MAIN', 'e "AC'),

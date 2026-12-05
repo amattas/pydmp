@@ -66,7 +66,8 @@ class ParsedEvent:
         zone_number: ``zone`` as an ``int``.
         user: User number (``u`` sub-message) as an ``int``.
         user_name: User name.
-        qualifiers: The text of each ``e`` sub-message after the ``e``, separator and quote removed (``"AC"``).
+        qualifiers: The text of each ``e`` sub-message after the ``e``, separator and quote removed (``"AC"``);
+            the layout after the ``e`` is not given by the reference **[bench]**.
         minutes_ago: Minutes since the event occurred.
         is_replay: ``minutes_ago > 0``: the panel re-sent an older event (it retries for up to 45 days).
     """

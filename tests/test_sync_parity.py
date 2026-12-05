@@ -22,6 +22,7 @@ from pydmp.events.frame import message_from_body
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.testing import Scenario
+from pydmp.testing.s3 import s3_body
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
 from pydmp.wire.replies import Ack
@@ -229,10 +230,10 @@ def _panel_status_server(fake: FakePanel) -> None:
         panel.attach_status_server(listener)
         panel.attach_status_server(listener)  # idempotent
         # A user-code change (Zu) refreshes the loaded user cache: ?P= paging runs on the panel loop.
-        listener.deliver(parse_s3_message(message_from_body("    1", 'Zu\\012\\t "CH\\')))
+        listener.deliver(parse_s3_message(message_from_body("    1", s3_body("Zu", 't "CH'))))
         wait_until(lambda: _bodies(fake).count(b"?P=0000") == 2)
         # apply_event runs on the facade's loop: a Zx bypass event marks zone 1 bypassed.
-        assert panel.apply_event(parse_s3_message(message_from_body("    1", 'Zx\\020\\z 001"DOOR\\'))) is True
+        assert panel.apply_event(parse_s3_message(message_from_body("    1", s3_body("Zx", 'z 001"DOOR')))) is True
         assert panel.zones[1].state == "X"
         panel.detach_status_server(listener)
         assert listener.callbacks == []

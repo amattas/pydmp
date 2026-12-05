@@ -164,7 +164,9 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
         resent.append(last)
         return last
 
-    walk = ResendWalk(key=lambda output: output.selector, step=step, decode=wq, max_pages=200)
+    # Every page that continues the walk adds one of the 999 + 96 selectors decode_wq_page accepts; + the end page.
+    bound = 999 + 96 + 1
+    walk = ResendWalk(key=lambda output: output.selector, step=step, decode=wq, max_pages=bound)
     walked = [
         output async for page in iter_resend_last(session, registry.OUTPUT_STATUS, 1, walk) for output in page.records
     ]
@@ -177,7 +179,7 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
     for sent_selector, page in zip(resent, pages[1:], strict=True):
         assert page.records[:1], f"?WQ{sent_selector} answered an empty page"
         assert page.records[0].selector == sent_selector, f"?WQ{sent_selector} did not restart at {sent_selector}"
-    assert len(pages) == len(resent) + 1 < 200  # the walk ended within the bound
+    assert len(pages) == len(resent) + 1 <= bound  # the walk ended within the bound
     assert len(selectors) == len(set(selectors))  # no selector repeats
     assert selectors == [output.selector for output in walked]
     assert all(isinstance(output.state, OutputState) for output in snapshot.outputs)

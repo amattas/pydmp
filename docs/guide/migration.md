@@ -26,7 +26,7 @@ A remote key containing a control character (for example a trailing newline) or 
 now rejected with `DMPInvalidParameterError` when `DMPPanel.connect()` or `DMPTransportSync(...)` is called,
 before any connection is opened; 1.x sent it to the panel as is.
 Requests no longer wait an extra second each, so a full status scan is several times faster. `DMPTransport`
-is now an alias of the internal transport and leaves the public API later in 2.0.
+itself was removed later in 2.0 (see "Typed replies and errors").
 
 ### Typed command registry
 
@@ -51,9 +51,44 @@ is now an alias of the internal transport and leaves the public API later in 2.0
   `F01`-`F20`, door `D00`, user numbers above 9999, profiles above 100 and output modes other than
   `O S P M T` raise `DMPInvalidParameterError`.
 
+### Typed replies and errors
+
+1. **`pydmp.protocol` is removed** (`DMPProtocol`, `decode_response`, `last_nak_detail` and the `*Response`
+   dataclasses). Send commands through `DMPPanel`; a refusal raises a `DMPCommandNAKError` subclass whose
+   `code` (`NakCode`) and `text` replace `last_nak_detail`.
+2. **`DMPTransport` and `pydmp.transport` are removed.** Use `DMPPanel` (or `DMPTransportSync`, whose
+   `send_command` now returns a typed reply from `pydmp.wire.replies`, e.g. `KeepAlive()` for `!H`).
+3. **`DMPAreaError`, `DMPZoneError` and `DMPOutputError` now derive from `DMPCommandNAKError`** and are raised
+   only when the panel refuses a command. Connection failures during `Area`/`Zone`/`Output` commands now
+   raise `DMPConnectionError` unwrapped. `arm_areas`/`disarm_areas` refusals raise `DMPAreaError`
+   (previously `DMPConnectionError`); an arm refused because of faulted zones raises `DMPArmRefusedError`
+   with `faulted_zones`. Catching `DMPError` still catches all of them. Command error constructors now take
+   `(command, reply)`, e.g. `DMPZoneError("bypass_zone", Nak(NakCode.XU))` with `Nak` from
+   `pydmp.wire.replies`; tests can instead script the refusal on `pydmp.testing.FakePanel`.
+4. **Replies the library cannot decode raise `DMPInvalidResponseError`**; `--` raises
+   `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`). Previously all
+   three counted as success. A reply that answers a different command (for example `+X` to an arm) also
+   raises `DMPInvalidResponseError`.
+5. **`DMPPanel.arm_areas` returns `ArmResult`** (`areas`, and `bypassed`/`forced` for `+CB`/`+CF`) instead
+   of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
+6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,
+   `Zone`, `Output` (and `AreaSync`, `ZoneSync`, `OutputSync`) from `pydmp`. `DEFAULT_PORT` is now
+   `pydmp.DEFAULT_PORT`. `DMPResponse` is removed from `pydmp.const.responses`. The exceptions, `ArmResult`,
+   `FaultedZone`, `AuthFailure` and `NakCode` are importable from `pydmp`.
+7. **CLI:** `set-zone-bypass`/`set-zone-restore` error text now reads
+   `bypass_zone refused by panel (-XU): Unused zone.`, and `--json` errors for a panel refusal add a `code`
+   field (`{"ok": false, "error": "…", "code": "XU"}`).
+8. **CLI exit codes:** each `DMPError` subclass now exits with its own code ≥ 3 (table in the
+   [CLI guide](cli.md#exit-codes)); 1 remains the fallback for any other failure; 2 is click's usage error
+   and is never used for a library error. Scripts that tested for exit 1 should test for non-zero or the
+   specific code.
+
+The panel login is unchanged in this release: a refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not
+detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for it.
+
 ## Removed Aliases
 
-- `DMPConnection` - use `DMPTransport`
+- `DMPConnection` - use `DMPPanel` (or `DMPTransportSync` for one raw session)
 - `DMPConnectionSync` - use `DMPTransportSync`
 - `DMPCommandNAK` - use `DMPCommandNAKError`
 
@@ -61,19 +96,19 @@ These were transitional names kept during refactors and are now removed to keep 
 
 ## Panel Command Shim Removed
 
-`DMPPanel` no longer falls back to a connection object that implements a `send_command(...)` coroutine. The panel always uses its configured `DMPTransport` and `DMPProtocol` to encode and send bytes.
-
-If you previously injected a stub connection with a `send_command` for tests, update your tests to either:
-
-- Patch `panel._send_command` to route through your stub, or
-- Provide a lightweight fake `DMPTransport`/`DMPProtocol` if you want to exercise encoding/decoding.
-
-Example (tests):
+`DMPPanel` no longer falls back to a connection object that implements a `send_command(...)` coroutine, and
+it has no private send hook to patch. To exercise the panel in tests, run it against
+`pydmp.testing.FakePanel`, a protocol-accurate fake panel on a loopback socket, and script the replies
+you need:
 
 ```python
-panel = DMPPanel()
-panel._connection = FakeConnection()
-panel._send_command = panel._connection.send_command
+from pydmp import DMPPanel
+from pydmp.testing import FakePanel
+
+with FakePanel() as fake:
+    fake.script("!X005", "-XU")  # the next !X005 is refused: Unused zone
+    panel = DMPPanel(port=fake.port)
+    await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
 ```
 
 ## Notes on Legacy Fields

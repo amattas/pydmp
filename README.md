@@ -214,19 +214,21 @@ is_on = output.is_on
 
 Recent cleanup removed temporary compatibility aliases and shims. Update your code as follows:
 
-- Replace `DMPConnection` with `DMPTransport`.
+- Replace `DMPConnection` with `DMPPanel` (or `DMPTransportSync` for one raw session).
 - Replace `DMPConnectionSync` with `DMPTransportSync`.
 - Use `DMPCommandNAKError` (the `DMPCommandNAK` alias was removed).
-- `DMPPanel` no longer falls back to a connection object that implements `send_command`. Tests or callers that injected a stub connection should either:
-  - Patch `panel._send_command` directly to your async stub, or
-  - Provide a proper `DMPTransport` + `DMPProtocol` if exercising the full path.
-
-Examples (tests):
+- 2.0 removes `DMPProtocol`, `DMPTransport` and the private `_send_command`; every panel refusal raises a
+  typed `DMPCommandNAKError` subclass. See the [migration guide](docs/guide/migration.md).
+- To test against a panel, use `pydmp.testing.FakePanel` and script the replies you need:
 
 ```python
-panel = DMPPanel()
-panel._connection = FakeConnection()
-panel._send_command = panel._connection.send_command  # route through fake
+from pydmp import DMPPanel
+from pydmp.testing import FakePanel
+
+with FakePanel() as fake:
+    fake.script("!X005", "-XU")  # the next !X005 is refused: Unused zone
+    panel = DMPPanel(port=fake.port)
+    await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
 ```
 
 ## CLI Usage
@@ -311,19 +313,19 @@ pydmp listen --json --duration 10 | jq
 
 ```
 pydmp/
-├── transport.py         # Async TCP transport (raw bytes I/O)
-├── transport_sync.py    # Sync wrapper (transport + protocol)
-├── protocol.py          # DMP protocol encoder/decoder
-├── crypto.py            # LFSR encryption
-├── panel.py             # Async panel controller
-├── panel_sync.py        # Sync panel controller
+├── wire/                # Request specs (registry), framing, typed replies, page parsers
+├── session/             # TCP transport and Session (typed request/reply, cursor locks)
+├── panel/               # Async panel controller (DMPPanel)
+├── entities/            # Area, Zone and Output handles
+├── model/               # Result types (ArmResult, FaultedZone)
+├── transport_sync.py    # Sync session wrapper
+├── crypto.py            # LFSR obfuscation of user codes
+├── panel_sync.py        # Sync panel controller and sync entity wrappers
 ├── status_server.py     # Serial 3 (S3) realtime listener
 ├── status_parser.py     # Parse S3 Z-frames to typed events
 ├── user.py              # User code model
 ├── profile.py           # User profile model
-├── area.py              # Area abstraction
-├── zone.py              # Zone abstraction
-├── output.py            # Output abstraction
+├── testing/             # FakePanel: protocol-accurate fake panel for tests
 ├── const/               # Constants (states, types, commands)
 ├── exceptions.py        # Exception hierarchy
 └── cli/                 # CLI tool (pydmp[cli])
@@ -338,12 +340,17 @@ from pydmp.exceptions import (
     DMPError,  # Base exception
     DMPConnectionError,  # Connection issues
     DMPAuthenticationError,  # Auth failed
+    DMPSessionExpiredError,  # The panel answered +V: session not logged in
     DMPTimeoutError,  # Operation timeout
     DMPProtocolError,  # Protocol errors
-    DMPCommandNAKError,  # Command rejected
-    DMPAreaError,  # Area-specific errors
-    DMPZoneError,  # Zone-specific errors
-    DMPOutputError,  # Output-specific errors
+    DMPInvalidResponseError,  # Undecodable or mismatched reply
+    DMPCommandError,  # Base of every refused command (.command, .reply)
+    DMPCommandRejectedError,  # The panel answered "--"
+    DMPCommandNAKError,  # Refused with a "-" token (.code, .text)
+    DMPAreaError,  # Area command refused
+    DMPArmRefusedError,  # Arm refused for faulted zones (.faulted_zones)
+    DMPZoneError,  # Zone command refused
+    DMPOutputError,  # Output command refused
 )
 ```
 

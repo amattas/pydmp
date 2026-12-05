@@ -5,6 +5,7 @@ from typing import Self, final
 
 from .._compat import deprecated
 from ..events.model import ParsedEvent
+from ..exceptions import DMPConnectionError
 from ..panel import DMPPanel
 from ..panel.events import EventSource
 from ..panel.status import update_status_body
@@ -18,6 +19,17 @@ async def _build(port: int, reply_timeout: float) -> DMPPanel:
     return DMPPanel(port, reply_timeout)
 
 
+def _teardown(runner: LoopThread, panel: DMPPanel, listeners: set[EventSource]) -> None:
+    """Detach every listener, then disconnect (log out), as the loop stops; never references the facade."""
+
+    async def release() -> None:
+        while listeners:  # pop: safe against a concurrent attach or a second close()
+            panel.detach_status_server(listeners.pop())
+        await panel.disconnect()
+
+    runner.close(release=release)
+
+
 @final
 class DMPPanelSync:
     """High-level synchronous interface to a DMP panel.
@@ -26,7 +38,7 @@ class DMPPanelSync:
     loop hosted by a daemon thread, so it also works inside a running event loop, and background work
     (``start_keepalive``) keeps running between calls. Callbacks you pass (``on_disconnect``) run on that
     thread: calling a blocking method of this object from one raises ``RuntimeError`` instead of
-    deadlocking. Call :meth:`close` (or use ``with``) to stop the thread.
+    deadlocking. Call :meth:`close` (or use ``with``) to disconnect and stop the thread.
     """
 
     _runner: LoopThread
@@ -42,42 +54,73 @@ class DMPPanelSync:
         self._runner = LoopThread()
         self._target = self._runner.run(_build(port, timeout))
         self._shims: dict[int, _EntityShim] = {}
-        weakref.finalize(self, self._runner.close)
+        self._listeners: set[EventSource] = set()
+        weakref.finalize(self, _teardown, self._runner, self._target, self._listeners)
 
     connect = _sync(DMPPanel.connect)
+    """Blocking `DMPPanel.connect` (same arguments, result and errors)."""
     disconnect = _sync(DMPPanel.disconnect)
+    """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
+    """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
     identity = _sync_property(DMPPanel.identity)
+    """`DMPPanel.identity` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)
+    """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
+    """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
     refresh = _sync(DMPPanel.refresh)
+    """Blocking `DMPPanel.refresh` (same arguments, result and errors)."""
     get_system_status = _sync(DMPPanel.get_system_status)
+    """Blocking `DMPPanel.get_system_status` (same arguments, result and errors)."""
     get_inventory = _sync(DMPPanel.get_inventory)
+    """Blocking `DMPPanel.get_inventory` (same arguments, result and errors)."""
     # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
     areas = _sync_property(DMPPanel.areas)
+    """`DMPPanel.areas` (a plain read on the calling thread)."""
     zones = _sync_property(DMPPanel.zones)
+    """`DMPPanel.zones` (a plain read on the calling thread)."""
     outputs = _sync_property(DMPPanel.outputs)
+    """`DMPPanel.outputs` (a plain read on the calling thread)."""
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
     get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
+    """Blocking `DMPPanel.get_areas`; in 2.x returns deprecated `AreaSync` wrappers."""
     get_area = _shim_one(DMPPanel.get_area, AreaSync)
+    """Blocking `DMPPanel.get_area`; in 2.x returns the deprecated `AreaSync` wrapper."""
     get_zones = _shim_list(DMPPanel.get_zones, ZoneSync)
+    """Blocking `DMPPanel.get_zones`; in 2.x returns deprecated `ZoneSync` wrappers."""
     get_zone = _shim_one(DMPPanel.get_zone, ZoneSync)
+    """Blocking `DMPPanel.get_zone`; in 2.x returns the deprecated `ZoneSync` wrapper."""
     get_outputs = _shim_list(DMPPanel.get_outputs, OutputSync)
+    """Blocking `DMPPanel.get_outputs`; in 2.x returns deprecated `OutputSync` wrappers."""
     get_output = _shim_one(DMPPanel.get_output, OutputSync)
+    """Blocking `DMPPanel.get_output`; in 2.x returns the deprecated `OutputSync` wrapper."""
     arm_areas = _sync(DMPPanel.arm_areas)
+    """Blocking `DMPPanel.arm_areas` (same arguments, result and errors)."""
     disarm_areas = _sync(DMPPanel.disarm_areas)
+    """Blocking `DMPPanel.disarm_areas` (same arguments, result and errors)."""
     bypass_zone = _sync(DMPPanel.bypass_zone)
+    """Blocking `DMPPanel.bypass_zone` (same arguments, result and errors)."""
     restore_zone = _sync(DMPPanel.restore_zone)
+    """Blocking `DMPPanel.restore_zone` (same arguments, result and errors)."""
     set_output = _sync(DMPPanel.set_output)
+    """Blocking `DMPPanel.set_output` (same arguments, result and errors)."""
     silence_alarm = _sync(DMPPanel.silence_alarm)
+    """Blocking `DMPPanel.silence_alarm` (same arguments, result and errors)."""
     sensor_reset = _sync(DMPPanel.sensor_reset)
+    """Blocking `DMPPanel.sensor_reset` (same arguments, result and errors)."""
     get_user_codes = _sync(DMPPanel.get_user_codes)
+    """Blocking `DMPPanel.get_user_codes` (same arguments, result and errors)."""
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
+    """Blocking `DMPPanel.get_user_profiles` (same arguments, result and errors)."""
     check_code = _sync(DMPPanel.check_code)
+    """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
 
-    @deprecated("DMPPanelSync.refresh()")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs)")
     def update_status(self) -> None:
-        """Update status of all areas and zones from panel (one :meth:`refresh`; returns ``None``).
+        """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
+
+        Returns ``None``; :meth:`refresh` also reads outputs.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -113,7 +156,12 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        self._runner.run(_on_loop(self._target.attach_status_server, server))
+        self._listeners.add(server)  # close() detaches it, whichever thread attached it
+        try:
+            self._runner.run(_on_loop(self._target.attach_status_server, server))
+        except DMPConnectionError:  # closed: teardown already ran, so nothing else would remove it
+            self._listeners.discard(server)
+            raise
 
     def detach_status_server(self, server: EventSource) -> None:
         """Stop applying a listener's events (a listener that is not attached is ignored).
@@ -124,15 +172,17 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
+        self._listeners.discard(server)
         self._runner.run(_on_loop(self._target.detach_status_server, server))
 
     def close(self) -> None:
-        """Stop the loop thread (idempotent); later calls raise ``DMPConnectionError``.
+        """Detach status listeners, disconnect (``!V0``) and stop the loop thread (idempotent).
 
-        Pending background work (keep-alive) is cancelled; it does not log out (call :meth:`disconnect`
-        first, or use ``with``).
+        Keep-alive stops, and the host, port and account are free for a new connection. Later calls raise
+        ``DMPConnectionError``. Called from a callback on the loop thread, it does not wait: the logout runs
+        as the loop stops.
         """
-        self._runner.close()
+        _teardown(self._runner, self._target, self._listeners)
 
     def __enter__(self) -> Self:
         """Context manager entry (the panel is not connected by it).
@@ -143,13 +193,8 @@ class DMPPanelSync:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Disconnect, then stop the loop thread."""
-        if self._runner.closed:
-            return
-        try:
-            self.disconnect()
-        finally:
-            self.close()
+        """Close: disconnect, then stop the loop thread."""
+        self.close()
 
     def __repr__(self) -> str:
         """String representation."""

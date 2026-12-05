@@ -5,6 +5,7 @@ from typing import Self, final
 
 from ..events.model import EventCallback
 from ..events.server import DMPStatusServer
+from ..exceptions import DMPConnectionError
 from ..model.types import Unsubscribe
 from ._adapter import _sync, _sync_property
 from ._runner import LoopThread
@@ -46,13 +47,20 @@ class DMPStatusServerSync:
             host: Address to bind.
             port: Port to bind; ``0`` picks a free one (read :attr:`port` after :meth:`start`).
             queue_size: Events held for dispatch (at least 1); when full the oldest is dropped.
-            max_connections: Panel connections served at once; more are closed at accept.
-            idle_timeout: Seconds a connection may go without a complete line before it is closed.
+            max_connections: Panel connections served at once (at least 1); more are closed at accept.
+            idle_timeout: Seconds (above 0) a connection may go without a valid frame before it is closed.
+
+        Raises:
+            DMPInvalidParameterError: If a limit is out of range (the loop thread is stopped again).
         """
         self._runner = LoopThread(name="pydmp-s3")
-        self._target = self._runner.run(
-            _build(host, port, queue_size=queue_size, max_connections=max_connections, idle_timeout=idle_timeout)
-        )
+        try:
+            self._target = self._runner.run(
+                _build(host, port, queue_size=queue_size, max_connections=max_connections, idle_timeout=idle_timeout)
+            )
+        except BaseException:
+            self._runner.close()
+            raise
         weakref.finalize(self, self._runner.close)
 
     start = _sync(DMPStatusServer.start)
@@ -68,7 +76,12 @@ class DMPStatusServerSync:
 
         Returns:
             A function that removes the callback (idempotent, callable from any thread).
+
+        Raises:
+            DMPConnectionError: If the facade is closed (the callback would never run).
         """
+        if self._runner.closed:
+            raise DMPConnectionError("sync facade is closed")
         return self._target.subscribe(callback)
 
     def close(self) -> None:

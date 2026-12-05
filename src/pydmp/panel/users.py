@@ -1,11 +1,12 @@
 """User codes and profiles (``?P=``, ``?U``) and the user-code cache behind ``check_code``."""
 
-import asyncio
 import logging
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
+from ..exceptions import DMPConnectionError
 from ..profile import UserProfile
-from ..session.transport import DEFAULT_PORT
 from ..user import UserCode
 from ..wire import registry
 from ..wire.pages._legacy import (
@@ -21,15 +22,20 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_USER_PAGES: Final = 200
 _LAST_USER: Final = 9999
 _MAX_PROFILE_PAGES: Final = 50
-_LAST_PROFILE: Final = 99
+_LAST_PROFILE: Final = 100
 
 
 def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last_allowed: int) -> int | None:
-    """The next page's start number, or ``None`` when the walk is done (1.x continuation rule)."""
-    if not (page.has_more and page.last_number and page.last_number.isdigit()):
+    """The next page's start number, or ``None`` when the walk is done (1.x continuation rule).
+
+    The walk ends at the top of the range (``last_allowed``), and on a page whose last number is below
+    its start or is not ASCII digits (a corrupt reply), so it never walks backwards.
+    """
+    digits = page.last_number
+    if not (page.has_more and digits and digits.isascii() and digits.isdigit()):
         return None
-    last = int(page.last_number)
-    if last >= last_allowed or last + 1 == start:
+    last = int(digits)
+    if not start <= last < last_allowed:
         return None
     return last + 1
 
@@ -37,18 +43,9 @@ def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last
 class UsersMixin(_PanelCore):
     """User codes, profiles and the code cache."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
-        """Initialize panel.
-
-        Args:
-            port: TCP port (default: 2011)
-            timeout: Connection and reply timeout in seconds
-        """
-        super().__init__(port, timeout)
-        self._user_cache_by_code: dict[str, UserCode] = {}
-        self._user_cache_by_pin: dict[str, UserCode] = {}
-        self._user_cache_lock = asyncio.Lock()
-        self._user_cache_loaded = False
+    # Empty until the first refresh, which replaces both maps (never mutated in place).
+    _user_cache_by_code: Mapping[str, UserCode] = MappingProxyType({})
+    _user_cache_by_pin: Mapping[str, UserCode] = MappingProxyType({})
 
     async def get_user_codes(self) -> list[UserCode]:
         """Retrieve all user codes from the panel (de-obfuscating entries).
@@ -61,12 +58,13 @@ class UsersMixin(_PanelCore):
             DMPCommandError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply or a row cannot be decoded.
         """
-        session = self._require_session()
+        session, crypto = self._require_session(), self._crypto
+        if crypto is None:
+            raise DMPConnectionError("Not connected to panel")
         users: list[UserCode] = []
         start: int | None = 0
         for _ in range(_MAX_USER_PAGES):
-            crypto = self._crypto
-            if start is None or crypto is None:
+            if start is None:
                 break
             reply = await session.expect_data(registry.USER_CODES.build(user=start))
             page = parse_user_codes(reply.payload, crypto)

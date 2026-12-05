@@ -116,6 +116,7 @@ _PANEL_AWAITED: Final = frozenset(
         "bypass_zone",
         "restore_zone",
         "set_output",
+        "silence_alarm",
         "get_system_status",
         "get_inventory",
     }
@@ -140,6 +141,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("bypass_zone", 5),
             _call("restore_zone", 5),
             _call("set_output", 1, "S"),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
             # Migration "Panel identity": system status and inventory.
             _call("get_system_status"),
             _call("get_inventory"),
@@ -288,6 +291,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "PanelSnapshot",
             "AreaInfo",
             "ZoneInfo",
+            # 2.0 outputs (migration: outputs).
+            "OutputState",
+            "OutputInfo",
             # 2.0 panel identity, system status and inventory (migration: panel identity).
             "PanelIdentity",
             "SystemStatus",
@@ -330,6 +336,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_zone", 1),
             _call("get_outputs"),
             _call("get_output", 1),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
             _call("get_system_status"),
             _call("get_inventory"),
         ),
@@ -383,6 +391,11 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
         actual = getattr(subject, attr)
         assert actual == expected, (attr, actual)
         assert isinstance(actual, type(expected)), (attr, type(actual))
+    if isinstance(subject, BaseException):
+        # pickle and copy rebuild an exception from its reduce value (multiprocessing, xdist).
+        clone = pickle.loads(pickle.dumps(subject))  # noqa: S301 - round-trips a locally built exception
+        assert type(clone) is type(subject)
+        assert [(attr, getattr(clone, attr)) for attr, _ in row.values] == list(row.values)
     assert all(issubclass(target, base) for base in row.bases)
     assert set(row.members) <= set(getattr(target, "__members__", {}))
     for member, annotation in row.returns:

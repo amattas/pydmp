@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp.crypto import DMPCrypto
-from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
+from pydmp.exceptions import DMPConnectionError, DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
@@ -54,7 +54,12 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ("setup", "lost", "sent"),
     [
         pytest.param((), None, 3, id="ok"),
-        pytest.param(("--", "--", "*H", "--", "--", "--"), DMPTimeoutError, 6, id="miss-count-and-reset"),
+        pytest.param(
+            ("--", "--", "*H", "--", "--", "--"),
+            DMPTimeoutError,
+            6,
+            id="miss-count-and-reset",
+        ),
         pytest.param("hold", DMPTimeoutError, 3, id="silence"),
         pytest.param("expire_session", DMPSessionExpiredError, 1, id="unsolicited-+V"),
         # Inventory ?WX answered after 0.4 s, past the 0.2 s session timeout but inside its own 60 s: the !H
@@ -63,7 +68,11 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ],
 )
 async def test_keepalive_reply_handling(
-    fake_panel: FakePanel, *, setup: tuple[str, ...] | str, lost: type[Exception] | None, sent: int
+    fake_panel: FakePanel,
+    *,
+    setup: tuple[str, ...] | str,
+    lost: type[Exception] | None,
+    sent: int,
 ) -> None:
     # Keep-alive !H: only *H counts. A *H resets the miss count; 3 consecutive misses (a reply that is not
     # *H, or none: a !H timeout leaves the session open) report DMPTimeoutError once; the panel's +V reports
@@ -102,7 +111,8 @@ async def test_keepalive_reply_handling(
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
     # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
     assert set(clock.sleeps) == {10.0 - clock.step}
-    assert session.is_connected
+    # The keep-alive never closes the session itself; only the panel's +V ends it (then it is not connected).
+    assert session.is_connected is (lost is not DMPSessionExpiredError)
     await session.close()
 
 
@@ -176,8 +186,9 @@ async def test_check_code_cached_short_circuit_during_concurrent_refresh(
 
 
 def _user_row(number: str) -> str:
-    # ?P= row: number, code, PIN, four profiles, expiration date, "----", name (obfuscated per row).
-    plain = number + "1234FFFFFF00" + "1111FF" + "001002003004" + "010122" + "0900" + f"U{number}"
+    # ?P= row, v191+ layout: number, code and PIN (unused digits F), four profiles, expiration date,
+    # "----", active/flags, start date, name (obfuscated per row).
+    plain = number + "1234FFFFFFFF" + "1111FF" + "001002003004" + "010122" + "----" + "YNN" + "000000" + f"U{number}"
     return DMPCrypto(1, "ABCD1234").encrypt_string(plain)
 
 
@@ -185,28 +196,68 @@ def _profile_row(number: str) -> str:
     return number + "C3000000" + "C3000000" + "001" + "MENUOPTS" + " " * 16 + "005" + f"P{number}"
 
 
+_USERS: Final = ("get_user_codes", "*P=", _user_row)
+_PROFILES: Final = ("get_user_profiles", "*U", _profile_row)
+
+
 @pytest.mark.parametrize(
-    ("panel_method", "page", "numbers", "requests"),
+    ("method", "pages"),
     [
-        ("get_user_codes", ("*P=", _user_row), ("0001", "0002"), (b"?P=0000", b"?P=0002", b"?P=0003")),
-        ("get_user_profiles", ("*U", _profile_row), ("001", "002"), (b"?U000", b"?U002", b"?U003")),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("0001",)), ("?P=0002", ("0002",)), ("?P=0003", ())),
+            id="user_codes: empty page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("001",)), ("?U002", ("002",)), ("?U003", ())),
+            id="user_profiles: empty page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("099",)), ("?U100", ("100",))),
+            id="user_profiles: 100 is the last",
+        ),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("9998",)), ("?P=9999", ("9999",))),
+            id="user_codes: 9999 is the last",
+        ),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("0050",)), ("?P=0051", ("0010",))),
+            id="user_codes: backwards page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("0\xb21",)),),
+            id="user_profiles: non-ASCII digit ends",
+        ),
     ],
-    ids=["user_codes", "user_profiles"],
 )
 async def test_get_user_codes_and_profiles_pagination(
     fake_panel: FakePanel,
     connected_panel: DMPPanel,
     *,
-    panel_method: str,
-    page: tuple[str, Callable[[str], str]],
-    numbers: tuple[str, str],
-    requests: tuple[bytes, ...],
+    method: tuple[str, str, Callable[[str], str]],
+    pages: tuple[tuple[str, tuple[str, ...]], ...],
 ) -> None:
-    # Two pages of one row each, then a page without rows ends the loop.
-    root, row = page
-    for request, number in zip(requests, numbers, strict=False):
-        fake_panel.script(request.decode(), root + row(number) + "\x1e----")
-    fake_panel.script(requests[-1].decode(), root + "----")
+    # ?P=<NNNN> / ?U<NNN>: re-send ?P=<last+1> / ?U<last+1> until a page has no rows, the last number is
+    # at the top of the range (profiles 000-100), or (a corrupt reply) the page ends below its start.
+    panel_method, root, row = method
+    for request, numbers in pages:
+        fake_panel.script(request, root + "".join(row(number) + "\x1e" for number in numbers) + "----")
     results = await getattr(connected_panel, panel_method)()
-    assert [r.number for r in results] == list(numbers)
-    assert [r[6:-1] for r in fake_panel.requests[CONNECT_FRAMES:]] == list(requests)
+    assert [r.number for r in results] == [number for _, numbers in pages for number in numbers]
+    assert [r[6:-1].decode() for r in fake_panel.requests[CONNECT_FRAMES:]] == [request for request, _ in pages]
+
+
+async def test_get_user_codes_disconnect_mid_walk_raises(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    # ?P=<NNNN>: a disconnect() while a page is in flight fails the walk; the pages read so far never pass
+    # for the whole user set (check_code would cache it).
+    fake_panel.script("?P=0000", "*P=" + _user_row("0001") + "\x1e----")
+    walk = asyncio.create_task(connected_panel.get_user_codes())
+    await asyncio.sleep(0)  # the walk sends ?P=0000 and waits for its reply
+    await connected_panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await walk

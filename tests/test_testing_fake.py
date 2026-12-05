@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
+PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
 
 
 @pytest.mark.parametrize(
@@ -156,6 +157,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             id="FakePanel.script: several replies answer one request in order",
         ),
         pytest.param(
+            replace(ONE_AREA, outputs=(FakeOutput("001", "SIREN"),)),
+            True,
+            [LOGIN, b"@    1!Q001S\r", b"@    1!Q999S\r", b"@    1!QF05S\r", b"@    1!QG01S\r", b"@    1!Q000O\r"],
+            [BANNER, PLUS_Q, MINUS_Q, PLUS_Q, MINUS_Q, PLUS_Q],
+            0,
+            id="Outputs !Q: +Q for a listed output, a favorite F01-F20 and !Q000O, else -Q [bench] open item 6",
+        ),
+        pytest.param(
             ONE_AREA,
             True,
             [LOGIN, b"@    1!", b"H\r"],
@@ -238,6 +247,11 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             id="Realtime events: reference example body, LLL 042 counts Z through CR",
         ),
         pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', pad_names=True).encode("ascii"),
+            b'Za\\060\\t "BU\\z 003"FRONT DOOR      \\a 001"MAIN            \\',
+            id="Realtime events: names padded to 16, the type code not; LLL 060 = 042 + 6 + 12",
+        ),
+        pytest.param(
             s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
             REFERENCE_S3_FRAME,
             id="Realtime events: STX CRC4 SP SP acct5 SP &min5 body CR, CRC over the rest of the line",
@@ -295,6 +309,10 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         pytest.param(
             lambda: Scenario(system="N--N-NN-NN-N-N"), "always -", id="System status ?WS: other positions are always -"
         ),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 989), "LLL", id="Realtime events: LLL is 3 digits"),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 988), None, id="Realtime events: LLL 999 fits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=100_000), "min5", id="Realtime events: min5 is 5 digits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=-1), "min5", id="Realtime events: min5 is not negative"),
     ],
 )
 def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:

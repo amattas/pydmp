@@ -79,7 +79,7 @@ class Area:
         old_state, self._state = self._state, parse_state(AreaState, state)
         if name:
             self.name = name
-        if old_state != self._state:
+        if old_state is not None and old_state != self._state:  # the first read is not a change
             _LOGGER.info("Area %s state changed: %s → %s", self.number, old_state, self._state)
 
     def update_from(self, info: "AreaInfo") -> None:
@@ -112,12 +112,14 @@ class Area:
         Args:
             bypass_faulted: Bypass faulted zones (default: False)
             force_arm: Force arm bad zones (default: False)
-            instant: Remove entry/exit delays; None sends N, like False.
+            instant: Remove entry/exit delays; None sends N, like False. Its effect depends on the panel's
+                Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Raises:
             DMPArmRefusedError: If faulted zones stopped the arm.
             DMPAreaError: If the panel refuses the command.
-            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
+                established, **[bench]**, docs/protocol.md open item 3).
             DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info(
@@ -146,15 +148,17 @@ class Area:
         _LOGGER.info("Area %s disarm command sent", self.number)
 
     async def get_state(self) -> AreaState | None:
-        """Read the panel (``refresh()``) and return this area's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
         Returns:
             Current area state
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        await self.panel.refresh()
+        await self.panel._read(outputs=False)  # noqa: SLF001 - the panel's area and zone read
         return self._state
 
     def __repr__(self) -> str:

@@ -7,19 +7,22 @@ import runpy
 import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final, cast
 
 import pytest
 from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, __version__, exceptions
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+
+if TYPE_CHECKING:
+    from pydmp.entities import CommandSender
 
 _DIRECTORY: Final = "<a directory>"
 _LOCKED: Final = "<in an unsearchable directory>"
@@ -224,15 +227,10 @@ def test_cli_usage_errors_never_build_a_panel(
     assert built == []
 
 
-class _Area:
-    def __init__(self, n: int, name: str, state: str, *, disarmed: bool) -> None:
-        self.number = n
-        self.name = name
-        self.state = state
-        self.is_disarmed = disarmed
-
-    def to_dict(self) -> dict[str, object]:
-        return {"number": self.number, "name": self.name, "state": self.state}
+def _area(panel: object, info: AreaInfo) -> Area:
+    area = Area(cast("CommandSender", panel), info.number)
+    area.update_from(info)
+    return area
 
 
 class _Zone:
@@ -265,11 +263,19 @@ class _StatusPanel(MinimalPanel):
     async def disarm_areas(self, areas: list[int]) -> None:
         del areas
 
-    async def update_status(self) -> None:
-        return None
+    async def refresh(self) -> PanelSnapshot:
+        return PanelSnapshot()
 
-    async def get_areas(self) -> list[_Area]:
-        return [_Area(1, "A1", "D", disarmed=True), _Area(2, "A2", "A", disarmed=False)]
+    async def get_areas(self) -> list[Area]:
+        return [
+            _area(
+                self,
+                AreaInfo(number=1, name="A1", state=AreaState.DISARMED, in_alarm=False, in_schedule=False, late=False),
+            ),
+            _area(
+                self, AreaInfo(number=2, name="A2", state=AreaState.ARMED, in_alarm=True, in_schedule=False, late=True)
+            ),
+        ]
 
     async def get_zones(self) -> list[_Zone]:
         return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
@@ -285,7 +291,16 @@ class _StatusPanel(MinimalPanel):
 
 
 _OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "ON"}, {"number": 2, "name": "Out2", "state": "ON"}]
-_AREAS_JSON = [{"number": 1, "name": "A1", "state": "D"}, {"number": 2, "name": "A2", "state": "A"}]
+_AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
+_AREAS_JSON = [
+    {
+        "number": 1,
+        "name": "A1",
+        "state": "D",
+        **dict(zip(_AREA_FLAGS, (False, False, False, False, True), strict=True)),
+    },
+    {"number": 2, "name": "A2", "state": "A", **dict(zip(_AREA_FLAGS, (True, False, True, True, False), strict=True))},
+]
 
 
 @pytest.mark.parametrize(
@@ -295,7 +310,7 @@ _AREAS_JSON = [{"number": 1, "name": "A1", "state": "D"}, {"number": 2, "name": 
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
         pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
-        pytest.param(["get-areas"], ("Connecting to panel", "Areas"), id="get-areas-text"),
+        pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
         pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "areas": [1]}, id="disarm-json"),
         pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),

@@ -18,6 +18,7 @@ from .fakes import ManualClock
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
 
 A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH_FAILED, Availability.STOPPED
@@ -80,8 +81,10 @@ class _Observer:
     states: list[Availability] = field(default_factory=list)
     resyncs: int = 0
 
-    async def resync(self) -> None:
+    async def resync(self) -> PanelSnapshot:
+        # The documented resync is panel.refresh (it returns the snapshot).
         self.resyncs += 1
+        snapshot = await self.panel.refresh()
         if self.resyncs == 1 and self.row.fault == "drop-in-resync":
             self.fake.drop()
             await asyncio.sleep(0.1)  # the new connection is lost before resync returns
@@ -90,6 +93,7 @@ class _Observer:
         if self.resyncs == 1 and self.row.fault == "block-in-resync":
             self.fake.script("!E001")  # recorded, never answered
             await self.panel.sensor_reset()
+        return snapshot
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
         self.states.append(state)

@@ -51,7 +51,7 @@ class PanelSupervisor:
         credentials: PanelCredentials,
         *,
         backoff: Backoff | None = None,
-        resync: Callable[[], Awaitable[None]] | None = None,
+        resync: Callable[[], Awaitable[object]] | None = None,
         clock: Clock | None = None,
     ) -> None:
         """Create a stopped supervisor.
@@ -60,8 +60,8 @@ class PanelSupervisor:
             panel: The panel to keep connected.
             credentials: Where and how to log in.
             backoff: Reconnect delays; default :class:`Backoff`.
-            resync: Awaited after every reconnect (e.g. a status refresh); any exception from it, or a loss of
-                the connection before it returns, counts as a failed attempt.
+            resync: Awaited after every reconnect (e.g. ``panel.refresh``; its result is ignored); any exception
+                from it, or a loss of the connection before it returns, counts as a failed attempt.
             clock: Time source for the backoff sleeps; default :class:`MonotonicClock`.
         """
         self._panel = panel

@@ -85,8 +85,9 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
 6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,
    `Zone`, `Output` (and `AreaSync`, `ZoneSync`, `OutputSync`) from `pydmp`. `DEFAULT_PORT` is now
-   `pydmp.DEFAULT_PORT`. `DMPResponse` is removed from `pydmp.const.responses`. The exceptions, `ArmResult`,
-   `FaultedZone`, `AuthFailure` and `NakCode` are importable from `pydmp`.
+   `pydmp.DEFAULT_PORT`. `DMPResponse` is removed (and `pydmp.const.responses` with it, see "Areas and
+   zones"). The exceptions, `ArmResult`, `FaultedZone`, `AuthFailure` and `NakCode` are importable from
+   `pydmp`.
 7. **CLI:** `set-zone-bypass`/`set-zone-restore` error text now reads
    `bypass_zone refused by panel (-XU): Unused zone.`, and `--json` errors for a panel refusal add a `code`
    field (`{"ok": false, "error": "…", "code": "XU"}`).
@@ -152,6 +153,43 @@ New in 2.0: `PanelSupervisor`, `PanelCredentials`, `Backoff`, `Availability`, `C
 keep a panel connected for you (see [Staying connected](getting-started.md#staying-connected)). Adopt either
 the supervisor or your own reconnect loop, not both.
 
+### Areas and zones
+
+1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or
+   `AreaState.DISARMED` (`"D"`); the letter `S` and the "Armed (Away)"/"Armed (Stay)" texts are gone, because
+   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists on a panel
+   whose System Arming Type is HSA (Home `01`, Sleep `0102`, Away `010203`); on All/Perimeter panels the area
+   mapping is unconfirmed **[bench]** (protocol open item 8). Derive them in your application.
+   `pydmp.const.AREA_STATUS` now maps the two states to `"Armed"` and `"Disarmed"`.
+2. **Removed constants.** `pydmp.const.responses` is removed with `AREA_STATUS_ARMED_AWAY`,
+   `AREA_STATUS_ARMED_STAY`, `AREA_STATUS_DISARMED`, `ZONE_STATUS_*` and `DMPResponse`, and so are their
+   `pydmp.const` re-exports. Use `pydmp.AreaState` and `pydmp.ZoneState`; both are `StrEnum`s, so comparisons
+   with `"A"`, `"D"`, `"N"` … and letter-keyed dicts still work.
+3. **No invented states.** `arm()`/`disarm()` no longer set `"arming"`/`"disarming"`; the state changes on the
+   next `refresh()` or event. Before the first read `state` is `None` (was `"unknown"`), so handle `None`
+   before looking a state up in a dict. `update_state()` and the `Area`/`Zone` constructors accept a member or
+   its letter and raise `DMPInvalidParameterError` for any other letter.
+4. **New zone state.** `ZoneState.UNUSED` (`"-"`) is reported for a zone in the panel's fourth electrical
+   state; `pydmp.const.ZONE_STATUS` names it `"Unused"`.
+5. **`update_status()` is deprecated.** Use `snapshot = await panel.refresh()`; it returns a `PanelSnapshot`
+   (frozen `AreaInfo` and `ZoneInfo` values) and updates the live entities. `update_status()` still works,
+   warns and is removed in 3.0 (see the table below). `PanelSupervisor(..., resync=panel.refresh)` is the
+   resync to use.
+6. **Entity registry.** The private `_areas`/`_zones`/`_outputs` dicts are gone. Use `panel.zone(n)` /
+   `panel.area(n)` / `panel.output(n)` (get-or-create, one instance per number, updated in place by every
+   refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. Each read of a
+   mapping returns a point-in-time view: a view you keep does not gain numbers added later by `zone(n)` or
+   `refresh()`, so read the property again instead of caching it. `get_areas()` and
+   `get_zones()` read the panel only when this connection has not refreshed yet, then return the entities the
+   last refresh listed.
+7. **Areas come from `?WA`.** `get_areas()` lists every enabled area, including areas without zones, and
+   areas carry `in_alarm`, `in_schedule` and `late`, read from the XR150 v213 row layout (other firmware
+   levels return narrower rows; unverified). Area numbers 1-32 are accepted. `pydmp get-areas` shows
+   the alarm and late flags, and its `--json` rows carry all three.
+8. **Complete zone scan.** `refresh()` reads every `?WB` page until the panel's end page, so panels with many
+   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 1033 pages raises
+   `DMPInvalidResponseError`.
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
@@ -165,17 +203,19 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
 | `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
 | `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
-| `AreaSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
 | `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
 | `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
 | `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
-| `ZoneSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
 | `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
 | `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(n, "S")` | 3.0 |
 | `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(n, "O")` | 3.0 |
 | `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
 | `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
+| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` | 3.0 |
+| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` | 3.0 |
 
 The `OutputSync` actions still update the output's local state as in 1.x. Their replacement,
 `DMPPanelSync.set_output()`, does not: call `update_output_status()` before reading `output.state` or
@@ -194,7 +234,7 @@ The same steps without deprecated calls:
 
 ```python
 panel.arm_areas([1])
-panel.update_status()
+panel.refresh()
 state = panel.get_area(1).state
 ```
 

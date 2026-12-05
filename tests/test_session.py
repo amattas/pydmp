@@ -129,12 +129,9 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
     # Session: a ?WB scan owns the cursor from its seed to its last page; a control command may run
     # between pages (it shares only the wire).
     fake_panel.script("!X001", "+X")
-    await asyncio.gather(
-        connected_panel.update_status(),
-        connected_panel.update_status(),
-        connected_panel.bypass_zone(1),
-    )
+    await asyncio.gather(connected_panel.refresh(), connected_panel.refresh(), connected_panel.bypass_zone(1))
     scans = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] == b"?WB"]
+    # The default scenario's scan: one page per area, then *WB-; each scan runs whole before the other.
     assert scans == [b"?WB**Y001", b"?WB", b"?WB"] * 2
     assert b"@    1!X001\r" in fake_panel.requests
     assert [zone.number for zone in await connected_panel.get_zones()] == [1, 2, 3]

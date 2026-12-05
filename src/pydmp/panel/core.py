@@ -4,9 +4,10 @@ import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 from ..crypto import DMPCrypto
+from ..entities import CommandSender, EntityRegistry
 from ..exceptions import DMPConnectionError, DMPError, DMPInvalidParameterError
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
@@ -14,7 +15,7 @@ from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 
 if TYPE_CHECKING:
-    from ..entities import Area, Output, Zone
+    from ..model.snapshot import PanelSnapshot
     from .events import EventCallback, EventSource
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,10 +47,11 @@ class _PanelCore:
         self._session: Session | None = None
         self._crypto: DMPCrypto | None = None
         self._active_key: tuple[str, int, str] | None = None
-        self._areas: dict[int, Area] = {}
-        self._zones: dict[int, Zone] = {}
-        self._outputs: dict[int, Output] = {}
+        # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
+        self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
+        self._last_snapshot: PanelSnapshot | None = None
+        self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
         self._status_callbacks: dict[EventSource, EventCallback] = {}
@@ -91,6 +93,7 @@ class _PanelCore:
         session, crypto = Session(account=account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
+        self._last_snapshot = None
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
@@ -154,6 +157,7 @@ class _PanelCore:
     def _detach(self) -> None:
         """Forget the session and release the guard; its ``!V0`` and close run on the teardown task."""
         session, self._session, self._crypto = self._session, None, None
+        self._last_snapshot = None
         self._release()
         if session is not None:
             _LOGGER.info("Disconnecting from panel")
@@ -214,7 +218,7 @@ class _PanelCore:
     def __repr__(self) -> str:
         """String representation."""
         status = "connected" if self.is_connected else "disconnected"
-        return f"<DMPPanel {status}, {len(self._areas)} areas, {len(self._zones)} zones>"
+        return f"<DMPPanel {status}, {len(self._registry.areas)} areas, {len(self._registry.zones)} zones>"
 
     def _require_session(self) -> Session:
         """Return the live session.

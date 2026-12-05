@@ -1,76 +1,25 @@
 """The 1.x page parsers, moved unchanged in behaviour out of the deleted ``pydmp.protocol``.
 
-Each takes a ``Data.payload`` (the reply body after its root, tail included). PR 8 replaces the ``*WB``
-parser, PR 9 the ``*WQ`` parser and PR 12 the ``*P=``/``*U`` parsers, then this module goes.
+Each takes a ``Data.payload`` (the reply body after its root, tail included). PR 9 replaces the ``*WQ``
+parser and PR 12 the ``*P=``/``*U`` parsers, then this module goes (the ``*WB`` parser went in PR 8:
+:mod:`pydmp.wire.pages.scans`).
 """
 
-import logging
 from dataclasses import dataclass
 from typing import Final
 
-from ...const.responses import (
-    AREA_STATUS_ARMED_AWAY,
-    AREA_STATUS_ARMED_STAY,
-    AREA_STATUS_DISARMED,
-    ZONE_STATUS_BYPASSED,
-    ZONE_STATUS_LOW_BATTERY,
-    ZONE_STATUS_MISSING,
-    ZONE_STATUS_NORMAL,
-    ZONE_STATUS_OPEN,
-    ZONE_STATUS_SHORT,
-)
 from ...crypto import DMPCrypto
 from ...exceptions import DMPInvalidResponseError
 from ...profile import UserProfile
 from ...user import UserCode
+from .scans import RECORD_END
 
-_LOGGER = logging.getLogger(__name__)
-
-RECORD_END: Final = "\x1e"
-"""Terminator of every name-carrying row."""
 _MIN_STATUS_ITEM: Final = 5
 _MIN_USER_ROW: Final = 44
 _PROFILE_NAME_AT: Final = 49
 _MORE: Final = "----"
 _FLAGS: Final = 3
 _DATE: Final = 6
-_AREA_STATES: Final = frozenset({AREA_STATUS_ARMED_AWAY, AREA_STATUS_DISARMED, AREA_STATUS_ARMED_STAY})
-_ZONE_STATES: Final = frozenset(
-    {
-        ZONE_STATUS_NORMAL,
-        ZONE_STATUS_OPEN,
-        ZONE_STATUS_SHORT,
-        ZONE_STATUS_BYPASSED,
-        ZONE_STATUS_LOW_BATTERY,
-        ZONE_STATUS_MISSING,
-    }
-)
-
-
-@dataclass
-class AreaStatus:
-    """Area status from a ``*WB`` area header."""
-
-    number: str
-    state: str  # 'A','D','S' (or 'unknown')
-    name: str
-
-
-@dataclass
-class ZoneStatus:
-    """Zone status from a ``*WB`` zone record."""
-
-    number: str
-    state: str  # 'N','O','S','X','L','M' (or 'unknown')
-    name: str
-
-
-@dataclass
-class StatusResponse:
-    """Areas and zones of one ``*WB`` page."""
-
-    areas: dict[str, AreaStatus]
-    zones: dict[str, ZoneStatus]
 
 
 @dataclass
@@ -105,29 +54,6 @@ class UserProfilesResponse:
     profiles: list[UserProfile]
     has_more: bool
     last_number: str | None
-
-
-def parse_status(payload: str) -> StatusResponse:
-    """Parse a ``*WB`` page: ``A<aaa><state><name>`` area headers and ``L<zzz><state><name>`` zones.
-
-    Args:
-        payload: The ``*WB`` reply after its root.
-
-    Returns:
-        The areas and zones, keyed by their number field (an unknown state letter reads ``"unknown"``).
-    """
-    response = StatusResponse(areas={}, zones={})
-    for item in payload.split(RECORD_END):
-        if len(item) < _MIN_STATUS_ITEM:
-            continue
-        number, state, name = item[1:4], item[4:5], item[5:].strip()
-        if item[0] == "A" and number.strip():
-            area = number.strip()
-            response.areas[area] = AreaStatus(area, state if state in _AREA_STATES else "unknown", name)
-        elif item[0] == "L":
-            response.zones[number] = ZoneStatus(number, state if state in _ZONE_STATES else "unknown", name)
-    _LOGGER.debug("Parsed status: %d areas, %d zones", len(response.areas), len(response.zones))
-    return response
 
 
 def parse_outputs(payload: str) -> OutputsResponse:

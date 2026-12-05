@@ -6,9 +6,11 @@ import weakref
 from collections.abc import Awaitable, Callable
 from typing import Self, final
 
+from .._compat import deprecated
 from ..exceptions import DMPConnectionError
 from ..panel import DMPPanel
 from ..panel.events import EventCallback, EventSource
+from ..panel.status import update_status_body
 from ..session.transport import DEFAULT_PORT
 from ._adapter import _sync, _sync_property
 from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
@@ -128,8 +130,15 @@ class DMPPanelSync:
     """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
-    update_status = _sync(DMPPanel.update_status)
-    """Blocking `DMPPanel.update_status` (same arguments, result and errors)."""
+    refresh = _sync(DMPPanel.refresh)
+    """Blocking `DMPPanel.refresh` (same arguments, result and errors)."""
+    # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
+    areas = _sync_property(DMPPanel.areas)
+    """`DMPPanel.areas` (a plain read on the calling thread)."""
+    zones = _sync_property(DMPPanel.zones)
+    """`DMPPanel.zones` (a plain read on the calling thread)."""
+    outputs = _sync_property(DMPPanel.outputs)
+    """`DMPPanel.outputs` (a plain read on the calling thread)."""
     update_output_status = _sync(DMPPanel.update_output_status)
     """Blocking `DMPPanel.update_output_status` (same arguments, result and errors)."""
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
@@ -163,6 +172,17 @@ class DMPPanelSync:
     """Blocking `DMPPanel.get_user_profiles` (same arguments, result and errors)."""
     check_code = _sync(DMPPanel.check_code)
     """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
+
+    @deprecated("DMPPanelSync.refresh()")
+    def update_status(self) -> None:
+        """Update status of all areas and zones from panel (one :meth:`refresh`; returns ``None``).
+
+        Raises:
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
+            DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
+        """
+        self._runner.run(update_status_body(self._target))
 
     def attach_status_server(self, server: EventSource) -> None:
         """Attach a DMPStatusServer to auto-refresh the user cache on Zu events.

@@ -11,16 +11,16 @@ import inspect
 import re
 import warnings
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 import pytest
 
 import pydmp
-from pydmp import AreaSync, DMPPanelSync, OutputSync, ZoneSync
+from pydmp import AreaSync, DMPPanel, DMPPanelSync, OutputSync, ZoneSync
 from pydmp._compat import Deprecation, iter_deprecated
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Coroutine, Iterator
 
     from pydmp.sync._legacy import _EntityShim
     from pydmp.testing import FakePanel
@@ -28,11 +28,14 @@ if TYPE_CHECKING:
 MIGRATION: Final = Path(__file__).resolve().parents[1] / "docs" / "guide" / "migration.md"
 SECTION: Final = "### Deprecated in 2.0, removed in 3.0"
 
-# Owner class -> how to get a live instance from a connected facade.
-OWNERS: Final[dict[type, Callable[[DMPPanelSync], _EntityShim]]] = {
+# Owner class -> how to get a live instance from a connected facade (DMPPanel: the one it runs, whose
+# coroutines are awaited on the facade's loop).
+OWNERS: Final[dict[type, Callable[[DMPPanelSync], object]]] = {
     AreaSync: lambda panel: panel.get_area(1),
     ZoneSync: lambda panel: panel.get_zone(1),
     OutputSync: lambda panel: panel.get_output(1),
+    DMPPanel: lambda panel: panel._target,
+    DMPPanelSync: lambda panel: panel,
 }
 # Required parameter name -> the value a row passes.
 SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S"}
@@ -62,15 +65,22 @@ def _resolve(display: str) -> tuple[object, type]:
     return (vars(owner)[member] if member else owner), owner
 
 
-def _call(member: object, owner: type, instance: _EntityShim, legacy: DMPPanelSync) -> None:
+async def _await(call: Coroutine[object, object, object]) -> None:
+    """Await a deprecated coroutine here, so its warning names this file."""
+    await call
+
+
+def _call(member: object, owner: type, instance: object, legacy: DMPPanelSync) -> None:
     """Call the deprecated member once, here (the warning must name this file)."""
     if member is owner:
-        owner(instance._target, legacy)
+        owner(cast("_EntityShim", instance)._target, legacy)
         return
     name = getattr(member, "__name__", "")
     bound = getattr(instance, name)
     required = [p.name for p in inspect.signature(bound).parameters.values() if p.default is p.empty]
-    bound(**{param: SAMPLE_ARGS[param] for param in required})
+    result = bound(**{param: SAMPLE_ARGS[param] for param in required})
+    if inspect.iscoroutine(result):
+        legacy._runner.run(_await(result))
 
 
 @pytest.fixture

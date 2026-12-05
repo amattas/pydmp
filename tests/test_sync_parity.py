@@ -44,7 +44,17 @@ class ParityCase:
 
 
 PAIRS = [
-    ParityCase("panel", DMPPanel, DMPPanelSync, sync_only=frozenset({"close"})),
+    ParityCase(
+        "panel",
+        DMPPanel,
+        DMPPanelSync,
+        excluded={
+            name: "get-or-create writes the registry, which only the panel loop may do; sync callers use "
+            f"get_{name}(n) (1.x shims) or the read-only {name}s view"
+            for name in ("area", "zone", "output")
+        },
+        sync_only=frozenset({"close"}),
+    ),
     ParityCase(
         "transport",
         Session,
@@ -83,6 +93,8 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
     if _marks(async_member) != _marks(sync_member):
         problems.append(f"{sync_name}: __pydmp_* attributes differ")
     wrapped = getattr(sync_member, "__wrapped__", None)
+    if wrapped is not None and wrapped.__qualname__ == f"{case.sync_cls.__qualname__}.{sync_name}":
+        wrapped = None  # a decorator (@deprecated) on a hand-written member, not a delegation
     if name not in case.aliases and wrapped is not None and wrapped is not async_member:
         problems.append(f"{sync_name} delegates to {wrapped.__qualname__}")
     mirrored = getattr(getattr(sync_member, "_get", None), "__self__", None)
@@ -107,8 +119,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if not frame[6:].startswith(b"?WB")]
+    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB`` status-scan pages."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:

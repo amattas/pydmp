@@ -31,7 +31,13 @@ def _sync[T, **P, R](
 
     Returns:
         The sync method.
+
+    Raises:
+        TypeError: If ``fn`` is deprecated: its copied ``__qualname__`` would name the async member and the
+            warning would fire on the loop thread, so write the deprecated sync member by hand.
     """
+    if getattr(fn, "__pydmp_deprecated__", None) is not None:
+        raise TypeError(f"{fn.__qualname__} is deprecated: write its sync member by hand")
 
     @functools.wraps(fn)
     def wrapper(self: SyncFacade[T], /, *args: P.args, **kwargs: P.kwargs) -> R:

@@ -147,8 +147,8 @@ def failed_availability(error: DMPError) -> Availability:
     return Availability.AUTH_FAILED if terminal else Availability.UNAVAILABLE
 
 
-async def run_resync(resync: Callable[[], Awaitable[None]]) -> None:
-    """Await the consumer's ``resync``; a non-panel exception from it is logged and fails the attempt.
+async def run_resync(resync: Callable[[], Awaitable[object]]) -> None:
+    """Await the consumer's ``resync``, ignoring its result; a non-panel exception from it fails the attempt.
 
     Raises:
         DMPError: From ``resync``, or ``DMPConnectionError`` for any other exception it raised.

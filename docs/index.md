@@ -60,7 +60,7 @@ async def main():
     await panel.connect("192.168.1.100", "00001", "YOURKEY")
 
     # Pull status (connect() is side-effect free)
-    await panel.update_status()
+    await panel.refresh()
     areas = await panel.get_areas()
     zones = await panel.get_zones()
 

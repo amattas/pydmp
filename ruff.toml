@@ -37,7 +37,7 @@ convention = "google"
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
 # rewrites or deletes the file; new files get no entry.
-# Documentation marker (SLF is selected from PR 5): the private reach in _zone_command; removed by PR 5.
+# baseline: PR 5 (documentation marker: SLF is selected from PR 5; the private reach in cli.control._zone_command)
 "src/pydmp/cli/control.py" = ["SLF001"]
 # baseline: PR 3
 "fuzz/fuzz_decode_response.py" = ["D103"]

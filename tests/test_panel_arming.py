@@ -53,7 +53,7 @@ async def _disarm_empty(panel: DMPPanel) -> None:
 
 async def _send_unregistered(panel: DMPPanel) -> None:
     # Do not send: !E004 initialises users; a spec outside the registry must never be sent.
-    await panel._send_command(CommandSpec(name="initialise_users", template="!E004").build())
+    await panel._send(CommandSpec(name="initialise_users", template="!E004").build())
 
 
 @pytest.mark.usefixtures("rate_limit_off")

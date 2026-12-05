@@ -1,0 +1,12 @@
+"""``DMPPanel``: the async panel controller, assembled from its mixins."""
+
+from .control import ControlMixin
+from .events import EventsMixin
+from .status import StatusMixin
+
+
+class DMPPanel(StatusMixin, ControlMixin, EventsMixin):
+    """High-level async interface to a DMP panel."""
+
+
+__all__ = ["DMPPanel"]

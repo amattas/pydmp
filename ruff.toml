@@ -39,20 +39,8 @@ convention = "google"
 # rewrites or deletes the file; new files get no entry.
 # baseline: PR 5 (documentation marker: SLF is selected from PR 5; the private reach in cli.control._zone_command)
 "src/pydmp/cli/control.py" = ["SLF001"]
-# baseline: PR 5
-"src/pydmp/area.py" = ["ANN204", "FBT001", "FBT002", "G004", "TC006", "TRY301"]
-# baseline: PR 5
-"src/pydmp/output.py" = ["ANN204", "G004", "TRY301"]
-# baseline: PR 5
-"src/pydmp/panel.py" = ["ANN204", "ANN401", "BLE001", "C901", "D202", "FBT001", "FBT002", "G004", "PLR0912", "PLR5501", "PYI034", "PYI036"]
-# baseline: PR 5
-"src/pydmp/protocol.py" = ["ANN204", "C901", "D101", "D301", "ERA001", "G004", "PLR0911", "PLR0912", "PLR0915", "PLW2901", "RET505", "TRY300"]
-# baseline: PR 5
-"src/pydmp/zone.py" = ["ANN204", "G004", "TC006", "TRY301"]
-# baseline: PR 5
-"tests/test_entities.py" = ["FBT001", "PT006", "PT018", "TC006"]
 # baseline: PR 6
-"src/pydmp/panel_sync.py" = ["ANN204", "ANN401", "PYI034", "PYI036"]
+"src/pydmp/panel_sync.py" = ["ANN204", "ANN401", "FBT001", "FBT002", "PYI034", "PYI036"]
 # baseline: PR 6
 "src/pydmp/transport_sync.py" = ["ANN204", "ANN401", "ARG002", "BLE001", "D102", "D105", "FBT001", "FBT002", "PLR0917", "PYI034", "PYI036"]
 # baseline: PR 6

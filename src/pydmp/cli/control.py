@@ -7,6 +7,7 @@ import click
 from .. import DMPPanel
 from ..exceptions import DMPZoneError
 from ..wire import registry
+from ..wire.replies import Nak
 from ._render import Reporter
 from ._runner import panel_command
 
@@ -57,15 +58,15 @@ async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
 async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zone: int) -> None:
     """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) without a status fetch.
 
-    The CLI's only reach into private panel members; PR 5 replaces it with public panel calls.
+    The CLI's only reach into private panel members; replaced by the panel's public zone commands.
 
     Raises:
-        DMPZoneError: The panel answered with a NAK.
+        DMPZoneError: The panel refused the command.
     """
     spec = registry.BYPASS_ZONE if verb == "bypass" else registry.RESTORE_ZONE
-    resp = await panel._send_command(spec.build(zone=zone))
-    if resp == "NAK":
-        raise DMPZoneError(spec.name, panel._last_nak())
+    reply = await panel._send(spec.build(zone=zone))
+    if isinstance(reply, Nak):
+        raise DMPZoneError(spec.name, reply)
 
 
 @panel_command("set-zone-bypass")

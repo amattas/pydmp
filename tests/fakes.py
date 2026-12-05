@@ -7,21 +7,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from pydmp.protocol import (
-    OutputsResponse,
-    StatusResponse,
-    UserCodesResponse,
-    UserProfilesResponse,
-)
 from pydmp.user import UserCode
 
 if TYPE_CHECKING:
     from pydmp.panel import DMPPanel
-    from pydmp.wire.spec import Request
 
 ConfigFactory = Callable[..., Path]
 CliPanel = Callable[[type[object]], None]
-PanelResponse = str | StatusResponse | OutputsResponse | UserCodesResponse | UserProfilesResponse | None
 
 
 class FakeReader:
@@ -112,7 +104,3 @@ class MinimalPanel:
 
     async def disconnect(self) -> None:
         return None
-
-    async def _send_command(self, request: Request) -> PanelResponse:
-        del request
-        return "ACK"

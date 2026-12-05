@@ -1,24 +1,21 @@
-"""Synchronous wrapper for DMP transport + protocol (bytes + codec)."""
+"""Synchronous wrapper for one panel session: login, typed requests, logout."""
 
 import asyncio
+import logging
 from typing import Any
 
-from .const.protocol import DEFAULT_PORT
-from .protocol import (
-    DMPProtocol,
-    OutputsResponse,
-    StatusResponse,
-    UserCodesResponse,
-    UserProfilesResponse,
-)
-from .transport import DMPTransport
+from .exceptions import DMPError
+from .session.session import Session
+from .session.transport import DEFAULT_PORT
 from .wire import registry
-from .wire.framing import encode_request
+from .wire.replies import Reply
 from .wire.spec import Request
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class DMPTransportSync:
-    """Synchronous wrapper combining DMPTransport and DMPProtocol."""
+    """Synchronous session: connect (and log in), send registry requests, disconnect."""
 
     def __init__(
         self,
@@ -31,11 +28,12 @@ class DMPTransportSync:
         """Initialize sync transport.
 
         Raises:
-            DMPInvalidParameterError: If the remote key is not 8 printable ASCII bytes (no socket opens).
+            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not 8 printable
+                ASCII bytes (no socket opens).
         """
         self._login = registry.LOGIN.build(key=remote_key)
-        self._transport = DMPTransport(host, port, timeout)
-        self._protocol = DMPProtocol(account, remote_key)
+        self._session = Session(account=account)
+        self._host, self._port, self._timeout = host, port, timeout
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _get_loop(self) -> asyncio.AbstractEventLoop:
@@ -53,41 +51,36 @@ class DMPTransportSync:
 
     @property
     def is_connected(self) -> bool:
-        return self._transport.is_connected
+        return self._session.is_connected
 
     def connect(self) -> None:
-        """Establish connection and authenticate."""
-        self._run(self._transport.connect())
-        self._send(self._login)
+        """Establish connection and log in (the login reply is not checked yet)."""
+        self._run(self._session.open(self._host, self._port, timeout=self._timeout))
+        self._run(self._session.request(self._login))
 
     def disconnect(self) -> None:
-        """Disconnect gracefully."""
+        """Log out (best effort) and close the connection."""
         try:
-            self._send(registry.LOGOUT.build())
-        except Exception as e:
+            self._run(self._session.logout())
+        except DMPError as e:
             # Non-fatal if the connection is already closed
-            import logging
-
-            logging.getLogger(__name__).debug("Transport disconnect send failed: %s", e)
-        self._run(self._transport.disconnect())
+            _LOGGER.debug("Transport disconnect send failed: %s", e)
+        self._run(self._session.close())
 
     def send_command(
         self,
         request: Request,
         encrypt_user_code: bool = False,
         user_code: str | None = None,
-    ) -> str | StatusResponse | UserCodesResponse | UserProfilesResponse | OutputsResponse | None:
-        """Send a registry request and return the decoded response.
+    ) -> Reply:
+        """Send a registry request and return its decoded reply.
 
         Raises:
             DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
+            DMPConnectionError: If not connected or the connection fails.
+            DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """
-        return self._protocol.decode_response(self._send(request))
-
-    def _send(self, request: Request) -> bytes:
-        registry.require_registered(request)
-        frame = encode_request(self._protocol.account_number, request.body)
-        reply: bytes = self._run(self._transport.send_and_receive(frame))
+        reply: Reply = self._run(self._session.request(request))
         return reply
 
     def __enter__(self) -> "DMPTransportSync":

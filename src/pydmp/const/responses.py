@@ -1,36 +1,11 @@
-"""DMP protocol response prefixes and status text maps.
+"""DMP status characters of area and zone status replies.
 
 Includes:
-- Command acknowledgments ("+"/"-")
 - Convenience text mapping for common status characters seen in status replies
   (mirrors the mapping used by hass-dmp's StatusResponse).
 """
 
-from enum import StrEnum
-
 # Human-readable status strings live in const.strings (AREA_STATUS, ZONE_STATUS)
-
-
-class DMPResponse(StrEnum):
-    """DMP panel response message prefixes."""
-
-    # Status responses
-    AREA_STATUS = "*WA"
-    ZONE_STATUS = "*WB"
-    OUTPUT_STATUS = "*WQ"
-    SYSTEM_STATUS = "*WS"
-    KEEP_ALIVE = "*H"
-    MAC_SERIAL = "*ZX1"
-    SOFTWARE_VERSION = "* "
-
-    # User management responses
-    USER_CODES = "*P="
-    USER_PROFILES = "*U"
-
-    # Command acknowledgments
-    ACK = "+"
-    NAK = "-"
-
 
 # Area status codes (from status replies A[AAA][state])
 AREA_STATUS_ARMED_AWAY: str = "A"

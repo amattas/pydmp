@@ -1,20 +1,20 @@
-"""Area abstraction."""
+"""Area handle."""
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
-from .const.responses import (
+from ..const.responses import (
     AREA_STATUS_ARMED_AWAY,
     AREA_STATUS_ARMED_STAY,
     AREA_STATUS_DISARMED,
 )
-from .exceptions import DMPAreaError, DMPInvalidParameterError
-from .wire import registry
-from .wire.fields import AREA_MAX
+from ..exceptions import DMPAreaError, DMPInvalidParameterError
+from ..wire import registry
+from ..wire.fields import AREA_MAX
+from ..wire.replies import Nak
 
 if TYPE_CHECKING:
-    from .panel import DMPPanel
-    from .panel_sync import DMPPanelSync
+    from .sender import CommandSender
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -22,13 +22,7 @@ _LOGGER = logging.getLogger(__name__)
 class Area:
     """Represents a DMP area."""
 
-    def __init__(
-        self,
-        panel: "DMPPanel",
-        number: int,
-        name: str = "",
-        state: str = "unknown",
-    ):
+    def __init__(self, panel: "CommandSender", number: int, name: str = "", state: str = "unknown") -> None:
         """Initialize area.
 
         Args:
@@ -48,7 +42,7 @@ class Area:
         self.name = name
         self._state = state
 
-        _LOGGER.debug(f"Area {number} initialized: {name}")
+        _LOGGER.debug("Area %s initialized: %s", number, name)
 
     @property
     def state(self) -> str:
@@ -68,7 +62,7 @@ class Area:
             self.name = name
 
         if old_state != state:
-            _LOGGER.info(f"Area {self.number} state changed: {old_state} → {state}")
+            _LOGGER.info("Area %s state changed: %s → %s", self.number, old_state, state)
 
     @property
     def is_armed(self) -> bool:
@@ -82,9 +76,9 @@ class Area:
 
     async def arm(
         self,
-        bypass_faulted: bool = False,
-        force_arm: bool = False,
-        instant: bool | None = None,
+        bypass_faulted: bool = False,  # noqa: FBT001, FBT002 - 1.x positional call shape
+        force_arm: bool = False,  # noqa: FBT001, FBT002 - 1.x positional call shape
+        instant: bool | None = None,  # noqa: FBT001 - 1.x positional call shape
     ) -> None:
         """Arm area.
 
@@ -103,10 +97,15 @@ class Area:
             force_arm,
             instant,
         )
-        request = registry.ARM.build(areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=bool(instant))
-        response = await self.panel._send_command(request)
-        if response == "NAK":
-            raise DMPAreaError(registry.ARM.name, self.panel._last_nak())
+        request = registry.ARM.build(
+            areas=[self.number],
+            bypass=bypass_faulted,
+            force=force_arm,
+            instant=bool(instant),
+        )
+        reply = await self.panel._send(request)
+        if isinstance(reply, Nak):
+            raise DMPAreaError(registry.ARM.name, reply)
         self._state = "arming"
         _LOGGER.info("Area %s arm command sent", self.number)
 
@@ -120,9 +119,9 @@ class Area:
             DMPAreaError: If the panel refuses the command.
         """
         _LOGGER.info("Disarming area %s", self.number)
-        response = await self.panel._send_command(registry.DISARM.build(areas=[self.number]))
-        if response == "NAK":
-            raise DMPAreaError(registry.DISARM.name, self.panel._last_nak())
+        reply = await self.panel._send(registry.DISARM.build(areas=[self.number]))
+        if isinstance(reply, Nak):
+            raise DMPAreaError(registry.DISARM.name, reply)
         self._state = "disarming"
         _LOGGER.info("Area %s disarm command sent", self.number)
 
@@ -139,7 +138,7 @@ class Area:
         """String representation."""
         return f"<Area {self.number}: {self.name} ({self._state})>"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation of the area."""
         return {
             "number": self.number,
@@ -148,58 +147,3 @@ class Area:
             "is_armed": self.is_armed,
             "is_disarmed": self.is_disarmed,
         }
-
-
-class AreaSync:
-    """Synchronous wrapper for Area."""
-
-    def __init__(self, area: Area, panel_sync: "DMPPanelSync"):
-        """Initialize sync area.
-
-        Args:
-            area: Async Area instance
-            panel_sync: Sync panel instance
-        """
-        self._area = area
-        self._panel_sync = panel_sync
-
-    @property
-    def number(self) -> int:
-        """Get area number."""
-        return self._area.number
-
-    @property
-    def name(self) -> str:
-        """Get area name."""
-        return self._area.name
-
-    @property
-    def state(self) -> str:
-        """Get current state."""
-        return self._area.state
-
-    @property
-    def is_armed(self) -> bool:
-        """Check if area is armed."""
-        return self._area.is_armed
-
-    @property
-    def is_disarmed(self) -> bool:
-        """Check if area is disarmed."""
-        return self._area.is_disarmed
-
-    def arm_sync(self, bypass_faulted: bool = False, force_arm: bool = False) -> None:
-        """Arm area (sync)."""
-        self._panel_sync._run(self._area.arm(bypass_faulted, force_arm))
-
-    def disarm_sync(self) -> None:
-        """Disarm area (sync)."""
-        self._panel_sync._run(self._area.disarm())
-
-    def get_state_sync(self) -> str:
-        """Get current state from panel (sync)."""
-        return cast(str, self._panel_sync._run(self._area.get_state()))
-
-    def __repr__(self) -> str:
-        """String representation."""
-        return f"<AreaSync {self._area.number}: {self._area.name} ({self._area.state})>"

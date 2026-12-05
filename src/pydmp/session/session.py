@@ -10,7 +10,7 @@ from typing import Final, final
 
 from ..exceptions import DMPConnectionError, DMPInvalidResponseError
 from ..wire import registry
-from ..wire.framing import encode_request
+from ..wire.framing import account_field, encode_request
 from ..wire.replies import (
     Ack,
     Data,
@@ -63,8 +63,11 @@ class Session:
             account: Panel account, 1-5 digits.
             pacer: Send pacing; default the transport's 0.3 s interval.
             connection_factory: Opens the stream; default ``asyncio.open_connection``.
+
+        Raises:
+            DMPInvalidParameterError: If the account is not 1-5 digits.
         """
-        self._account = account
+        self._account = account_field(account)
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None

@@ -21,17 +21,9 @@ MAX_MODULE_LINES: Final = 400
 MAX_FUNCTION_LINES: Final = 50
 
 # Exempt item -> (number of the PR that removes it, line ceiling).
-MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {
-    "src/pydmp/panel.py": (5, 681),
-    "src/pydmp/protocol.py": (5, 482),
-}
+MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
 FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {
     "src/pydmp/crypto.py::DMPCrypto.encrypt_string": (12, 65),
-    "src/pydmp/panel.py::DMPPanel.connect": (5, 56),
-    "src/pydmp/panel.py::DMPPanel.start_keepalive": (5, 51),
-    "src/pydmp/protocol.py::DMPProtocol.decode_response": (5, 131),
-    "src/pydmp/protocol.py::DMPProtocol._parse_status_line": (5, 68),
-    "src/pydmp/protocol.py::DMPProtocol._parse_user_codes_line": (5, 78),
     "src/pydmp/status_parser.py::parse_s3_message": (10, 90),
 }
 

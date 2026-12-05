@@ -1,9 +1,9 @@
-"""Zone abstraction."""
+"""Zone handle."""
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
-from .const.responses import (
+from ..const.responses import (
     ZONE_STATUS_BYPASSED,
     ZONE_STATUS_LOW_BATTERY,
     ZONE_STATUS_MISSING,
@@ -11,26 +11,21 @@ from .const.responses import (
     ZONE_STATUS_OPEN,
     ZONE_STATUS_SHORT,
 )
-from .exceptions import DMPInvalidParameterError, DMPZoneError
-from .wire import registry
+from ..exceptions import DMPInvalidParameterError, DMPZoneError
+from ..wire import registry
+from ..wire.replies import Nak
 
 if TYPE_CHECKING:
-    from .panel import DMPPanel
-    from .panel_sync import DMPPanelSync
+    from .sender import CommandSender
 
 _LOGGER = logging.getLogger(__name__)
+_ZONE_MAX = 999
 
 
 class Zone:
     """Represents a DMP zone."""
 
-    def __init__(
-        self,
-        panel: "DMPPanel",
-        number: int,
-        name: str = "",
-        state: str = "unknown",
-    ):
+    def __init__(self, panel: "CommandSender", number: int, name: str = "", state: str = "unknown") -> None:
         """Initialize zone.
 
         Args:
@@ -38,8 +33,11 @@ class Zone:
             number: Zone number (1-999)
             name: Zone name
             state: Current zone state
+
+        Raises:
+            DMPInvalidParameterError: If the number is outside 1-999.
         """
-        if not 1 <= number <= 999:
+        if not 1 <= number <= _ZONE_MAX:
             raise DMPInvalidParameterError("Zone number must be between 1 and 999")
 
         self.panel = panel
@@ -47,7 +45,7 @@ class Zone:
         self.name = name
         self._state = state
 
-        _LOGGER.debug(f"Zone {number} initialized: {name}")
+        _LOGGER.debug("Zone %s initialized: %s", number, name)
 
     @property
     def state(self) -> str:
@@ -67,7 +65,7 @@ class Zone:
             self.name = name
 
         if old_state != state:
-            _LOGGER.info(f"Zone {self.number} state changed: {old_state} → {state}")
+            _LOGGER.info("Zone %s state changed: %s → %s", self.number, old_state, state)
 
     @property
     def is_open(self) -> bool:
@@ -105,9 +103,9 @@ class Zone:
             DMPZoneError: If the panel refuses the command.
         """
         _LOGGER.info("Bypassing zone %s", self.number)
-        response = await self.panel._send_command(registry.BYPASS_ZONE.build(zone=self.number))
-        if response == "NAK":
-            raise DMPZoneError(registry.BYPASS_ZONE.name, self.panel._last_nak())
+        reply = await self.panel._send(registry.BYPASS_ZONE.build(zone=self.number))
+        if isinstance(reply, Nak):
+            raise DMPZoneError(registry.BYPASS_ZONE.name, reply)
         _LOGGER.info("Zone %s bypassed", self.number)
 
     async def restore(self) -> None:
@@ -117,9 +115,9 @@ class Zone:
             DMPZoneError: If the panel refuses the command.
         """
         _LOGGER.info("Restoring zone %s", self.number)
-        response = await self.panel._send_command(registry.RESTORE_ZONE.build(zone=self.number))
-        if response == "NAK":
-            raise DMPZoneError(registry.RESTORE_ZONE.name, self.panel._last_nak())
+        reply = await self.panel._send(registry.RESTORE_ZONE.build(zone=self.number))
+        if isinstance(reply, Nak):
+            raise DMPZoneError(registry.RESTORE_ZONE.name, reply)
         _LOGGER.info("Zone %s restored", self.number)
 
     async def get_state(self) -> str:
@@ -135,7 +133,7 @@ class Zone:
         """String representation."""
         return f"<Zone {self.number}: {self.name} ({self._state})>"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """Return a JSON-serializable representation of the zone."""
         return {
             "number": self.number,
@@ -146,73 +144,3 @@ class Zone:
             "is_bypassed": self.is_bypassed,
             "has_fault": self.has_fault,
         }
-
-
-class ZoneSync:
-    """Synchronous wrapper for Zone."""
-
-    def __init__(self, zone: Zone, panel_sync: "DMPPanelSync"):
-        """Initialize sync zone.
-
-        Args:
-            zone: Async Zone instance
-            panel_sync: Sync panel instance
-        """
-        self._zone = zone
-        self._panel_sync = panel_sync
-
-    @property
-    def number(self) -> int:
-        """Get zone number."""
-        return self._zone.number
-
-    @property
-    def name(self) -> str:
-        """Get zone name."""
-        return self._zone.name
-
-    @property
-    def state(self) -> str:
-        """Get current state."""
-        return self._zone.state
-
-    @property
-    def is_open(self) -> bool:
-        """Check if zone is open."""
-        return self._zone.is_open
-
-    @property
-    def is_normal(self) -> bool:
-        """Check if zone is normal."""
-        return self._zone.is_normal
-
-    @property
-    def is_bypassed(self) -> bool:
-        """Check if zone is bypassed."""
-        return self._zone.is_bypassed
-
-    @property
-    def has_fault(self) -> bool:
-        """Check if zone has fault."""
-        return self._zone.has_fault
-
-    @property
-    def formatted_number(self) -> str:
-        """Get formatted number."""
-        return self._zone.formatted_number
-
-    def bypass_sync(self) -> None:
-        """Bypass zone (sync)."""
-        self._panel_sync._run(self._zone.bypass())
-
-    def restore_sync(self) -> None:
-        """Restore zone (sync)."""
-        self._panel_sync._run(self._zone.restore())
-
-    def get_state_sync(self) -> str:
-        """Get current state from panel (sync)."""
-        return cast(str, self._panel_sync._run(self._zone.get_state()))
-
-    def __repr__(self) -> str:
-        """String representation."""
-        return f"<ZoneSync {self._zone.number}: {self._zone.name} ({self._zone.state})>"

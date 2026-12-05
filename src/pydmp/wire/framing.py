@@ -20,6 +20,24 @@ _NUL: Final = 0x00
 _ACCOUNT_WIDTH: Final = 5
 
 
+def account_field(account: str) -> str:
+    """Return the 5-character request account field.
+
+    Args:
+        account: Panel account, 1-5 digits; surrounding spaces are stripped.
+
+    Returns:
+        The digits right-justified to 5 characters with spaces (``"    1"``).
+
+    Raises:
+        DMPInvalidParameterError: If the account is not 1-5 ASCII digits.
+    """
+    digits = account.strip(" ")
+    if not (1 <= len(digits) <= _ACCOUNT_WIDTH and digits.isascii() and digits.isdigit()):
+        raise DMPInvalidParameterError("account must be 1-5 digits")
+    return digits.rjust(_ACCOUNT_WIDTH)
+
+
 def encode_request(account: str, body: str) -> bytes:
     """Encode one request frame.
 
@@ -36,12 +54,10 @@ def encode_request(account: str, body: str) -> bytes:
         DMPInvalidParameterError: If the account or the body is invalid. The message never echoes
             the body, which may carry the remote key.
     """
-    digits = account.strip(" ")
-    if not (1 <= len(digits) <= _ACCOUNT_WIDTH and digits.isascii() and digits.isdigit()):
-        raise DMPInvalidParameterError("account must be 1-5 digits")
+    field = account_field(account)
     if not body or not all(" " <= char <= "~" for char in body):
         raise DMPInvalidParameterError("request body must be non-empty printable ASCII")
-    return b"@" + digits.rjust(_ACCOUNT_WIDTH).encode("ascii") + body.encode("ascii") + b"\r"
+    return b"@" + field.encode("ascii") + body.encode("ascii") + b"\r"
 
 
 _REPLY_PREFIX: Final = b"@ "

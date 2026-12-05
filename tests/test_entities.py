@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 import pytest
 
-from pydmp.area import Area, AreaSync
+from pydmp import Area, AreaSync, Output, OutputSync, Zone, ZoneSync
 from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
     DMPAreaError,
@@ -13,15 +13,13 @@ from pydmp.exceptions import (
     DMPOutputError,
     DMPZoneError,
 )
-from pydmp.output import Output, OutputSync
 from pydmp.panel import DMPPanel
-from pydmp.panel_sync import DMPPanelSync
-from pydmp.zone import Zone, ZoneSync
 from tests.fakes import cast_panel
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
 
+    from pydmp.panel_sync import DMPPanelSync
     from pydmp.testing import FakePanel
 
 T = TypeVar("T")
@@ -52,7 +50,7 @@ class _SyncPanel:
 
 
 @pytest.mark.parametrize(
-    "entity_cls,valid_number,invalid_number",
+    ("entity_cls", "valid_number", "invalid_number"),
     [
         (Area, 1, 0),
         (Zone, 5, 0),
@@ -75,18 +73,19 @@ async def test_entity_constructor_validation_and_state_updates(
 
     e = entity_cls(p, valid_number, name="Orig", state="D")
     e.update_state("X", name="Updated")
-    assert e.name == "Updated" and e.state == "X"
+    assert e.name == "Updated"
+    assert e.state == "X"
 
     if entity_cls is Output:
         # Output has no get_state()/update_status hook; verify its own extra instead.
-        assert cast(Output, e).formatted_number == "012"
+        assert cast("Output", e).formatted_number == "012"
         return
 
     # Area and Zone expose get_state(), which triggers panel.update_status().
     raw_panel = _FakePanel()
     p2 = cast_panel(raw_panel)
     e2 = entity_cls(p2, valid_number, name="Orig2")
-    await cast(Area | Zone, e2).get_state()
+    await cast("Area | Zone", e2).get_state()
     assert raw_panel.updated is True
 
 
@@ -96,7 +95,7 @@ async def test_entity_constructor_validation_and_state_updates(
 
 
 @pytest.mark.parametrize(
-    "entity_cls,sync_cls,class_name",
+    ("entity_cls", "sync_cls", "class_name"),
     [
         (Area, AreaSync, "AreaSync"),
         (Zone, ZoneSync, "ZoneSync"),
@@ -110,15 +109,18 @@ def test_entity_sync_accessors_and_repr(
 ) -> None:
     p = cast_panel(_FakePanel())
     e = entity_cls(p, 2, name="Two", state="D")
-    sync_panel = cast(DMPPanelSync, _SyncPanel())
+    sync_panel = cast("DMPPanelSync", _SyncPanel())
     if sync_cls is AreaSync:
-        s: AreaSync | ZoneSync | OutputSync = AreaSync(cast(Area, e), sync_panel)
+        s: AreaSync | ZoneSync | OutputSync = AreaSync(cast("Area", e), sync_panel)
     elif sync_cls is ZoneSync:
-        s = ZoneSync(cast(Zone, e), sync_panel)
+        s = ZoneSync(cast("Zone", e), sync_panel)
     else:
-        s = OutputSync(cast(Output, e), sync_panel)
-    assert s.number == 2 and s.name == "Two" and s.state == "D"
-    assert isinstance(repr(s), str) and class_name in repr(s)
+        s = OutputSync(cast("Output", e), sync_panel)
+    assert s.number == 2
+    assert s.name == "Two"
+    assert s.state == "D"
+    assert isinstance(repr(s), str)
+    assert class_name in repr(s)
 
 
 # ---------------------------------------------------------------------------
@@ -144,7 +146,7 @@ async def test_area_arm_disarm_error_paths(fake_panel: FakePanel, connected_pane
 
 
 @pytest.mark.parametrize(
-    "action,reply,expect_error",
+    ("action", "reply", "expect_error"),
     [
         ("bypass", "+X", False),
         ("restore", "+Y", False),
@@ -203,7 +205,7 @@ async def test_output_nak_error(fake_panel: FakePanel, connected_panel: DMPPanel
 
 
 @pytest.mark.parametrize(
-    "mode,expected_state",
+    ("mode", "expected_state"),
     [
         ("M", DMPRealTimeStatusEvent.OUTPUT_MOMENTARY.value),
         ("O", DMPRealTimeStatusEvent.OUTPUT_OFF.value),

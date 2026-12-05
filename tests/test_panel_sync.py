@@ -2,10 +2,8 @@ from typing import cast
 
 import pytest
 
-from pydmp.area import Area
-from pydmp.output import Output
+from pydmp import Area, Output, Zone
 from pydmp.panel_sync import DMPPanelSync
-from pydmp.zone import Zone
 
 
 class _FArea:

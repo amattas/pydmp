@@ -22,7 +22,7 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
     # registration.
-    import pydmp.panel as panel_mod
+    import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
     await p.connect(fake_panel.host, "1", "ABCD1234")
@@ -87,7 +87,7 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback
     # errors are swallowed) and end the loop.
-    import pydmp.panel as panel_mod
+    import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
     await p.connect(fake_panel.host, "1", "ABCD1234")

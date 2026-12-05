@@ -2,15 +2,197 @@
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, cast
 
-from .area import Area, AreaSync
-from .const.protocol import DEFAULT_PORT
-from .output import Output, OutputSync
+from .entities import Area, Output, Zone
 from .panel import DMPPanel
-from .zone import Zone, ZoneSync
+from .session.transport import DEFAULT_PORT
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class AreaSync:
+    """Synchronous wrapper for Area."""
+
+    def __init__(self, area: Area, panel_sync: "DMPPanelSync"):
+        """Initialize sync area.
+
+        Args:
+            area: Async Area instance
+            panel_sync: Sync panel instance
+        """
+        self._area = area
+        self._panel_sync = panel_sync
+
+    @property
+    def number(self) -> int:
+        """Get area number."""
+        return self._area.number
+
+    @property
+    def name(self) -> str:
+        """Get area name."""
+        return self._area.name
+
+    @property
+    def state(self) -> str:
+        """Get current state."""
+        return self._area.state
+
+    @property
+    def is_armed(self) -> bool:
+        """Check if area is armed."""
+        return self._area.is_armed
+
+    @property
+    def is_disarmed(self) -> bool:
+        """Check if area is disarmed."""
+        return self._area.is_disarmed
+
+    def arm_sync(self, bypass_faulted: bool = False, force_arm: bool = False) -> None:
+        """Arm area (sync)."""
+        self._panel_sync._run(self._area.arm(bypass_faulted, force_arm))
+
+    def disarm_sync(self) -> None:
+        """Disarm area (sync)."""
+        self._panel_sync._run(self._area.disarm())
+
+    def get_state_sync(self) -> str:
+        """Get current state from panel (sync)."""
+        return cast("str", self._panel_sync._run(self._area.get_state()))
+
+    def __repr__(self) -> str:
+        """String representation."""
+        return f"<AreaSync {self._area.number}: {self._area.name} ({self._area.state})>"
+
+
+class ZoneSync:
+    """Synchronous wrapper for Zone."""
+
+    def __init__(self, zone: Zone, panel_sync: "DMPPanelSync"):
+        """Initialize sync zone.
+
+        Args:
+            zone: Async Zone instance
+            panel_sync: Sync panel instance
+        """
+        self._zone = zone
+        self._panel_sync = panel_sync
+
+    @property
+    def number(self) -> int:
+        """Get zone number."""
+        return self._zone.number
+
+    @property
+    def name(self) -> str:
+        """Get zone name."""
+        return self._zone.name
+
+    @property
+    def state(self) -> str:
+        """Get current state."""
+        return self._zone.state
+
+    @property
+    def is_open(self) -> bool:
+        """Check if zone is open."""
+        return self._zone.is_open
+
+    @property
+    def is_normal(self) -> bool:
+        """Check if zone is normal."""
+        return self._zone.is_normal
+
+    @property
+    def is_bypassed(self) -> bool:
+        """Check if zone is bypassed."""
+        return self._zone.is_bypassed
+
+    @property
+    def has_fault(self) -> bool:
+        """Check if zone has fault."""
+        return self._zone.has_fault
+
+    @property
+    def formatted_number(self) -> str:
+        """Get formatted number."""
+        return self._zone.formatted_number
+
+    def bypass_sync(self) -> None:
+        """Bypass zone (sync)."""
+        self._panel_sync._run(self._zone.bypass())
+
+    def restore_sync(self) -> None:
+        """Restore zone (sync)."""
+        self._panel_sync._run(self._zone.restore())
+
+    def get_state_sync(self) -> str:
+        """Get current state from panel (sync)."""
+        return cast("str", self._panel_sync._run(self._zone.get_state()))
+
+    def __repr__(self) -> str:
+        """String representation."""
+        return f"<ZoneSync {self._zone.number}: {self._zone.name} ({self._zone.state})>"
+
+
+class OutputSync:
+    """Synchronous wrapper for Output."""
+
+    def __init__(self, output: Output, panel_sync: "DMPPanelSync"):
+        """Initialize sync output.
+
+        Args:
+            output: Async Output instance
+            panel_sync: Sync panel instance
+        """
+        self._output = output
+        self._panel_sync = panel_sync
+
+    @property
+    def number(self) -> int:
+        """Get output number."""
+        return self._output.number
+
+    @property
+    def name(self) -> str:
+        """Get output name."""
+        return self._output.name
+
+    @property
+    def state(self) -> str:
+        """Get current state."""
+        return self._output.state
+
+    @property
+    def is_on(self) -> bool:
+        """Check if output is on."""
+        return self._output.is_on
+
+    @property
+    def is_off(self) -> bool:
+        """Check if output is off."""
+        return self._output.is_off
+
+    def turn_on_sync(self) -> None:
+        """Turn output on (sync)."""
+        self._panel_sync._run(self._output.turn_on())
+
+    def turn_off_sync(self) -> None:
+        """Turn output off (sync)."""
+        self._panel_sync._run(self._output.turn_off())
+
+    def pulse_sync(self) -> None:
+        """Pulse output (sync)."""
+        self._panel_sync._run(self._output.pulse())
+
+    def toggle_sync(self) -> None:
+        """Toggle output (sync)."""
+        self._panel_sync._run(self._output.toggle())
+
+    def __repr__(self) -> str:
+        """String representation."""
+        return f"<OutputSync {self._output.number}: {self._output.name} ({self._output.state})>"
 
 
 class DMPPanelSync:

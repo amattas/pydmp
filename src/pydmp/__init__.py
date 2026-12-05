@@ -31,18 +31,33 @@ from importlib.metadata import version as _dist_version
 
 from . import _log as _log
 from . import const, exceptions
-from .area import Area, AreaSync
 from .crypto import DMPCrypto
-from .exceptions import DMPAuthenticationError
-from .output import Output, OutputSync
+from .entities import Area, Output, Zone
+from .exceptions import (
+    DMPAreaError,
+    DMPArmRefusedError,
+    DMPAuthenticationError,
+    DMPCommandError,
+    DMPCommandNAKError,
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPInvalidResponseError,
+    DMPOutputError,
+    DMPProtocolError,
+    DMPSessionExpiredError,
+    DMPTimeoutError,
+    DMPZoneError,
+)
+from .model.results import ArmResult, FaultedZone
 from .panel import DMPPanel
-from .panel_sync import DMPPanelSync
-from .protocol import DMPProtocol
+from .panel_sync import AreaSync, DMPPanelSync, OutputSync, ZoneSync
+from .session.transport import DEFAULT_PORT
 from .status_parser import ParsedEvent, parse_s3_message
 from .status_server import DMPStatusServer, S3Message
-from .transport import DMPTransport
 from .transport_sync import DMPTransportSync
-from .zone import Zone, ZoneSync
+from .wire.codes import AuthFailure, NakCode
 
 
 def _runtime_version() -> str:
@@ -82,16 +97,35 @@ __all__ = [
     "ZoneSync",
     "Output",
     "OutputSync",
+    # Results and reply codes
+    "ArmResult",
+    "FaultedZone",
+    "AuthFailure",
+    "NakCode",
+    "DEFAULT_PORT",
     # Low-level API (advanced use)
-    "DMPTransport",
     "DMPTransportSync",
-    "DMPProtocol",
     "DMPStatusServer",
     "S3Message",
     "ParsedEvent",
     "parse_s3_message",
     "DMPCrypto",
+    # Exceptions
+    "DMPError",
+    "DMPConnectionError",
     "DMPAuthenticationError",
+    "DMPSessionExpiredError",
+    "DMPTimeoutError",
+    "DMPCommandError",
+    "DMPCommandRejectedError",
+    "DMPCommandNAKError",
+    "DMPAreaError",
+    "DMPArmRefusedError",
+    "DMPZoneError",
+    "DMPOutputError",
+    "DMPProtocolError",
+    "DMPInvalidResponseError",
+    "DMPInvalidParameterError",
     # Submodules
     "const",
     "exceptions",

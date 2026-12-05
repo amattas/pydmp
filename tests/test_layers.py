@@ -83,20 +83,16 @@ LAYERS: Final[tuple[Layer, ...]] = (
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
 LEGACY_MODULES: Final[dict[str, int]] = {
-    "pydmp.area": 5,
     "pydmp.cli.control": 5,
-    "pydmp.output": 5,
-    "pydmp.panel": 5,
+    "pydmp.panel.events": 10,
+    "pydmp.panel.users": 12,
     "pydmp.panel_sync": 6,
     "pydmp.profile": 12,
-    "pydmp.protocol": 5,
     "pydmp.status_parser": 10,
     "pydmp.status_server": 10,
-    "pydmp.transport": 5,
     "pydmp.transport_sync": 6,
     "pydmp.user": 12,
     "pydmp.wire.pages._legacy": 12,
-    "pydmp.zone": 5,
 }
 
 # Importer -> modules it may import only under ``if TYPE_CHECKING:`` (spec §3.3 typing edge: the exception

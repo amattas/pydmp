@@ -60,7 +60,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     class _Evt:
         category = DMPEventType.USER_CODES
 
-    monkeypatch.setattr("pydmp.panel.parse_s3_message", lambda msg: _Evt())
+    monkeypatch.setattr("pydmp.panel.events.parse_s3_message", lambda msg: _Evt())
 
     s = Srv()
     p.attach_status_server(s)
@@ -72,7 +72,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     assert refreshed["count"] == 1
 
     # Detach unknown does nothing
-    p.detach_status_server(object())
+    p.detach_status_server(Srv())
     # Detach registered
     p.detach_status_server(s)
     assert s._cbs == []

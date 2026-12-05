@@ -14,9 +14,8 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import __version__
+from pydmp import DEFAULT_PORT, __version__
 from pydmp.cli import _config, _render
-from pydmp.const.protocol import DEFAULT_PORT
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 _DIRECTORY: Final = "<a directory>"

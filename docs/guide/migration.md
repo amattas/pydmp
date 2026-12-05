@@ -18,9 +18,10 @@ frame, ending at its CR (an optional trailing NUL is discarded), instead of ever
 went quiet. A panel that does not answer within `timeout` raises `DMPTimeoutError` (previously `b""` was
 returned), a closed socket raises `DMPConnectionError`, and a reply longer than 4096 bytes raises
 `DMPInvalidResponseError` (a `DMPProtocolError`, not a `DMPConnectionError`). A bare `+V` reply to any
-request other than `!V0` means the panel ended the session (idle expiry, open item 2 **[bench]** of the
-protocol reference) and raises `DMPConnectionError`. In every one of these cases the transport closes
-itself; reconnect and log in again.
+request other than `!V0` means the session is not logged in: either the panel ended it (idle expiry, open
+item 2 **[bench]** of the protocol reference) or the request was sent before login on a listener that
+requires it (open item 1 **[bench]**). It raises `DMPConnectionError`. In every one of these cases the
+transport closes itself; reconnect and log in again.
 Requests no longer wait an extra second each, so a full status scan is several times faster. `DMPTransport`
 is now an alias of the internal transport and leaves the public API later in 2.0.
 

@@ -38,9 +38,7 @@ H = b"@    1!H\r"
     ],
     indirect=["panel_target"],
 )
-async def test_exchange_round_trip(
-    panel_target: PanelTarget, shim: bool
-) -> None:  # noqa: FBT001
+async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> None:  # noqa: FBT001
     # Framing/Reply: one request, exactly one frame back; the trailing NUL is not part of it.
     header = b"@ " + str(int(panel_target.account)).rjust(5).encode()
     transport = DMPTransport(panel_target.host, panel_target.port, timeout=2.0)
@@ -51,19 +49,11 @@ async def test_exchange_round_trip(
 
     await transport.connect()
     try:
-        login = await send(
-            encode_request(panel_target.account, "!V2" + panel_target.key.ljust(8))
-        )
-        assert login.startswith(
-            (framed(header + b"+V0")[:-1], framed(header + b"+V1")[:-1])
-        )
+        login = await send(encode_request(panel_target.account, "!V2" + panel_target.key.ljust(8)))
+        assert login.startswith((framed(header + b"+V0")[:-1], framed(header + b"+V1")[:-1]))
         for _ in range(2):
-            assert await send(encode_request(panel_target.account, "!H")) == framed(
-                header + b"*H"
-            )
-        assert await send(encode_request(panel_target.account, "!V0")) == framed(
-            header + b"+V"
-        )
+            assert await send(encode_request(panel_target.account, "!H")) == framed(header + b"*H")
+        assert await send(encode_request(panel_target.account, "!V0")) == framed(header + b"+V")
     finally:
         await transport.disconnect()
 
@@ -88,9 +78,7 @@ async def test_exchange_round_trip(
             DMPConnectionError,
             id="Framing/Session [bench] open items 1-2: 1.x shim raises",
         ),
-        pytest.param(
-            "never-connected", False, DMPConnectionError, id="never connected"
-        ),
+        pytest.param("never-connected", False, DMPConnectionError, id="never connected"),
     ],
 )
 async def test_exchange_failures(
@@ -142,22 +130,16 @@ class _RecordingPacer:
         pytest.param((), True, id="Framing: concurrent callers never pipeline"),
     ],
 )
-async def test_exchange_order(
-    fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool
-) -> None:
+async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool) -> None:
     # The pacer runs once before each send, inside the wire lock; teardown asserts no pipelining.
     pacer = _RecordingPacer(fake_panel)
-    async with Transport(
-        fake_panel.host, fake_panel.port, timeout=1.0, pacer=pacer
-    ) as transport:
+    async with Transport(fake_panel.host, fake_panel.port, timeout=1.0, pacer=pacer) as transport:
         assert transport.is_connected
         await transport.exchange(LOGIN)
         if script:
             fake_panel.script(*script)
         if concurrent:
-            replies = list(
-                await asyncio.gather(transport.exchange(H), transport.exchange(H))
-            )
+            replies = list(await asyncio.gather(transport.exchange(H), transport.exchange(H)))
         else:
             replies = [await transport.exchange(H), await transport.exchange(H)]
         assert replies == [b"@     1*H", b"@     1*H"]
@@ -176,17 +158,13 @@ async def test_interval_pacer_spaces_turns() -> None:
     assert first - start < 0.05 <= loop.time() - first + 0.001
 
 
-async def _hang(
-    host: str, port: int
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     del host, port
     await asyncio.sleep(10)
     raise AssertionError("not reached")
 
 
-async def _refuse(
-    host: str, port: int
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def _refuse(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     del host, port
     raise OSError("no route")
 
@@ -198,9 +176,7 @@ async def _refuse(
         pytest.param(_refuse, DMPConnectionError, id="oserror"),
     ],
 )
-async def test_transport_connect_failures(
-    factory: ConnectionFactory, expected: type[Exception]
-) -> None:
+async def test_transport_connect_failures(factory: ConnectionFactory, expected: type[Exception]) -> None:
     transport = Transport("h", 1, timeout=0.05, connection_factory=factory)
     with pytest.raises(expected) as exc_info:
         await transport.connect()
@@ -265,17 +241,13 @@ async def test_transport_debug_log_redacts(
     marker: str,
 ) -> None:
     # Frames are logged whole and redacted; raw chunks never are, so a secret split across reads cannot leak.
-    async def split(
-        host: str, port: int
-    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def split(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         del host, port
         assert pieces is not None
         return _SplitReader(pieces), as_stream_writer(FakeWriter())
 
     factory = None if pieces is None else split
-    transport = Transport(
-        fake_panel.host, fake_panel.port, timeout=1.0, connection_factory=factory
-    )
+    transport = Transport(fake_panel.host, fake_panel.port, timeout=1.0, connection_factory=factory)
     await transport.connect()
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         if pieces is None:

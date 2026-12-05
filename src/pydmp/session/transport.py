@@ -18,6 +18,9 @@ from ..wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
 _READ_SIZE: Final = 4096
+# Header lengths: reply "@ SP AAAAA", request "@AAAAA". PR 5's wire.framing.strip_account replaces these.
+_REPLY_HEADER_LEN: Final = 7
+_REQUEST_HEADER_LEN: Final = 6
 
 __all__ = ["DEFAULT_PORT", "RATE_LIMIT_SECONDS", "ConnectionFactory", "IntervalPacer", "Pacer", "Transport"]
 
@@ -50,6 +53,17 @@ class IntervalPacer:
             if delay > 0:
                 await asyncio.sleep(delay)
         self._last = loop.time()
+
+
+def _is_session_closed(request: bytes, frame: bytes) -> bool:
+    """Whether ``frame`` is a bare ``+V`` answering a request other than ``!V0``.
+
+    Framing/Session: the session is not logged in, either because the panel ended it (idle expiry, open
+    item 2 [bench]) or because the request preceded login on a listener that requires it (open item 1
+    [bench]).
+    """
+    root = request[_REQUEST_HEADER_LEN : _REQUEST_HEADER_LEN + 3]
+    return frame[_REPLY_HEADER_LEN:] == b"+V" and root != b"!V0"
 
 
 class ConnectionFactory(Protocol):
@@ -137,12 +151,14 @@ class Transport:
         """Send one request frame and return the next reply frame.
 
         Holds the wire lock from pacing to the reply, so concurrent callers never pipeline. The reply
-        is the first frame read after the send. A bare ``+V`` answers only ``!V0``; to any other
-        request it means the session was logged out (the unsolicited ``+V`` of idle expiry) and the
-        real reply may still be queued, so the transport closes itself and raises. Further complete
-        frames that arrive in the same read are logged and discarded. A frame still incomplete when the
-        reply is returned, or one that arrives in a later read, is returned by the next exchange; other
-        unsolicited frames are the session's job.
+        is the first frame read after the send; its content is the caller's to interpret. A bare ``+V``
+        answers only ``!V0``; to any other request it means the session is not logged in: either the
+        panel ended it (idle expiry, open item 2 **[bench]**) or the request preceded login on a listener
+        that requires it (open item 1 **[bench]**). The real reply may then still be queued, so the
+        transport closes itself before returning that ``+V``. Further complete frames that arrive in the
+        same read are logged and discarded. A frame still incomplete when the reply is returned, or one
+        that arrives in a later read, is returned by the next exchange; other unsolicited frames are
+        the session's job.
 
         Args:
             request: One encoded request (``pydmp.wire.framing.encode_request``).
@@ -152,8 +168,7 @@ class Transport:
             The frame between STX and CR, e.g. ``b"@     1*H"``.
 
         Raises:
-            DMPConnectionError: If not connected, the panel closed the socket, the socket failed or a
-                request other than ``!V0`` was answered by a bare ``+V`` (session logged out).
+            DMPConnectionError: If not connected, the panel closed the socket or the socket failed.
             DMPTimeoutError: If no complete frame arrives within the timeout.
             DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
         """
@@ -188,12 +203,16 @@ class Transport:
             The reply frame with its STX and CR restored (the optional NUL is dropped).
 
         Raises:
-            DMPConnectionError: As for :meth:`exchange`: not connected, socket closed or failed, or the
-                session logged out (bare ``+V``).
+            DMPConnectionError: As for :meth:`exchange` (not connected, socket closed or failed), or
+                when a request other than ``!V0`` is answered by a bare ``+V`` (session not logged in:
+                idle expiry or pre-login; the transport has closed itself).
             DMPTimeoutError: If no reply frame arrives within the timeout.
             DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
         """
-        return b"\x02" + await self.exchange(data) + b"\r"
+        frame = await self.exchange(data)
+        if _is_session_closed(data, frame):
+            raise DMPConnectionError("Panel session not logged in (bare +V: idle expiry or pre-login)")
+        return b"\x02" + frame + b"\r"
 
     async def __aenter__(self) -> Self:
         """Connect.
@@ -225,9 +244,9 @@ class Transport:
             _LOGGER.debug("<<< %r (nul=%s)", redact(frames[0]), self._frames.nuls_skipped > nuls)
             for stale in frames[1:]:
                 _LOGGER.debug("<<< dropped %r: not a reply to this request", redact(stale))
-        if frames[0][7:] == b"+V" and request[6:9] != b"!V0":
-            # Framing/Session: +V outside !V0 is a logged-out session (idle expiry, open item 2 [bench]).
-            raise DMPConnectionError("Panel session expired (unsolicited +V)")
+        if _is_session_closed(request, frames[0]):
+            # The real reply may still be queued behind the +V: close so it can never answer the next request.
+            self._close(writer)
         return frames[0]
 
     def _close(self, writer: asyncio.StreamWriter) -> None:

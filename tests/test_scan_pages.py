@@ -85,7 +85,9 @@ def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo
         ),
         pytest.param(
             f"*WBL0x1NBAD{RS}L002ZBAD{RS}A033DBAD{RS}L000NBAD{RS}L00{RS}L003NGOOD{RS}-",
-            ScanPage(records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5),
+            ScanPage(
+                records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5
+            ),
             id="skip-malformed (Zones ?WB: bad digits, letter Z, area 033, zone 000, short record)",
         ),
         pytest.param(
@@ -100,7 +102,9 @@ def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo
         ),
     ],
 )
-def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception]) -> None:
+def test_decode_wb_page(
+    body: str, expected: ScanPage[ZoneInfo] | type[Exception]
+) -> None:
     payload = page_payload(body, "WB")
     if isinstance(expected, type):
         with pytest.raises(expected):
@@ -113,7 +117,7 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
     ("body", "expected"),
     [
         pytest.param(
-            f"*WA01NNNNMAIN{RS}02YYNNUP{RS}03BNYNSHOP{RS}04YNNYYARD{RS}--",
+            f"*WA01N---MAIN{RS}02YY--UP{RS}03B-Y-SHOP{RS}04Y--YYARD{RS}--",
             ScanPage(
                 records=(
                     _area(1, "MAIN", DISARMED),
@@ -123,15 +127,15 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
                 ),
                 end=False,
             ),
-            id="status-and-flags-fake-n-filler-unconfirmed (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
+            id="status-and-flags (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
         ),
         pytest.param(
-            f"*WA05N---OFFICE{RS}06YY--STORE{RS}--",
+            f"*WA05N---OFFICE{RS}06YYN-STORE{RS}--",
             ScanPage(
                 records=(_area(5, "OFFICE", DISARMED), _area(6, "STORE", ARMED, "a")),
                 end=False,
             ),
-            id="unset-flags-dash (Reply: unwritten buffer bytes are -; only Y sets a flag)",
+            id="unset-flags (Reply: unwritten buffer bytes are -; only Y sets a flag, other bytes unconfirmed)",
         ),
         pytest.param(
             "*WA--",
@@ -155,7 +159,9 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
         ),
     ],
 )
-def test_decode_wa_page(body: str, expected: ScanPage[AreaInfo] | type[Exception]) -> None:
+def test_decode_wa_page(
+    body: str, expected: ScanPage[AreaInfo] | type[Exception]
+) -> None:
     payload = page_payload(body, "WA")
     if isinstance(expected, type):
         with pytest.raises(expected):

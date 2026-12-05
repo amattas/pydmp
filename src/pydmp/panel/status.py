@@ -18,8 +18,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _ZONE_PAGES: Final = 200
 """Page bound of one ``?WB`` scan (pages hold at most 11 records)."""
-_OUTPUT_PAGES: Final = 200
-"""Page bound of one ``?WQ`` walk: at least 10 new rows a page cover the ~650 selectors of an XR."""
+_OUTPUT_PAGES: Final = 999 + 96 + 1
+"""Page bound of one ``?WQ`` walk: every page that continues the walk adds at least one of the 999 + 96
+selectors ``decode_wq_page`` accepts, so a correct walk ends within this bound."""
 
 
 def _number(item: AreaInfo | Area | Zone) -> int:
@@ -162,8 +163,8 @@ class StatusMixin(_PanelCore):
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
-            DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
-                scan or ``?WQ`` walk does not end within 200 pages.
+            DMPInvalidResponseError: If a reply cannot be decoded, answers another command, the ``?WB``
+                scan does not end within 200 pages, or the ``?WQ`` walk within 1096.
         """
         return await self._read(outputs=True)
 
@@ -270,7 +271,7 @@ class StatusMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
             DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the walk does
-                not end within 200 pages.
+                not end within 1096 pages.
         """
         outputs = await _scan_outputs(self._require_session())
         self._registry.apply(PanelSnapshot(outputs=outputs))

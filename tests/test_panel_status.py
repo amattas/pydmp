@@ -3,6 +3,7 @@ and not-connected edge cases from the panel test cluster."""
 
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING
 
 import pytest
@@ -83,12 +84,44 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
     assert fake_panel.requests[1:] == (b"@    1!E001\r",)
 
 
-@pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset", "get_user_codes"])
+# Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no
+# connection: connect, disconnect and stop_keepalive manage it; get_output(s) create handles locally;
+# check_code answers from its cache and reads a failed refresh as "not found".
+_IO_METHODS: dict[str, tuple[object, ...]] = {
+    "update_status": (),
+    "get_areas": (),
+    "get_area": (1,),
+    "get_zones": (),
+    "get_zone": (1,),
+    "update_output_status": (),
+    "start_keepalive": (),
+    "arm_areas": ([1],),
+    "disarm_areas": ([1],),
+    "bypass_zone": (1,),
+    "restore_zone": (1,),
+    "set_output": (1, "S"),
+    "sensor_reset": (),
+    "get_user_codes": (),
+    "get_user_profiles": (),
+}
+_LOCAL_METHODS = frozenset({"connect", "disconnect", "stop_keepalive", "get_outputs", "get_output", "check_code"})
+
+
+def _io_coroutines() -> list[str]:
+    from pydmp import DMPPanel
+
+    public = {name for name, _ in inspect.getmembers(DMPPanel, inspect.iscoroutinefunction) if name[0] != "_"}
+    return sorted(public - _LOCAL_METHODS)
+
+
+@pytest.mark.parametrize("method", _io_coroutines())
 async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
     # The panel was connected and is now down, so only the method's own connection guard can
-    # raise; nothing may reach the wire.
+    # raise; nothing may reach the wire. The rows are every public panel coroutine: the args table
+    # must name exactly those.
+    assert set(_IO_METHODS) == set(_io_coroutines())
     await connected_panel.disconnect()
     sent = fake_panel.requests
     with pytest.raises(DMPConnectionError):
-        await getattr(connected_panel, method)()
+        await getattr(connected_panel, method)(*_IO_METHODS[method])
     assert fake_panel.requests == sent

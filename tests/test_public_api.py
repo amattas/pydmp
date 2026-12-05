@@ -10,6 +10,7 @@ together with a ``docs/guide/migration.md`` entry.
 
 import importlib
 import inspect
+import typing
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -27,7 +28,7 @@ from pydmp.exceptions import (
     DMPError,
     DMPZoneError,
 )
-from pydmp.model.results import FaultedZone
+from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.wire.codes import NakCode
 from pydmp.wire.replies import Nak
 
@@ -51,6 +52,7 @@ class ApiRow:
     values: tuple[tuple[str, object], ...] = ()
     bases: tuple[type, ...] = ()
     members: tuple[str, ...] = ()
+    returns: tuple[tuple[str, object], ...] = ()
 
 
 async def _callback(*_: object) -> None:
@@ -84,6 +86,9 @@ _PANEL_AWAITED: Final = frozenset(
         "get_areas",
         "arm_areas",
         "disarm_areas",
+        "bypass_zone",
+        "restore_zone",
+        "set_output",
     }
 )
 
@@ -101,8 +106,12 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_areas"),
             _call("arm_areas", [1, 2, 3], instant=True),
             _call("disarm_areas", [1, 2, 3]),
+            _call("bypass_zone", 5),
+            _call("restore_zone", 5),
+            _call("set_output", 1, "S"),
         ),
         awaited=_PANEL_AWAITED,
+        returns=(("arm_areas", ArmResult),),
         attrs=("is_connected",),
         values=(("_zones", {}),),
     ),
@@ -275,3 +284,5 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
         assert isinstance(actual, type(expected)), (attr, type(actual))
     assert all(issubclass(target, base) for base in row.bases)
     assert set(row.members) <= set(getattr(target, "__members__", {}))
+    for member, annotation in row.returns:
+        assert typing.get_type_hints(getattr(target, member))["return"] is annotation, member

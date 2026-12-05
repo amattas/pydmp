@@ -62,6 +62,7 @@ class _FailingOutputPanel(_Panel):
 
 
 _OUTPUT_REFUSED = "set_output refused by panel (-Q): Unable to send output command."
+_OUTPUT_REFUSED_JSON = {"ok": False, "error": _OUTPUT_REFUSED, "code": "Q"}
 _OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
 
 
@@ -137,7 +138,11 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
             id="json-off",
         ),
         pytest.param(
-            _FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": _OUTPUT_REFUSED}, id="json-error"
+            _FailingOutputPanel,
+            ["1", "on", "--json"],
+            1,
+            {"ok": False, "error": _OUTPUT_REFUSED, "code": "Q"},
+            id="json-error",
         ),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
         # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
@@ -181,14 +186,14 @@ def test_cli_set_output(
             "set-zone-bypass",
             "-XU",
             1,
-            {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone."},
+            {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"},
             id="bypass-nak",
         ),
         pytest.param(
             "set-zone-restore",
             "-YU",
             1,
-            {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone."},
+            {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone.", "code": "YU"},
             id="restore-nak",
         ),
         pytest.param("set-zone-bypass", "+X", 0, "Zone 5 bypassed", id="bypass-ack-text"),

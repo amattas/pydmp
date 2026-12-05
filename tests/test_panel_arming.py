@@ -63,26 +63,27 @@ async def _send_unregistered(panel: DMPPanel) -> None:
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("key", "action"),
+    ("account", "key", "action"),
     [
-        pytest.param("TOOLONGKEY", None, id="connect-long-key"),
-        pytest.param(_KEY, _arm_33, id="arm-33"),
-        pytest.param(_KEY, _arm_instant_str, id="arm-instant-not-bool"),
-        pytest.param(_KEY, _disarm_empty, id="disarm-empty"),
-        pytest.param(_KEY, _send_unregistered, id="unregistered-spec"),
+        pytest.param("1", "TOOLONGKEY", None, id="connect-long-key"),
+        pytest.param("0", _KEY, None, id="connect-account-0"),
+        pytest.param("1", _KEY, _arm_33, id="arm-33"),
+        pytest.param("1", _KEY, _arm_instant_str, id="arm-instant-not-bool"),
+        pytest.param("1", _KEY, _disarm_empty, id="disarm-empty"),
+        pytest.param("1", _KEY, _send_unregistered, id="unregistered-spec"),
     ],
 )
 async def test_invalid_values_never_reach_the_wire(
-    fake_panel: FakePanel, key: str, action: Callable[[DMPPanel], Awaitable[None]] | None
+    fake_panel: FakePanel, account: str, key: str, action: Callable[[DMPPanel], Awaitable[None]] | None
 ) -> None:
     panel = DMPPanel(port=fake_panel.port)
     if action is None:
         with pytest.raises(DMPInvalidParameterError):
-            await panel.connect(fake_panel.host, "1", key)
+            await panel.connect(fake_panel.host, account, key)
         assert not panel.is_connected
         expected: tuple[bytes, ...] = ()
     else:
-        await panel.connect(fake_panel.host, "1", key)
+        await panel.connect(fake_panel.host, account, key)
         with pytest.raises(DMPInvalidParameterError):
             await action(panel)
         expected = (_LOGIN,)

@@ -10,9 +10,13 @@ import pytest
 
 from pydmp.const.events import DMPEventType
 from pydmp.crypto import DMPCrypto
+from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
 from pydmp.panel import DMPPanel
+from pydmp.session.keepalive import KeepAlive
+from pydmp.session.session import Session
+from pydmp.session.transport import IntervalPacer
 from pydmp.status_server import S3Message
-from tests.fakes import make_user_code
+from tests.fakes import ManualClock, make_user_code
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -31,6 +35,60 @@ async def test_keepalive_start_stop(fake_panel: FakePanel, connected_panel: DMPP
 
     await connected_panel.stop_keepalive()
     assert connected_panel._keepalive_task is None
+
+
+def _keep_alives(fake: FakePanel) -> int:
+    return sum(frame[6:-1] == b"!H" for frame in fake.requests)
+
+
+@pytest.mark.parametrize(
+    ("setup", "lost", "sent"),
+    [
+        pytest.param((), None, 3, id="ok"),
+        pytest.param(("--", "--", "*H", "--", "--", "--"), DMPTimeoutError, 6, id="miss-count-and-reset"),
+        pytest.param("hold", DMPTimeoutError, 3, id="silence"),
+        pytest.param("expire_session", DMPSessionExpiredError, 1, id="unsolicited-+V"),
+    ],
+)
+async def test_keepalive_reply_handling(
+    fake_panel: FakePanel, *, setup: tuple[str, ...] | str, lost: type[Exception] | None, sent: int
+) -> None:
+    # Keep-alive !H: only *H counts. A *H resets the miss count; 3 consecutive misses (a reply that is not
+    # *H, or none: a !H timeout leaves the session open) report DMPTimeoutError once; the panel's +V reports
+    # DMPSessionExpiredError at once. The period is measured send to send.
+    session = Session(account=fake_panel.scenario.account, pacer=IntervalPacer(0))
+    await session.open(fake_panel.host, fake_panel.port, timeout=0.2)
+    await session.login(fake_panel.scenario.key)
+    reported: list[Exception] = []
+    done = asyncio.Event()
+
+    def on_lost(exc: Exception) -> None:
+        reported.append(exc)
+        done.set()
+
+    clock = ManualClock(step=0.25)
+    keep_alive = KeepAlive(session, interval=10.0, on_lost=on_lost, clock=clock)
+    if isinstance(setup, tuple):
+        for reply in setup:
+            fake_panel.script("!H", reply)
+    keep_alive.start()
+    if setup in {"hold", "expire_session"}:
+        while not _keep_alives(fake_panel):  # noqa: ASYNC110 - the fake records requests on its own thread
+            await asyncio.sleep(0.01)
+        getattr(fake_panel, str(setup))()
+    if lost is None:
+        while _keep_alives(fake_panel) < sent:  # noqa: ASYNC110 - the fake records requests on its own thread
+            await asyncio.sleep(0.01)
+    else:
+        await asyncio.wait_for(done.wait(), timeout=5)
+    await keep_alive.stop()
+    await keep_alive.stop()
+    await asyncio.sleep(0.05)
+    assert [type(exc) for exc in reported] == ([] if lost is None else [lost])
+    assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
+    assert set(clock.sleeps) <= {10.0 - clock.step}  # send to send: the sleep is the interval minus the round trip
+    assert session.is_connected
+    await session.close()
 
 
 async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:

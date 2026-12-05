@@ -10,6 +10,8 @@ import click
 from rich.console import Console
 from rich.table import Table
 
+from ..exceptions import DMPCommandNAKError
+
 console = Console()
 _LOG = logging.getLogger(__name__)
 
@@ -71,13 +73,17 @@ class Reporter:
         """Report ``exc`` as the command's failure and exit with status 1.
 
         Args:
-            exc: The failure; its text is shown, never its traceback (``-d`` logs that).
+            exc: The failure; its text is shown, never its traceback (``-d`` logs that). A panel refusal
+                (``DMPCommandNAKError``) also reports its token as ``code`` in JSON mode.
 
         Raises:
             SystemExit: Always, with status 1.
         """
         if self.as_json:
-            click.echo(json.dumps({"ok": False, "error": str(exc)}))
+            payload: dict[str, object] = {"ok": False, "error": str(exc)}
+            if isinstance(exc, DMPCommandNAKError):
+                payload["code"] = str(exc.code)
+            click.echo(json.dumps(payload))
         else:
             _LOG.error("CLI command failed: %s", exc)
             console.print(f"Error: {exc}", style="red", markup=False)

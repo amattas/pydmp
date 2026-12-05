@@ -14,7 +14,6 @@ from ..wire.pages._legacy import (
     parse_user_codes,
     parse_user_profiles,
 )
-from ..wire.replies import Data
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
@@ -57,19 +56,18 @@ class UsersMixin(_PanelCore):
             The user codes, in panel order.
 
         Raises:
-            DMPConnectionError: If not connected or a request fails.
-            DMPInvalidResponseError: If a row cannot be de-obfuscated.
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply or a row cannot be decoded.
         """
-        self._require_session()
+        session = self._require_session()
         users: list[UserCode] = []
         start: int | None = 0
         for _ in range(_MAX_USER_PAGES):
-            if start is None:
-                break
-            reply = await self._send(registry.USER_CODES.build(user=start))
             crypto = self._crypto
-            if not isinstance(reply, Data) or crypto is None:
+            if start is None or crypto is None:
                 break
+            reply = await session.expect_data(registry.USER_CODES.build(user=start))
             page = parse_user_codes(reply.payload, crypto)
             users.extend(page.users)
             start = _next_start(page, start, _LAST_USER)
@@ -82,18 +80,17 @@ class UsersMixin(_PanelCore):
             The profiles, in panel order.
 
         Raises:
-            DMPConnectionError: If not connected or a request fails.
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded.
         """
-        self._require_session()
+        session = self._require_session()
         profiles: list[UserProfile] = []
         start: int | None = 0
         for _ in range(_MAX_PROFILE_PAGES):
             if start is None:
                 break
-            reply = await self._send(registry.USER_PROFILES.build(profile=start))
-            if not isinstance(reply, Data):
-                break
-            page = parse_user_profiles(reply.payload)
+            page = parse_user_profiles((await session.expect_data(registry.USER_PROFILES.build(profile=start))).payload)
             profiles.extend(page.profiles)
             start = _next_start(page, start, _LAST_PROFILE)
         return profiles

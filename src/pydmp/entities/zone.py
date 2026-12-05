@@ -11,9 +11,7 @@ from ..const.responses import (
     ZONE_STATUS_OPEN,
     ZONE_STATUS_SHORT,
 )
-from ..exceptions import DMPInvalidParameterError, DMPZoneError
-from ..wire import registry
-from ..wire.replies import Nak
+from ..exceptions import DMPInvalidParameterError
 
 if TYPE_CHECKING:
     from .sender import CommandSender
@@ -101,11 +99,11 @@ class Zone:
 
         Raises:
             DMPZoneError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info("Bypassing zone %s", self.number)
-        reply = await self.panel._send(registry.BYPASS_ZONE.build(zone=self.number))
-        if isinstance(reply, Nak):
-            raise DMPZoneError(registry.BYPASS_ZONE.name, reply)
+        await self.panel.bypass_zone(self.number)
         _LOGGER.info("Zone %s bypassed", self.number)
 
     async def restore(self) -> None:
@@ -113,11 +111,11 @@ class Zone:
 
         Raises:
             DMPZoneError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info("Restoring zone %s", self.number)
-        reply = await self.panel._send(registry.RESTORE_ZONE.build(zone=self.number))
-        if isinstance(reply, Nak):
-            raise DMPZoneError(registry.RESTORE_ZONE.name, reply)
+        await self.panel.restore_zone(self.number)
         _LOGGER.info("Zone %s restored", self.number)
 
     async def get_state(self) -> str:

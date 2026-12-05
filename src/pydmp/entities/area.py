@@ -8,10 +8,8 @@ from ..const.responses import (
     AREA_STATUS_ARMED_STAY,
     AREA_STATUS_DISARMED,
 )
-from ..exceptions import DMPAreaError, DMPInvalidParameterError
-from ..wire import registry
+from ..exceptions import DMPInvalidParameterError
 from ..wire.fields import AREA_MAX
-from ..wire.replies import Nak
 
 if TYPE_CHECKING:
     from .sender import CommandSender
@@ -88,7 +86,10 @@ class Area:
             instant: Remove entry/exit delays; None sends N, like False.
 
         Raises:
+            DMPArmRefusedError: If faulted zones stopped the arm.
             DMPAreaError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info(
             "Arming area %s (bypass=%s, force=%s, instant=%s)",
@@ -97,15 +98,7 @@ class Area:
             force_arm,
             instant,
         )
-        request = registry.ARM.build(
-            areas=[self.number],
-            bypass=bypass_faulted,
-            force=force_arm,
-            instant=bool(instant),
-        )
-        reply = await self.panel._send(request)
-        if isinstance(reply, Nak):
-            raise DMPAreaError(registry.ARM.name, reply)
+        await self.panel.arm_areas([self.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
         self._state = "arming"
         _LOGGER.info("Area %s arm command sent", self.number)
 
@@ -117,11 +110,11 @@ class Area:
 
         Raises:
             DMPAreaError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info("Disarming area %s", self.number)
-        reply = await self.panel._send(registry.DISARM.build(areas=[self.number]))
-        if isinstance(reply, Nak):
-            raise DMPAreaError(registry.DISARM.name, reply)
+        await self.panel.disarm_areas([self.number])
         self._state = "disarming"
         _LOGGER.info("Area %s disarm command sent", self.number)
 

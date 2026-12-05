@@ -1,12 +1,11 @@
 """Status scans: areas and zones (``?WB``), outputs (``?WQ``) and the entity lookups built on them."""
 
 import logging
-from typing import Final
+from typing import Final, cast
 
-from ..entities import Area, Output, Zone
+from ..entities import Area, CommandSender, Output, Zone
 from ..wire import registry
 from ..wire.pages._legacy import AreaStatus, ZoneStatus, parse_outputs, parse_status
-from ..wire.replies import Data
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
@@ -30,35 +29,40 @@ _OUTPUT_STATE: Final = {
 class StatusMixin(_PanelCore):
     """Area, zone and output status."""
 
+    @property
+    def _sender(self) -> CommandSender:
+        """This panel as its handles see it (``DMPPanel`` adds the commands from ``ControlMixin``)."""
+        return cast("CommandSender", self)
+
     async def update_status(self) -> None:
         """Update status of all areas and zones from panel (``?WB**Y001`` then 10 bare ``?WB``).
 
         Raises:
-            DMPConnectionError: If not connected or update fails
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
+            DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
         """
-        self._require_session()
+        session = self._require_session()
         _LOGGER.debug("Updating panel status")
         requests = [registry.ZONE_SCAN_START.build(start=1)] + [registry.ZONE_SCAN_NEXT.build()] * _SCAN_CONTINUATIONS
         areas: dict[str, AreaStatus] = {}
         zones: dict[str, ZoneStatus] = {}
         for request in requests:
-            reply = await self._send(request)
-            if isinstance(reply, Data):
-                page = parse_status(reply.payload)
-                areas.update(page.areas)
-                zones.update(page.zones)
+            page = parse_status((await session.expect_data(request)).payload)
+            areas.update(page.areas)
+            zones.update(page.zones)
         for area in areas.values():
             number = int(area.number)
             if number in self._areas:
                 self._areas[number].update_state(area.state, area.name)
             else:
-                self._areas[number] = Area(self, number, area.name, area.state)
+                self._areas[number] = Area(self._sender, number, area.name, area.state)
         for zone in zones.values():
             number = int(zone.number)
             if number in self._zones:
                 self._zones[number].update_state(zone.state, zone.name)
             else:
-                self._zones[number] = Zone(self, number, zone.name, state=zone.state)
+                self._zones[number] = Zone(self._sender, number, zone.name, state=zone.state)
         _LOGGER.info("Status updated: %d areas, %d zones", len(self._areas), len(self._zones))
 
     async def get_areas(self) -> list[Area]:
@@ -139,7 +143,7 @@ class StatusMixin(_PanelCore):
         """
         for number in _DEFAULT_OUTPUTS:
             if number not in self._outputs:
-                self._outputs[number] = Output(self, number, f"Output {number}")
+                self._outputs[number] = Output(self._sender, number, f"Output {number}")
         return sorted(self._outputs.values(), key=lambda o: o.number)
 
     async def get_output(self, number: int) -> Output:
@@ -157,7 +161,7 @@ class StatusMixin(_PanelCore):
         if not 1 <= number <= _OUTPUT_MAX:
             raise KeyError(f"Output number must be 1-999, got {number}")
         if number not in self._outputs:
-            self._outputs[number] = Output(self, number, f"Output {number}")
+            self._outputs[number] = Output(self._sender, number, f"Output {number}")
         return self._outputs[number]
 
     async def update_output_status(self) -> None:
@@ -166,15 +170,15 @@ class StatusMixin(_PanelCore):
         Paging past the first page arrives with the ``?WQ`` resend loop.
 
         Raises:
-            DMPConnectionError: If not connected or the request fails.
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses the query.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
-        self._require_session()
-        reply = await self._send(registry.OUTPUT_STATUS.build(output=1))
-        outputs = parse_outputs(reply.payload).outputs if isinstance(reply, Data) else {}
-        for selector, out in outputs.items():
+        reply = await self._require_session().expect_data(registry.OUTPUT_STATUS.build(output=1))
+        for selector, out in parse_outputs(reply.payload).outputs.items():
             if not selector.isdigit():
                 continue
             number = int(selector)
             if number not in self._outputs:
-                self._outputs[number] = Output(self, number, out.name)
+                self._outputs[number] = Output(self._sender, number, out.name)
             self._outputs[number].update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)

@@ -4,9 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from ..const.events import DMPRealTimeStatusEvent
-from ..exceptions import DMPInvalidParameterError, DMPOutputError
-from ..wire import registry
-from ..wire.replies import Nak
+from ..exceptions import DMPInvalidParameterError
 
 if TYPE_CHECKING:
     from .sender import CommandSender
@@ -91,11 +89,11 @@ class Output:
         Raises:
             DMPInvalidParameterError: If the mode is not one of those letters (nothing is sent).
             DMPOutputError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info("Setting output %s to mode %s", self.number, mode)
-        reply = await self.panel._send(registry.SET_OUTPUT.build(output=self.number, mode=mode))
-        if isinstance(reply, Nak):
-            raise DMPOutputError(registry.SET_OUTPUT.name, reply)
+        await self.panel.set_output(self.number, mode)
         if mode in _MODE_STATE:
             self._state = _MODE_STATE[mode]
         _LOGGER.info("Output %s set to mode %s", self.number, mode)

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
+from pydmp.exceptions import DMPAreaError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.wire.spec import CommandSpec
 
@@ -53,7 +53,7 @@ async def _disarm_empty(panel: DMPPanel) -> None:
 
 async def _send_unregistered(panel: DMPPanel) -> None:
     # Do not send: !E004 initialises users; a spec outside the registry must never be sent.
-    await panel._send(CommandSpec(name="initialise_users", template="!E004").build())
+    await panel._require_session().request(CommandSpec(name="initialise_users", template="!E004").build())
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -94,9 +94,9 @@ async def test_arm_areas_nak_and_concatenation(fake_panel: FakePanel, connected_
     fake_panel.script("!O", "-OA")
     fake_panel.script("!O", "+O")
 
-    with pytest.raises(DMPConnectionError):
+    with pytest.raises(DMPAreaError):
         await connected_panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
-    with pytest.raises(DMPConnectionError):
+    with pytest.raises(DMPAreaError):
         await connected_panel.disarm_areas([1, 2])
     # Successful disarm path
     await connected_panel.disarm_areas([3, 4])

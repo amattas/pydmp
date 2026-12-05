@@ -7,11 +7,11 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPConnectionError, DMPError
+from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
-from ..wire.replies import Reply, SessionClosed
+from ..wire.replies import SessionClosed
 from ..wire.spec import Request
 
 if TYPE_CHECKING:
@@ -141,7 +141,7 @@ class _PanelCore:
         try:
             while self.is_connected:
                 try:
-                    await self._send(keep_alive)
+                    await self._send_keep_alive(keep_alive)
                 except DMPError as e:
                     _LOGGER.warning("Keep-alive send failed, disconnecting: %s", e)
                     # Detach first so disconnect() does not cancel this task.
@@ -187,21 +187,17 @@ class _PanelCore:
             raise DMPConnectionError("Not connected to panel")
         return self._session
 
-    async def _send(self, request: Request) -> Reply:
-        """Send one request on the session and return its reply.
+    async def _send_keep_alive(self, request: Request) -> None:
+        """Send one ``!H``; the ``*H`` itself is not checked yet (PR 7).
 
         Raises:
-            DMPConnectionError: If there is no session, the connection fails, or a command other than
-                logout is answered by a bare ``+V`` (session not logged in: idle expiry or pre-login).
+            DMPConnectionError: If not connected or the connection fails.
+            DMPSessionExpiredError: If the panel answers ``+V`` (the session is not logged in).
             DMPTimeoutError: If no reply arrives in time.
             DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """
-        if self._session is None:
-            raise DMPConnectionError("Not connected to panel")
-        reply = await self._session.request(request)
-        if isinstance(reply, SessionClosed) and request.spec is not registry.LOGOUT:
-            raise DMPConnectionError("Panel session not logged in (bare +V: idle expiry or pre-login)")
-        return reply
+        if isinstance(await self._require_session().request(request), SessionClosed):
+            raise DMPSessionExpiredError("keep_alive: the panel session is not logged in (+V)")
 
 
 async def _notify(callback: DisconnectCallback | None, error: Exception) -> None:

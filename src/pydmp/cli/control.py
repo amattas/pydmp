@@ -1,13 +1,10 @@
 """Panel control commands of the PyDMP CLI: arming, zones, outputs and sensor reset."""
 
-from typing import Final, Literal
+from typing import Final
 
 import click
 
 from .. import DMPPanel
-from ..exceptions import DMPZoneError
-from ..wire import registry
-from ..wire.replies import Nak
 from ._render import Reporter
 from ._runner import panel_command
 
@@ -55,26 +52,12 @@ async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
     out.done(f"Area {area} disarmed", {"action": "disarm", "area": area})
 
 
-async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zone: int) -> None:
-    """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) without a status fetch.
-
-    The CLI's only reach into private panel members; replaced by the panel's public zone commands.
-
-    Raises:
-        DMPZoneError: The panel refused the command.
-    """
-    spec = registry.BYPASS_ZONE if verb == "bypass" else registry.RESTORE_ZONE
-    reply = await panel._send(spec.build(zone=zone))
-    if isinstance(reply, Nak):
-        raise DMPZoneError(spec.name, reply)
-
-
 @panel_command("set-zone-bypass")
 @click.argument("zone", type=int)
 async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Bypass a zone."""
     out.progress(f"Bypassing zone {zone}")
-    await _zone_command(panel, "bypass", zone)
+    await panel.bypass_zone(zone)
     out.done(f"Zone {zone} bypassed", {"action": "set-zone-bypass", "zone": zone})
 
 
@@ -83,7 +66,7 @@ async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
 async def set_zone_restore(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Restore (un-bypass) a zone."""
     out.progress(f"Restoring zone {zone}")
-    await _zone_command(panel, "restore", zone)
+    await panel.restore_zone(zone)
     out.done(f"Zone {zone} restored", {"action": "set-zone-restore", "zone": zone})
 
 

@@ -1,13 +1,14 @@
-"""Control commands: arm, disarm and sensor reset (docs/protocol.md "Control commands")."""
+"""Control commands: arm, disarm, zone bypass/restore, outputs and sensor reset ("Control commands")."""
 
-from ..exceptions import DMPConnectionError
+from ..exceptions import DMPAreaError, DMPOutputError, DMPZoneError
+from ..model.results import ArmResult
 from ..wire import registry
-from ..wire.replies import Nak
+from ..wire.codes import AckCode
 from .core import _PanelCore
 
 
 class ControlMixin(_PanelCore):
-    """Arming and sensor reset."""
+    """Arming, zones, outputs and sensor reset; each refusal raises one typed error."""
 
     async def arm_areas(
         self,
@@ -15,43 +16,100 @@ class ControlMixin(_PanelCore):
         bypass_faulted: bool = False,  # noqa: FBT001, FBT002 - 1.x positional call shape
         force_arm: bool = False,  # noqa: FBT001, FBT002 - 1.x positional call shape
         instant: bool | None = None,  # noqa: FBT001 - 1.x positional call shape
-    ) -> None:
+    ) -> ArmResult:
         """Arm one or more areas in a single command: ``!C<AA>[<AA>…],<B><F><I>``.
 
         All three flags are always sent; ``instant=None`` sends ``N``.
 
+        Args:
+            area_numbers: Areas 1-32, each once.
+            bypass_faulted: Bypass faulted zones (``B`` = ``Y``).
+            force_arm: Force arm bad zones (``F`` = ``Y``).
+            instant: Remove entry/exit delays (``I`` = ``Y``); the panel ignores it unless its Instant Arm
+                option allows it.
+
+        Returns:
+            The areas and whether the panel bypassed (``+CB``) or forced (``+CF``) zones.
+
         Raises:
-            DMPConnectionError: If not connected, or the panel rejects the command.
+            DMPArmRefusedError: If faulted zones stopped the arm (``-CS``/``-CL``); nothing was armed.
+            DMPAreaError: If the panel refuses the command (``-CA``: no valid area).
+            DMPCommandRejectedError: If a panel status gate refuses it (``--``).
+            DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
                 (raised before anything is sent).
         """
-        self._require_session()
-        request = registry.ARM.build(
-            areas=area_numbers,
-            bypass=bypass_faulted,
-            force=force_arm,
-            instant=bool(instant),
-        )
-        if isinstance(await self._send(request), Nak):
-            raise DMPConnectionError("Panel rejected arm command")
+        session = self._require_session()
+        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=bool(instant))
+        ack = await session.expect_ack(request, error=DMPAreaError)
+        return ArmResult(areas=tuple(area_numbers), bypassed=ack.code is AckCode.CB, forced=ack.code is AckCode.CF)
 
     async def disarm_areas(self, area_numbers: list[int] | tuple[int, ...]) -> None:
         """Disarm one or more areas in a single command: ``!O<AA>[<AA>…]``.
 
+        Args:
+            area_numbers: Areas 1-32, each once.
+
         Raises:
-            DMPConnectionError: If not connected, or the panel rejects the command.
+            DMPAreaError: If the panel refuses the command (``-OA`` no valid area, ``-OO`` Remote Disarm off).
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
                 (raised before anything is sent).
         """
-        self._require_session()
-        if isinstance(await self._send(registry.DISARM.build(areas=area_numbers)), Nak):
-            raise DMPConnectionError("Panel rejected disarm command")
+        await self._require_session().expect_ack(registry.DISARM.build(areas=area_numbers), error=DMPAreaError)
+
+    async def bypass_zone(self, zone: int) -> None:
+        """Bypass a zone: ``!X<ZZZ>``.
+
+        Args:
+            zone: Zone number, 1-999.
+
+        Raises:
+            DMPZoneError: If the panel refuses (``-XU`` unused zone, ``-XP`` priority zone).
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidParameterError: If the zone is not 1-999 (nothing is sent).
+        """
+        await self._require_session().expect_ack(registry.BYPASS_ZONE.build(zone=zone), error=DMPZoneError)
+
+    async def restore_zone(self, zone: int) -> None:
+        """Restore (un-bypass) a zone: ``!Y<ZZZ>``.
+
+        Args:
+            zone: Zone number, 1-999.
+
+        Raises:
+            DMPZoneError: If the panel refuses (``-YU`` unused zone).
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidParameterError: If the zone is not 1-999 (nothing is sent).
+        """
+        await self._require_session().expect_ack(registry.RESTORE_ZONE.build(zone=zone), error=DMPZoneError)
+
+    async def set_output(self, output: int, mode: str) -> None:
+        """Set an output: ``!Q<SSS><M>``.
+
+        Args:
+            output: Output number, 1-999.
+            mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal (the panel never
+                rejects a mode, so it is validated here).
+
+        Raises:
+            DMPOutputError: If the panel refuses (``-Q`` invalid selector).
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidParameterError: If the output or the mode is invalid (nothing is sent).
+        """
+        request = registry.SET_OUTPUT.build(output=output, mode=mode)
+        await self._require_session().expect_ack(request, error=DMPOutputError)
 
     async def sensor_reset(self) -> None:
         """Send sensor reset command to the panel (``!E001``).
 
         Raises:
-            DMPConnectionError: If not connected or the request fails.
+            DMPCommandNAKError: If the panel refuses the command.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
         """
-        self._require_session()
-        await self._send(registry.SENSOR_RESET.build(selector="001"))
+        await self._require_session().expect_ack(registry.SENSOR_RESET.build(selector="001"))

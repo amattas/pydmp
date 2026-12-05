@@ -7,16 +7,16 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
-from pydmp.wire.pages.system import (
-    build_identity,
-    decode_inventory,
-    decode_system_status,
-)
 
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
 from pydmp.model.state import SystemItemState
 from pydmp.testing.frames import reply
+from pydmp.wire.pages.system import (
+    build_identity,
+    decode_inventory,
+    decode_system_status,
+)
 from pydmp.wire.replies import Data, decode_reply
 
 if TYPE_CHECKING:

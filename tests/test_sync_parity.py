@@ -174,7 +174,7 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            # get_areas() ran the first refresh, which reads outputs too (Outputs ?WQ<sss>).
+            # get_areas() reads areas and zones only; get_state_sync() runs refresh(), which reads outputs too.
             (1, "SIREN", "O", "<OutputSync 1: SIREN (O)>"),
         ],
     )

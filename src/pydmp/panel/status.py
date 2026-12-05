@@ -179,18 +179,19 @@ class StatusMixin(_PanelCore):
         return snapshot
 
     async def _scanned(self) -> PanelSnapshot:
-        """The last refresh on this connection; refreshes first when there has been none.
+        """The last read on this connection; reads areas and zones first (no ``?WQ``) when there has been none.
 
         Raises:
             DMPConnectionError: If not connected.
         """
         self._require_session()
         if self._last_snapshot is None:
-            return await self.refresh()
+            # The 1.x getters keep the ?WA + ?WB scope: an output-paging failure cannot fail an area/zone lookup.
+            return await self._read(outputs=False)
         return self._last_snapshot
 
     async def get_areas(self) -> list[Area]:
-        """Get every enabled area (from ``?WA``), refreshing first if this connection has not.
+        """Get every enabled area (from ``?WA``); reads areas and zones first (no ``?WQ``) on a new connection.
 
         Returns:
             The live handles of the areas the last refresh listed, by number.
@@ -219,7 +220,7 @@ class StatusMixin(_PanelCore):
         return self._registry.area(number)
 
     async def get_zones(self) -> list[Zone]:
-        """Get every zone the panel lists, refreshing first if this connection has not.
+        """Get every zone the panel lists; reads areas and zones first (no ``?WQ``) on a new connection.
 
         Returns:
             The live handles of the zones the last refresh listed, by number.

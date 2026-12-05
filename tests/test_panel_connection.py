@@ -1,12 +1,18 @@
 """Connect/disconnect/reconnect-guard tests (PYDMP-001)."""
 
+from __future__ import annotations
+
 import asyncio
+from typing import TYPE_CHECKING
 
 import pytest
 
 from pydmp.exceptions import DMPAuthenticationError, DMPConnectionError
 from pydmp.panel import DMPPanel
-from tests.fakes import cast_protocol, cast_transport, install_fake_transport
+from tests.fakes import install_fake_transport
+
+if TYPE_CHECKING:
+    from pydmp.testing import FakePanel
 
 
 class _FakeTransport:
@@ -52,80 +58,59 @@ def _install(monkeypatch: pytest.MonkeyPatch) -> None:
     install_fake_transport(monkeypatch, _FakeTransport, _FakeProtocol)
 
 
+@pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
-async def test_connection_guard_after_drop(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
-    # PYDMP-001: an unexpected socket drop must not permanently block reconnecting
-    # the same instance: disconnect() still releases the registration despite the
-    # drop, and connect() directly after a drop is not blocked by the instance's
-    # own stale registration.
+async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
+    # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
+    # instance: disconnect() still releases the registration despite the drop, and connect()
+    # directly after a drop (seen by a failing command) is not blocked by its own registration.
     import pydmp.panel as panel_mod
 
-    _install(monkeypatch)
-    p = DMPPanel()
-    await p.connect("1.2.3.4", "00001", "KEY")
-    key = ("1.2.3.4", p.port, "00001")
+    p = DMPPanel(port=fake_panel.port)
+    await p.connect(fake_panel.host, "1", "ABCD1234")
+    key = (fake_panel.host, fake_panel.port, "1")
     assert key in panel_mod._ACTIVE_CONNECTIONS
 
-    # Simulate an unexpected drop: transport reports not-connected.
-    assert isinstance(p._connection, _FakeTransport)
-    p._connection._up = False
-    assert not p.is_connected
-
+    fake_panel.drop()
     if path == "disconnect-first":
         await p.disconnect()
         assert key not in panel_mod._ACTIVE_CONNECTIONS
         assert p._active_key is None
+    else:
+        with pytest.raises(DMPConnectionError):
+            await p.sensor_reset()
+    assert not p.is_connected
 
-    await p.connect("1.2.3.4", "00001", "KEY")
+    await p.connect(fake_panel.host, "1", "ABCD1234")
     assert p.is_connected
     await p.disconnect()
     assert key not in panel_mod._ACTIVE_CONNECTIONS
 
 
-async def test_second_live_instance_same_key_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.usefixtures("rate_limit_off")
+async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel) -> None:
     # PYDMP-001: a genuinely different live panel with the same (host, port,
     # account) is still rejected.
-    _install(monkeypatch)
-    p1 = DMPPanel()
-    await p1.connect("1.2.3.4", "00001", "KEY")
+    p1 = DMPPanel(port=fake_panel.port)
+    await p1.connect(fake_panel.host, "1", "ABCD1234")
     try:
-        p2 = DMPPanel()
+        p2 = DMPPanel(port=fake_panel.port)
         with pytest.raises(DMPConnectionError):
-            await p2.connect("1.2.3.4", "00001", "KEY")
+            await p2.connect(fake_panel.host, "1", "ABCD1234")
     finally:
         await p1.disconnect()
 
 
-async def test_disconnect_cleanup_and_send_fail(monkeypatch: pytest.MonkeyPatch) -> None:
-    # test_panel_more.py::test_disconnect_cleanup_and_send_fail: disconnect()
-    # must swallow a failing send (e.g. the drop-connection command erroring)
-    # and still fully clear connection state.
+@pytest.mark.usefixtures("rate_limit_off")
+async def test_disconnect_cleanup_and_send_fail(fake_panel: FakePanel) -> None:
+    # disconnect() must swallow a failing !V0 send (the socket already dropped) and still
+    # fully clear connection state.
     import pydmp.panel as panel_mod
 
-    p = DMPPanel()
-
-    class Conn:
-        def __init__(self) -> None:
-            self.is_connected = True
-            self.closed = False
-
-        async def send_and_receive(self, data: bytes) -> bytes:
-            del data
-            raise RuntimeError("send fail")
-
-        async def disconnect(self) -> None:
-            self.is_connected = False
-
-    class Proto:
-        def encode_command(self, command: str, **kwargs: object) -> bytes:
-            del command, kwargs
-            return b"DISC"
-
-    key = ("h", p.port, "acct")
-    panel_mod._ACTIVE_CONNECTIONS.add(key)
-    p._active_key = key
-    p._connection = cast_transport(Conn())
-    p._protocol = cast_protocol(Proto())
+    p = DMPPanel(port=fake_panel.port)
+    await p.connect(fake_panel.host, "1", "ABCD1234")
+    key = (fake_panel.host, fake_panel.port, "1")
+    fake_panel.drop()
 
     await p.disconnect()  # should swallow send failure and clear state
     assert p._connection is None and p._protocol is None and p._active_key is None

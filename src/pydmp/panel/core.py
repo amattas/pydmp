@@ -1,5 +1,6 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
+import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -49,6 +50,7 @@ class _PanelCore:
         self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
+        self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
 
     @property
     def is_connected(self) -> bool:

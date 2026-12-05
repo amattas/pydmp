@@ -157,15 +157,14 @@ class StatusMixin(_PanelCore):
         return snapshot
 
     async def _scanned(self) -> PanelSnapshot:
-        """The last refresh on this connection; refreshes first when there has been none.
+        """The last refresh on this connection; refreshes first (once for concurrent callers) when there has been none.
 
         Raises:
             DMPConnectionError: If not connected.
         """
         self._require_session()
-        if self._last_snapshot is None:
-            return await self.refresh()
-        return self._last_snapshot
+        async with self._scan_lock:
+            return self._last_snapshot if self._last_snapshot is not None else await self.refresh()
 
     async def get_areas(self) -> list[Area]:
         """Get every enabled area (from ``?WA``), refreshing first if this connection has not.

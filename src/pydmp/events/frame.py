@@ -25,7 +25,6 @@ _CRC_END: Final = 5  # STX + 4 hex digits
 _ACCOUNT: Final = slice(7, 12)  # after STX, CRC4 and two spaces
 _HEADER: Final = _ACCOUNT.stop
 _HEX: Final = frozenset(b"0123456789abcdefABCDEF")
-_ACCOUNT_CHARS: Final = frozenset(b"0123456789 ")
 _MINUTES_SIGNS: Final = (b"&", b"/")
 _MINUTES: Final = slice(2, 7)  # after the SP and the sign
 _MINUTES_WIDTH: Final = 5
@@ -83,7 +82,8 @@ def parse_frame(line: bytes) -> S3Frame:
 
     Raises:
         DMPInvalidResponseError: If the line is not ``STX``, 4 hex digits, two spaces and a 5-character
-            account of digits and spaces; such a line gets no reply. The message gives only the length.
+            right-justified account (digits after any leading spaces); such a line gets no reply. The message
+            gives only the length.
     """
     account = line[_ACCOUNT]
     if (
@@ -91,8 +91,7 @@ def parse_frame(line: bytes) -> S3Frame:
         or line[0] != _STX
         or not set(line[1:_CRC_END]) <= _HEX
         or line[_CRC_END : _ACCOUNT.start] != b"  "
-        or not set(account) <= _ACCOUNT_CHARS
-        or not account.strip()
+        or not account.lstrip(b" ").isdigit()  # right-justified, space-padded; empty is not a digit run
     ):
         raise DMPInvalidResponseError(f"not a Serial 3 frame ({len(line)} bytes)")
     crc_valid = int(line[1:_CRC_END], 16) == _crc16_arc(line[_CRC_END:])

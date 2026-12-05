@@ -110,7 +110,8 @@ def account_matches(event_account: str, panel_account: str) -> bool:
     """Whether an event came from the panel with ``panel_account`` (the foreign-account rule).
 
     Accounts compare as numbers after surrounding spaces are removed, so ``"    1"``, ``"1"`` and ``"00001"``
-    match ("Framing": a space reads as ``0``). An account that is not all digits matches nothing. Serial 3
+    match ("Framing": a space reads as ``0``; the listener accepts only right-justified account fields, so the
+    spaces it passes on are leading). An account that is not all digits matches nothing. Serial 3
     frames are not authenticated and one listener may serve several panels, so a direct subscriber that
     updates one panel's state must check this first.
 

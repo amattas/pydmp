@@ -74,6 +74,8 @@ FRAME_CASES = {
     # A valid frame (anyone can compute the CRC) does not re-arm the WARNING: one per kind per minute.
     "warning-not-rearmed-by-valid-frames": FrameCase(((s3_frame("za\\") + b"x\r", ()),) * 5, (ACK_1,) * 5, warnings=1),
     "too-short": FrameCase(((b"\x02F14D  1\r", ()),), warnings=1),
+    # "acct5 right-justified, space-padded": "1    " (10000 by the Framing rule, not 1) is a malformed header.
+    "left-justified-acct": FrameCase(((s3_frame(ARMED, account="1    "), ()),), warnings=1),
     # "Other event dialects": a little-z line (only its leading z is from the reference) is ACKed, not dispatched.
     "valid-non-event-line": FrameCase(((s3_frame("za\\"), ()),), (ACK_1,)),
     # Plan step 4, "&<min5> (or /<min5>)": a valid frame without the minutes field is ACKed, not dispatched.

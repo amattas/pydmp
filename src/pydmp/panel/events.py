@@ -92,11 +92,26 @@ class EventsMixin(UsersMixin):
     def detach_status_server(self, server: EventSource) -> None:
         """Stop applying a listener's events (a listener that is not attached is ignored).
 
+        Detaching the last listener also cancels a ``Zu`` user refresh still waiting for its window.
+
         Args:
             server: The listener.
         """
         if (unsubscribe := self._status_subscriptions.pop(server, None)) is not None:
             unsubscribe()
+        if not self._status_subscriptions:
+            self._cancel_user_refresh()
+
+    async def disconnect(self) -> None:
+        """Disconnect from panel, first cancelling a pending ``Zu`` user refresh (see ``DMPPanel.disconnect``)."""
+        self._cancel_user_refresh()
+        await super().disconnect()
+
+    def _cancel_user_refresh(self) -> None:
+        task, self._user_refresh = self._user_refresh, None
+        self._user_refresh_again = False
+        if task is not None:
+            task.cancel()
 
     def _on_status_event(self, event: ParsedEvent) -> None:
         account = self._active_key[2] if self._active_key is not None else ""

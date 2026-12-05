@@ -156,6 +156,32 @@ async def _zu_rate_limited(panel: DMPPanel, fake: FakePanel, server: DMPStatusSe
     assert 59 < wait <= 60
 
 
+def _refresh_tasks() -> list[asyncio.Task[object]]:
+    return [task for task in asyncio.all_tasks() if task.get_name() == "pydmp-user-refresh"]
+
+
+def _zu_refresh_cancelled(end: str) -> Callable[[DMPPanel, FakePanel, DMPStatusServer, S3Client], Awaitable[None]]:
+    """A trailing ``Zu`` refresh waiting for its window does not outlive the listener's detach or a disconnect."""
+
+    async def scenario(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+        clock = ManualClock(gated=True)
+        panel._event_clock = clock
+        await _load_users(panel, fake)
+        panel.attach_status_server(server)
+        fake.script("?P=0000", "*P=----")
+        await client.send(ZU)
+        await _until(lambda: _user_scans(fake) == 2)
+        await client.send(ZU)
+        await _until(lambda: clock.sleeps)  # the trailing refresh waits for the window to end
+        if end == "detach":
+            panel.detach_status_server(server)
+        else:
+            await panel.disconnect()
+        await _until(lambda: not _refresh_tasks())
+
+    return scenario
+
+
 @pytest.fixture
 async def listener() -> AsyncIterator[DMPStatusServer]:
     server = DMPStatusServer("127.0.0.1", 0)
@@ -172,6 +198,8 @@ async def listener() -> AsyncIterator[DMPStatusServer]:
         pytest.param(_detach, id="detach"),
         pytest.param(_foreign_account, id="foreign-account-ignored"),
         pytest.param(_zu_rate_limited, id="zu-rate-limited"),
+        pytest.param(_zu_refresh_cancelled("detach"), id="zu-refresh-cancelled-on-detach"),
+        pytest.param(_zu_refresh_cancelled("disconnect"), id="zu-refresh-cancelled-on-disconnect"),
     ],
 )
 async def test_attached_server_updates_panel(

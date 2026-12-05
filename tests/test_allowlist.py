@@ -1,15 +1,17 @@
 """The command allow-list: field validators and registry integrity (docs/protocol.md "Do not send")."""
 
+import dataclasses
+from collections.abc import Callable
 from string import Formatter
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydmp.wire.spec import CommandSpec, Tier
 
 from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.wire import registry
 from pydmp.wire.fields import Choice, Digits
+from pydmp.wire.spec import CommandSpec, Request, Tier
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
 # programming pages ("Programming pages"): no spec template may start with any of these.
@@ -52,6 +54,160 @@ def _registry_offenders() -> dict[str, list[str]]:
 
 def test_registry_is_the_allow_list() -> None:
     assert _registry_offenders() == {}
+
+
+def _build(spec_name: str, **values: object) -> Callable[[], object]:
+    return lambda: getattr(registry, spec_name).build(**values)
+
+
+_NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
+
+
+@pytest.mark.parametrize(
+    ("attempt", "raises", "probe"),
+    [
+        # "Do not send": initialise, lockdown and any !E selector off the allow-list (8-bit truncation).
+        pytest.param(
+            _build("SENSOR_RESET", selector="004"),
+            DMPInvalidParameterError,
+            "004",
+            id="e004-initialise-users",
+        ),
+        pytest.param(
+            _build("SENSOR_RESET", selector="014"),
+            DMPInvalidParameterError,
+            "014",
+            id="e014-lockdown",
+        ),
+        pytest.param(
+            _build("SENSOR_RESET", selector="257"),
+            DMPInvalidParameterError,
+            "257",
+            id="e257-aliases-e001",
+        ),
+        pytest.param(
+            _build("SENSOR_RESET", selector="260"),
+            DMPInvalidParameterError,
+            "260",
+            id="e260-aliases-e004",
+        ),
+        pytest.param(
+            _build("SENSOR_RESET", selector="1"),
+            DMPInvalidParameterError,
+            None,
+            id="e1-not-zero-padded",
+        ),
+        # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
+        pytest.param(
+            _build("USER_CODES", user=10000),
+            DMPInvalidParameterError,
+            "10000",
+            id="user-10000",
+        ),
+        pytest.param(
+            _build("USER_PROFILES", profile=101),
+            DMPInvalidParameterError,
+            "101",
+            id="profile-101",
+        ),
+        # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
+        pytest.param(
+            _build("SET_OUTPUT", output="F21", mode="S"),
+            DMPInvalidParameterError,
+            "F21",
+            id="favorite-F21",
+        ),
+        pytest.param(
+            _build("SET_OUTPUT", output="D00", mode="S"),
+            DMPInvalidParameterError,
+            "D00",
+            id="door-D00",
+        ),
+        # "Arm !C" / "Disarm !O": 2-digit areas, 00 matches nothing, capacity 32.
+        pytest.param(
+            _build("DISARM", areas=[1, 0]),
+            DMPInvalidParameterError,
+            "[1, 0]",
+            id="area-00",
+        ),
+        pytest.param(
+            _build("ARM", areas=[1, 33], instant=False, **_NO_FLAGS),
+            DMPInvalidParameterError,
+            "33",
+            id="area-33",
+        ),
+        pytest.param(_build("DISARM", areas=[]), DMPInvalidParameterError, None, id="area-empty"),
+        pytest.param(
+            _build("DISARM", areas=[2, 2]),
+            DMPInvalidParameterError,
+            "[2, 2]",
+            id="area-duplicate",
+        ),
+        # "Login !V2": the key is exactly 8 bytes; a trailing CR would end the frame ("Framing").
+        pytest.param(
+            _build("LOGIN", key="ABCDEFGHI"),
+            DMPInvalidParameterError,
+            "ABCDEFGHI",
+            id="key-9-chars",
+        ),
+        pytest.param(
+            _build("LOGIN", key="ABCD123\r"),
+            DMPInvalidParameterError,
+            "ABCD123",
+            id="key-control-char",
+        ),
+        # "Outputs !Q": the panel never rejects on M, so the client validates it.
+        pytest.param(
+            _build("SET_OUTPUT", output=1, mode="X"),
+            DMPInvalidParameterError,
+            "X",
+            id="output-mode-X",
+        ),
+        # "Arm !C": always send three flags; no other field exists.
+        pytest.param(
+            _build("ARM", areas=[1], **_NO_FLAGS),
+            DMPInvalidParameterError,
+            None,
+            id="arm-missing-instant",
+        ),
+        pytest.param(
+            _build("ARM", areas=[1], instant=False, delay=True, **_NO_FLAGS),
+            DMPInvalidParameterError,
+            None,
+            id="arm-unknown-field",
+        ),
+        # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
+        pytest.param(
+            lambda: Request(registry.LOGOUT, (), object()),
+            TypeError,
+            None,
+            id="request-direct-construction",
+        ),
+        pytest.param(
+            lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
+            ValueError,
+            None,
+            id="request-replace-body",
+        ),
+        pytest.param(
+            lambda: dataclasses.replace(
+                registry.SENSOR_RESET.build(selector="001"),
+                values=(("selector", "260"),),
+            ),
+            DMPInvalidParameterError,
+            "260",
+            id="request-replace-values",
+        ),
+    ],
+)
+def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
+    with pytest.raises(raises) as exc_info:
+        attempt()
+    if raises is TypeError:
+        assert "CommandSpec.build" in str(exc_info.value)
+    if raises is DMPInvalidParameterError:
+        assert isinstance(exc_info.value, ValueError)
+        assert probe is None or probe not in str(exc_info.value)
 
 
 @st.composite

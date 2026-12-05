@@ -35,6 +35,21 @@ async def _inventory(session: Session) -> Inventory:
         return decode_inventory(await session.expect_data(registry.INVENTORY.build()))
 
 
+async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | str) -> asyncio.Task[Inventory] | None:
+    """Script the fake for one row; the slow-inventory row also starts its ``?WX`` (returned)."""
+    if isinstance(setup, tuple):
+        for reply in setup:
+            fake.script("!H", reply)
+    elif setup == "hold":
+        fake.hold()
+    elif setup == "slow-inventory":
+        fake.delay("?WX", 0.4)
+        inventory = asyncio.create_task(_inventory(session))
+        await asyncio.sleep(0.05)  # ?WX is on the wire before the first !H
+        return inventory
+    return None
+
+
 @pytest.mark.parametrize(
     ("setup", "lost", "sent"),
     [
@@ -66,16 +81,7 @@ async def test_keepalive_reply_handling(
     # The +V row sleeps until woken: the expiry must end the sleep at once, not at the next tick.
     clock = ManualClock(step=0.25, gated=setup == "expire_session")
     keep_alive = KeepAlive(session, interval=10.0, on_lost=on_lost, clock=clock)
-    if isinstance(setup, tuple):
-        for reply in setup:
-            fake_panel.script("!H", reply)
-    elif setup == "hold":
-        fake_panel.hold()
-    inventory = None
-    if setup == "slow-inventory":
-        fake_panel.delay("?WX", 0.4)
-        inventory = asyncio.create_task(_inventory(session))
-        await asyncio.sleep(0.05)  # ?WX is on the wire before the first !H
+    inventory = await _arrange(fake_panel, session, setup)
     keep_alive.start()
     if setup == "expire_session":
         while not clock.sleeps:  # noqa: ASYNC110 - the loop sleeps after its first !H

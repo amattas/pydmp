@@ -124,7 +124,8 @@ THIRTEEN_OUTPUTS = Scenario(
         pytest.param(
             WB_SCENARIO,
             [b"?WB**N001", b"?WX", b"?WB", b"?WB"],
-            [WB_AREA1, b"--", WB_AREA2, WB_END],
+            # Inventory ?WX: the default scenario's counts (2 areas, 3 zones).
+            [WB_AREA1, b"*WX1020030000000000000", WB_AREA2, WB_END],
             1,
             id="Framing/Session: ?WX inside a ?WB scan is a violation",
         ),

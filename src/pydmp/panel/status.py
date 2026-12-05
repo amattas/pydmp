@@ -13,6 +13,7 @@ from ..wire import registry
 from ..wire.fields import AREA_MAX
 from ..wire.pages.scans import ScanPage, decode_wa_page, decode_wb_page, decode_wq_page
 from .core import _PanelCore
+from .system import read_system_status
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -85,7 +86,7 @@ async def update_status_body(panel: "StatusMixin") -> None:
         DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
         DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
     """
-    await panel._read(outputs=False)  # noqa: SLF001 - the deprecated alias of StatusMixin.refresh
+    await panel._read(full=False)  # noqa: SLF001 - the deprecated alias of StatusMixin.refresh
 
 
 class StatusMixin(_PanelCore):
@@ -139,12 +140,12 @@ class StatusMixin(_PanelCore):
         return self._registry.outputs
 
     async def refresh(self) -> PanelSnapshot:
-        """Read every area, zone and output from the panel and update the live handles.
+        """Read every area, zone and output and the system status, and update the live handles.
 
         Areas come from ``?WA01``, then ``?WA<last+1>`` until ``*WA--``; zones from ``?WB**Y001``, then bare
         ``?WB`` until the empty page ``*WB-``; outputs from ``?WQ001``, then ``?WQ<last selector>`` until a
-        page brings no new output. The area and zone scans each hold the status cursor, so never call this
-        inside ``session.cursor()``. The handles are updated in one step after every scan succeeded: a
+        page brings no new output; then one ``?WS``. The area and zone scans each hold the status cursor, so
+        never call this inside ``session.cursor()``. The handles are updated in one step after every scan succeeded: a
         failed or cancelled refresh changes none of them.
 
         Returns:
@@ -157,10 +158,10 @@ class StatusMixin(_PanelCore):
             DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
                 scan or ``?WQ`` walk does not end within 200 pages.
         """
-        return await self._read(outputs=True)
+        return await self._read(full=True)
 
-    async def _read(self, *, outputs: bool) -> PanelSnapshot:
-        """Scan areas and zones, then outputs when asked; apply the snapshot to the handles in one step.
+    async def _read(self, *, full: bool) -> PanelSnapshot:
+        """Scan areas and zones, then (``full``) outputs and ``?WS``; apply the snapshot to the handles in one step.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -169,8 +170,9 @@ class StatusMixin(_PanelCore):
         """
         session = self._require_session()
         snapshot = await _scan_areas_and_zones(session)
-        if outputs:
-            snapshot = dataclasses.replace(snapshot, outputs=await _scan_outputs(session))
+        if full:
+            outputs = await _scan_outputs(session)
+            snapshot = dataclasses.replace(snapshot, outputs=outputs, system=await read_system_status(session))
         self._registry.apply(snapshot)
         self._last_snapshot = snapshot
         _LOGGER.debug(

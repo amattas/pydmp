@@ -475,6 +475,8 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_zones": (),
     "get_zone": (1,),
     "get_outputs": (),
+    "get_system_status": (),
+    "get_inventory": (),
     "start_keepalive": (),
     "arm_areas": ([1],),
     "disarm_areas": ([1],),

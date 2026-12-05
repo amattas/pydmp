@@ -241,11 +241,14 @@ class PanelSnapshot:
         areas: Areas from the ``?WA`` scan, in panel order.
         zones: Zones from the complete ``?WB`` scan, in panel order (24-hour zones first).
         outputs: Outputs from the ``?WQ`` walk, in panel order (outputs, then doors).
+        system: The ``?WS`` system items ``refresh()`` reads last; ``None`` when the read had no ``?WS``
+            (``update_status()``, ``get_outputs()``).
     """
 
     areas: tuple[AreaInfo, ...] = ()
     zones: tuple[ZoneInfo, ...] = ()
     outputs: tuple[OutputInfo, ...] = ()
+    system: SystemStatus | None = None
 
     def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
         """Return a JSON-serialisable mapping.
@@ -254,10 +257,11 @@ class PanelSnapshot:
             include_secrets: Passed to each value's ``to_dict``.
 
         Returns:
-            ``{"areas": [...], "zones": [...], "outputs": [...]}``.
+            ``{"areas": [...], "zones": [...], "outputs": [...], "system": {...} or None}``.
         """
         return {
             "areas": [area.to_dict(include_secrets=include_secrets) for area in self.areas],
             "zones": [zone.to_dict(include_secrets=include_secrets) for zone in self.zones],
             "outputs": [output.to_dict(include_secrets=include_secrets) for output in self.outputs],
+            "system": None if self.system is None else self.system.to_dict(include_secrets=include_secrets),
         }

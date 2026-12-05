@@ -51,6 +51,8 @@ class DMPPanelSync:
     start_keepalive = _sync(DMPPanel.start_keepalive)
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     refresh = _sync(DMPPanel.refresh)
+    get_system_status = _sync(DMPPanel.get_system_status)
+    get_inventory = _sync(DMPPanel.get_inventory)
     # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
     areas = _sync_property(DMPPanel.areas)
     zones = _sync_property(DMPPanel.zones)

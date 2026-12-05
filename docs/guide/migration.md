@@ -150,9 +150,13 @@ the supervisor or your own reconnect loop, not both.
 4. **New zone state.** `ZoneState.UNUSED` (`"-"`) is reported for a zone in the panel's fourth electrical
    state; `pydmp.const.ZONE_STATUS` names it `"Unused"`.
 5. **`update_status()` is deprecated.** Use `snapshot = await panel.refresh()`; it returns a `PanelSnapshot`
-   (frozen `AreaInfo` and `ZoneInfo` values) and updates the live entities. `update_status()` still works,
-   warns and is removed in 3.0 (see the table below). `PanelSupervisor(..., resync=panel.refresh)` is the
-   resync to use.
+   (frozen `AreaInfo`, `ZoneInfo` and `OutputInfo` values) and updates the live entities. `refresh()` is not
+   the same read: it also walks the outputs (`?WQ`), and a `?WQ` failure fails the whole call (no handle is
+   updated). `update_status()` keeps the 1.x `?WA` + `?WB` scope, still works, warns and is removed in 3.0
+   (see the table below); `await panel.area(n).get_state()` (or `zone(n)`) is the non-deprecated read with
+   that scope, and it updates every area and zone handle. `PanelSupervisor(..., resync=panel.refresh)`
+   resyncs outputs too, so a `?WQ` failure is a failed reconnect attempt (disconnect, `UNAVAILABLE`,
+   back-off); the `?WQ` re-send paging is still **[bench]** (docs/protocol.md open item 4).
 6. **Entity registry.** The private `_areas`/`_zones`/`_outputs` dicts are gone. Use `panel.zone(n)` /
    `panel.area(n)` / `panel.output(n)` (get-or-create, one instance per number, updated in place by every
    refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. `get_areas()` and
@@ -174,6 +178,7 @@ the supervisor or your own reconnect loop, not both.
    one). Only `get_outputs()` and `refresh()` send `?WQ`; `get_areas()`/`get_zones()` on a new
    connection, `Area.get_state()`/`Zone.get_state()` (and their deprecated `get_state_sync()` shims), the
    CLI's `get-areas`/`get-zones` and the deprecated `update_status()` keep the 1.x `?WA` + `?WB` scope.
+   A `?WQ` failure fails `refresh()` as a whole, and with it a `PanelSupervisor` resync of `panel.refresh`.
    The `?WQ` re-send-last paging is still **[bench]** (docs/protocol.md open item 4).
 2. **`update_output_status()` is removed.** Call `get_outputs()`, or `refresh()` and read
    `snapshot.outputs`. `DMPPanelSync.update_output_status` is removed too.
@@ -212,19 +217,19 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
 | `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
 | `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
-| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()` (also reads outputs), then read `.state` | 3.0 |
 | `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
 | `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
 | `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
-| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()` (also reads outputs), then read `.state` | 3.0 |
 | `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
 | `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(selector, OutputState.STEADY)` | 3.0 |
 | `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(selector, OutputState.OFF)` | 3.0 |
 | `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(selector, OutputState.PULSE)` | 3.0 |
 | `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(selector, …)` with the mode chosen from `output.state` | 3.0 |
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(selector, mode)` | 3.0 |
-| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` | 3.0 |
-| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` | 3.0 |
+| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` (also reads outputs); the 1.x scope is `Area.get_state()` | 3.0 |
+| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` (also reads outputs) | 3.0 |
 
 `AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
 warning per deprecated call:

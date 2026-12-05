@@ -126,7 +126,7 @@ class DMPPanelSync:
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
     check_code = _sync(DMPPanel.check_code)
 
-    @deprecated("DMPPanelSync.refresh()")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs)")
     def update_status(self) -> None:
         """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
 

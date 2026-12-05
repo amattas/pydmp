@@ -110,7 +110,7 @@ class AreaSync(_EntityShim):
         """
         self._facade.disarm_areas([self._target.number])
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
     def get_state_sync(self) -> AreaState | None:
         """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
@@ -169,7 +169,7 @@ class ZoneSync(_EntityShim):
         """
         self._facade.restore_zone(self._target.number)
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
     def get_state_sync(self) -> ZoneState | None:
         """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 

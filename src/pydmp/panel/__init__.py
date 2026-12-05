@@ -10,7 +10,7 @@ class DMPPanel(StatusMixin, ControlMixin, EventsMixin):
     """High-level async interface to a DMP panel."""
 
     # Defined here, not in StatusMixin, so the warning names DMPPanel.update_status().
-    @deprecated("DMPPanel.refresh()")
+    @deprecated("DMPPanel.refresh() (also reads outputs)")
     async def update_status(self) -> None:
         """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
 

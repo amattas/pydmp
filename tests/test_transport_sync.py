@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError
 from pydmp.testing import Scenario
 from pydmp.transport_sync import DMPTransportSync
 from pydmp.wire import registry
@@ -51,4 +52,28 @@ def test_sync_disconnect_exception_path_and_context_manager(fake_panel: FakePane
     with DMPTransportSync(fake_panel.host, "1", "ABCD1234", port=fake_panel.port) as live:
         assert live.is_connected
     assert not live.is_connected
-    assert fake_panel.requests == (b"@    1!V2ABCD1234\r", b"@    1!V0\r")
+    # connect() is idempotent: a second call keeps the open, logged-in session (no second socket or login).
+    t.connect()
+    t.connect()
+    t.disconnect()
+    assert fake_panel.requests == (b"@    1!V2ABCD1234\r", b"@    1!V0\r") * 2
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("reply", "cause"),
+    [
+        pytest.param("--", DMPCommandRejectedError, id="-- (generic reject)"),
+        pytest.param("+V", DMPSessionExpiredError, id="+V (session reset)"),
+    ],
+)
+def test_sync_connect_closes_on_unexpected_login_reply(
+    fake_panel: FakePanel, reply: str, cause: type[Exception]
+) -> None:
+    # Login !V2: as DMPPanel.connect, a reply that is not a login reply fails the connect and closes it.
+    fake_panel.script("!V2ABCD1234", reply)
+    t = DMPTransportSync(fake_panel.host, "1", "ABCD1234", port=fake_panel.port)
+    with pytest.raises(DMPConnectionError) as caught:
+        t.connect()
+    assert type(caught.value.__cause__) is cause
+    assert not t.is_connected

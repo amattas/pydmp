@@ -117,7 +117,9 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    `is_connected` is False from the `+V` on, and `connect()` logs in again on a new socket.
 4. **The keep-alive checks the panel's answer.** `start_keepalive()` now requires `*H`; after 3
    consecutive missing or wrong replies it disconnects and calls `on_disconnect` with
-   `DMPTimeoutError`. The interval is measured from send to send.
+   `DMPTimeoutError`. The interval is measured from send to send. `stop_keepalive()` now lets a `!H`
+   already sent finish (up to `timeout`); to tear down at once, call `disconnect()` alone, which stops
+   the keep-alive without that wait.
 5. **Internal:** the private `_ACTIVE_CONNECTIONS` set is gone. Accounts `"1"` and `"00001"` now count
    as the same panel for the one-connection-per-panel rule. The low-level
    `pydmp.session.transport.Transport.exchange()` is replaced by `send()` and `read_frame()`; the session

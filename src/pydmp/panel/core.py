@@ -136,9 +136,10 @@ class _PanelCore:
         Always releases the active-connection registration and clears state, even when the connection has
         already dropped, so a later ``connect()`` can succeed. The registration is released before the
         ``!V0``, so a slow logout never releases a newer connection's; a teardown still running (the
-        keep-alive's) is waited for, so the old socket is closed when this returns.
+        keep-alive's) is waited for, so the old socket is closed when this returns. A keep-alive ``!H`` on the
+        wire is not waited for: it is cancelled, which closes the session (no ``!V0`` then).
         """
-        await self.stop_keepalive()
+        await self._stop_keepalive(abort=True)
         self._detach()
         if self._teardown is not None and not self._teardown.done():
             await asyncio.shield(self._teardown)
@@ -183,10 +184,16 @@ class _PanelCore:
         self._keepalive.start()
 
     async def stop_keepalive(self) -> None:
-        """Stop the keep-alive if it runs; a ``!H`` already on the wire is waited for (up to ``timeout``)."""
+        """Stop the keep-alive if it runs; a ``!H`` already on the wire is waited for (up to ``timeout``).
+
+        ``disconnect()`` stops the keep-alive itself, without that wait.
+        """
+        await self._stop_keepalive(abort=False)
+
+    async def _stop_keepalive(self, *, abort: bool) -> None:
         keep_alive, self._keepalive = self._keepalive, None
         if keep_alive is not None:
-            await keep_alive.stop()
+            await keep_alive.stop(abort=abort)
 
     async def __aenter__(self) -> Self:
         """Async context manager entry (the panel is not connected by it)."""

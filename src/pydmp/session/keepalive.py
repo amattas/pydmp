@@ -104,17 +104,18 @@ class KeepAlive:
             self._stopping = False
             self._task = asyncio.create_task(self._run(), name="pydmp-keep-alive")
 
-    async def stop(self) -> None:
+    async def stop(self, *, abort: bool = False) -> None:
         """Stop the loop and wait for it (idempotent); from inside ``on_lost`` it only returns.
 
-        A ``!H`` already on the wire is allowed to finish (cancelling it would close the session, since its
-        late reply could not be told apart); only the sleep between keep-alives is cancelled.
+        Args:
+            abort: Also cancel a ``!H`` already on the wire, which closes the session (its late reply could not
+                be told apart). By default that ``!H`` may finish (up to the reply timeout).
         """
         task, self._task = self._task, None
         if task is None or task is asyncio.current_task():
             return
         self._stopping = True
-        if self._sleeping:
+        if self._sleeping or abort:
             task.cancel()
         await asyncio.wait([task])
 

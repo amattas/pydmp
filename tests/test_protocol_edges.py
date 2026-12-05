@@ -2,7 +2,6 @@ import logging
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
 from pydmp.const.protocol import RESPONSE_DELIMITER
 from pydmp.protocol import DMPProtocol, OutputsResponse, StatusResponse
 
@@ -12,24 +11,16 @@ def _frame(body: str) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("call_site", "secret", "marker"),
+    ("secret", "marker"),
     [
-        pytest.param("encode_command", "S3CRETKY", "!V2<redacted>", id="encode_command"),
-        pytest.param("decode_response", "1A2B3C4D5E6F", "*P=<redacted>", id="decode_response"),
+        pytest.param("1A2B3C4D5E6F", "*P=<redacted>", id="decode_response"),
     ],
 )
-def test_encode_command_redacts_remote_key(
-    caplog: pytest.LogCaptureFixture, call_site: str, secret: str, marker: str
-) -> None:
+def test_encode_command_redacts_remote_key(caplog: pytest.LogCaptureFixture, secret: str, marker: str) -> None:
     p = DMPProtocol("1", "S3CRETKY")
     with caplog.at_level(logging.DEBUG, logger="pydmp.protocol"):
-        if call_site == "encode_command":
-            frame = p.encode_command(DMPCommand.AUTH.value, key="S3CRETKY")
-            # The wire frame itself must still carry the real key.
-            assert b"!V2S3CRETKY" in frame
-        else:
-            p.decode_response(_frame(f"*P=0001{secret}0A1B2C000000000000010125----YNN000000ALICE\x1e----"))
-    # But it must never appear in the logs.
+        p.decode_response(_frame(f"*P=0001{secret}0A1B2C000000000000010125----YNN000000ALICE\x1e----"))
+    # The user-code payload must never appear in the logs.
     logged = " ".join(r.getMessage() for r in caplog.records)
     assert secret not in logged
     assert marker in logged

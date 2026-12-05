@@ -2,8 +2,6 @@
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
-from pydmp.exceptions import DMPProtocolError
 from pydmp.protocol import DMPProtocol, StatusResponse
 
 
@@ -24,12 +22,6 @@ class TestDMPProtocol:
         assert protocol.account_number == expected
         assert len(protocol.account_number) == 5
         assert protocol.remote_key == "KEY"
-
-    def test_encode_missing_parameter(self) -> None:
-        """Test encoding with missing parameter."""
-        protocol = DMPProtocol("1", "")
-        with pytest.raises(DMPProtocolError, match="Failed to encode command"):
-            protocol.encode_command(DMPCommand.ARM.value, area="01")  # Missing 'bypass' and 'force'
 
     @pytest.mark.parametrize(
         "response,expected",

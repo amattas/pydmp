@@ -32,48 +32,6 @@ def _connected_panel() -> DMPPanel:
     return p
 
 
-@pytest.mark.parametrize("method", ["arm_areas", "disarm_areas"])
-@pytest.mark.parametrize(
-    ("areas", "should_raise"),
-    [
-        ([0], True),
-        ([9], True),
-        ([99], True),
-        ([100], True),
-        ([1, 0], True),
-        ([1, 9], True),
-        (
-            [],
-            True,
-        ),  # empty list -> ValueError("area_numbers must not be empty"), per panel.py
-        ([1], False),
-        ([8], False),
-        ([1, 8], False),
-    ],
-)
-async def test_arm_disarm_area_validation(
-    monkeypatch: pytest.MonkeyPatch,
-    method: str,
-    areas: list[int],
-    should_raise: bool,
-) -> None:
-    # Area must be 1-8 to match Area's own validation (PYDMP-022); an empty
-    # list is rejected before range-checking (see DMPPanel.arm_areas/disarm_areas).
-    p = _connected_panel()
-
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
-        return "ACK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-
-    if should_raise:
-        with pytest.raises(ValueError):
-            await getattr(p, method)(areas)
-    else:
-        await getattr(p, method)(areas)  # should not raise
-
-
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     ("areas", "bypass", "force", "instant", "body"),

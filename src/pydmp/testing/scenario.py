@@ -18,8 +18,15 @@ def _check_name(name: str) -> None:
         raise ValueError("names are trimmed: no leading or trailing spaces")
 
 
-def _is_zone_number(number: int) -> bool:
-    # Panel prerequisites and limits: 1-10 on-board, k1-k4 for keypad-bus device k (1-16), 500+ LX-Bus.
+def is_zone_number(number: int) -> bool:
+    """Whether a zone with this number can exist (Panel prerequisites and limits).
+
+    Args:
+        number: Zone number.
+
+    Returns:
+        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
+    """
     keypad_bus = 1 <= number // 10 <= 16 and 1 <= number % 10 <= 4
     return 1 <= number <= 10 or keypad_bus or 500 <= number <= 999
 
@@ -120,7 +127,7 @@ class FakeZone:
 
     def __post_init__(self) -> None:
         """Validate the zone."""
-        if not _is_zone_number(self.number):
+        if not is_zone_number(self.number):
             raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
         _check_range("zone area", self.area, 1, 32)
         _check_name(self.name)

@@ -76,7 +76,7 @@ def parse_frame(line: bytes) -> S3Frame:
     """Check one line's header and CRC and split off its body.
 
     Args:
-        line: One line from STX up to its CR (a trailing CR is ignored).
+        line: One line from STX up to, not including, its CR (as split from the stream).
 
     Returns:
         The header fields and body; a bad CRC is reported in ``crc_valid``, not raised.
@@ -85,7 +85,6 @@ def parse_frame(line: bytes) -> S3Frame:
         DMPInvalidResponseError: If the line is not ``STX``, 4 hex digits, two spaces and a 5-character
             account of digits and spaces; such a line gets no reply. The message gives only the length.
     """
-    line = line.removesuffix(_CR)
     account = line[_ACCOUNT]
     if (
         len(line) < _HEADER

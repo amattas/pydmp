@@ -132,6 +132,8 @@ _account_field = st.builds(
     sign="&",
     lower_hex=False,
 )
+# A body ending in CR: the CRC covers it; only the line's own terminator is outside the CRC.
+@example(noise=b"", body="\r", account="    0", minutes_ago=0, sign="&", lower_hex=False)
 def test_parse_frame_properties(
     *, noise: bytes, body: str, account: str, minutes_ago: int, sign: str, lower_hex: bool
 ) -> None:
@@ -143,7 +145,7 @@ def test_parse_frame_properties(
     frame = parse_frame(line[:-1])
     assert frame.crc_valid
     corrupt = s3_frame(body, account=account, minutes_ago=minutes_ago, sign=sign, corrupt_crc=True)
-    assert not parse_frame(corrupt).crc_valid
+    assert not parse_frame(corrupt[:-1]).crc_valid
     assert (frame.account_field, frame.minutes_ago, frame.body) == (account.encode("ascii"), minutes_ago, body)
 
 

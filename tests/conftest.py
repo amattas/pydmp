@@ -46,3 +46,14 @@ def cli_cfg(tmp_path: Path) -> Callable[..., Path]:
         return p
 
     return _make
+
+
+@pytest.fixture
+def cli_panel(monkeypatch: pytest.MonkeyPatch) -> Callable[[type[object]], None]:
+    """Set the panel class the CLI constructs; the one patch point for every CLI test."""
+    import pydmp.cli._runner
+
+    def _install(panel_cls: type[object]) -> None:
+        monkeypatch.setattr(pydmp.cli._runner, "DMPPanel", panel_cls)
+
+    return _install

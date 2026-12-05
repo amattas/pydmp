@@ -1,0 +1,336 @@
+"""The ``pydmp`` group, config handling, the shared runner contract and the read/arm/disarm verbs."""
+
+import json
+import logging
+import os
+import runpy
+import sys
+from importlib.metadata import PackageNotFoundError
+from pathlib import Path
+from typing import Final
+
+import pytest
+from click.testing import CliRunner
+
+import pydmp
+import pydmp.cli as cli
+from pydmp import __version__
+from pydmp.cli import _config, _render
+from pydmp.const.protocol import DEFAULT_PORT
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+
+_DIRECTORY: Final = "<a directory>"
+_LOCKED: Final = "<in an unsearchable directory>"
+
+# Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
+_PANEL_COMMANDS = [
+    ("arm", ["1"]),
+    ("set-zone-bypass", ["5"]),
+    ("set-zone-restore", ["5"]),
+    ("get-users", []),
+    ("get-profiles", []),
+    ("get-outputs", []),
+    ("sensor-reset", []),
+    ("check-code", ["--code", "1234"]),
+    ("disarm", ["1"]),
+    ("set-output", ["1", "on"]),
+    ("get-areas", []),
+    ("get-zones", []),
+]
+
+
+@pytest.mark.parametrize(("command", "extra_args"), _PANEL_COMMANDS)
+def test_cli_commands_emit_json_error_contract_on_failure(
+    cli_panel: CliPanel,
+    cli_cfg: ConfigFactory,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    command: str,
+    extra_args: list[str],
+) -> None:
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
+    assert registered == {name for name, _ in _PANEL_COMMANDS}
+    calls: list[object] = []
+
+    class FailingPanel(MinimalPanel):
+        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
+            super().__init__(port, timeout)
+            calls.append(("built", port, timeout))
+
+        async def connect(self, host: str, account_number: str, remote_key: str) -> None:
+            del host, account_number, remote_key
+            raise RuntimeError("boom")
+
+        async def disconnect(self) -> None:
+            calls.append("disconnect")
+
+    cli_panel(FailingPanel)
+    caplog.set_level(logging.DEBUG, logger="pydmp.cli")
+    cfg = cli_cfg(port=4242, timeout=7.5)
+    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args, "--json"])
+
+    assert result.exit_code == 1
+    assert json.loads(result.output) == {"ok": False, "error": "boom"}
+    assert calls == [("built", 4242, 7.5), "disconnect"]
+    # The traceback goes to the debug log only, never to the user-facing output.
+    assert any(
+        r.name == "pydmp.cli._runner" and r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is RuntimeError
+        for r in caplog.records
+    )
+
+
+def test_cli_output_alias_removed(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    """The hidden deprecated 'output' command is gone in 2.0; 'set-output' replaces it."""
+    cli_panel(MinimalPanel)  # never touch the network, whichever way the command resolves
+    help_result = CliRunner().invoke(cli.cli, ["--help"])
+    assert "set-output" in help_result.output
+
+    result = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), "output", "1", "on", "--json"])
+
+    assert result.exit_code == 2
+    assert "No such command 'output'" in result.output
+
+
+def test_cli_help_sections() -> None:
+    r = CliRunner().invoke(cli.cli, ["--help"])
+    assert r.exit_code == 0
+    assert "Panel Control" in r.output
+    assert "Status & Query" in r.output
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        pytest.param("[1, 2, 3]", "Invalid config", id="invalid-shape"),
+        pytest.param(None, "Config file not found", id="missing-file"),
+        # A tab-indented key line is a YAML error whose source snippet would echo the remote key.
+        pytest.param(
+            "panel:\n  host: h\n\tremote_key: SECRET12\n", "Error parsing config: line 3, column 1", id="bad-yaml"
+        ),
+        pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
+        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
+        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", id="empty-host"),
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", id="port-fraction"
+        ),
+        pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
+        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
+        # Valid YAML whose timestamp-shaped scalar is an impossible date: datetime raises ValueError.
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n", "Error parsing config", id="bad-timestamp"
+        ),
+        # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
+        pytest.param(_LOCKED, "Cannot read config file", id="permission-denied"),
+    ],
+)
+def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected: str) -> None:
+    cfg = tmp_path / "cfg.yaml"
+    if content == _DIRECTORY:
+        cfg.mkdir()
+    elif content == _LOCKED:
+        if sys.platform == "win32" or os.geteuid() == 0:
+            pytest.skip("directory permissions do not deny access here")
+        cfg = tmp_path / "locked" / "cfg.yaml"
+        cfg.parent.mkdir()
+        cfg.write_text("panel:\n  host: h\n  account: '1'\n")
+        cfg.parent.chmod(0)
+    elif isinstance(content, bytes):
+        cfg.write_bytes(content)
+    elif content is not None:
+        cfg.write_text(content)
+    try:
+        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+    finally:
+        cfg.parent.chmod(0o700)
+    assert out.exit_code == 1
+    assert out.exc_info is not None
+    assert out.exc_info[0] is SystemExit  # a clean exit, never an escaped exception
+    assert expected in out.output
+    assert "SECRET12" not in out.output
+    assert "2020-13-45" not in out.output
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        pytest.param(None, "pydmp group", id="outside-group"),
+        pytest.param(["arm", "1,x"], "not a comma-separated list of area numbers", id="arm-bad-areas"),
+    ],
+)
+def test_cli_usage_errors_never_build_a_panel(
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str] | None, expected: str
+) -> None:
+    built: list[int] = []
+
+    class RecordingPanel(MinimalPanel):
+        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
+            super().__init__(port, timeout)
+            built.append(port)
+
+    cli_panel(RecordingPanel)
+    if argv is None:
+        out = CliRunner().invoke(cli.cli.commands["get-areas"], [])
+    else:
+        out = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv])
+    assert out.exit_code == 2
+    assert expected in out.output
+    assert built == []
+
+
+class _Area:
+    def __init__(self, n: int, name: str, state: str, *, disarmed: bool) -> None:
+        self.number = n
+        self.name = name
+        self.state = state
+        self.is_disarmed = disarmed
+
+    def to_dict(self) -> dict[str, object]:
+        return {"number": self.number, "name": self.name, "state": self.state}
+
+
+class _Zone:
+    def __init__(self, n: int, name: str, state: str, *, normal: bool = False, fault: bool = False) -> None:
+        self.number = n
+        self.name = name
+        self.state = state
+        self.is_normal = normal
+        self.is_bypassed = False
+        self.has_fault = fault
+
+    def to_dict(self) -> dict[str, object]:
+        return {"number": self.number, "name": self.name, "state": self.state}
+
+
+class _Output:
+    def __init__(self, n: int) -> None:
+        self.number = n
+        self.name = f"Out{n}"
+        self.state = "ON"
+
+    def to_dict(self) -> dict[str, object]:
+        return {"number": self.number, "name": self.name, "state": self.state}
+
+
+class _StatusPanel(MinimalPanel):
+    async def arm_areas(self, areas: list[int], **kwargs: object) -> None:
+        del areas, kwargs
+
+    async def disarm_areas(self, areas: list[int]) -> None:
+        del areas
+
+    async def update_status(self) -> None:
+        return None
+
+    async def get_areas(self) -> list[_Area]:
+        return [_Area(1, "A1", "D", disarmed=True), _Area(2, "A2", "A", disarmed=False)]
+
+    async def get_zones(self) -> list[_Zone]:
+        return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
+
+    async def update_output_status(self) -> None:
+        return None
+
+    async def get_outputs(self) -> list[_Output]:
+        return [_Output(1), _Output(2)]
+
+    async def sensor_reset(self) -> None:
+        return None
+
+
+_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "ON"}, {"number": 2, "name": "Out2", "state": "ON"}]
+_AREAS_JSON = [{"number": 1, "name": "A1", "state": "D"}, {"number": 2, "name": "A2", "state": "A"}]
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        pytest.param(["arm", "1,2"], "Arming areas", id="arm-text"),
+        pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
+        pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
+        pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
+        pytest.param(["get-areas"], ("Connecting to panel", "Areas"), id="get-areas-text"),
+        pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
+        pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "area": 1}, id="disarm-json"),
+        pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
+        pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),
+        pytest.param(["sensor-reset", "--json"], {"ok": True, "action": "sensor_reset"}, id="sensor-reset-json"),
+    ],
+)
+def test_cli_command_success(
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str], expected: str | tuple[str, ...] | dict[str, object]
+) -> None:
+    cli_panel(_StatusPanel)
+    r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv])
+    assert r.exit_code == 0
+    if isinstance(expected, dict):
+        assert json.loads(r.output) == expected
+    else:
+        for text in (expected,) if isinstance(expected, str) else expected:
+            assert text in r.output
+
+
+def test_cli_quiet_and_debug_flags_via_arm(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    cli_panel(_StatusPanel)
+    cfg = cli_cfg(top_level=True)
+    r_quiet = CliRunner().invoke(cli.cli, ["-q", "-c", str(cfg), "arm", "1"])  # quiet
+    assert r_quiet.exit_code == 0
+
+    r_debug = CliRunner().invoke(cli.cli, ["-d", "-c", str(cfg), "arm", "1"])  # debug
+    assert r_debug.exit_code == 0
+
+
+def test_fmt_ddmmyy_valid_and_invalid() -> None:
+    assert _render.fmt_ddmmyy("010125") == "01 Jan 2025"
+    assert _render.fmt_ddmmyy("000000") == ""
+    assert _render.fmt_ddmmyy(None) == ""
+    assert _render.fmt_ddmmyy("bad") == ""
+
+
+def test_normalize_config_shapes() -> None:
+    def settings(*, remote_key: str = "SECRETKEY", timeout: float = _config.DEFAULT_TIMEOUT) -> _config.PanelSettings:
+        return _config.PanelSettings(host="h", account="1", remote_key=remote_key, port=DEFAULT_PORT, timeout=timeout)
+
+    # panel mapping
+    raw = {"panel": {"host": "h", "account": "1", "remote_key": "SECRETKEY", "port": "", "timeout": 5}}
+    cfg = _config._normalize_config(raw)
+    assert cfg == settings(timeout=5.0)
+    assert "SECRETKEY" not in repr(cfg)
+
+    # top-level mapping, and the one-element list of it
+    raw2 = {"host": "h", "account": "1", "remote_key": "SECRETKEY"}
+    assert _config._normalize_config(raw2) == _config._normalize_config([raw2]) == settings()
+
+    # an integral float port (1.x accepted it) is that port
+    assert _config._normalize_config({**raw2, "port": float(DEFAULT_PORT)}) == settings()
+
+    # 'remote_key:' with no value is a blank key, not the text 'None'
+    assert _config._normalize_config({"host": "h", "account": "1", "remote_key": None}) == settings(remote_key="")
+
+
+def test_cli_version_short_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    r = CliRunner().invoke(cli.cli, ["-v"])  # short version flag
+    assert r.exit_code == 0
+    assert __version__ in r.output
+
+    # 'python -m pydmp.cli' runs the same group
+    monkeypatch.setattr(sys, "argv", ["pydmp", "-v"])
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_module("pydmp.cli", run_name="__main__")
+    assert exited.value.code == 0
+    assert __version__ in capsys.readouterr().out
+
+
+def test_runtime_version_unreadable_pyproject_raises_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def _no_dist(name: str) -> None:
+        raise PackageNotFoundError(name)
+
+    def _no_read(self: Path, encoding: str | None = None, errors: str | None = None) -> str:
+        del encoding, errors
+        raise FileNotFoundError(self)
+
+    monkeypatch.setattr(pydmp, "_dist_version", _no_dist)
+    monkeypatch.setattr(Path, "read_text", _no_read)
+    with pytest.raises(RuntimeError, match="version"):
+        pydmp._runtime_version()

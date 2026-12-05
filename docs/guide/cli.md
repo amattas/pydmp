@@ -52,7 +52,7 @@ Sends `!X` or `!Y` for a 3-digit zone number (e.g., `005`).
 
 ### Outputs
 ```bash
-pydmp output <OUTPUT> on|off|pulse|toggle [--json|-j]
+pydmp set-output <OUTPUT> on|off|pulse|toggle [--json|-j]
 ```
 Controls a 3-digit output (`!Q001S`, `!Q001O`, `!Q001P`). Toggle flips between on and off.
 
@@ -88,7 +88,7 @@ pydmp arm "1,2" --instant
 
 # Bypass zone 5, pulse output 3
 pydmp set-zone-bypass 5
-pydmp output 3 pulse
+pydmp set-output 3 pulse
 
 # Fetch users and profiles (JSON)
 pydmp get-users --json
@@ -102,6 +102,7 @@ pydmp listen --json --duration 10 | jq
 ```
 
 ## Notes
+- Once the config file has loaded, every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits 1; the panel is always disconnected, and `Ctrl+C` stops `listen` cleanly. A config file that exists but cannot be read, parsed or understood prints `Error: …` as text (even with `--json`) and exits 1; usage errors exit 2.
 - The CLI uses the same async APIs. Commands serialize on a single connection with built-in rate limiting.
 - Some panels accept a blank/placeholder key for `!V2` auth; otherwise configure a valid `remote_key`.
 - Only user-code replies (`*P=`) are obfuscated; normal commands/status are plain ASCII.

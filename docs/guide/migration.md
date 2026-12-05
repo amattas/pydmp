@@ -2,6 +2,15 @@
 
 This page highlights recent breaking changes that removed temporary compatibility aliases and shims.
 
+## Upgrading to 2.0
+
+### CLI: the hidden `output` command is removed
+
+`pydmp output <OUTPUT> on|off|pulse|toggle`, hidden and deprecated since 1.x, no longer exists. Use
+`pydmp set-output <OUTPUT> on|off|pulse|toggle` with the same arguments and `--json/-j`; its JSON result is
+unchanged (`{"ok": true, "action": "output", "output": 3, "mode": "pulse"}`). Scripts that still call
+`pydmp output` now exit with status 2 and `No such command 'output'`.
+
 ## Removed Aliases
 
 - `DMPConnection` - use `DMPTransport`

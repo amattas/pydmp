@@ -264,10 +264,10 @@ pydmp set-zone-bypass 5
 pydmp set-zone-restore 5
 
 # Output control
-pydmp output 1 on
-pydmp output 2 off
-pydmp output 3 pulse
-pydmp output 4 toggle
+pydmp set-output 1 on
+pydmp set-output 2 off
+pydmp set-output 3 pulse
+pydmp set-output 4 toggle
 
 # JSON output examples
 pydmp get-areas --json
@@ -326,7 +326,7 @@ pydmp/
 ├── output.py            # Output abstraction
 ├── const/               # Constants (states, types, commands)
 ├── exceptions.py        # Exception hierarchy
-└── cli.py               # CLI tool
+└── cli/                 # CLI tool (pydmp[cli])
 ```
 
 ## Error Handling

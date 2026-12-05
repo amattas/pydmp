@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
+from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -154,6 +155,8 @@ def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
     zone.get_state_sync()
     zone.bypass_sync()
     output.turn_on_sync()
+    with pytest.raises(DMPInvalidParameterError):  # not an output letter: a DMPError, as on the async path; unsent
+        output.set_mode_sync("x")
     same = panel.get_area(1) is areas[0]
     shims = [(shim.number, shim.name, shim.state, repr(shim)) for shim in (areas[0], zone, output)]
     seen = (state, same, shims)
@@ -187,6 +190,7 @@ def _legacy_script(fake: FakePanel) -> None:
         "ZoneSync.get_state_sync()",
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
+        "OutputSync.set_mode_sync()",
     ]
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
 

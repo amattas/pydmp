@@ -193,26 +193,29 @@ def _prof(num: str) -> UserProfile:
     )
 
 
-def _page(panel_method: str, number: str, *, more: bool) -> UserCodesResponse | UserProfilesResponse:
+def _page(panel_method: str, number: str | None) -> UserCodesResponse | UserProfilesResponse:
+    """One reply page: a single row ``number``, or no row when ``None``; ``----`` fills every reply."""
     if panel_method == "get_user_codes":
-        return UserCodesResponse(users=[_uc(number)], has_more=more, last_number=number)
-    return UserProfilesResponse(profiles=[_prof(number)], has_more=more, last_number=number)
+        return UserCodesResponse(users=[_uc(number)] if number else [], has_more=True, last_number=number)
+    return UserProfilesResponse(profiles=[_prof(number)] if number else [], has_more=True, last_number=number)
 
 
 @pytest.mark.parametrize(
     ("panel_method", "pages", "sent"),
     [
-        pytest.param("get_user_codes", [("001", True), ("002", False)], ["?P=0000", "?P=0002"], id="user_codes"),
-        pytest.param("get_user_profiles", [("001", True), ("002", False)], ["?U000", "?U002"], id="user_profiles"),
-        # "?U<NNN>": loop until no rows or last >= 100, so a page ending at 99 still asks for 100.
-        pytest.param("get_user_profiles", [("099", True), ("100", False)], ["?U000", "?U100"], id="profiles-last-99"),
+        # "?P=<NNNN>" / "?U<NNN>": loop ?P=<last+1> / ?U<last+1> until a reply has no row.
+        pytest.param("get_user_codes", ["001", "002", None], ["?P=0000", "?P=0002", "?P=0003"], id="user_codes"),
+        pytest.param("get_user_profiles", ["001", "002", None], ["?U000", "?U002", "?U003"], id="user_profiles"),
+        # ... or last = 9999 (users) / last >= 100 (profiles), so a page ending at 99 still asks for 100.
+        pytest.param("get_user_codes", ["9998", "9999"], ["?P=0000", "?P=9999"], id="codes-last-9999"),
+        pytest.param("get_user_profiles", ["099", "100"], ["?U000", "?U100"], id="profiles-last-99"),
         # A page number below the page start (corrupt or hostile reply) ends the scan cleanly.
-        pytest.param("get_user_codes", [("-05", True)], ["?P=0000"], id="codes-negative-last"),
-        pytest.param("get_user_profiles", [("-05", True)], ["?U000"], id="profiles-negative-last"),
+        pytest.param("get_user_codes", ["-05"], ["?P=0000"], id="codes-negative-last"),
+        pytest.param("get_user_profiles", ["-05"], ["?U000"], id="profiles-negative-last"),
     ],
 )
 async def test_get_user_codes_and_profiles_pagination(
-    monkeypatch: pytest.MonkeyPatch, panel_method: str, pages: list[tuple[str, bool]], sent: list[str]
+    monkeypatch: pytest.MonkeyPatch, panel_method: str, pages: list[str | None], sent: list[str]
 ) -> None:
     # Merge of test_panel_commands.py::test_get_user_codes_pagination and
     # test_panel_send_sequences.py::test_get_user_profiles_pagination:
@@ -223,7 +226,7 @@ async def test_get_user_codes_and_profiles_pagination(
         is_connected = True
 
     p._connection = cast_transport(_Conn())
-    replies = [_page(panel_method, number, more=more) for number, more in pages]
+    replies = [_page(panel_method, number) for number in pages]
     bodies: list[str] = []
 
     async def fake_send(self: DMPPanel, request: Request) -> UserCodesResponse | UserProfilesResponse:
@@ -234,4 +237,4 @@ async def test_get_user_codes_and_profiles_pagination(
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     results = await getattr(p, panel_method)()
     assert bodies == sent
-    assert [r.number for r in results] == [number for number, _ in pages]
+    assert [r.number for r in results] == [number for number in pages if number]

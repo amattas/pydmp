@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidParameterError,
+    DMPInvalidResponseError,
+    DMPSessionExpiredError,
+)
 from pydmp.panel import DMPPanel
 from pydmp.transport_sync import DMPTransportSync
 
@@ -17,7 +23,9 @@ if TYPE_CHECKING:
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
-async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
+async def test_disconnect_releases_guard_after_socket_drop(
+    fake_panel: FakePanel, path: str
+) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
@@ -42,6 +50,36 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     assert p.is_connected
     await p.disconnect()
     assert key not in panel_mod._ACTIVE_CONNECTIONS
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("reply", "cause"),
+    [
+        pytest.param("--", DMPCommandRejectedError, id="-- (generic reject)"),
+        pytest.param("+V", DMPSessionExpiredError, id="+V (session reset)"),
+        pytest.param("+VX", DMPInvalidResponseError, id="+VX (undecodable banner)"),
+    ],
+)
+async def test_connect_closes_on_unexpected_login_reply(
+    fake_panel: FakePanel, reply: str, cause: type[Exception]
+) -> None:
+    # Login !V2: a reply that is not a login reply fails the connect as a connection error, leaves no
+    # half-open session or guard entry behind, and a retry logs in again.
+    import pydmp.panel.core as panel_mod
+
+    panel = DMPPanel(port=fake_panel.port)
+    fake_panel.script("!V2ABCD1234", reply)
+    with pytest.raises(DMPConnectionError) as caught:
+        await panel.connect(fake_panel.host, "1", "ABCD1234")
+    assert type(caught.value.__cause__ or caught.value) is cause
+    assert not panel.is_connected
+    assert (fake_panel.host, fake_panel.port, "1") not in panel_mod._ACTIVE_CONNECTIONS
+
+    await panel.connect(fake_panel.host, "1", "ABCD1234")
+    assert panel.is_connected
+    assert fake_panel.requests == (b"@    1!V2ABCD1234\r",) * 2
+    await panel.disconnect()
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -83,7 +121,9 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
-async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
+async def test_keepalive_failure_disconnects_and_notifies(
+    fake_panel: FakePanel, mode: str
+) -> None:
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback
     # errors are swallowed) and end the loop.
@@ -103,7 +143,9 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
     async def record_async(exc: Exception) -> None:
         record(exc)
 
-    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
+    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[
+        mode
+    ]
     fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
     await p.start_keepalive(1.0, on_disconnect=callback)
     task = p._keepalive_task

@@ -230,10 +230,7 @@ async def test_fake_session_rules(
     assert await raw_exchange(fake, steps) == expected
     sent = b"".join(step for step in steps if isinstance(step, bytes))
     # Framing/Request: a frame ends at CR; STX discards a partial frame; LF and CR on an empty buffer are ignored.
-    parts = (
-        part.replace(b"\n", b"").rpartition(b"\x02")[2]
-        for part in sent.split(b"\r")[:-1]
-    )
+    parts = (part.replace(b"\n", b"").rpartition(b"\x02")[2] for part in sent.split(b"\r")[:-1])
     assert fake.requests == tuple(part + b"\r" for part in parts if part)
     assert len(fake.take_violations()) == violations
 
@@ -248,9 +245,7 @@ def test_fake_start_timeout_stops_its_loop(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr("asyncio.start_server", never)
     with pytest.raises(RuntimeError, match="fake panel did not start"):
         FakePanel(ONE_AREA).start()
-    assert not any(
-        thread.name == "pydmp-fake-panel" for thread in threading.enumerate()
-    )
+    assert not any(thread.name == "pydmp-fake-panel" for thread in threading.enumerate())
 
 
 async def test_fake_restart_serves_a_clean_panel() -> None:
@@ -297,9 +292,7 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
 @pytest.mark.parametrize(
     ("build", "error"),
     [
-        pytest.param(
-            lambda: FakeArea(0, "A"), "area must be 1-32", id="Capacity: areas 1-32"
-        ),
+        pytest.param(lambda: FakeArea(0, "A"), "area must be 1-32", id="Capacity: areas 1-32"),
         pytest.param(
             lambda: FakeArea(1, "x" * 33),
             "at most 32 printable",
@@ -357,20 +350,14 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
             "zone number",
             id="Limits: no keypad-bus device 17",
         ),
-        pytest.param(
-            lambda: FakeZone(499, "Z"), "zone number", id="Limits: below LX-Bus 500"
-        ),
-        pytest.param(
-            lambda: FakeOutput("01"), "3 digits", id="Outputs ?WQ: 3-digit selector"
-        ),
+        pytest.param(lambda: FakeZone(499, "Z"), "zone number", id="Limits: below LX-Bus 500"),
+        pytest.param(lambda: FakeOutput("01"), "3 digits", id="Outputs ?WQ: 3-digit selector"),
         pytest.param(
             lambda: FakeOutput("007"),
             "output ranges",
             id="Outputs ?WQ: 007 outside the output ranges",
         ),
-        pytest.param(
-            lambda: FakeOutput("D97"), "output ranges", id="Outputs ?WQ: doors D01-D96"
-        ),
+        pytest.param(lambda: FakeOutput("D97"), "output ranges", id="Outputs ?WQ: doors D01-D96"),
         pytest.param(
             lambda: FakeOutput("001", state="Z"),
             "state letter",
@@ -425,9 +412,7 @@ BENCH_ENV = {
             pytest.fail.Exception,
             id="--bench, unmarked test -> error",
         ),
-        pytest.param(
-            True, True, {}, pytest.UsageError, id="--bench without env -> usage error"
-        ),
+        pytest.param(True, True, {}, pytest.UsageError, id="--bench without env -> usage error"),
         pytest.param(
             True,
             True,

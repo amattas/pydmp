@@ -95,9 +95,7 @@ async def test_entity_constructor_validation_and_state_updates(
         pytest.param(OutputState.OFF, OutputState.STEADY, id="off-steady"),
         # Unknown (never read) or a panic state: refused before anything is sent.
         pytest.param(None, DMPInvalidParameterError, id="none-raises"),
-        pytest.param(
-            OutputState.PANIC_ALARM, DMPInvalidParameterError, id="panic_alarm-raises"
-        ),
+        pytest.param(OutputState.PANIC_ALARM, DMPInvalidParameterError, id="panic_alarm-raises"),
     ],
 )
 async def test_output_toggle(

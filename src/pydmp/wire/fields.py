@@ -14,6 +14,7 @@ from ..exceptions import DMPInvalidParameterError
 AREA_MAX: Final = 32
 """Largest area number on any XR model (XR550, docs/protocol.md "Panel prerequisites and limits")."""
 _KEY_BYTES: Final = 8
+_SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
 
 
 class Field(Protocol):
@@ -61,13 +62,7 @@ class Digits:
     hi: int
 
     def render(self, value: object) -> str:
-        """Render ``value`` as exactly ``width`` ASCII digits.
-
-        Args:
-            value: An ``int`` (``bool`` is rejected) in ``lo..hi``.
-
-        Returns:
-            The zero-padded digits.
+        """Render an ``int`` in ``lo..hi`` (``bool`` excluded) as exactly ``width`` ASCII digits.
 
         Raises:
             DMPInvalidParameterError: If the value is not an ``int`` in range.
@@ -84,6 +79,8 @@ class Digits:
 class AreaList:
     """Concatenated 2-digit area numbers (docs/protocol.md "Arm ``!C``", "Disarm ``!O``").
 
+    ``00`` matches nothing and there is no all-areas form, so areas are 1 to ``max_area``.
+
     Attributes:
         name: Template placeholder.
         max_area: Largest area number (XR550 capacity, "Panel prerequisites and limits").
@@ -93,17 +90,19 @@ class AreaList:
     max_area: int = AREA_MAX
 
     def render(self, value: object) -> str:
-        """Render the areas as ``"0102…"``.
+        """Render a non-empty sequence of distinct ``int`` areas as ``"0102…"``, in the given order.
 
-        Args:
-            value: A sequence of area numbers.
-
-        Returns:
-            The concatenated 2-digit numbers.
+        Raises:
+            DMPInvalidParameterError: If the sequence is empty, repeats an area, or holds anything but
+                an ``int`` from 1 to ``max_area``.
         """
-        if not isinstance(value, Sequence):
-            raise _reject(self.name, "must be a sequence of ints")
-        return "".join(f"{area:02d}" for area in value)
+        if isinstance(value, str | bytes) or not isinstance(value, Sequence) or not value:
+            raise _reject(self.name, "must be a non-empty sequence of ints")
+        area = Digits(self.name, 2, 1, self.max_area)
+        rendered = [area.render(number) for number in value]
+        if len(set(rendered)) != len(rendered):
+            raise _reject(self.name, "must not repeat an area")
+        return "".join(rendered)
 
 
 @final
@@ -118,14 +117,13 @@ class Flag:
     name: str
 
     def render(self, value: object) -> str:
-        """Render ``value`` as ``Y`` or ``N``.
+        """Render ``True`` as ``Y`` and ``False`` as ``N``.
 
-        Args:
-            value: The flag.
-
-        Returns:
-            ``"Y"`` or ``"N"``.
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``bool`` (``None`` included).
         """
+        if not isinstance(value, bool):
+            raise _reject(self.name, "must be a bool")
         return "Y" if value else "N"
 
 
@@ -143,21 +141,23 @@ class Choice:
     options: frozenset[str]
 
     def render(self, value: object) -> str:
-        """Return ``value`` unchanged.
+        """Return ``value`` unchanged if it is one of ``options``.
 
-        Args:
-            value: One of ``options``.
-
-        Returns:
-            The literal.
+        Raises:
+            DMPInvalidParameterError: If the value is not one of ``options``.
         """
-        return str(value)
+        if not isinstance(value, str) or value not in self.options:
+            raise _reject(self.name, f"must be one of {', '.join(sorted(self.options))}")
+        return value
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class OutputSelector:
     """An output selector (docs/protocol.md "Outputs ``?WQ<sss>``", "Outputs ``!Q``").
+
+    An ``int`` output 1-999 renders as 3 digits; a door ``"D01"``-``"D96"`` and, with ``favorites``, a
+    favorite ``"F01"``-``"F20"`` are sent as given (``F50``-``F74``/``F80``-``F99`` alias wireless outputs).
 
     Attributes:
         name: Template placeholder.
@@ -169,21 +169,30 @@ class OutputSelector:
     favorites: bool
 
     def render(self, value: object) -> str:
-        """Render an output number as 3 digits; a door or favorite selector is returned as given.
+        """Render an output number, door or favorite selector.
 
-        Args:
-            value: An output number or a ``Dnn``/``Fnn`` selector.
-
-        Returns:
-            The selector text.
+        Raises:
+            DMPInvalidParameterError: If the value is none of the allowed selectors.
         """
-        return f"{value:03d}" if isinstance(value, int) else str(value)
+        if isinstance(value, int) and not isinstance(value, bool):
+            return Digits(self.name, 3, 1, 999).render(value)
+        letters = "DF" if self.favorites else "D"
+        if not isinstance(value, str) or len(value) != 3 or value[0] not in letters:
+            raise _reject(self.name, f"must be an int 1-999 or {' / '.join(letters)} + 2 digits")
+        letter, digits = value[0], value[1:]
+        lo, hi = _SELECTOR_RANGES[letter]
+        if not (digits.isascii() and digits.isdigit() and lo <= int(digits) <= hi):
+            raise _reject(self.name, f"{letter}nn must be {letter}{lo:02d}-{letter}{hi:02d}")
+        return value
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Key8:
     """The remote key as exactly 8 bytes (docs/protocol.md "Login ``!V2``").
+
+    Trailing spaces are stripped, then the key is right-padded with spaces: a blank key of any length
+    becomes 8 spaces. No case conversion.
 
     Attributes:
         name: Template placeholder.
@@ -192,12 +201,18 @@ class Key8:
     name: str = "key"
 
     def render(self, value: object) -> str:
-        """Strip trailing spaces and right-pad the key with spaces to 8 characters.
+        """Render the key as exactly 8 characters.
 
-        Args:
-            value: The remote key.
-
-        Returns:
-            The 8-character key.
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``str``, is longer than 8 characters after
+                stripping trailing spaces, or holds a character outside 0x20-0x7E (a trailing CR or tab
+                is rejected, not stripped).
         """
-        return str(value).rstrip(" ").ljust(_KEY_BYTES)
+        if not isinstance(value, str):
+            raise _reject(self.name, "must be a str")
+        key = value.rstrip(" ")
+        if len(key) > _KEY_BYTES:
+            raise _reject(self.name, f"must be at most {_KEY_BYTES} characters")
+        if not all(" " <= char <= "~" for char in key):
+            raise _reject(self.name, "must be printable ASCII")
+        return key.ljust(_KEY_BYTES)

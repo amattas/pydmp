@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Final, final
 
+from ..exceptions import DMPInvalidParameterError
 from .fields import Field
 
 _BUILD_TOKEN: Final = object()
@@ -61,17 +62,35 @@ class CommandSpec:
 
         Returns:
             The request.
+
+        Raises:
+            DMPInvalidParameterError: If a field is missing, unknown or invalid
+                (``"<spec>.<field>: <constraint>"``, never echoing the value).
         """
-        return Request(self, tuple(values.items()), _BUILD_TOKEN, self._render(values))
+        return Request(self, tuple(values.items()), _BUILD_TOKEN)
 
     def _render(self, values: Mapping[str, object]) -> str:
-        return self.template.format_map({f.name: f.render(values[f.name]) for f in self.fields})
+        names = [f.name for f in self.fields]
+        if missing := [name for name in names if name not in values]:
+            raise DMPInvalidParameterError(f"{self.name}: missing {', '.join(missing)}")
+        if unknown := sorted(set(values) - set(names)):
+            raise DMPInvalidParameterError(f"{self.name}: unknown {', '.join(unknown)}")
+        rendered = {}
+        for f in self.fields:
+            try:
+                rendered[f.name] = f.render(values[f.name])
+            except DMPInvalidParameterError as exc:
+                raise DMPInvalidParameterError(f"{self.name}.{exc}") from exc
+        return self.template.format_map(rendered)
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Request:
     """A validated request body, created only by :meth:`CommandSpec.build`.
+
+    ``body`` is not an init field: it is always rendered from ``values`` through the spec's field
+    validators, so ``dataclasses.replace`` cannot carry a forged body.
 
     Attributes:
         spec: The spec it was built from.
@@ -82,4 +101,15 @@ class Request:
     spec: CommandSpec
     values: tuple[tuple[str, object], ...] = field(repr=False)
     _token: object = field(repr=False, compare=False)
-    body: str = field(repr=False)
+    body: str = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        """Check the build token, then render ``body``.
+
+        Raises:
+            TypeError: If the request was not created by :meth:`CommandSpec.build` (or a copy of one).
+            DMPInvalidParameterError: If ``values`` do not satisfy the spec's fields.
+        """
+        if self._token is not _BUILD_TOKEN:
+            raise TypeError("a Request is created only by CommandSpec.build")
+        object.__setattr__(self, "body", self.spec._render(dict(self.values)))

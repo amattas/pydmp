@@ -65,9 +65,7 @@ def _install(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
-async def test_disconnect_releases_guard_after_socket_drop(
-    fake_panel: FakePanel, path: str
-) -> None:
+async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
@@ -120,10 +118,11 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 ) -> None:
     # Framing/Request: a key that cannot form a printable-ASCII !V2 body fails before any socket opens.
     panel = DMPPanel(port=fake_panel.port)
-    with pytest.raises(DMPInvalidParameterError):
-        if sync:
+    if sync:
+        with pytest.raises(DMPInvalidParameterError):
             DMPTransportSync(fake_panel.host, "1", remote_key, port=fake_panel.port)
-        else:
+    else:
+        with pytest.raises(DMPInvalidParameterError):
             await panel.connect(fake_panel.host, "1", remote_key)
     assert not panel.is_connected
     await asyncio.sleep(0.05)
@@ -139,9 +138,7 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
         (b"@    1+!V0\r@    1-V2KEY\r", True),
     ],
 )
-async def test_connect_auth_rejection(
-    monkeypatch: pytest.MonkeyPatch, response: bytes, rejected: bool
-) -> None:
+async def test_connect_auth_rejection(monkeypatch: pytest.MonkeyPatch, response: bytes, rejected: bool) -> None:
     # A '-V2' NAK means the panel rejected the remote key: connect() raises
     # DMPAuthenticationError (a DMPConnectionError), tears down the transport,
     # and leaves no registration behind so a retry can reconnect.
@@ -173,9 +170,7 @@ async def test_connect_auth_rejection(
 
 
 @pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
-async def test_keepalive_failure_disconnects_and_notifies(
-    monkeypatch: pytest.MonkeyPatch, mode: str
-) -> None:
+async def test_keepalive_failure_disconnects_and_notifies(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback
     # errors are swallowed) and end the loop.
@@ -198,9 +193,7 @@ async def test_keepalive_failure_disconnects_and_notifies(
     async def record_async(exc: Exception) -> None:
         record(exc)
 
-    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[
-        mode
-    ]
+    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
     boom = DMPConnectionError("link down")
     await p.start_keepalive(1.0, on_disconnect=callback)
     task = p._keepalive_task

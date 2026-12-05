@@ -21,7 +21,7 @@ from .const.responses import (
     DMPResponse,
 )
 from .crypto import DMPCrypto
-from .exceptions import DMPInvalidResponseError, DMPProtocolError
+from .exceptions import DMPInvalidParameterError, DMPInvalidResponseError, DMPProtocolError
 from .profile import UserProfile
 from .user import UserCode
 from .wire.framing import encode_request
@@ -93,12 +93,20 @@ class DMPProtocol:
         Args:
             account_number: 5-digit account number (left-padded with spaces or zeros)
             remote_key: Remote key for authentication
+
+        Raises:
+            ValueError: If the account is longer than 5 characters.
+            DMPInvalidParameterError: If the remote key is not printable ASCII (it could not form a
+                ``!V2`` request), raised before any connection is opened.
         """
         # Ensure account is 5 characters, left-pad with spaces
         self.account_number = account_number.rjust(5)
         if len(self.account_number) != 5:
             raise ValueError("Account number must be 5 digits or less")
 
+        if not all(" " <= char <= "~" for char in remote_key):
+            # Framing/Request: the !V2 body must be printable ASCII; checked here, before any socket opens.
+            raise DMPInvalidParameterError("remote key must be printable ASCII")
         self.remote_key = remote_key
 
         # Convert account to int for crypto (strip spaces/leading zeros)

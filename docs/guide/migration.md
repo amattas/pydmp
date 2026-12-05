@@ -22,6 +22,9 @@ request other than `!V0` means the session is not logged in: either the panel en
 item 2 **[bench]** of the protocol reference) or the request was sent before login on a listener that
 requires it (open item 1 **[bench]**). It raises `DMPConnectionError`. In every one of these cases the
 transport closes itself; reconnect and log in again.
+A remote key containing a control character (for example a trailing newline) or a non-ASCII character is
+now rejected with `DMPInvalidParameterError` when `DMPPanel.connect()` or `DMPTransportSync(...)` is called,
+before any connection is opened; 1.x sent it to the panel as is.
 Requests no longer wait an extra second each, so a full status scan is several times faster. `DMPTransport`
 is now an alias of the internal transport and leaves the public API later in 2.0.
 

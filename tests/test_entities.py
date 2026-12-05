@@ -85,6 +85,11 @@ async def test_entity_constructor_validation_and_state_updates(
     p = cast_panel(_FakePanel())
     with pytest.raises(DMPInvalidParameterError):
         entity_cls(p, invalid_number)
+    if entity_cls is Area:
+        # Panel prerequisites and limits: up to 32 areas (XR550).
+        assert Area(p, 32).number == 32
+        with pytest.raises(DMPInvalidParameterError):
+            Area(p, 33)
 
     e = entity_cls(p, valid_number, name="Orig", state="D")
     e.update_state("X", name="Updated")

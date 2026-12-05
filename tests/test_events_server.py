@@ -9,16 +9,18 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import socket
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPStatusServer, ParsedEvent, S3Message
+from pydmp import DMPInvalidParameterError, DMPStatusServer, DMPStatusServerSync, ParsedEvent, S3Message
 from pydmp.testing import S3Client
+from pydmp.testing.crc import crc16_arc
 from pydmp.testing.s3 import s3_body, s3_frame
 
-from .fake_client import REFERENCE_S3_FRAME
+from .fake_client import REFERENCE_S3_BODY, REFERENCE_S3_FRAME
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable, Sized
@@ -28,6 +30,8 @@ if TYPE_CHECKING:
 ACK_1 = b"\x02    1\x06\r"
 NAK_1 = b"\x02    1\x15\r"
 ARMED = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"MAIN')
+_NO_MINUTES_SPAN = b"      1 " + REFERENCE_S3_BODY.encode("latin-1")
+NO_MINUTES_FRAME = b"\x02" + f"{crc16_arc(_NO_MINUTES_SPAN):04X}".encode("ascii") + _NO_MINUTES_SPAN + b"\r"
 _LOGGER = "pydmp.events.server"
 
 type Dispatched = tuple[str | None, str, int, bool]
@@ -59,12 +63,16 @@ FRAME_CASES = {
         (b"\x0200001\x06\r",),
         (("Zq", "00001", 0, False),),
     ),
-    "bad-crc-nak": FrameCase(((s3_frame(ARMED, corrupt_crc=True), ()),), (NAK_1,)),
+    # Each NAK is sent, but only a connection's first CRC mismatch is a WARNING (the rest DEBUG).
+    "bad-crc-nak": FrameCase(((s3_frame(ARMED, corrupt_crc=True) * 2, ()),), (NAK_1, NAK_1), warnings=1),
     "crc-lowercase-hex": FrameCase(((s3_frame(ARMED, lower_hex=True), ()),), (ACK_1,), (("Zq", "1", 0, False),)),
-    "no-stx": FrameCase(((s3_frame(ARMED)[1:], ()),), warnings=1),
+    # Only a connection's first line that is not a frame is a WARNING (the rest DEBUG).
+    "no-stx": FrameCase(((s3_frame(ARMED)[1:] * 2, ()),), warnings=1),
     "too-short": FrameCase(((b"\x02F14D  1\r", ()),), warnings=1),
-    # "Other event dialects": a valid frame whose body is not a Z event is ACKed and not dispatched.
-    "valid-non-event-line": FrameCase(((s3_frame("s07keepalive"), ()),), (ACK_1,)),
+    # "Other event dialects": a little-z line (only its leading z is from the reference) is ACKed, not dispatched.
+    "valid-non-event-line": FrameCase(((s3_frame("za\\"), ()),), (ACK_1,)),
+    # Plan step 4, "&<min5> (or /<min5>)": a valid frame without the minutes field is ACKed, not dispatched.
+    "no-minutes-field": FrameCase(((NO_MINUTES_FRAME, ()),), (ACK_1,)),
     "two-frames-one-chunk": FrameCase(
         ((s3_frame(ARMED) + REFERENCE_S3_FRAME, ()),), (ACK_1, ACK_1), (("Zq", "1", 0, False), ("Za", "1", 0, False))
     ),
@@ -75,6 +83,10 @@ FRAME_CASES = {
     "over-long-line-closes": FrameCase(((b"\x02" + b"7" * 1100, ()),), closed=True, warnings=1),
     "connection-cap": FrameCase(((b"", ()),), closed=True, warnings=1, max_connections=8, other_connections=8),
     "idle-timeout-closes": FrameCase(((REFERENCE_S3_FRAME[:20], ()),), closed=True, idle_timeout=0.2),
+    # Lines that are not valid frames do not extend the idle deadline: the frame sent after it is not answered.
+    "idle-timeout-junk-lines": FrameCase(
+        ((b"\r", ()), (b"x\r", ()), (b"\r", ()), (REFERENCE_S3_FRAME, ())), closed=True, warnings=1, idle_timeout=0.25
+    ),
 }
 
 
@@ -131,17 +143,19 @@ async def _raising_callback_isolated(
     server: DMPStatusServer, client: S3Client, caplog: pytest.LogCaptureFixture
 ) -> None:
     seen: list[ParsedEvent] = []
+    # A CancelledError raised by a callback (one awaiting something another task cancelled) is its failure
+    # too: the worker survives it and later events are still delivered.
+    errors = iter([RuntimeError("boom"), asyncio.CancelledError()])
 
     def bad(_: ParsedEvent) -> None:
-        raise RuntimeError("boom")
+        raise next(errors)
 
     server.subscribe(bad)
     server.subscribe(seen.append)
-    assert await client.send(REFERENCE_S3_FRAME) == [ACK_1]
-    await _settle(seen, 1)
-    (record,) = [r for r in caplog.records if r.name == _LOGGER and r.levelno >= logging.ERROR]
-    assert record.exc_info is not None
-    assert isinstance(record.exc_info[1], RuntimeError)
+    assert [await client.send(REFERENCE_S3_FRAME) for _ in range(2)] == [[ACK_1], [ACK_1]]
+    await _settle(seen, 2)
+    records = [r for r in caplog.records if r.name == _LOGGER and r.levelno >= logging.ERROR]
+    assert [type(r.exc_info[1]) for r in records if r.exc_info] == [RuntimeError, asyncio.CancelledError]
 
 
 async def _unsubscribe_stops_delivery(server: DMPStatusServer, client: S3Client, _: pytest.LogCaptureFixture) -> None:
@@ -158,8 +172,10 @@ async def _unsubscribe_stops_delivery(server: DMPStatusServer, client: S3Client,
 
 async def _legacy_register_callback(server: DMPStatusServer, client: S3Client, _: pytest.LogCaptureFixture) -> None:
     seen: list[S3Message] = []
-    with pytest.warns(DeprecationWarning, match=r"register_callback\(\) is deprecated"):
-        unsubscribe = server.register_callback(seen.append)
+    # As in 1.x (a set of callbacks), registering the same callback twice delivers each message once.
+    for _ in range(2):
+        with pytest.warns(DeprecationWarning, match=r"register_callback\(\) is deprecated"):
+            unsubscribe = server.register_callback(seen.append)
     await client.send(s3_frame(ARMED, minutes_ago=3))
     await _settle(seen, 1)
     unsubscribe()
@@ -233,6 +249,35 @@ async def test_dispatch_policy(
     server = await started(queue_size=queue_size)
     async with S3Client("127.0.0.1", server.port) as client:
         await scenario(server, client, caplog)
+
+
+@pytest.mark.parametrize(
+    ("factory", "limits"),
+    [
+        pytest.param(DMPStatusServer, {"queue_size": 0}, id="queue-size-0-unbounded"),
+        pytest.param(DMPStatusServer, {"max_connections": 0}, id="max-connections-0"),
+        pytest.param(DMPStatusServer, {"idle_timeout": 0.0}, id="idle-timeout-0"),
+        pytest.param(DMPStatusServerSync, {"queue_size": -1}, id="sync-queue-size-negative"),
+    ],
+)
+def test_invalid_limits_rejected(factory: Callable[..., object], limits: dict[str, float]) -> None:
+    with pytest.raises(DMPInvalidParameterError):
+        factory("127.0.0.1", 0, **limits)
+
+
+async def test_connection_after_stop_is_closed_unanswered() -> None:
+    # A connection accepted just before stop() whose handler runs after it gets no ACK: its event would be lost.
+    server = DMPStatusServer("127.0.0.1", 0)
+    await server.start()
+    await server.stop()
+    ours, panel = socket.socketpair()
+    with panel:
+        reader, writer = await asyncio.open_connection(sock=ours)
+        panel.sendall(REFERENCE_S3_FRAME)
+        await asyncio.wait_for(server._handle_client(reader, writer), 1)
+        await writer.wait_closed()
+        panel.settimeout(1)
+        assert panel.recv(64) == b""
 
 
 async def test_start_stop_idempotence() -> None:

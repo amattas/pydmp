@@ -46,13 +46,20 @@ class DMPStatusServerSync:
             host: Address to bind.
             port: Port to bind; ``0`` picks a free one (read :attr:`port` after :meth:`start`).
             queue_size: Events held for dispatch (at least 1); when full the oldest is dropped.
-            max_connections: Panel connections served at once; more are closed at accept.
-            idle_timeout: Seconds a connection may go without a complete line before it is closed.
+            max_connections: Panel connections served at once (at least 1); more are closed at accept.
+            idle_timeout: Seconds (above 0) a connection may go without a valid frame before it is closed.
+
+        Raises:
+            DMPInvalidParameterError: If a limit is out of range (the loop thread is stopped again).
         """
         self._runner = LoopThread(name="pydmp-s3")
-        self._target = self._runner.run(
-            _build(host, port, queue_size=queue_size, max_connections=max_connections, idle_timeout=idle_timeout)
-        )
+        try:
+            self._target = self._runner.run(
+                _build(host, port, queue_size=queue_size, max_connections=max_connections, idle_timeout=idle_timeout)
+            )
+        except BaseException:
+            self._runner.close()
+            raise
         weakref.finalize(self, self._runner.close)
 
     start = _sync(DMPStatusServer.start)

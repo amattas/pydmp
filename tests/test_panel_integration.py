@@ -10,12 +10,12 @@ import pytest
 
 from pydmp.const.events import DMPEventType
 from pydmp.crypto import DMPCrypto
+from pydmp.events.model import S3Message
 from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
-from pydmp.status_server import S3Message
 from tests.fakes import ManualClock, make_user_code
 
 if TYPE_CHECKING:

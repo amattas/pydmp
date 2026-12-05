@@ -11,9 +11,9 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
+from pydmp.events.model import S3Message
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
-from pydmp.status_server import S3Message
 from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode

@@ -7,7 +7,7 @@ from typing import Final
 
 import click
 
-from .. import DMPStatusServer, S3Message, parse_s3_message
+from .. import DMPStatusServer, ParsedEvent
 from ._render import console
 
 
@@ -17,21 +17,21 @@ from ._render import console
 @click.option("--duration", "-t", default=0, type=int, help="Seconds to run (0=until Ctrl+C)")
 @click.option("--json", "-j", "as_json", is_flag=True, help="Output events as JSON (NDJSON)")
 def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
-    """Run realtime S3 status server and print parsed events."""
+    """Run the realtime Serial 3 listener and print each acknowledged event."""
 
-    def on_event(msg: S3Message) -> None:
-        evt = parse_s3_message(msg)
+    def on_event(evt: ParsedEvent) -> None:
         if as_json:
             click.echo(json.dumps(asdict(evt)))
         else:
+            replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
             console.print(
                 f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
-                f"{evt.system_text or ''}"
+                f"{evt.system_text or ''}{replay}"
             )
 
     async def run() -> None:
         server = DMPStatusServer(host=host, port=port)
-        server.register_callback(on_event)
+        server.subscribe(on_event)
         await server.start()
         try:
             await (asyncio.sleep(duration) if duration > 0 else asyncio.Event().wait())

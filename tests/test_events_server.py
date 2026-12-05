@@ -21,7 +21,7 @@ from pydmp.testing.s3 import s3_body, s3_frame
 from .fake_client import REFERENCE_S3_FRAME
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Sized
 
     from pydmp.model.types import Unsubscribe
 
@@ -53,8 +53,11 @@ class FrameCase:
 
 FRAME_CASES = {
     "space-padded-acct": FrameCase(((REFERENCE_S3_FRAME, ()),), (ACK_1,), (("Za", "1", 0, False),)),
+    # LLL ("length from Z through CR") is read, not enforced [bench]: a wrong value still dispatches.
     "zero-padded-acct": FrameCase(
-        ((s3_frame(ARMED, account="00001"), ()),), (b"\x0200001\x06\r",), (("Zq", "00001", 0, False),)
+        ((s3_frame(ARMED.replace("\\039\\", "\\999\\"), account="00001"), ()),),
+        (b"\x0200001\x06\r",),
+        (("Zq", "00001", 0, False),),
     ),
     "bad-crc-nak": FrameCase(((s3_frame(ARMED, corrupt_crc=True), ()),), (NAK_1,)),
     "crc-lowercase-hex": FrameCase(((s3_frame(ARMED, lower_hex=True), ()),), (ACK_1,), (("Zq", "1", 0, False),)),
@@ -93,7 +96,7 @@ async def started() -> AsyncIterator[Callable[..., Awaitable[DMPStatusServer]]]:
         await server.stop()
 
 
-async def _settle(seen: list[object], count: int) -> None:
+async def _settle(seen: Sized, count: int) -> None:
     """Wait until ``count`` events were dispatched, then a little longer for any extra one."""
     async with asyncio.timeout(2):
         while len(seen) < count:  # noqa: ASYNC110 - dispatch runs on the server's worker task
@@ -241,3 +244,4 @@ async def test_start_stop_idempotence() -> None:
     await srv.stop()
     # Second stop is no-op and should not raise
     await srv.stop()
+    assert srv.port == 0  # stopped: the configured port

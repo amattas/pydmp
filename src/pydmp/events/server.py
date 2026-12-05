@@ -1,18 +1,248 @@
-"""Temporary: the 1.x listener plus ``subscribe``/``port``, so the red rows exercise today's behaviour."""
+"""``DMPStatusServer``: the Serial 3 (PC Log) listener (docs/protocol.md "Realtime events (Serial 3 / PC Log)").
 
-from ..status_server import DMPStatusServer as _Legacy
+The panel connects out and pushes one CR-terminated frame per event. Each line is checked before anything is
+dispatched: a line that is not a frame gets no reply; a bad CRC is answered NAK ``STX <acct5> 0x15 CR`` and
+dropped; a valid frame is answered ACK ``STX <acct5> 0x06 CR`` (the 5 account bytes echoed), and only then,
+if it is a ``Z`` event, queued. One worker task parses each queued message once and calls the subscribers in
+subscription order, so a slow callback never delays an ACK. The queue is bounded (oldest dropped, one WARNING
+per overflow), and so are the line length, the number of connections and the time a connection may go
+without a complete line.
+
+Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing
+the panel, or restrict it with firewall rules.
+"""
+
+import asyncio
+import logging
+import threading
+from datetime import UTC, datetime
+from typing import Final, final
+
+from .._compat import deprecated
+from ..exceptions import DMPInvalidResponseError
+from ..model.types import Unsubscribe
+from ..session.keepalive import call_maybe_async
+from ..session.transport import log_frame
+from .frame import ack_bytes, message_from_body, nak_bytes, parse_frame
+from .model import EventCallback, MessageCallback, ParsedEvent, S3Message
 from .parser import parse_s3_message
 
+__all__ = ["MAX_FRAME", "DMPStatusServer"]
 
-class DMPStatusServer(_Legacy):  # noqa: D101
-    def __init__(self, host: str = "127.0.0.1", port: int = 5001, **_: float) -> None:  # noqa: D107 - 2.0 options ignored
-        super().__init__(host, port)
+_LOGGER = logging.getLogger(__name__)
 
-    def subscribe(self, cb):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN201, D102
-        def adapter(msg):  # type: ignore[no-untyped-def]  # noqa: ANN001, ANN202
-            return cb(parse_s3_message(msg))
+MAX_FRAME: Final = 1024
+"""Longest line accepted without CR: ``LLL`` is at most 999 and the header 19 bytes."""
+_CR: Final = b"\r"
+_READ_SIZE: Final = 4096
 
-        self.register_callback(adapter)
-        return lambda: self.remove_callback(adapter)
 
-    port = property(lambda self: self._server.sockets[0].getsockname()[1])
+def _as_message(event: ParsedEvent) -> S3Message:
+    """The :class:`S3Message` an event was parsed from (``definition`` is the body's first two characters)."""
+    return S3Message(
+        account=event.account,
+        definition=event.raw[:2],
+        type_code=event.type_code,
+        fields=event.fields,
+        raw=event.raw,
+        minutes_ago=event.minutes_ago,
+    )
+
+
+@final
+class DMPStatusServer:
+    """Async TCP listener for Serial 3 realtime events (PC Log reports over NET).
+
+    The default bind address ``127.0.0.1:5001`` is pydmp's choice, not the panel's; use ``"0.0.0.0"`` for a
+    panel on the LAN.
+    """
+
+    def __init__(
+        self,
+        host: str = "127.0.0.1",
+        port: int = 5001,
+        *,
+        queue_size: int = 256,
+        max_connections: int = 8,
+        idle_timeout: float = 300.0,
+    ) -> None:
+        """Create a stopped listener.
+
+        Args:
+            host: Address to bind.
+            port: Port to bind; ``0`` picks a free one (read :attr:`port` after :meth:`start`).
+            queue_size: Events held for dispatch (at least 1); when full the oldest is dropped.
+            max_connections: Panel connections served at once; more are closed at accept.
+            idle_timeout: Seconds a connection may go without a complete line before it is closed.
+        """
+        self._host, self._port = host, port
+        self._queue_size, self._max_connections, self._idle_timeout = queue_size, max_connections, idle_timeout
+        self._server: asyncio.Server | None = None
+        self._queue: asyncio.Queue[S3Message] = asyncio.Queue(queue_size)
+        self._worker: asyncio.Task[None] | None = None
+        self._writers: set[asyncio.StreamWriter] = set()
+        self._subscribers: dict[object, EventCallback] = {}
+        self._subscribe_lock = threading.Lock()
+        self._last_event_at: datetime | None = None
+        self._cap_warned = self._overflow_warned = False
+
+    @property
+    def last_event_at(self) -> datetime | None:
+        """When the last event was dispatched (UTC), or ``None``."""
+        return self._last_event_at
+
+    @property
+    def port(self) -> int:
+        """The bound port while started (the free port picked for ``port=0``), else the configured one."""
+        if self._server is None:
+            return self._port
+        port: int = self._server.sockets[0].getsockname()[1]
+        return port
+
+    async def start(self) -> None:
+        """Bind and start accepting panel connections (a no-op while started).
+
+        Raises:
+            OSError: If the address cannot be bound.
+        """
+        if self._server is not None:
+            return
+        self._server = await asyncio.start_server(self._handle_client, self._host, self._port)
+        self._queue = asyncio.Queue(self._queue_size)
+        self._worker = asyncio.create_task(self._work(self._queue), name="pydmp-s3-dispatch")
+        _LOGGER.info("Serial 3 listener on %s:%d", self._host, self.port)
+
+    async def stop(self) -> None:
+        """Stop listening, close every panel connection and the worker (idempotent).
+
+        Events still queued are dropped; the panel resends what it did not see acknowledged.
+        """
+        server, self._server = self._server, None
+        if server is None:
+            return
+        server.close()
+        for writer in list(self._writers):
+            writer.close()
+        worker, self._worker = self._worker, None
+        if worker is not None:
+            worker.cancel()
+            await asyncio.wait([worker])
+        await server.wait_closed()
+        _LOGGER.info("Serial 3 listener stopped")
+
+    def subscribe(self, callback: EventCallback) -> Unsubscribe:
+        """Call ``callback`` with each dispatched event, after its frame was acknowledged.
+
+        Callbacks run on the listener's event loop, in subscription order, one event at a time; a callback may
+        be sync or async. One that raises is logged with its traceback and the others still run. Safe to call
+        from any thread.
+
+        Args:
+            callback: Called with each :class:`ParsedEvent`.
+
+        Returns:
+            A function that removes the callback (idempotent).
+        """
+        key = object()
+        with self._subscribe_lock:
+            self._subscribers = {**self._subscribers, key: callback}
+
+        def unsubscribe() -> None:
+            with self._subscribe_lock:
+                self._subscribers = {k: v for k, v in self._subscribers.items() if k is not key}
+
+        return unsubscribe
+
+    @deprecated("DMPStatusServer.subscribe()")
+    def register_callback(self, callback: MessageCallback) -> Unsubscribe:
+        """Call ``callback`` with each dispatched message (the 1.x shape of :meth:`subscribe`).
+
+        Args:
+            callback: Called with each :class:`S3Message`.
+
+        Returns:
+            A function that removes the callback (idempotent).
+        """
+        return self.subscribe(lambda event: callback(_as_message(event)))
+
+    async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if len(self._writers) >= self._max_connections:
+            if not self._cap_warned:
+                self._cap_warned = True
+                _LOGGER.warning("Serial 3 connection refused: %d connections open", len(self._writers))
+            writer.close()
+            return
+        self._writers.add(writer)
+        try:
+            await self._serve(reader, writer)
+        except OSError as exc:
+            _LOGGER.debug("Serial 3 connection lost: %s", type(exc).__name__)
+        finally:
+            self._writers.discard(writer)
+            self._cap_warned = self._cap_warned and len(self._writers) >= self._max_connections
+            writer.close()
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Read CR-terminated lines until the panel closes, a line runs too long or none completes in time."""
+        buffer = b""
+        idle = asyncio.timeout(self._idle_timeout)
+        try:
+            async with idle:
+                while chunk := await reader.read(_READ_SIZE):
+                    *lines, buffer = (buffer + chunk).split(_CR)
+                    if len(buffer) > MAX_FRAME:
+                        _LOGGER.warning("Serial 3 line over %d bytes without CR: closing the connection", MAX_FRAME)
+                        return
+                    for line in lines:
+                        if line and not await self._answer(line, writer):
+                            return
+                    if lines:
+                        idle.reschedule(asyncio.get_running_loop().time() + self._idle_timeout)
+        except TimeoutError:
+            _LOGGER.debug("Serial 3 connection idle for %s s: closing it", self._idle_timeout)
+
+    async def _answer(self, line: bytes, writer: asyncio.StreamWriter) -> bool:
+        """Reply to one line and queue its event; ``False`` when the connection must close."""
+        log_frame("<<< s3", line, sensitive=False)
+        try:
+            frame = parse_frame(line)
+        except DMPInvalidResponseError:
+            _LOGGER.warning("Serial 3: ignoring a line that is not a frame (%d bytes)", len(line))
+            return True
+        reply = ack_bytes(frame) if frame.crc_valid else nak_bytes(frame)
+        try:
+            writer.write(reply)
+            await writer.drain()
+        except OSError as exc:
+            _LOGGER.debug("Serial 3 reply failed (%s): closing the connection", type(exc).__name__)
+            return False
+        log_frame(">>> s3", reply, sensitive=False)
+        if not frame.crc_valid or frame.minutes_ago is None or not frame.body.startswith("Z"):
+            _LOGGER.debug("Serial 3: %s, not dispatched", "NAK sent" if not frame.crc_valid else "not a Z event")
+            return True
+        if frame.length is not None and frame.length != len(frame.body) + len(_CR):
+            _LOGGER.debug("Serial 3: length field %03d, body %d bytes [bench]", frame.length, len(frame.body))
+        self._enqueue(message_from_body(frame.account_field.decode("ascii"), frame.body, minutes_ago=frame.minutes_ago))
+        return True
+
+    def _enqueue(self, message: S3Message) -> None:
+        if self._queue.full():
+            self._queue.get_nowait()
+            if not self._overflow_warned:
+                self._overflow_warned = True
+                _LOGGER.warning("Serial 3 dispatch queue full (%d): dropping the oldest events", self._queue_size)
+        self._queue.put_nowait(message)
+
+    async def _work(self, queue: asyncio.Queue[S3Message]) -> None:
+        while True:
+            message = await queue.get()
+            self._overflow_warned = self._overflow_warned and not queue.empty()
+            await self._dispatch(parse_s3_message(message))
+
+    async def _dispatch(self, event: ParsedEvent) -> None:
+        self._last_event_at = datetime.now(UTC)
+        for callback in self._subscribers.values():  # a snapshot: subscribe() rebinds, never mutates
+            try:
+                await call_maybe_async(callback, event)
+            except Exception:  # task boundary (spec §5.4): a failing subscriber is logged, the others still run
+                _LOGGER.exception("Serial 3 subscriber failed")

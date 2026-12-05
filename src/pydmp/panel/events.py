@@ -5,9 +5,9 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from ..const.events import DMPEventType
+from ..events.model import S3Message
+from ..events.parser import parse_s3_message
 from ..session.transport import DEFAULT_PORT
-from ..status_parser import parse_s3_message
-from ..status_server import S3Message
 from .users import UsersMixin
 
 _LOGGER = logging.getLogger(__name__)

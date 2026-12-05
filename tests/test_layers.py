@@ -8,6 +8,7 @@ in ``LEGACY_MODULES`` and removed before classification; the map may only shrink
 """
 
 import ast
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -97,6 +98,13 @@ LEGACY_MODULES: Final[dict[str, int]] = {
     "pydmp.zone": 5,
 }
 
+# Importer -> modules it may import only under ``if TYPE_CHECKING:`` (spec §3.3 typing edge: the exception
+# attributes are typed with ``wire`` types, while ``wire.replies`` imports ``exceptions`` at runtime).
+# Shrink-only: the ``type-checking-edges`` row fails on an edge that is unused or imported at runtime.
+TYPE_CHECKING_EDGES: Final[dict[str, frozenset[str]]] = {
+    "pydmp.exceptions": frozenset({"pydmp.wire.codes", "pydmp.wire.replies"}),
+}
+
 
 def _under(module: str, prefix: str) -> bool:
     """Return whether ``module`` is ``prefix`` or inside it; the facade matches only itself."""
@@ -118,49 +126,94 @@ def _classify(module: str) -> Layer | None:
     return max(matches, key=lambda match: match[0])[1] if matches else None
 
 
-def _imports(module: str) -> set[str]:
-    """Resolve every ``pydmp`` import of ``module`` to the module it names."""
+def _is_type_checking(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _import_nodes(node: ast.AST, *, guarded: bool = False) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
+    """Yield every import under ``node`` with whether it sits in an ``if TYPE_CHECKING:`` body."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Import | ast.ImportFrom):
+            yield child, guarded
+        elif isinstance(child, ast.If) and _is_type_checking(child.test):
+            for stmt in child.body:
+                yield from _import_nodes(ast.Module(body=[stmt], type_ignores=[]), guarded=True)
+            for stmt in child.orelse:
+                yield from _import_nodes(ast.Module(body=[stmt], type_ignores=[]), guarded=guarded)
+        else:
+            yield from _import_nodes(child, guarded=guarded)
+
+
+def _imports(module: str, *, runtime_only: bool = False) -> set[str]:
+    """Resolve every ``pydmp`` import of ``module`` to the module it names (optionally runtime imports only)."""
     path = _sources()[module]
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     targets = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node, guarded in _import_nodes(ast.parse(path.read_text(encoding="utf-8"))):
+        if guarded and runtime_only:
+            continue
         if isinstance(node, ast.Import):
             targets |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            if node.level:
-                anchor = package.rsplit(".", node.level - 1)[0]
-                base = f"{anchor}.{base}" if base else anchor
-            for alias in node.names:
-                submodule = f"{base}.{alias.name}"
-                targets.add(submodule if submodule in _sources() else base)
+            continue
+        base = node.module or ""
+        if node.level:
+            anchor = package.rsplit(".", node.level - 1)[0]
+            base = f"{anchor}.{base}" if base else anchor
+        for alias in node.names:
+            submodule = f"{base}.{alias.name}"
+            targets.add(submodule if submodule in _sources() else base)
     return {target for target in targets if target == FACADE or target.startswith(FACADE + ".")}
 
 
+def _typing_only(module: str) -> set[str]:
+    return _imports(module) - _imports(module, runtime_only=True)
+
+
 def _violations(module: str, layer: Layer) -> list[str]:
-    return sorted(target for target in _imports(module) if not layer.allows(target))
+    exempt = _typing_only(module) & TYPE_CHECKING_EDGES.get(module, frozenset())
+    return sorted(target for target in _imports(module) - exempt if not layer.allows(target))
 
 
 def _layered() -> dict[str, Layer | None]:
     return {module: _classify(module) for module in _sources() if module != FACADE and module not in LEGACY_MODULES}
 
 
+def _unclassified() -> dict[str, list[str]]:
+    unmatched = sorted(module for module, row in _layered().items() if row is None)
+    stale = sorted(
+        key
+        for key in LEGACY_MODULES
+        if key not in _sources() or ((row := _classify(key)) is not None and not _violations(key, row))
+    )
+    return {"modules in no layer row": unmatched, "stale legacy keys": stale}
+
+
+def _type_checking_edges() -> dict[str, list[str]]:
+    edges = [(module, target) for module, targets in TYPE_CHECKING_EDGES.items() for target in sorted(targets)]
+    unused = [f"{m} -> {t}" for m, t in edges if t not in _imports(m)]
+    runtime = [f"{m} -> {t}" for m, t in edges if t in _imports(m, runtime_only=True)]
+    allowed = [f"{m} -> {t}" for m, t in edges if (row := _classify(m)) is not None and row.allows(t)]
+    return {"unused edges": unused, "edges imported at runtime": runtime, "edges the row already allows": allowed}
+
+
+_GLOBAL_ROWS: Final[dict[str, Callable[[], dict[str, list[str]]]]] = {
+    "unclassified": _unclassified,
+    "type-checking-edges": _type_checking_edges,
+}
+
+
 @pytest.mark.parametrize(
     "layer",
     [
         *(pytest.param(row, id=row.name) for row in LAYERS),
-        pytest.param(None, id="unclassified"),
+        *(pytest.param(name, id=name) for name in _GLOBAL_ROWS),
     ],
 )
-def test_layers(layer: Layer | None) -> None:
-    if layer is None:
-        unmatched = sorted(module for module, row in _layered().items() if row is None)
-        stale = sorted(
-            key
-            for key in LEGACY_MODULES
-            if key not in _sources() or ((row := _classify(key)) is not None and not _violations(key, row))
-        )
-        report = {"modules in no layer row": unmatched, "stale legacy keys": stale}
+def test_layers(layer: Layer | str) -> None:
+    if isinstance(layer, str):
+        report = _GLOBAL_ROWS[layer]()
         assert not any(report.values()), report
         return
     members = sorted(module for module, row in _layered().items() if row is layer)

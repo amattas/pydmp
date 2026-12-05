@@ -18,7 +18,18 @@ import pytest
 
 from pydmp import Area, DMPPanel, S3Message, Zone, parse_s3_message
 from pydmp.const.events import DMPEventType
-from pydmp.exceptions import DMPConnectionError, DMPError
+from pydmp.exceptions import (
+    DMPAreaError,
+    DMPArmRefusedError,
+    DMPCommandError,
+    DMPCommandNAKError,
+    DMPConnectionError,
+    DMPError,
+    DMPZoneError,
+)
+from pydmp.model.results import FaultedZone
+from pydmp.wire.codes import NakCode
+from pydmp.wire.replies import Nak
 
 type Call = tuple[str, tuple[object, ...], dict[str, object]]
 
@@ -156,7 +167,25 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
     ApiRow("pydmp:DMPAuthenticationError", bases=(DMPConnectionError,)),
     ApiRow("pydmp.exceptions:DMPConnectionError", bases=(DMPError,)),
     ApiRow("pydmp.exceptions:DMPError", bases=(Exception,)),
-    ApiRow("pydmp.exceptions:DMPZoneError", bases=(DMPError,)),
+    ApiRow(
+        "pydmp.exceptions:DMPZoneError",
+        make=lambda: DMPZoneError("bypass_zone", Nak(NakCode.XU)),
+        attrs=("command", "reply", "code", "text"),
+        values=(("command", "bypass_zone"), ("code", NakCode.XU), ("text", "Unused zone.")),
+        bases=(DMPCommandNAKError,),
+    ),
+    ApiRow("pydmp.exceptions:DMPCommandNAKError", bases=(DMPCommandError,)),
+    ApiRow("pydmp.exceptions:DMPCommandError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPCommandRejectedError", bases=(DMPCommandError,)),
+    ApiRow("pydmp.exceptions:DMPAreaError", bases=(DMPCommandNAKError,)),
+    ApiRow("pydmp.exceptions:DMPOutputError", bases=(DMPCommandNAKError,)),
+    ApiRow(
+        "pydmp.exceptions:DMPArmRefusedError",
+        make=lambda: DMPArmRefusedError("arm", Nak(NakCode.CS, (FaultedZone(zone=3, name="HALL"),))),
+        values=(("faulted_zones", (FaultedZone(zone=3, name="HALL"),)), ("code", NakCode.CS)),
+        bases=(DMPAreaError,),
+    ),
+    ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
     ApiRow(
         "pydmp:DMPPanelSync",
         calls=(

@@ -135,9 +135,10 @@ the supervisor or your own reconnect loop, not both.
 
 1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or
    `AreaState.DISARMED` (`"D"`); the letter `S` and the "Armed (Away)"/"Armed (Stay)" texts are gone, because
-   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists (for example
-   `01`, `0102`, `010203`); derive them in your application. `pydmp.const.AREA_STATUS` now maps the two states
-   to `"Armed"` and `"Disarmed"`.
+   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists on a panel
+   whose System Arming Type is HSA (Home `01`, Sleep `0102`, Away `010203`); on All/Perimeter panels the area
+   mapping is unconfirmed **[bench]** (protocol open item 8). Derive them in your application.
+   `pydmp.const.AREA_STATUS` now maps the two states to `"Armed"` and `"Disarmed"`.
 2. **Removed constants.** `pydmp.const.responses` is removed with `AREA_STATUS_ARMED_AWAY`,
    `AREA_STATUS_ARMED_STAY`, `AREA_STATUS_DISARMED`, `ZONE_STATUS_*` and `DMPResponse`, and so are their
    `pydmp.const` re-exports. Use `pydmp.AreaState` and `pydmp.ZoneState`; both are `StrEnum`s, so comparisons
@@ -158,7 +159,8 @@ the supervisor or your own reconnect loop, not both.
    `get_zones()` read the panel only when this connection has not refreshed yet, then return the entities the
    last refresh listed.
 7. **Areas come from `?WA`.** `get_areas()` lists every enabled area, including areas without zones, and
-   areas carry `in_alarm`, `in_schedule` and `late`. Area numbers 1-32 are accepted. `pydmp get-areas` shows
+   areas carry `in_alarm`, `in_schedule` and `late`, read from the XR150 v213 row layout (other firmware
+   levels return narrower rows; unverified). Area numbers 1-32 are accepted. `pydmp get-areas` shows
    the alarm and late flags, and its `--json` rows carry all three.
 8. **Complete zone scan.** `refresh()` reads every `?WB` page until the panel's end page, so panels with many
    zones report all of them (1.x stopped after 11 pages). A scan that does not end within 200 pages raises

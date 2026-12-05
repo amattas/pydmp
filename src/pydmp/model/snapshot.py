@@ -11,6 +11,9 @@ from .state import AreaState, ZoneState
 class AreaInfo:
     """One ``?WA`` area row (docs/protocol.md "Areas ``?WA<aa>``").
 
+    Row layout and flag positions: XR150 v213 **[F]** (docs/protocol.md "Scope": other firmware levels
+    return narrower rows; unverified).
+
     Attributes:
         number: Area number, 1-32.
         name: Area name.

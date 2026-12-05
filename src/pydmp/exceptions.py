@@ -33,8 +33,8 @@ class DMPCommandNAKError(DMPCommandError):
     """Command was rejected by panel (NAK response)."""
 
 
-class DMPInvalidParameterError(DMPError):
-    """Invalid parameter provided."""
+class DMPInvalidParameterError(DMPError, ValueError):
+    """Invalid parameter provided; also a ``ValueError``."""
 
 
 class DMPAreaError(DMPError):

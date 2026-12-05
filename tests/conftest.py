@@ -135,3 +135,13 @@ def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., 
     request.getfixturevalue("rate_limit_off")
     fake = _fake_from_param(request, make_fake_panel)
     return PanelTarget(fake.host, fake.port, fake.scenario.account, fake.scenario.key, fake)
+
+
+@pytest.fixture(autouse=True)
+def _release_panel_guard() -> Iterator[None]:
+    """Forget every one-connection-per-panel registration after each test (a failed test may leak one)."""
+    yield
+    from pydmp.panel.core import _PanelCore
+
+    with _PanelCore._active_lock:
+        _PanelCore._active.clear()

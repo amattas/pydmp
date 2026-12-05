@@ -1,8 +1,9 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
 import logging
+import threading
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Self
+from typing import TYPE_CHECKING, ClassVar, Self
 
 from ..crypto import DMPCrypto
 from ..exceptions import DMPConnectionError, DMPError
@@ -16,15 +17,20 @@ if TYPE_CHECKING:
 
 _LOGGER = logging.getLogger(__name__)
 
-# Active connection guard: one connection per (host, port, account)
-_ACTIVE_CONNECTIONS: set[tuple[str, int, str]] = set()
-
 type DisconnectCallback = Callable[[Exception], Awaitable[None] | None]
 """Called with the keep-alive error after the panel has been disconnected."""
 
 
 class _PanelCore:
-    """Connection state shared by the panel mixins."""
+    """Connection state shared by the panel mixins.
+
+    One live instance per panel: ``_active`` holds ``(host, port, account)`` keys, the account
+    zero-padded to 5 digits ("Framing": ``1`` and ``00001`` are one account). Sync facades run panels on
+    separate loop threads, so check-and-add happens under a thread lock.
+    """
+
+    _active: ClassVar[set[tuple[str, int, str]]] = set()
+    _active_lock: ClassVar[threading.Lock] = threading.Lock()
 
     def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
         """Initialize panel.
@@ -74,27 +80,45 @@ class _PanelCore:
         session = Session(account=account)
         registry.LOGIN.build(key=remote_key)
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
-        # An entry left behind by this same instance (e.g. after an unexpected socket drop) must not block
-        # its own reconnect; only a registration owned by a different live instance is rejected.
-        key = (host, self.port, account)
-        if key in _ACTIVE_CONNECTIONS and key != self._active_key:
-            raise DMPConnectionError(
-                f"Active connection already exists for {host}:{self.port} account {account}. "
-                "Only one connection is allowed."
-            )
+        self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
         except BaseException:
-            # Any failed login closes the socket, so disconnect() stays safe and connect() can be retried.
+            # Any failed login closes the socket and releases the guard, so connect() can be retried.
             self._session = None
+            self._release()
             await session.close()
             raise
         self._crypto = DMPCrypto(int(account), remote_key)
-        _ACTIVE_CONNECTIONS.add(key)
-        self._active_key = key
         _LOGGER.info("Panel connected")
+
+    def _claim(self, key: tuple[str, int, str]) -> None:
+        """Register this instance for ``key``.
+
+        An entry left behind by this same instance (e.g. after an unexpected socket drop) must not block
+        its own reconnect; only a registration owned by a different live instance is rejected.
+
+        Raises:
+            DMPConnectionError: If another live instance holds ``key``.
+        """
+        with self._active_lock:
+            if key in self._active and key != self._active_key:
+                raise DMPConnectionError(
+                    f"Active connection already exists for {key[0]}:{key[1]} account {key[2]}. "
+                    "Only one connection is allowed."
+                )
+            if self._active_key is not None:
+                self._active.discard(self._active_key)
+            self._active.add(key)
+            self._active_key = key
+
+    def _release(self) -> None:
+        with self._active_lock:
+            if self._active_key is not None:
+                self._active.discard(self._active_key)
+                self._active_key = None
 
     async def disconnect(self) -> None:
         """Disconnect from panel.
@@ -112,9 +136,7 @@ class _PanelCore:
                 await session.logout()
             except DMPError as e:
                 _LOGGER.debug("Panel disconnect send failed: %s", e)
-        if self._active_key is not None:
-            _ACTIVE_CONNECTIONS.discard(self._active_key)
-            self._active_key = None
+        self._release()
         if session is not None:
             await session.close()
 

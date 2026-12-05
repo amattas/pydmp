@@ -101,27 +101,28 @@ class Pump:
             self._route(frame)
 
     def _route(self, frame: bytes) -> None:
-        spec = self._pending[0] if self._pending is not None else None
+        pending = self._pending
         try:
             reply = decode_reply(frame)
         except DMPInvalidResponseError as exc:
-            if spec is None:
+            if pending is None:
                 self._drop("undecodable", frame)
             else:
-                self._deliver(spec, frame, exc)
+                self._deliver(pending, frame, exc)
             return
-        if isinstance(reply, SessionClosed) and (spec is None or SessionClosed not in spec.expects):
+        if isinstance(reply, SessionClosed) and (pending is None or SessionClosed not in pending[0].expects):
             log_frame("<<<", frame, sensitive=False, nul=self._transport.last_nul)
             self._end(SessionState.EXPIRED, DMPSessionExpiredError("the panel ended the session (+V)"))
-        elif spec is None or (isinstance(reply, KeepAlive) and KeepAlive not in spec.expects):
+        elif pending is None or (isinstance(reply, KeepAlive) and KeepAlive not in pending[0].expects):
             self._drop(type(reply).__name__, frame)
         else:
-            self._deliver(spec, frame, reply)
+            self._deliver(pending, frame, reply)
 
-    def _deliver(self, spec: CommandSpec, frame: bytes, outcome: Reply | DMPError) -> None:
+    def _deliver(
+        self, pending: tuple[CommandSpec, asyncio.Future[Reply]], frame: bytes, outcome: Reply | DMPError
+    ) -> None:
+        spec, future = pending
         log_frame("<<<", frame, sensitive=spec.sensitive, nul=self._transport.last_nul)
-        assert self._pending is not None  # noqa: S101 - _route checked the slot
-        future = self._pending[1]
         self._pending = None
         if future.done():
             return

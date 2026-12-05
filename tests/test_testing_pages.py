@@ -92,7 +92,11 @@ THIRTEEN_OUTPUTS = Scenario(
             id="Zones ?WB: zzz is the start zone",
         ),
         pytest.param(
-            Scenario(areas=(FakeArea(1, "MAIN"),), zones=(FakeZone(21, "KEYPAD"), FakeZone(500, "LX")), outputs=()),
+            Scenario(
+                areas=(FakeArea(1, "MAIN"),),
+                zones=(FakeZone(9, "SMOKE", zone_type="FI"), FakeZone(21, "KEYPAD"), FakeZone(500, "LX")),
+                outputs=(),
+            ),
             [b"?WB**Y000", b"?WB**N015", b"?WB**N499"],
             [WB_END, WB_END, WB_END],
             0,

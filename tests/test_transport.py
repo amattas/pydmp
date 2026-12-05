@@ -65,6 +65,7 @@ async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> Non
         # The hold row goes through the public shim: before this PR it returned b"" on silence.
         pytest.param("hold", True, DMPTimeoutError, id="hold"),
         pytest.param("drop", False, DMPConnectionError, id="drop"),
+        pytest.param("eof", False, DMPConnectionError, id="Framing: the panel closed the socket (EOF)"),
         pytest.param("oversize", False, DMPInvalidResponseError, id="oversize"),
         pytest.param(
             "expire_session",
@@ -89,7 +90,8 @@ async def test_exchange_failures(
     expected: type[Exception] | bytes,
 ) -> None:
     # Fail closed: the socket is closed before raising, so a late reply is never read as the next answer.
-    transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2)
+    factory = _eof_after_login if control == "eof" else None
+    transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2, connection_factory=factory)
     if control != "never-connected":
         await transport.connect()
         await transport.exchange(LOGIN)
@@ -156,6 +158,15 @@ async def test_interval_pacer_spaces_turns() -> None:
     first = loop.time()
     await pacer.wait_turn()
     assert first - start < 0.05 <= loop.time() - first + 0.001
+
+
+async def _eof_after_login(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    # Answers the login, then the panel closes its side: the next read returns b"".
+    del host, port
+    reader = asyncio.StreamReader()
+    reader.feed_data(b"\x02@     1+V020000100001\r\x00")
+    reader.feed_eof()
+    return reader, as_stream_writer(FakeWriter())
 
 
 async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:

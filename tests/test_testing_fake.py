@@ -48,6 +48,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             id="Login !V2: wrong or 7-byte key -VC, session reset",
         ),
         pytest.param(
+            ONE_AREA,
+            True,
+            [b"@    1!V2ABCD12345\r", H],
+            [b"\x02@     1-VC\r\x00", PLUS_V],
+            0,
+            id="Login !V2 interpretation: 9-byte key -VC (the reference states only an 8-byte compare)",
+        ),
+        pytest.param(
             replace(ONE_AREA, login_allowed=False),
             True,
             [LOGIN, H],
@@ -134,6 +142,22 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             0,
             id="FakePanel.script: several replies answer one request in order",
         ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!", b"H\r"],
+            [BANNER, SILENCE, STAR_H],
+            0,
+            id="Framing/Request: a request split across reads",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"\r@    1!X\x02@ \n   1!H\r"],
+            [BANNER, STAR_H],
+            0,
+            id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
+        ),
     ],
 )
 async def test_fake_session_rules(
@@ -148,7 +172,9 @@ async def test_fake_session_rules(
     fake = make_fake_panel(scenario, nul=nul)
     assert await raw_exchange(fake, steps) == expected
     sent = b"".join(step for step in steps if isinstance(step, bytes))
-    assert fake.requests == tuple(part + b"\r" for part in sent.split(b"\r")[:-1])
+    # Framing/Request: a frame ends at CR; STX discards a partial frame; LF and CR on an empty buffer are ignored.
+    parts = (part.replace(b"\n", b"").rpartition(b"\x02")[2] for part in sent.split(b"\r")[:-1])
+    assert fake.requests == tuple(part + b"\r" for part in parts if part)
     assert len(fake.take_violations()) == violations
 
 

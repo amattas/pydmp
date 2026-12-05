@@ -14,6 +14,14 @@ _KEY_BYTES: Final = 8
 def _check_name(name: str) -> None:
     if len(name) > _MAX_NAME or not all(" " <= char <= "~" for char in name):
         raise ValueError(f"names are at most {_MAX_NAME} printable ASCII characters")
+    if name != name.strip(" "):
+        raise ValueError("names are trimmed: no leading or trailing spaces")
+
+
+def _is_zone_number(number: int) -> bool:
+    # Panel prerequisites and limits: 1-10 on-board, k1-k4 for keypad-bus device k (1-16), 500+ LX-Bus.
+    keypad_bus = 1 <= number // 10 <= 16 and 1 <= number % 10 <= 4
+    return 1 <= number <= 10 or keypad_bus or 500 <= number <= 999
 
 
 def _check_range(what: str, number: int, low: int, high: int) -> None:
@@ -43,7 +51,7 @@ class FakeArea:
 
     Attributes:
         number: Area number, 1-32.
-        name: Up to 32 printable ASCII characters.
+        name: Up to 32 printable ASCII characters, trimmed (docs/protocol.md "Framing").
         armed: ``?WA`` status ``Y`` (``?WB`` header ``A``); otherwise ``N`` (``D``).
         burglary: With ``armed``, status ``B`` (an armed area with a burglary-type zone status bit).
         alarm: ``?WA`` alarm flag ``Y``.
@@ -51,8 +59,8 @@ class FakeArea:
         late: ``?WA`` late flag ``Y``.
 
     Raises:
-        ValueError: If the number is outside 1-32, the name is not printable ASCII of at most 32
-            characters, or ``burglary`` is set on a disarmed area.
+        ValueError: If the number is outside 1-32, the name is not trimmed printable ASCII of at most
+            32 characters, or ``burglary`` is set on a disarmed area.
     """
 
     number: int
@@ -76,15 +84,16 @@ class FakeZone:
     """One programmed zone.
 
     Attributes:
-        number: Zone number, 1-999.
-        name: Up to 32 printable ASCII characters.
+        number: Zone number: 1-10 on-board, ``k1``-``k4`` for keypad-bus device ``k`` (11-164), or
+            500-999 LX-Bus (docs/protocol.md "Panel prerequisites and limits").
+        name: Up to 32 printable ASCII characters, trimmed.
         area: The zone's area.
         zone_type: Two-letter type code from :data:`ZONE_TYPES`.
         status: ``?WB`` status character from :data:`ZONE_STATUSES`.
 
     Raises:
-        ValueError: If the number is outside 1-999, the area is outside 1-32, the name is invalid or
-            the type or status is unknown.
+        ValueError: If the number is not a zone number, the area is outside 1-32, the name is invalid
+            or the type or status is unknown.
     """
 
     number: int
@@ -95,7 +104,8 @@ class FakeZone:
 
     def __post_init__(self) -> None:
         """Validate the zone."""
-        _check_range("zone", self.number, 1, 999)
+        if not _is_zone_number(self.number):
+            raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
         _check_range("zone area", self.area, 1, 32)
         _check_name(self.name)
         if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:

@@ -25,7 +25,8 @@ class FakePanel:
     """A DMP panel that speaks the integrator protocol on ``127.0.0.1``.
 
     Controls (``script``, ``drop``, ``hold``, ``expire_session``) may be called from any thread and
-    take effect before they return. ``requests`` and ``violations`` are thread-safe snapshots.
+    take effect before they return; each raises ``TimeoutError`` if the server loop does not run it
+    within 5 s. ``requests`` and ``violations`` are thread-safe snapshots.
 
     Attributes:
         scenario: The panel state served.
@@ -89,7 +90,13 @@ class FakePanel:
         self._loop = loop
 
     def stop(self) -> None:
-        """Close every connection and the server, stop the loop and join the thread (idempotent)."""
+        """Close every connection and the server, stop the loop and join the thread (idempotent).
+
+        A later :meth:`start` serves a clean panel: :meth:`hold` and unused scripts are forgotten.
+
+        Raises:
+            TimeoutError: If the server loop does not shut down within 5 s.
+        """
         loop, thread = self._loop, self._thread
         if loop is None or thread is None:
             return
@@ -99,6 +106,8 @@ class FakePanel:
             loop.call_soon_threadsafe(loop.stop)
             thread.join(_CONTROL_TIMEOUT)
             self._loop = self._thread = None
+            self._held = False
+            self._scripts.clear()
 
     def __enter__(self) -> Self:
         """Start the fake.
@@ -123,15 +132,26 @@ class FakePanel:
         Args:
             prefix: Start of the request body after ``@AAAAA``, e.g. ``"!X001"``.
             *replies: Reply bodies, e.g. ``"+X"``.
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
         """
         self._control(lambda: self._scripts.setdefault(prefix, deque()).append(replies))
 
     def drop(self) -> None:
-        """Close every client connection now; new connections are still accepted."""
+        """Close every client connection now; new connections are still accepted.
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
+        """
         self._control(self._close_sessions)
 
     def hold(self) -> None:
-        """From now on read and record requests but answer none (until :meth:`stop`)."""
+        """From now on read and record requests but answer none (until :meth:`stop`).
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
+        """
 
         def held() -> None:
             self._held = True
@@ -139,7 +159,13 @@ class FakePanel:
         self._control(held)
 
     def expire_session(self) -> None:
-        """Expire every logged-in session now: send the unsolicited ``+V`` and log it out."""
+        """Expire every logged-in session now: send the unsolicited ``+V`` and log it out.
+
+        The idle-expiry ``+V`` is unconfirmed (docs/protocol.md open item 2 **[bench]**).
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
+        """
 
         def expire() -> None:
             for session in self._sessions:

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
-from pydmp.session.transport import Transport
+from pydmp.session.transport import IntervalPacer, Transport
 from pydmp.transport import DMPTransport
 from pydmp.wire.framing import MAX_FRAME_BYTES, encode_request
 
@@ -77,6 +77,53 @@ async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: 
         await send(H)
     assert exc_info.type is expected
     assert not transport.is_connected
+
+
+class _RecordingPacer:
+    """Records how many requests the fake had received at each turn, then yields to other tasks."""
+
+    def __init__(self, fake: FakePanel) -> None:
+        self.fake = fake
+        self.seen: list[int] = []
+
+    async def wait_turn(self) -> None:
+        self.seen.append(len(self.fake.requests))
+        await asyncio.sleep(0)
+
+
+@pytest.mark.parametrize(
+    ("script", "concurrent"),
+    [
+        pytest.param(("!H", "*H", "+X001"), False, id="Framing: a frame read with a reply never answers the next"),
+        pytest.param((), True, id="Framing: concurrent callers never pipeline"),
+    ],
+)
+async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool) -> None:
+    # The pacer runs once before each send, inside the wire lock; teardown asserts no pipelining.
+    pacer = _RecordingPacer(fake_panel)
+    async with Transport(fake_panel.host, fake_panel.port, timeout=1.0, pacer=pacer) as transport:
+        assert transport.is_connected
+        await transport.exchange(LOGIN)
+        if script:
+            fake_panel.script(*script)
+        if concurrent:
+            replies = await asyncio.gather(transport.exchange(H), transport.exchange(H))
+        else:
+            replies = [await transport.exchange(H), await transport.exchange(H)]
+        assert replies == [b"@     1*H", b"@     1*H"]
+    assert not transport.is_connected
+    assert pacer.seen == [0, 1, 2]
+
+
+async def test_interval_pacer_spaces_turns() -> None:
+    # The first turn is immediate; the next waits out the interval from the previous turn.
+    loop = asyncio.get_running_loop()
+    pacer = IntervalPacer(0.05)
+    start = loop.time()
+    await pacer.wait_turn()
+    first = loop.time()
+    await pacer.wait_turn()
+    assert first - start < 0.05 <= loop.time() - first + 0.001
 
 
 async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:

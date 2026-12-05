@@ -136,7 +136,11 @@ class _Recorder[T]:
 
 
 async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
-    """Panel-agnostic facts of "Zones ?WB" and "Areas ?WA<aa>" (bench item 4), re-reading both scans raw."""
+    """Facts of "Zones ?WB" and "Areas ?WA<aa>", re-reading both scans raw.
+
+    The last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact: the panel must
+    have one area without zones (or with 24-hour zones only).
+    """
     session = panel._session
     assert session is not None
     wa, wb = _Recorder(decode_wa_page), _Recorder(decode_wb_page)
@@ -151,7 +155,7 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
     assert wa.payloads[-1] == "--" or max(listed) == 32  # *WA-- ends ?WA; area 32 ends it without ?WA33
     assert len(numbers) == len(set(numbers))  # no zone number repeats
     assert headers <= listed  # every ?WB header area is a ?WA area
-    assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
+    assert listed - headers  # bench setup: the zoneless area is in ?WA, never a ?WB header
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
@@ -320,7 +324,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA)",
+            "bench-invariants (Zones ?WB: *WB- end page; Areas ?WA<aa>: zoneless area listed; needs one zoneless area)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),

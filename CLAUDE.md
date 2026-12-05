@@ -47,14 +47,14 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
-| `panel.py` / `panel_sync.py` | `DMPPanel` controller / `DMPPanelSync` facade |
+| `panel/` | `DMPPanel` mixins: `core` (`_PanelCore`, connect, cached `identity` from `? `/`?ZX1`), `status` (`refresh`, area/zone/output scans), `system` (`get_system_status` `?WS`, `get_inventory` `?WX`), `control`, `users`, `events`; the `DMPPanelSync` facade is `sync/panel.py` |
 | `area.py`, `zone.py`, `output.py` | `Area`, `Zone`, `Output` entities and their `*Sync` wrappers |
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `events/` | Serial 3 (PC Log): `frame` (`parse_frame`, CRC-16/ARC, ACK/NAK bytes, `message_from_body`), `model` (`S3Message`, `ParsedEvent`, `account_matches`), `parser` (`parse_s3_message`), `server` (`DMPStatusServer`: ACK/NAK before a bounded dispatch, `subscribe`), `apply` (`apply_event`); `sync/events.py` is `DMPStatusServerSync`, `testing/s3.py` the frame oracle and `S3Client` |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events`, `system` |
 | `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |
-| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers (`_pages`), own `frames` and `crc`; imports no pydmp framing |
+| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers and `? `/`?ZX1`/`?WX` replies (`_pages`), `FakePanel.delay()`, own `frames` and `crc`; imports no pydmp framing |
 
 A PR that adds, moves or deletes a module updates this table.
 

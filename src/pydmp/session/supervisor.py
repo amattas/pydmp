@@ -2,19 +2,29 @@
 
 The first :meth:`PanelSupervisor.start` connects once and raises on failure (it never retries). Once
 connected, the keep-alive reports a lost connection; the supervisor then reconnects on its own task: at
-once after the panel's ``+V`` (idle expiry, availability stays ``AVAILABLE``), otherwise after each
-:class:`Backoff` delay. A wrong key or account (``-VC``, ``-VU``) is terminal (``AUTH_FAILED``); ``-VB``,
-``-VA`` and every other error retry.
+once after the panel's ``+V`` on a session that lived at least the first backoff delay (idle expiry,
+availability stays ``AVAILABLE``), otherwise after each :class:`Backoff` delay. A loss of the new
+connection while the reconnect still runs (during ``resync`` or an availability callback) is not dropped:
+it starts the next round. A wrong key or account (``-VC``, ``-VU``) is terminal (``AUTH_FAILED``);
+``-VB``, ``-VA`` and every other error retry. :meth:`PanelSupervisor.stop` ends reconnecting, even when
+called from a callback or ``resync``.
 """
 
 import asyncio
 import logging
+import math
 from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Final, Protocol, Self, final
 
-from ..exceptions import DMPAuthenticationError, DMPError, DMPSessionExpiredError
+from ..exceptions import (
+    DMPAuthenticationError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPSessionExpiredError,
+)
 from ..model.types import Unsubscribe
 from ..wire.codes import AuthFailure
 from .keepalive import Clock, MonotonicClock, call_maybe_async
@@ -59,14 +69,24 @@ class Backoff:
     """Reconnect delays: ``initial``, multiplied by ``factor`` after each failure, capped at ``maximum``.
 
     Attributes:
-        initial: First delay in seconds.
+        initial: First delay in seconds (also how long a session must live before a ``+V`` re-logs in at once).
         maximum: Largest delay in seconds.
         factor: Growth factor per failed attempt.
+
+    Raises:
+        DMPInvalidParameterError: Unless ``0 < initial <= maximum`` and ``factor >= 1``, all finite (a zero or
+            shrinking delay would send ``!V2`` as fast as connections fail).
     """
 
     initial: float = 10.0
     maximum: float = 300.0
     factor: float = 2.0
+
+    def __post_init__(self) -> None:
+        """Reject delays that never back off."""
+        finite = all(math.isfinite(value) for value in (self.initial, self.maximum, self.factor))
+        if not (finite and 0 < self.initial <= self.maximum and self.factor >= 1):
+            raise DMPInvalidParameterError("backoff: need finite 0 < initial <= maximum and factor >= 1")
 
     def delays(self) -> Iterator[float]:
         """Yield the delays forever: 10, 20, 40, 80, 160, 300, 300, … with the defaults.
@@ -122,8 +142,8 @@ class PanelSupervisor:
             panel: The panel to keep connected.
             credentials: Where and how to log in.
             backoff: Reconnect delays; default :class:`Backoff`.
-            resync: Awaited after every reconnect (e.g. a status refresh); a ``DMPError`` from it counts as a
-                failed attempt.
+            resync: Awaited after every reconnect (e.g. a status refresh); any exception from it, or a loss of
+                the connection before it returns, counts as a failed attempt.
             clock: Time source for the backoff sleeps; default :class:`MonotonicClock`.
         """
         self._panel = panel
@@ -136,6 +156,8 @@ class PanelSupervisor:
         self._callbacks: list[AvailabilityCallback] = []
         self._task: asyncio.Task[None] | None = None
         self._stopping = False
+        self._lost_again: Exception | None = None
+        self._connected_at = 0.0
 
     @property
     def availability(self) -> Availability:
@@ -182,7 +204,7 @@ class PanelSupervisor:
         await self._set(Availability.AVAILABLE, None)
 
     async def stop(self) -> None:
-        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent)."""
+        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent; safe from a callback)."""
         self._stopping = True
         task, self._task = self._task, None
         if task is not None and task is not asyncio.current_task():
@@ -220,31 +242,47 @@ class PanelSupervisor:
         creds = self._credentials
         await self._panel.connect(creds.host, creds.account, creds.remote_key)
         await self._panel.start_keepalive(on_disconnect=self._on_lost)
+        self._connected_at = self._clock.monotonic()
 
     def _on_lost(self, error: Exception) -> None:
-        """Keep-alive callback: it runs inside the keep-alive task, so it only spawns the reconnect."""
-        if self._stopping or (self._task is not None and not self._task.done()):
+        """Keep-alive callback: it runs inside the keep-alive task, so it only spawns the reconnect.
+
+        A loss reported while the reconnect still runs is the new connection's: it is kept for that task.
+        """
+        if self._stopping:
+            return
+        if self._task is not None and not self._task.done():
+            self._lost_again = error
             return
         self._task = asyncio.create_task(self._reconnect(error), name="pydmp-supervisor-reconnect")
 
     async def _reconnect(self, error: Exception) -> None:
-        if isinstance(error, DMPSessionExpiredError):
+        lost: Exception | None = error
+        while lost is not None and not self._stopping:
+            lost = await self._recover(lost)
+
+    async def _recover(self, error: Exception) -> Exception | None:
+        """Reconnect after ``error``; return a loss of the new connection reported meanwhile, if any."""
+        settled = self._clock.monotonic() - self._connected_at >= self._backoff.initial
+        outcome: Availability | None = None
+        if isinstance(error, DMPSessionExpiredError) and settled:
             _LOGGER.info("Panel session expired (+V); logging in again")
-            if await self._attempt() is not None:
-                return
-        else:
+            outcome = await self._attempt()
+        else:  # a +V right after a login is no idle expiry: back off, so a +V loop cannot spin
             await self._set(Availability.UNAVAILABLE, error if isinstance(error, DMPError) else None)
-        for delay in self._backoff.delays():
-            await self._clock.sleep(delay)
-            if await self._attempt() is not None:
-                return
+        delays = self._backoff.delays()
+        while outcome is None and not self._stopping:
+            await self._clock.sleep(next(delays))
+            outcome = await self._attempt()
+        lost, self._lost_again = self._lost_again, None
+        return lost if outcome is Availability.AVAILABLE else None
 
     async def _attempt(self) -> Availability | None:
         """One reconnect attempt; the final availability, or ``None`` to try again."""
+        self._lost_again = None
         try:
             await self._connect()
-            if self._resync is not None:
-                await self._resync()
+            await self._resync_checked()
         except DMPError as exc:
             await self._panel.disconnect()
             state = _failed(exc)
@@ -254,12 +292,34 @@ class PanelSupervisor:
         await self._set(Availability.AVAILABLE, None)
         return Availability.AVAILABLE
 
+    async def _resync_checked(self) -> None:
+        """Run ``resync``; fail the attempt on its error or on a loss of the new connection meanwhile.
+
+        Raises:
+            DMPError: From ``resync``, the reported loss, or ``DMPConnectionError`` for any other failure.
+        """
+        if self._resync is not None:
+            try:
+                await self._resync()
+            except DMPError:
+                raise
+            except Exception as exc:  # task boundary (spec §5.4): consumer code must not end the reconnect
+                _LOGGER.exception("Supervisor resync failed")
+                raise DMPConnectionError(f"resync failed: {type(exc).__name__}") from exc
+        lost = self._lost_again
+        if not self._stopping and (lost is not None or not self._panel.is_connected):
+            raise lost if isinstance(lost, DMPError) else DMPConnectionError("Connection lost during resync")
+
     async def _set(self, availability: Availability, error: DMPError | None) -> None:
+        if self._stopping and availability is not Availability.STOPPED:  # stop() ran inside resync
+            return
         self._last_error = error
         if availability is self._availability:
             return
         self._availability = availability
         for callback in list(self._callbacks):
+            if self._availability is not availability:  # a callback stopped the supervisor: no stale news
+                return
             try:
                 await call_maybe_async(callback, availability, error)
             except Exception:  # task boundary (spec §5.4): a failing user callback is logged, never raised

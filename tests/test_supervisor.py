@@ -115,6 +115,8 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row) -> None:
     credentials = PanelCredentials(host=fake_panel.host, account="1", remote_key=fake_panel.scenario.key)
     supervisor = observer.supervisor = PanelSupervisor(panel, credentials, resync=observer.resync, clock=clock)
     supervisor.on_availability_change(observer.changed)
+    later: list[Availability] = []  # a second callback never gets a stale state after a nested stop()
+    supervisor.on_availability_change(lambda state, _error: later.append(state))
     await _start(supervisor, fake_panel, row)
     if row.trigger in {"drop", "stop"}:
         fake_panel.drop()
@@ -133,6 +135,7 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row) -> None:
         row.logins,
     )
     assert panel.is_connected is (observer.states[-1] is A)
+    assert later[-1] is observer.states[-1]
     assert "remote_key" not in repr(credentials)
     assert fake_panel.scenario.key not in repr(supervisor)
     await supervisor.stop()

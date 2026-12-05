@@ -106,6 +106,11 @@ class AuthFailure(StrEnum):
     ACCOUNT_MISMATCH = "VU"
     """Wrong account information."""
 
+    @property
+    def text(self) -> str:
+        """Remote Link's text for this refusal (docs/protocol.md "Status tokens")."""
+        return _AUTH_TEXT[self]
+
 
 ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
 """Arm refusals that list faulted zones: ``-CS`` + rows ("Arm !C"); ``-CL`` is listed with a bad-zone list
@@ -144,6 +149,15 @@ _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
         NakCode.JA: "Unable to send door access.",
         NakCode.MC: "Printer not enabled.",
         NakCode.MB: "No room in panel for message.",
+    }
+)
+
+_AUTH_TEXT: Final[Mapping[AuthFailure, str]] = MappingProxyType(
+    {
+        AuthFailure.WRONG_KEY: "Invalid remote key.",
+        AuthFailure.ACCOUNT_MISMATCH: "Wrong account information.",
+        AuthFailure.BUSY: "Panel busy with other communication.",
+        AuthFailure.NOT_ALLOWED: "Receiver not authorized to connect.",
     }
 )
 

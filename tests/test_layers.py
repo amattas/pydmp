@@ -178,16 +178,17 @@ def _layered() -> dict[str, Layer | None]:
 # Spec §3.4 "no raw path to the socket": who may frame a request and who may put it on the wire.
 RAW_FRAME_USERS: Final = ("pydmp.wire.framing", "pydmp.session.session", "pydmp.testing")
 WIRE_CALLERS: Final = ("pydmp.session",)
+_WIRE_METHODS: Final = frozenset({"send", "read_frame"})
 
 
 def _raw_frame_sites(module: str) -> tuple[bool, bool]:
-    """Whether ``module`` names ``encode_request`` and whether it calls an ``.exchange(...)``."""
+    """Whether ``module`` names ``encode_request`` and whether it calls ``.send(...)`` or ``.read_frame(...)``."""
     tree = ast.parse(_sources()[module].read_text(encoding="utf-8"))
     names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
     names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
     names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
     calls = any(
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "exchange"
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _WIRE_METHODS
         for node in ast.walk(tree)
     )
     return "encode_request" in names, calls
@@ -197,7 +198,7 @@ def _raw_frame() -> dict[str, list[str]]:
     sites = {module: _raw_frame_sites(module) for module in _sources()}
     framers = [m for m, (frames, _) in sites.items() if frames and not any(_under(m, p) for p in RAW_FRAME_USERS)]
     senders = [m for m, (_, sends) in sites.items() if sends and not any(_under(m, p) for p in WIRE_CALLERS)]
-    return {"encode_request outside the session": framers, "Transport.exchange outside session/": senders}
+    return {"encode_request outside the session": framers, "Transport.send/read_frame outside session/": senders}
 
 
 def _unclassified() -> dict[str, list[str]]:

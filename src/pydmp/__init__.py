@@ -6,19 +6,16 @@ alarm panels via TCP/IP.
 Example (Async):
     >>> import asyncio
     >>> from pydmp import DMPPanel
-    >>>
     >>> async def main():
     ...     panel = DMPPanel()
     ...     await panel.connect("192.168.1.100", "00001", "YOUR_KEY")
     ...     areas = await panel.get_areas()
     ...     await areas[0].arm()
     ...     await panel.disconnect()
-    >>>
     >>> asyncio.run(main())
 
 Example (Sync):
     >>> from pydmp import DMPPanelSync
-    >>>
     >>> panel = DMPPanelSync()
     >>> panel.connect("192.168.1.100", "00001", "YOUR_KEY")
     >>> panel.arm_areas([1])
@@ -52,6 +49,8 @@ from .exceptions import (
 )
 from .model.results import ArmResult, FaultedZone
 from .panel import DMPPanel
+from .session.keepalive import Clock, MonotonicClock
+from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from .session.transport import DEFAULT_PORT
 from .status_parser import ParsedEvent, parse_s3_message
 from .status_server import DMPStatusServer, S3Message
@@ -103,6 +102,13 @@ __all__ = [
     "AuthFailure",
     "NakCode",
     "DEFAULT_PORT",
+    # Staying connected
+    "PanelSupervisor",
+    "PanelCredentials",
+    "Backoff",
+    "Availability",
+    "Clock",
+    "MonotonicClock",
     # Low-level API (advanced use)
     "DMPTransportSync",
     "DMPStatusServer",
@@ -132,5 +138,3 @@ __all__ = [
     # Version
     "__version__",
 ]
-
-# Note: No backward-compatibility aliases are provided.

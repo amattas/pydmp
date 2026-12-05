@@ -17,7 +17,7 @@ import pydmp.cli as cli
 from pydmp import DEFAULT_PORT, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
-from pydmp.wire.codes import NakCode
+from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
@@ -70,6 +70,8 @@ def _instance(cls: type[Exception]) -> Exception:
         return cls("sensor_reset", Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E))
     if issubclass(cls, exceptions.DMPCommandError):
         return cls("sensor_reset", Rejected())
+    if issubclass(cls, exceptions.DMPAuthenticationError):
+        return cls("boom", reason=AuthFailure.WRONG_KEY)
     return cls("boom")
 
 

@@ -3,152 +3,288 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import pickle
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPTransportSync
+from pydmp import AuthFailure, DMPTransportSync
 from pydmp.exceptions import (
-    DMPCommandRejectedError,
+    DMPAuthenticationError,
     DMPConnectionError,
+    DMPError,
     DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPSessionExpiredError,
+    DMPTimeoutError,
 )
 from pydmp.panel import DMPPanel
-from tests.fakes import wait_until
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pydmp.panel.core import DisconnectCallback
     from pydmp.testing import FakePanel
 
-
-def _delay_open(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    """Make every ``Session.open`` wait ``seconds`` before connecting."""
-    from pydmp.session.session import Session
-
-    open_now = Session.open
-
-    async def open_late(self: Session, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109
-        await asyncio.sleep(seconds)
-        await open_now(self, host, port, timeout=timeout)
-
-    monkeypatch.setattr(Session, "open", open_late)
+    from .bench import PanelTarget
 
 
-@pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "reconnect-keepalive", "logout-cancelled"])
-async def test_disconnect_releases_guard_after_socket_drop(
-    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, path: str
+async def _connect_once(
+    target: PanelTarget,
+    account: str,
+    key: str,
+    *,
+    via: str = "async",
+    timeout: float = 2.0,  # noqa: ASYNC109
+) -> DMPError | None:
+    """Connect (async ``DMPPanel`` or ``DMPTransportSync``) and disconnect; return what ``connect()`` raised."""
+    if via == "sync":
+        transport = DMPTransportSync(target.host, account, key, port=target.port, timeout=timeout)
+        try:
+            transport.connect()
+            transport.disconnect()
+        except DMPError as exc:
+            assert not transport.is_connected
+            return exc
+        finally:
+            transport.close()
+        return None
+    panel = DMPPanel(port=target.port, timeout=timeout)
+    try:
+        await panel.connect(target.host, account, key)
+    except DMPError as exc:
+        assert not panel.is_connected
+        return exc
+    await panel.disconnect()
+    return None
+
+
+@pytest.mark.parametrize(
+    ("via", "script", "wrong", "expected"),
+    [
+        pytest.param("async", None, "", None, id="+V0", marks=pytest.mark.bench),
+        pytest.param("sync", "+V1200001", "", None, id="+V1"),
+        pytest.param(
+            "sync",
+            None,
+            "key",
+            AuthFailure.WRONG_KEY,
+            id="-VC",
+            marks=pytest.mark.bench,
+        ),
+        pytest.param("async", "-VA", "", AuthFailure.NOT_ALLOWED, id="-VA"),
+        pytest.param("async", "-VB", "", AuthFailure.BUSY, id="-VB"),
+        pytest.param(
+            "async",
+            None,
+            "account",
+            AuthFailure.ACCOUNT_MISMATCH,
+            id="-VU",
+            marks=pytest.mark.bench,
+        ),
+        pytest.param("async", "--", "", DMPConnectionError, id="--"),
+        pytest.param("async", "+V", "", DMPConnectionError, id="+V"),
+        pytest.param("async", "+VX", "", DMPConnectionError, id="+VX-undecodable"),
+        pytest.param("async", "", "", DMPConnectionError, id="empty"),
+        pytest.param("async", "hold", "", DMPTimeoutError, id="silence"),
+        pytest.param(
+            "implicit",
+            None,
+            "",
+            None,
+            id="implicit-login-listener",
+            marks=pytest.mark.bench,
+        ),
+    ],
+)
+async def test_login_outcomes(
+    panel_target: PanelTarget,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    via: str,
+    script: str | None,
+    wrong: str,
+    expected: AuthFailure | type[DMPError] | None,
 ) -> None:
-    # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
-    # instance: disconnect() swallows the failing !V0 send and still releases the registration,
-    # and connect() directly after a drop (seen by a failing command) is not blocked by its own
-    # registration. "reconnect-keepalive": a keep-alive of the dropped session that ticks while the
-    # reconnect is still opening must neither tear the new session down nor notify.
-    # "logout-cancelled": a disconnect cancelled while !V0 waits for its reply (a sync close() bound)
-    # still releases the registration and closes the socket.
-    import pydmp.panel.core as panel_mod
+    # Login !V2: only +V0/+V1 log in; -VC/-VA/-VB/-VU are typed refusals; anything else is a connection
+    # error. The key never reaches a message or a log line, and a failed connect() leaves nothing behind.
+    fake = panel_target.fake
+    if via == "implicit":
+        # Framing/Session [bench] open item 1: what port 2011 answers to the first !V2 is panel
+        # configuration; connect() must neither hang nor raise an untyped error.
+        if fake is not None:
+            pytest.skip("bench only: the reply of an implicit-login listener is unconfirmed")
+        outcome = await asyncio.wait_for(
+            _connect_once(panel_target, panel_target.account, panel_target.key),
+            10,
+        )
+        logging.getLogger(__name__).warning("implicit-login listener: connect() -> %r", type(outcome).__name__)
+        return
+    if fake is not None and script is not None:
+        fake.hold() if script == "hold" else fake.script("!V2", script)
+    account = str(int(panel_target.account) + 1) if wrong == "account" else panel_target.account
+    key = panel_target.key[::-1] if wrong == "key" else panel_target.key
+    with caplog.at_level(logging.DEBUG, logger="pydmp"):
+        error = await _connect_once(
+            panel_target,
+            account,
+            key,
+            via=via,
+            timeout=0.2 if script == "hold" else 2.0,
+        )
+    if isinstance(expected, AuthFailure):
+        assert type(error) is DMPAuthenticationError
+        assert error.reason is expected
+        assert error.requires_reauth is (expected is AuthFailure.WRONG_KEY)
+        assert pickle.loads(pickle.dumps(error)).reason is expected  # noqa: S301 - our own object
+    else:
+        assert type(error) is expected if expected is not None else error is None
+    for secret in {key, panel_target.key}:
+        assert secret not in f"{error!s}{error!r}{caplog.text}"
+    if error is not None and script != "hold":
+        # The socket and the one-connection guard are released: a retry with the right key logs in.
+        assert await _connect_once(panel_target, panel_target.account, panel_target.key) is None
 
-    p = DMPPanel(port=fake_panel.port)
-    await p.connect(fake_panel.host, "1", "ABCD1234")
-    key = (fake_panel.host, fake_panel.port, "1")
-    assert key in panel_mod._ACTIVE_CONNECTIONS
 
-    seen: list[Exception] = []
-    if path == "reconnect-keepalive":
-        await p.start_keepalive(1.0, on_disconnect=seen.append)
-        p._keepalive_interval = 0.2
-        while b"@    1!H\r" not in fake_panel.requests:  # noqa: ASYNC110 - polls the fake's request log
-            await asyncio.sleep(0.01)
-        await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
-        _delay_open(monkeypatch, 0.5)
+async def _until(condition: Callable[[], bool]) -> None:
+    async with asyncio.timeout(5):
+        while not condition():  # noqa: ASYNC110 - the fake records on its own thread
+            await asyncio.sleep(0)
+
+
+async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[Exception]) -> None:
+    """Lose ``p``'s connection the way ``path`` names; ``lost`` collects ``on_disconnect`` calls."""
+    if path == "stale-teardown":
+        # The keep-alive gives up (3 wrong replies) and its own !V0 is never answered; an external
+        # disconnect() meanwhile waits for that teardown instead of returning with the old socket open.
+        for _ in range(3):
+            fake.script("!H", "--")
+        fake.script("!V0")
+        await p.start_keepalive(1.0, on_disconnect=lost.append)
+        await _until(lambda: b"@    1!V0\r" in fake.requests)
+        await p.disconnect()
+        return
+    if path == "disconnect-during-!H":
+        # disconnect() does not wait for a !H already on the wire (nor send !V0 after it): it returns at once.
+        fake.script("!H")
+        await p.start_keepalive(1.0, on_disconnect=lost.append)
+        await _until(lambda: b"@    1!H\r" in fake.requests)
+        async with asyncio.timeout(0.25):  # under the 0.5 s reply timeout
+            await p.disconnect()
+        assert b"@    1!V0\r" not in fake.requests
+        return
     if path == "logout-cancelled":
-        fake_panel.script("!V0")  # no answer
+        # A disconnect() cancelled while its !V0 waits for the reply (a sync close() bound) still releases
+        # the guard and closes the socket.
+        fake.script("!V0")
         task = asyncio.create_task(p.disconnect())
-        await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
+        await _until(lambda: b"@    1!V0\r" in fake.requests)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert key not in panel_mod._ACTIVE_CONNECTIONS
-    elif path == "disconnect-first":
-        fake_panel.drop()
+        return
+    if path == "under-keepalive":
+        await p.start_keepalive(1.0, on_disconnect=lost.append)
+    fake.expire_session() if path == "reconnect-after-+V" else fake.drop()
+    if path == "disconnect-first":
         await p.disconnect()
-        assert key not in panel_mod._ACTIVE_CONNECTIONS
+        other = DMPPanel(port=fake.port)
+        await other.connect(fake.host, "1", "ABCD1234")  # released: another instance may connect
+        await other.disconnect()
+    elif path == "under-keepalive":
+        await _until(lambda: not p.is_connected)  # reconnect before the old keep-alive has reacted
     else:
-        fake_panel.drop()
-        with pytest.raises(DMPConnectionError):
+        with pytest.raises(DMPSessionExpiredError if path == "reconnect-after-+V" else DMPConnectionError):
             await p.sensor_reset()
-    assert not p.is_connected
-
-    await p.connect(fake_panel.host, "1", "ABCD1234")
-    await asyncio.sleep(0.3)  # past any keep-alive tick of the dropped session
-    assert (p.is_connected, seen) == (True, [])
-    await p.disconnect()
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
-
-
-@pytest.mark.usefixtures("rate_limit_off")
-async def test_disconnect_while_connecting_leaves_nothing_open(
-    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # A disconnect() during the TCP open wins: connect() fails and leaves neither a logged-in socket nor
-    # a guard entry behind, so the next connect() logs in again.
-    import pydmp.panel.core as panel_mod
-
-    _delay_open(monkeypatch, 0.2)
-    p = DMPPanel(port=fake_panel.port)
-    connecting = asyncio.create_task(p.connect(fake_panel.host, "1", "ABCD1234"))
-    await asyncio.sleep(0.05)
-    await p.disconnect()
-    with pytest.raises(DMPConnectionError):
-        await connecting
-    assert not p.is_connected
-    assert (fake_panel.host, fake_panel.port, "1") not in panel_mod._ACTIVE_CONNECTIONS
-    await p.connect(fake_panel.host, "1", "ABCD1234")
-    assert fake_panel.requests == (b"@    1!V2ABCD1234\r",) * 2
-    await p.disconnect()
 
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("reply", "cause"),
+    ("path", "notified"),
     [
-        pytest.param("--", DMPCommandRejectedError, id="-- (generic reject)"),
-        pytest.param("+V", DMPSessionExpiredError, id="+V (session reset)"),
-        pytest.param("+VX", DMPInvalidResponseError, id="+VX (undecodable banner)"),
+        pytest.param("disconnect-first", [], id="disconnect-first"),
+        pytest.param("reconnect-direct", [], id="reconnect-direct"),
+        pytest.param("reconnect-after-+V", [], id="reconnect-after-+V"),
+        pytest.param("under-keepalive", [], id="under-keepalive"),
+        pytest.param("stale-teardown", [DMPTimeoutError], id="stale-teardown"),
+        pytest.param("disconnect-during-!H", [], id="disconnect-during-!H"),
+        pytest.param("logout-cancelled", [], id="logout-cancelled"),
     ],
 )
-async def test_connect_closes_on_unexpected_login_reply(
-    fake_panel: FakePanel, reply: str, cause: type[Exception]
+async def test_disconnect_releases_guard_after_socket_drop(
+    fake_panel: FakePanel, path: str, notified: list[type[Exception]]
 ) -> None:
-    # Login !V2: a reply that is not a login reply fails the connect as a connection error, leaves no
-    # half-open session or guard entry behind, and a retry logs in again.
-    import pydmp.panel.core as panel_mod
+    # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
+    # instance: disconnect() swallows the failing !V0 send and still releases the registration,
+    # and connect() directly after a drop (seen by a failing command) or the panel's +V is not
+    # blocked by its own registration. A keep-alive of the lost connection never tears down, notifies
+    # for, or releases the guard of the connection that replaced it.
+    p = DMPPanel(port=fake_panel.port, timeout=0.5)
+    await p.connect(fake_panel.host, "1", "ABCD1234")
+    lost: list[Exception] = []
+    await _lose_connection(p, fake_panel, path, lost)
+    assert not p.is_connected
 
-    panel = DMPPanel(port=fake_panel.port)
-    fake_panel.script("!V2ABCD1234", reply)
-    with pytest.raises(DMPConnectionError) as caught:
-        await panel.connect(fake_panel.host, "1", "ABCD1234")
-    assert type(caught.value.__cause__ or caught.value) is cause
-    assert not panel.is_connected
-    assert (fake_panel.host, fake_panel.port, "1") not in panel_mod._ACTIVE_CONNECTIONS
+    await p.connect(fake_panel.host, "1", "ABCD1234")
+    await asyncio.sleep(0.6)  # past the 0.5 s !V0 timeout: time for a stale keep-alive or teardown to act
+    assert p.is_connected
+    assert [type(error) for error in lost] == notified
+    with pytest.raises(DMPConnectionError):  # the live reconnect still holds the one-connection guard
+        await DMPPanel(port=fake_panel.port).connect(fake_panel.host, "1", "ABCD1234")
+    await p.disconnect()
+    other = DMPPanel(port=fake_panel.port)
+    await other.connect(fake_panel.host, "1", "ABCD1234")
+    await other.disconnect()
 
-    await panel.connect(fake_panel.host, "1", "ABCD1234")
-    assert panel.is_connected
-    assert fake_panel.requests == (b"@    1!V2ABCD1234\r",) * 2
-    await panel.disconnect()
+
+async def test_disconnect_while_connecting_aborts_connect(
+    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # disconnect() while connect() is still opening the socket wins: connect() raises instead of logging in
+    # on a socket nothing owns, and no reader task or login outlives it.
+    opened = asyncio.Event()
+    open_connection = asyncio.open_connection
+
+    async def slow_open(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        opened.set()
+        await asyncio.sleep(0.05)
+        return await open_connection(host, port)
+
+    monkeypatch.setattr("asyncio.open_connection", slow_open)
+    p = DMPPanel(port=fake_panel.port, timeout=1.0)
+    connecting = asyncio.create_task(p.connect(fake_panel.host, "1", "ABCD1234"))
+    await opened.wait()
+    await p.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await connecting
+    assert not p.is_connected
+    assert [task for task in asyncio.all_tasks() if task.get_name() == "pydmp-session-reader"] == []
+    assert fake_panel.requests == ()
+    monkeypatch.undo()
+    other = DMPPanel(port=fake_panel.port)
+    await other.connect(fake_panel.host, "1", "ABCD1234")  # nothing holds the one-connection guard
+    await other.disconnect()
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel) -> None:
-    # PYDMP-001: a genuinely different live panel with the same (host, port,
-    # account) is still rejected.
+@pytest.mark.parametrize(
+    "second_account",
+    [
+        pytest.param("1", id="same-panel"),
+        pytest.param("00001", id="same-panel-padded-account"),
+    ],
+)
+async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel, second_account: str) -> None:
+    # PYDMP-001: a genuinely different live panel with the same (host, port, account) is still rejected;
+    # Framing/Request: "1" and "00001" are the same account on the wire.
     p1 = DMPPanel(port=fake_panel.port)
     await p1.connect(fake_panel.host, "1", "ABCD1234")
     try:
         p2 = DMPPanel(port=fake_panel.port)
         with pytest.raises(DMPConnectionError):
-            await p2.connect(fake_panel.host, "1", "ABCD1234")
+            await p2.connect(fake_panel.host, second_account, "ABCD1234")
+        assert fake_panel.requests == (b"@    1!V2ABCD1234\r",)  # refused before any socket opened
     finally:
         await p1.disconnect()
 
@@ -179,45 +315,67 @@ async def test_connect_rejects_unframeable_login_before_opening_socket(
     assert fake_panel.requests == ()
 
 
+async def _lose_keepalive(p: DMPPanel, fake: FakePanel, trigger: str, callback: DisconnectCallback | None) -> None:
+    """Start ``p``'s keep-alive twice and make it lose the connection the way ``trigger`` names."""
+    if trigger == "drop":
+        fake.drop()  # the panel closes the socket: the session's reader sees EOF
+    elif trigger == "wrong-replies":
+        for _ in range(3):
+            fake.script("!H", "--")
+    await p.start_keepalive(1.0, on_disconnect=callback)
+    await p.start_keepalive(1.0, on_disconnect=callback)
+    if trigger == "desync":
+        await _until(lambda: b"@    1!H\r" in fake.requests)
+        fake.script("!X005", "+C")  # a reply that answers another command closes the session
+        with pytest.raises(DMPInvalidResponseError):
+            await p.bypass_zone(5)
+
+
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("mode", ["sync", "async", "none", "raising", "desync"])
-async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
-    # A failed keep-alive send must drop the connection (is_connected False,
-    # guard released), notify the optional callback (sync or async; callback
-    # errors are swallowed) and end the loop. "desync": another request closes the
-    # session while the loop sleeps; the next keep-alive still disconnects and notifies.
-    import pydmp.panel.core as panel_mod
-
-    p = DMPPanel(port=fake_panel.port)
+@pytest.mark.parametrize(
+    ("mode", "trigger"),
+    [
+        pytest.param("sync", "drop", id="sync"),
+        pytest.param("async", "drop", id="async"),
+        pytest.param("none", "drop", id="none"),
+        pytest.param("raising", "drop", id="raising"),
+        pytest.param("async", "wrong-replies", id="wrong-replies"),
+        pytest.param("async", "desync", id="desync"),
+    ],
+)
+async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str, trigger: str) -> None:
+    # A lost keep-alive (socket closed, 3 replies that are not *H, or another request closing the session
+    # between keep-alives) drops the connection (is_connected False, guard released), then notifies the
+    # optional callback once (sync or async; callback errors are swallowed) without waiting for a !V0 to
+    # the panel it gave up on, and the loop ends. Starting it twice leaves one loop: exactly 3 !H before
+    # the loss.
+    p = DMPPanel(port=fake_panel.port, timeout=2.0)
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    key = (fake_panel.host, fake_panel.port, "1")
-
-    seen: list[Exception] = []
+    seen: list[tuple[type[Exception], bool, bool]] = []
+    notified = asyncio.Event()
 
     def record(exc: Exception) -> None:
-        seen.append(exc)
+        seen.append((type(exc), p.is_connected, b"@    1!V0\r" in fake_panel.requests))
+        notified.set()
         if mode == "raising":
             raise RuntimeError("callback boom")
 
     async def record_async(exc: Exception) -> None:
         record(exc)
 
-    callback = {"sync": record, "raising": record, "async": record_async, "none": None, "desync": record_async}[mode]
-    if mode != "desync":
-        fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
-    await p.start_keepalive(1.0, on_disconnect=callback)
-    task = p._keepalive_task
-    assert task is not None
-    if mode == "desync":
-        while b"@    1!H\r" not in fake_panel.requests:  # noqa: ASYNC110 - polls the fake's request log
+    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
+    await _lose_keepalive(p, fake_panel, trigger, callback)
+    if callback is None:
+        while p.is_connected:  # noqa: ASYNC110 - no callback to wait on
             await asyncio.sleep(0.01)
-        fake_panel.script("!X005", "+C")  # a reply that answers another command closes the session
-        with pytest.raises(DMPInvalidResponseError):
-            await p.bypass_zone(5)
-
-    await asyncio.wait_for(asyncio.shield(task), timeout=5)
+    else:
+        await asyncio.wait_for(notified.wait(), timeout=5)
+    await asyncio.sleep(0.05)
     assert not p.is_connected
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
-    assert task.done()
-    assert not task.cancelled()
-    assert [type(e) for e in seen] == ([] if mode == "none" else [DMPConnectionError])
+    expected = DMPTimeoutError if trigger == "wrong-replies" else DMPConnectionError
+    assert seen == ([] if callback is None else [(expected, False, False)])
+    if trigger == "wrong-replies":
+        assert sum(frame == b"@    1!H\r" for frame in fake_panel.requests) == 3
+    second = DMPPanel(port=fake_panel.port)
+    await second.connect(fake_panel.host, "1", "ABCD1234")  # the one-connection guard was released
+    await second.disconnect()

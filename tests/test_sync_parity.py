@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError
+from pydmp.exceptions import DMPConnectionError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -52,6 +52,7 @@ PAIRS = [
         aliases={"open": "connect", "login": "connect", "logout": "disconnect"},
         excluded={
             "cursor": "an asyncio.Lock context manager cannot span sync calls",
+            "wait_closed": "loop-bound: it resolves on the session loop; a sync caller cannot await it",
             "__init__": "1.x constructor binds host, key and port",
         },
     ),
@@ -285,14 +286,14 @@ def _transport_request(fake: FakePanel) -> None:
     idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
     idle.disconnect()  # never connected: the failed logout is logged, not raised
     idle.close()
-    # As DMPPanel.connect: a reply that is not a login reply is a DMPConnectionError (the decoded error is
-    # its cause; +V raises DMPSessionExpiredError itself), and the socket is closed.
-    for login_reply, cause in (("--", DMPCommandRejectedError), ("+V", DMPSessionExpiredError)):
+    # As DMPPanel.connect: a reply that is not a login reply (--, +V) is a DMPConnectionError, not a typed
+    # refusal, and the socket is closed.
+    for login_reply in ("--", "+V"):
         fake.script("!V2", login_reply)
         refused = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0)
         with pytest.raises(DMPConnectionError) as caught:
             refused.connect()
-        assert type(caught.value.__cause__ or caught.value) is cause
+        assert type(caught.value) is DMPConnectionError
         assert not refused.is_connected
         refused.close()
     with DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0) as transport:

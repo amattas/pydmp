@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .bench import PanelTarget, select_bench_target
-from .fakes import FakeReader, FakeWriter, MinimalPanel, frame_with_header, make_user_code
+from .fakes import FakeReader, FakeWriter, ManualClock, MinimalPanel, frame_with_header, make_user_code
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.testing import FakePanel, Scenario
 
-__all__ = ["FakeReader", "FakeWriter", "MinimalPanel", "frame_with_header", "make_user_code"]
+__all__ = ["FakeReader", "FakeWriter", "ManualClock", "MinimalPanel", "frame_with_header", "make_user_code"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -135,3 +135,13 @@ def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., 
     request.getfixturevalue("rate_limit_off")
     fake = _fake_from_param(request, make_fake_panel)
     return PanelTarget(fake.host, fake.port, fake.scenario.account, fake.scenario.key, fake)
+
+
+@pytest.fixture(autouse=True)
+def _release_panel_guard() -> Iterator[None]:
+    """Forget every one-connection-per-panel registration after each test (a failed test may leak one)."""
+    yield
+    from pydmp.panel.core import _PanelCore
+
+    with _PanelCore._active_lock:
+        _PanelCore._active.clear()

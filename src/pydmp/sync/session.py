@@ -6,7 +6,7 @@ import weakref
 from collections.abc import Callable, Coroutine
 from typing import Concatenate, Self, final
 
-from ..exceptions import DMPCommandError, DMPConnectionError, DMPProtocolError
+from ..exceptions import DMPConnectionError
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
@@ -79,6 +79,8 @@ class DMPTransportSync:
 
     is_connected = _sync_property(Session.is_connected)
     """`Session.is_connected` (a plain read on the calling thread; it works after close)."""
+    expired = _sync_property(Session.expired)
+    """`Session.expired` (a plain read on the calling thread; it works after close)."""
     request = _one_request(Session.request)
     """Blocking `Session.request`; a `?WA`/`?WB`/`?WX` request holds the status cursor for this call."""
     expect_ack = _one_request(Session.expect_ack)
@@ -87,11 +89,12 @@ class DMPTransportSync:
     """Blocking `Session.expect_data`; a `?WA`/`?WB`/`?WX` request holds the status cursor for this call."""
 
     def connect(self) -> None:
-        """Open the connection and log in (``!V2``; the login reply is not checked yet); a no-op when connected.
+        """Open the connection and log in (``!V2``); a no-op when connected; on any failure it is closed again.
 
         Raises:
-            DMPConnectionError: If the connection fails, the facade is closed, or the login reply is not a
-                login reply (the cause is chained and the connection is closed).
+            DMPAuthenticationError: If the panel refuses the login (``reason`` says why).
+            DMPConnectionError: If the connection fails, the login reply is not a login reply or the
+                facade is closed.
             DMPTimeoutError: If the connection or the login reply times out.
         """
         self._runner.run(self._open())
@@ -135,12 +138,12 @@ class DMPTransportSync:
     async def _open(self) -> None:
         if self._target.is_connected:
             return
-        await self._target.open(self._host, self._port, timeout=self._timeout)
         try:
+            await self._target.open(self._host, self._port, timeout=self._timeout)
             await self._target.login(self._remote_key)
-        except (DMPCommandError, DMPProtocolError) as exc:
+        except BaseException:
             await self._target.close()
-            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
+            raise
 
     async def _close(self) -> None:
         try:

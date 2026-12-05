@@ -1,34 +1,54 @@
 """``Session``: typed requests and replies over one panel connection (docs/protocol.md "Framing", "Session").
 
 Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path, one
-frame is on the wire at a time (the transport's wire lock), both frames are logged redacted, and the
-reply is decoded and checked against the command's spec, so a reply to some other request (a desync)
-raises instead of passing for this one.
+frame is on the wire at a time (the session's wire lock, held until the reply is routed), both frames are
+logged redacted, and the reply is decoded and checked against the command's spec, so a reply to some other
+request (a desync) raises instead of passing for this one. One reader task (:mod:`._pump`) reads every
+frame, so an unsolicited ``+V`` ends the session whenever it arrives.
 """
 
 import asyncio
-import contextlib
-from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager
-from typing import final
+import logging
+from typing import Final, final
 
-from ..exceptions import DMPCommandNAKError, DMPConnectionError, DMPInvalidResponseError
+from ..exceptions import (
+    DMPAuthenticationError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidResponseError,
+    DMPSessionExpiredError,
+    DMPTimeoutError,
+)
 from ..wire import registry
 from ..wire.framing import account_field, encode_request
-from ..wire.replies import Ack, Data, LoginAccepted, LoginRefused, Reply, decode_reply
-from ..wire.spec import CursorGroup, Request
-from ._outcome import check_reply, error_for
+from ..wire.replies import (
+    KeepAlive,
+    LoginAccepted,
+    LoginRefused,
+    Reply,
+    SessionClosed,
+)
+from ..wire.spec import Request
+from ._cursor import CursorLocks
+from ._expect import ExpectReplies
+from ._outcome import check_reply
+from ._pump import Pump, SessionState
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
+
+_LOGGER = logging.getLogger(__name__)
+
+_LOGOUT: Final = registry.LOGOUT.build()
 
 
 @final
-class Session:
+class Session(ExpectReplies, CursorLocks):
     """One panel connection: open, log in, send typed requests, log out, close.
 
-    A request interrupted after its frame was sent (timeout or cancellation), or answered by a reply
-    that cannot be decoded or answers another command, leaves the session closed, because its real reply
-    could otherwise be read as the next request's: the transport closes itself on every exchange
-    failure, and the session closes it on a decode or desync error.
+    A request interrupted after its frame was sent (timeout or cancellation), or answered by a reply that
+    cannot be decoded or answers another command, leaves the session closed, because its real reply could
+    otherwise be read as the next request's. A keep-alive timeout leaves it open instead: the next other
+    request first waits for that late reply (any kind), and closes the session without sending if it never
+    comes.
     """
 
     def __init__(
@@ -48,17 +68,25 @@ class Session:
         Raises:
             DMPInvalidParameterError: If the account is not 1-5 digits.
         """
+        super().__init__()
         self._account = account_field(account)
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
-        self._cursor_locks = {group: asyncio.Lock() for group in CursorGroup}
-        self._cursor_owners: dict[CursorGroup, asyncio.Task[object] | None] = dict.fromkeys(CursorGroup)
+        self._pump: Pump | None = None
+        self._closing: asyncio.Task[None] | None = None
+        self._wire = asyncio.Lock()
 
     @property
     def is_connected(self) -> bool:
-        """Whether the connection is open."""
-        return self._transport is not None and self._transport.is_connected
+        """Whether the connection is open and the panel has not ended the session."""
+        live = self._pump is not None and self._pump.state in {SessionState.OPEN, SessionState.LOGGED_IN}
+        return live and self._transport is not None and self._transport.is_connected
+
+    @property
+    def expired(self) -> bool:
+        """Whether the panel ended the session (``+V``); its socket may still be open."""
+        return self._pump is not None and self._pump.state is SessionState.EXPIRED
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
         """Open the connection, closing any connection this session still holds (never orphaned).
@@ -70,73 +98,101 @@ class Session:
 
         Raises:
             DMPTimeoutError: If the connection is not established in time.
-            DMPConnectionError: If the connection fails.
+            DMPConnectionError: If the connection fails, or :meth:`close` ran while connecting.
         """
         await self.close()
-        self._transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
-        await self._transport.connect()
+        transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
+        self._transport = transport
+        await transport.connect()
+        if self._transport is not transport:  # close() ran meanwhile: nothing may use this socket
+            await transport.disconnect()
+            raise DMPConnectionError("Session closed while connecting")
+        self._pump = Pump(transport)
 
-    async def login(self, remote_key: str) -> LoginAccepted | LoginRefused:
-        """Send ``!V2`` and return the decoded login reply.
+    async def login(self, remote_key: str) -> LoginAccepted:
+        """Send ``!V2`` and return the login banner (docs/protocol.md "Login ``!V2``").
 
-        A refusal is returned, not raised (the panel's caller decides what it means).
+        Only ``+V0…``/``+V1…`` logs in; every other outcome raises.
 
         Args:
             remote_key: The remote key (right-padded with spaces to 8 bytes).
 
         Returns:
-            The banner or the refusal.
+            The banner.
 
         Raises:
             DMPInvalidParameterError: If the key is not at most 8 printable ASCII bytes (nothing is sent).
-            DMPConnectionError: If the session is closed or the connection fails.
-            DMPSessionExpiredError: If the panel answers ``+V``.
-            DMPCommandRejectedError: If the panel answers ``--``.
-            DMPCommandNAKError: If the panel answers another ``-`` token (e.g. ``-VV``).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
-                is then closed).
+            DMPAuthenticationError: If the panel refuses (``-VC``, ``-VA``, ``-VB``, ``-VU``); ``reason`` says why.
+            DMPTimeoutError: If no reply arrives in time (the session is then closed).
+            DMPConnectionError: If the session is closed, the connection fails or the reply is not a login
+                reply (empty, ``--``, ``+V``, malformed or another command's; an undecodable or foreign
+                reply also closes the session).
         """
-        reply = await self.request(registry.LOGIN.build(key=remote_key))
-        if isinstance(reply, LoginAccepted | LoginRefused):
-            return reply
-        raise error_for(registry.LOGIN, reply) from None
+        request = registry.LOGIN.build(key=remote_key)
+        _LOGGER.info("Logging in to account %s", self._account.strip())
+        try:
+            async with self._wire:  # !V0 then !V2 back to back: nothing may reach the logged-out session
+                if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
+                    # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
+                    self._logged_out(await self._exchange(_LOGOUT))
+                reply = await self._exchange(request)
+        except DMPSessionExpiredError as exc:  # +V answering !V2 is a failed login, not an idle expiry
+            raise DMPConnectionError("login not acknowledged: SessionClosed") from exc
+        except DMPInvalidResponseError as exc:
+            raise DMPConnectionError(f"login not acknowledged: {exc}") from exc
+        if isinstance(reply, LoginRefused):
+            _LOGGER.warning("Login refused for account %s: %s", self._account.strip(), reply.reason.name)
+            raise DMPAuthenticationError(reason=reply.reason)
+        if not isinstance(reply, LoginAccepted):
+            raise DMPConnectionError(f"login not acknowledged: {type(reply).__name__}")
+        self._pump_mark(SessionState.LOGGED_IN)
+        return reply
 
     async def logout(self) -> None:
         """Send ``!V0`` (the panel answers ``+V``).
 
         Raises:
-            DMPConnectionError: If the session is closed or the connection fails.
+            DMPConnectionError: If the session is closed, the connection fails or the panel answers
+                anything but ``+V``.
             DMPInvalidResponseError: If the reply answers another command.
         """
-        await self.request(registry.LOGOUT.build())
+        self._logged_out(await self.request(_LOGOUT))
+
+    def _logged_out(self, reply: Reply) -> None:
+        if not isinstance(reply, SessionClosed):
+            raise DMPConnectionError(f"logout not acknowledged: {type(reply).__name__}")
+        self._pump_mark(SessionState.OPEN)
 
     async def close(self) -> None:
-        """Close the connection; a no-op when closed."""
-        if self._transport is not None:
-            await self._transport.disconnect()
+        """Close the connection; a no-op when closed (an :meth:`open` still connecting then fails).
 
-    def cursor(self, group: CursorGroup) -> AbstractAsyncContextManager[None]:
-        """Hold a cursor group for a whole scan (docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share it).
+        Overlapping calls share one close, which finishes even if its caller is cancelled.
+        """
+        pump, self._pump = self._pump, None
+        transport, self._transport = self._transport, None
+        if pump is not None or transport is not None:
+            self._closing = asyncio.create_task(_shut(pump, transport), name="pydmp-session-close")
+        if self._closing is not None:
+            await asyncio.shield(self._closing)
 
-        Only the task that entered the context may send the group's commands; other tasks wait for the
-        group, while commands without a cursor (keep-alive, control) still share the wire between pages.
+    async def wait_closed(self) -> DMPConnectionError:
+        """Wait until the session ends, and say why.
 
-        Args:
-            group: The cursor group.
+        The panel's ``+V`` (idle expiry, or a ``+V`` answering a command) resolves it at once with
+        ``DMPSessionExpiredError``, while the socket may still be open; EOF, a socket error or
+        :meth:`close` resolve it with another ``DMPConnectionError``.
 
         Returns:
-            An async context manager holding the group's lock.
+            Why the session ended (returned, not raised); at once if it is not open.
         """
-        return self._hold(group)
+        pump = self._pump
+        if pump is None:
+            return DMPConnectionError("Not connected to panel")
+        return await pump.wait_ended()
 
-    @contextlib.asynccontextmanager
-    async def _hold(self, group: CursorGroup) -> AsyncIterator[None]:
-        async with self._cursor_locks[group]:
-            self._cursor_owners[group] = asyncio.current_task()
-            try:
-                yield
-            finally:
-                self._cursor_owners[group] = None
+    def _pump_mark(self, state: SessionState) -> None:
+        if self._pump is not None:
+            self._pump.mark(state)
 
     async def request(self, request: Request) -> Reply:
         """Send one request and return its decoded reply.
@@ -145,91 +201,90 @@ class Session:
             request: A request built from a :mod:`pydmp.wire.registry` spec.
 
         Returns:
-            The reply: one of the spec's expected kinds, or ``Nak``, ``Rejected`` or ``SessionClosed``.
+            The reply: one of the spec's expected kinds, or ``Nak`` or ``Rejected``.
 
         Raises:
             DMPInvalidParameterError: If the request's spec is not a registry spec or its body does not match
                 its values (nothing is sent).
             RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
                 nothing is sent).
+            DMPSessionExpiredError: If the panel answers ``+V``, or already ended the session (then nothing
+                is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
-            DMPTimeoutError: If no reply arrives in time (the session is then closed).
+            DMPTimeoutError: If no reply arrives in time (the session is then closed, except after a
+                keep-alive), or a timed-out keep-alive's late reply never came (closed; nothing sent).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
                 is then closed).
         """
-        body = registry.require_registered(request)
-        group = request.spec.cursor
-        if group is not None and self._cursor_owners[group] is not asyncio.current_task():
-            raise RuntimeError(f"{request.spec.name}: send it inside session.cursor({group.name})")
-        transport = self._transport
-        if transport is None:
-            raise DMPConnectionError("Not connected to panel")
+        registry.require_registered(request)  # the body now matches its values: request.body is the checked body
+        self._require_cursor(request.spec)
+        async with self._wire:
+            return await self._exchange(request)
+
+    async def _exchange(self, request: Request) -> Reply:
+        """:meth:`request` after its checks, with the wire lock held."""
         spec = request.spec
-        frame = encode_request(self._account, body)
+        if KeepAlive not in spec.expects:
+            await self._settle()
+        await self._live()[0].pace()
+        # The reply slot opens only now: a frame that arrived while pacing answers nothing sent.
+        transport, pump = self._live()
+        frame = encode_request(self._account, request.body)
         log_frame(">>>", frame, sensitive=spec.sensitive)
-        raw = await transport.exchange(frame)
-        log_frame("<<<", raw, sensitive=spec.sensitive, nul=transport.last_nul)
+        future = pump.expect(spec)
         try:
-            reply = decode_reply(raw)
+            await transport.send(frame)
+            reply = await asyncio.wait_for(future, transport.timeout)
             check_reply(spec, reply)
-        except DMPInvalidResponseError:
-            # Out of step with the panel: the real reply may still be queued and must never answer the
-            # next request.
-            await transport.disconnect()
+        except TimeoutError as exc:
+            if KeepAlive not in spec.expects:
+                await self.close()
+            raise DMPTimeoutError("No reply from panel within the timeout") from exc
+        except (asyncio.CancelledError, DMPInvalidResponseError):
+            # Out of step with the panel: the real reply may still come and must never answer the next request.
+            await self.close()
             raise
+        finally:  # a !H timeout leaves its slot open: the late reply goes there (see _settle)
+            if future.done() and not future.cancelled():
+                future.exception()  # the reader failed it while send() raised: mark it retrieved
         return reply
 
-    async def expect_ack(self, request: Request, *, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> Ack:
-        """Send a command and return its ``+`` acknowledgement.
-
-        Args:
-            request: A request built from a registry spec that is answered by an ``Ack``.
-            error: The exception a ``-`` refusal raises (e.g. ``DMPZoneError``); ``-CS``/``-CL`` always
-                raise ``DMPArmRefusedError``.
-
-        Returns:
-            The acknowledgement.
+    async def _settle(self) -> None:
+        """Take the late reply a timed-out ``!H`` still owes, so it cannot answer the request about to go.
 
         Raises:
-            DMPCommandNAKError: ``error`` (or ``DMPArmRefusedError``) when the panel refuses the command.
-            DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
-                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
-                it, open item 1 **[bench]**).
-            DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
-            DMPConnectionError: If the session is closed or the connection fails.
-            DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
-                is then closed).
+            DMPTimeoutError: If it does not come in time (the session is then closed; nothing is sent).
         """
-        return await self._expect(request, Ack, error)
+        transport, pump = self._live()
+        if not pump.owed:
+            return
+        late = pump.expect(registry.KEEP_ALIVE)
+        try:
+            await asyncio.wait_for(late, transport.timeout)
+        except TimeoutError as exc:
+            await self.close()
+            raise DMPTimeoutError("No late reply to a timed-out keep-alive; nothing was sent") from exc
+        except DMPError:  # an undecodable late reply settles it too; a +V or EOF is reported by _live() next
+            _LOGGER.debug("Late keep-alive reply was undecodable, or the session ended")
 
-    async def expect_data(self, request: Request, *, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> Data:
-        """Send a query and return its ``*`` data reply.
-
-        Args:
-            request: A request built from a registry spec that is answered by ``Data``.
-            error: The exception a ``-`` refusal raises.
-
-        Returns:
-            The data reply.
+    def _live(self) -> tuple[Transport, Pump]:
+        """The open transport and its reader.
 
         Raises:
-            DMPCommandNAKError: ``error`` when the panel refuses the query.
-            DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
-                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
-                it, open item 1 **[bench]**).
-            DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
-            DMPConnectionError: If the session is closed or the connection fails.
-            DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
-                is then closed).
+            DMPSessionExpiredError: If the panel ended the session.
+            DMPConnectionError: If the session is not open.
         """
-        return await self._expect(request, Data, error)
+        transport, pump = self._transport, self._pump
+        if pump is not None and pump.state is SessionState.EXPIRED:
+            raise DMPSessionExpiredError("the panel ended the session (+V); nothing was sent")
+        if transport is None or pump is None or pump.state is SessionState.CLOSED or not transport.is_connected:
+            raise DMPConnectionError("Not connected to panel")
+        return transport, pump
 
-    async def _expect[R: (Ack, Data)](self, request: Request, kind: type[R], error: type[DMPCommandNAKError]) -> R:
-        reply = await self.request(request)
-        if isinstance(reply, kind):
-            return reply
-        raise error_for(request.spec, reply, error) from None
+
+async def _shut(pump: Pump | None, transport: Transport | None) -> None:
+    """Stop the reader, then close the socket (on the session's close task)."""
+    if pump is not None:
+        await pump.stop()
+    if transport is not None:
+        await transport.disconnect()

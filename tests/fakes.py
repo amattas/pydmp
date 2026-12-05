@@ -50,7 +50,36 @@ class FakeWriter:
     def close(self) -> None:
         self.closed = True
 
+    def is_closing(self) -> bool:
+        return self.closed
+
     async def wait_closed(self) -> None:
+        await asyncio.sleep(0)
+
+
+class ManualClock:
+    """A ``pydmp.session.keepalive.Clock`` whose time moves only when it is read or slept on.
+
+    ``monotonic()`` advances ``step`` per call; ``sleep(d)`` records ``d``, advances by it and yields to the
+    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step and
+    ``sleep(d)`` records ``d``, then blocks until cancelled (a reconnect stopped mid-backoff).
+    """
+
+    def __init__(self, *, step: float = 0.25, gated: bool = False) -> None:
+        self.now = 0.0
+        self.step = 0.0 if gated else step
+        self.gated = gated
+        self.sleeps: list[float] = []
+
+    def monotonic(self) -> float:
+        self.now += self.step
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.sleeps.append(seconds)
+        if self.gated:
+            await asyncio.Event().wait()
+        self.now += seconds
         await asyncio.sleep(0)
 
 

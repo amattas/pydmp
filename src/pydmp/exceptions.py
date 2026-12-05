@@ -5,11 +5,12 @@ registry name of the refused command (``"bypass_zone"``). Messages carry that na
 its Remote Link text only, never a request or reply body.
 """
 
+import functools
 from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     from .model.results import FaultedZone
-    from .wire.codes import NakCode
+    from .wire.codes import AuthFailure, NakCode
     from .wire.replies import Nak, Reply
 
 
@@ -22,7 +23,33 @@ class DMPConnectionError(DMPError):
 
 
 class DMPAuthenticationError(DMPConnectionError):
-    """Authentication failed."""
+    """The panel refused the login (``-VC``, ``-VA``, ``-VB`` or ``-VU``).
+
+    Attributes:
+        reason: Why the panel refused.
+        requires_reauth: Whether new credentials are needed: true only for ``AuthFailure.WRONG_KEY``
+            (``BUSY`` and ``NOT_ALLOWED`` are "retry later", ``ACCOUNT_MISMATCH`` is a configuration error).
+    """
+
+    def __init__(self, message: str = "", *, reason: "AuthFailure") -> None:
+        """Create the error.
+
+        Args:
+            message: The message; default the refusal token and its Remote Link text.
+            reason: Why the panel refused.
+        """
+        self.reason = reason
+        # The data layer may not import pydmp.wire at runtime, so the member is matched by name.
+        self.requires_reauth = reason.name == "WRONG_KEY"
+        super().__init__(message or f"login refused by panel (-{reason.value}): {reason.text}")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the keyword-only ``reason``.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return functools.partial(type(self), reason=self.reason), self.args
 
 
 class DMPSessionExpiredError(DMPConnectionError):

@@ -23,6 +23,7 @@ from pydmp.const.events import DMPEventType
 from pydmp.exceptions import (
     DMPAreaError,
     DMPArmRefusedError,
+    DMPAuthenticationError,
     DMPCommandError,
     DMPCommandNAKError,
     DMPConnectionError,
@@ -30,7 +31,7 @@ from pydmp.exceptions import (
     DMPZoneError,
 )
 from pydmp.model.results import ArmResult, FaultedZone
-from pydmp.wire.codes import NakCode
+from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak
 
 type Call = tuple[str, tuple[object, ...], dict[str, object]]
@@ -174,7 +175,12 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "SCHEDULES",
         ),
     ),
-    ApiRow("pydmp:DMPAuthenticationError", bases=(DMPConnectionError,)),
+    ApiRow(
+        "pydmp:DMPAuthenticationError",
+        make=lambda: DMPAuthenticationError("rejected", reason=AuthFailure.WRONG_KEY),
+        values=(("reason", AuthFailure.WRONG_KEY), ("requires_reauth", True)),
+        bases=(DMPConnectionError,),
+    ),
     ApiRow("pydmp.exceptions:DMPConnectionError", bases=(DMPError,)),
     ApiRow("pydmp.exceptions:DMPError", bases=(Exception,)),
     ApiRow(
@@ -219,6 +225,28 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "DMPTimeoutError",
         )
     ),
+    # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.
+    ApiRow(
+        "pydmp:PanelSupervisor",
+        calls=(
+            _call("", "panel", "credentials", backoff=None, resync=_callback, clock=None),
+            _call("start"),
+            _call("stop"),
+            _call("on_availability_change", _callback),
+        ),
+        awaited=frozenset({"start", "stop"}),
+        attrs=("availability", "last_error"),
+    ),
+    ApiRow("pydmp:PanelCredentials", calls=(_call("", host="h", account="1", remote_key="k"),)),
+    ApiRow(
+        "pydmp:Backoff",
+        make=lambda: importlib.import_module("pydmp").Backoff(),
+        calls=(_call("delays"),),
+        values=(("initial", 10.0), ("maximum", 300.0), ("factor", 2.0)),
+    ),
+    ApiRow("pydmp:Availability", members=("STOPPED", "AVAILABLE", "UNAVAILABLE", "AUTH_FAILED")),
+    ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
+    ApiRow("pydmp:Clock"),
     ApiRow(
         "pydmp:DMPPanelSync",
         calls=(

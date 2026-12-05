@@ -7,6 +7,7 @@ panel's level, so no code branches on a level. A level newer than the newest ran
 raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure and never log payloads.
 """
 
+import itertools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, final
@@ -47,12 +48,20 @@ class RowLayout:
         fields: The fixed-width fields, each inside ``length``.
         named: The fixed part is followed by a name ending at ``0x1E`` (returned under ``"name"``); when
             false the row is exactly ``length`` characters.
+
+    Raises:
+        ValueError: If a field does not lie inside ``length`` (a declaration slip, caught at import).
     """
 
     name: str
     length: int
     fields: tuple[FieldSpec, ...]
     named: bool = False
+
+    def __post_init__(self) -> None:
+        """Check that every field lies inside the fixed part."""
+        if any(spec.start < 0 or spec.width < 1 or spec.start + spec.width > self.length for spec in self.fields):
+            raise ValueError(f"{self.name}: a layout field outside its {self.length} characters")
 
 
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:
@@ -106,13 +115,25 @@ class LayoutTable[T]:
 
     Attributes:
         name: The page, e.g. ``"profiles"``.
-        entries: ``(firmware range, layout)`` pairs, oldest first, ranges ascending.
+        entries: ``(firmware range, layout)`` pairs, oldest first, ranges ascending (gaps allowed).
         build: Converts a row's field texts into the page's value type.
+
+    Raises:
+        ValueError: If ``entries`` is empty or its ranges are not non-empty, step 1, ascending and
+            non-overlapping (a declaration slip, caught at import).
     """
 
     name: str
     entries: tuple[tuple[range, RowLayout], ...]
     build: Callable[[Mapping[str, str]], T]
+
+    def __post_init__(self) -> None:
+        """Check that the ranges are non-empty, step 1 and strictly ascending, so the last entry is the newest."""
+        ranges = [levels for levels, _ in self.entries]
+        if not ranges or any(levels.step != 1 or not levels for levels in ranges):
+            raise ValueError(f"{self.name}: a layout table needs non-empty step-1 ranges")
+        if any(older.stop > newer.start for older, newer in itertools.pairwise(ranges)):
+            raise ValueError(f"{self.name}: layout ranges must be oldest first and must not overlap")
 
     def select(self, level: FirmwareLevel) -> RowLayout:
         """The layout for ``level``: the entry whose range holds it, or the newest at or past the last stop.

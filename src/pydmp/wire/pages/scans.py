@@ -1,4 +1,4 @@
-"""Pure decoders of the status-scan pages ``*WB`` and ``*WA`` (docs/protocol.md "Status queries").
+"""Pure decoders of the status-scan pages ``*WB``, ``*WA`` and ``*WQ`` (docs/protocol.md "Status queries").
 
 Each takes a ``Data.payload`` (the reply body after its root, tail included) and returns one
 :class:`ScanPage`. A malformed record is counted in ``ScanPage.skipped`` and never aborts the page; only a
@@ -10,7 +10,7 @@ from typing import Final, final
 
 from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import AreaInfo, OutputInfo, ZoneInfo
-from ...model.state import AreaState, ZoneState
+from ...model.state import AreaState, OutputState, ZoneState
 from ..fields import AREA_MAX
 
 RECORD_END: Final = "\x1e"
@@ -25,6 +25,11 @@ _ZONE_STATES: Final = {state.value: state for state in ZoneState}
 _HEADER_STATES: Final = frozenset({AreaState.ARMED.value, AreaState.DISARMED.value})
 _WA_STATES: Final = {"N": AreaState.DISARMED, "Y": AreaState.ARMED, "B": AreaState.ARMED}
 _FLAG_SET: Final = "Y"
+_WQ_TAIL: Final = "---"
+_WQ_FIXED: Final = 4  # sss + letter
+_OUTPUT_MAX: Final = 999
+_DOOR_MAX: Final = 96
+_WQ_STATES: Final = {state.value: state for state in OutputState if state is not OutputState.MOMENTARY}
 
 
 @final
@@ -146,7 +151,32 @@ def decode_wa_page(payload: str) -> ScanPage[AreaInfo]:
     return ScanPage(tuple(areas), end=payload == _WA_TAIL, skipped=skipped + len(rows) - len(areas))
 
 
+def _output_row(row: str) -> OutputInfo | None:
+    """``<sss><letter><name>`` as an :class:`OutputInfo`, or ``None`` when malformed."""
+    selector, state = row[:3], _WQ_STATES.get(row[3:4])
+    number = _number(selector, _OUTPUT_MAX)
+    door = selector[:1] == "D" and _number(selector[1:], _DOOR_MAX) is not None
+    if state is None or (number is None and not door):
+        return None
+    return OutputInfo(selector=selector, number=number, name=row[_WQ_FIXED:].strip(), state=state)
+
+
 def decode_wq_page(payload: str) -> ScanPage[OutputInfo]:
-    """Decode one ``*WQ`` page (stub until the decoder lands)."""
-    del payload
-    return ScanPage((), end=False)
+    """Decode one ``*WQ`` page (docs/protocol.md "Outputs ``?WQ<sss>``").
+
+    A row is a 3-digit output (001-999) or a door ``D01``-``D96``, a read-back letter (``O P S T W a t``)
+    and the name; an unnamed output's row has 4 characters. The page ends the walk only when it is exactly
+    ``---``; a page whose rows were all malformed is not an end page.
+
+    Args:
+        payload: The ``*WQ`` reply after its root.
+
+    Returns:
+        The outputs, the end flag and the malformed-row count.
+
+    Raises:
+        DMPInvalidResponseError: If the page does not end in ``---``.
+    """
+    rows, skipped = _split_records(payload, _WQ_TAIL)
+    outputs = [output for row in rows if (output := _output_row(row)) is not None]
+    return ScanPage(tuple(outputs), end=payload == _WQ_TAIL, skipped=skipped + len(rows) - len(outputs))

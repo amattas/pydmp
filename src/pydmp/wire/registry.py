@@ -8,6 +8,7 @@ be built.
 from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
+from ..model.state import OUTPUT_COMMAND_MODES
 from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request
@@ -81,7 +82,7 @@ OUTPUT_STATUS: Final = CommandSpec(
     expects=_DATA,
     reply_codes=_codes("WQ"),
 )
-"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door."""
+"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; re-sent with the last selector to page."""
 
 # Control commands
 ARM: Final = CommandSpec(
@@ -107,11 +108,13 @@ RESTORE_ZONE: Final = CommandSpec(
 SET_OUTPUT: Final = CommandSpec(
     name="set_output",
     template="!Q{output}{mode}",
-    fields=(OutputSelector(favorites=True), Choice("mode", frozenset("OSPMT"))),
+    fields=(OutputSelector(favorites=True), Choice("mode", OUTPUT_COMMAND_MODES)),
     expects=_ACK,
     reply_codes=_codes("Q"),
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
+SILENCE_ALARM: Final = CommandSpec(name="silence_alarm", template="!Q000O", expects=_ACK, reply_codes=_codes("Q"))
+"""Alarm silence ``!Q000O`` (Outputs ``!Q``): selector ``000`` is reachable only through this fixed body."""
 SENSOR_RESET: Final = CommandSpec(
     name="sensor_reset",
     template="!E{selector}",
@@ -157,6 +160,7 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     BYPASS_ZONE,
     RESTORE_ZONE,
     SET_OUTPUT,
+    SILENCE_ALARM,
     SENSOR_RESET,
     USER_CODES,
     USER_PROFILES,

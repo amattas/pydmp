@@ -157,8 +157,10 @@ class Choice:
 class OutputSelector:
     """An output selector (docs/protocol.md "Outputs ``?WQ<sss>``", "Outputs ``!Q``").
 
-    An ``int`` output 1-999 renders as 3 digits; a door ``"D01"``-``"D96"`` and, with ``favorites``, a
-    favorite ``"F01"``-``"F20"`` are sent as given (``F50``-``F74``/``F80``-``F99`` alias wireless outputs).
+    An ``int`` output 1-999 renders as 3 digits; a 3-digit string ``"001"``-``"999"``, a door
+    ``"D01"``-``"D96"`` and, with ``favorites``, a favorite ``"F01"``-``"F20"`` are sent as given
+    (``F50``-``F74``/``F80``-``F99`` alias wireless outputs, ``Gnn`` groups are refused by v213). ``000`` is
+    the alarm-silence selector: only the fixed ``!Q000O`` spec sends it.
 
     Attributes:
         name: Template placeholder.
@@ -169,18 +171,38 @@ class OutputSelector:
     _: KW_ONLY
     favorites: bool
 
-    def render(self, value: object) -> str:
-        """Render an output number, door or favorite selector.
+    def normalise(self, value: int | str) -> str:
+        """Return the canonical selector for ``value``: exactly 3 characters, as the panel receives it.
+
+        Args:
+            value: An output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` or
+                (with ``favorites``) ``"F01"``-``"F20"``, upper case and exact width.
+
+        Returns:
+            The selector, e.g. ``"001"`` for ``1``.
 
         Raises:
             DMPInvalidParameterError: If the value is none of the allowed selectors.
         """
+        return self.render(value)
+
+    def render(self, value: object) -> str:
+        """Render an output number, door or favorite selector (see :meth:`normalise`).
+
+        Raises:
+            DMPInvalidParameterError: If the value is none of the allowed selectors.
+        """
+        number = Digits(self.name, 3, 1, 999)
         if isinstance(value, int) and not isinstance(value, bool):
-            return Digits(self.name, 3, 1, 999).render(value)
+            return number.render(value)
         letters = "DF" if self.favorites else "D"
-        if not isinstance(value, str) or len(value) != _SELECTOR_WIDTH or value[0] not in letters:
-            raise _reject(self.name, f"must be an int 1-999 or {' / '.join(letters)} + 2 digits")
+        if not isinstance(value, str) or len(value) != _SELECTOR_WIDTH:
+            raise _reject(self.name, "must be an int 1-999 or a 3-character selector")
+        if value.isascii() and value.isdigit():
+            return number.render(int(value))
         letter, digits = value[0], value[1:]
+        if letter not in letters:
+            raise _reject(self.name, f"must be 3 digits or {' / '.join(letters)} + 2 digits")
         lo, hi = _SELECTOR_RANGES[letter]
         if not (digits.isascii() and digits.isdigit() and lo <= int(digits) <= hi):
             raise _reject(self.name, f"{letter}nn must be {letter}{lo:02d}-{letter}{hi:02d}")

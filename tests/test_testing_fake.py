@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import replace
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -19,23 +19,24 @@ from pydmp.testing.frames import data, nak
 from pydmp.testing.s3 import s3_body, s3_frame
 
 from .bench import PanelTarget, select_bench_target
-from .fake_client import BANNER, LOGIN, PLUS_V, SILENCE, STAR_H, H, MakeFake, Step, raw_exchange
+from .fake_client import (
+    BANNER,
+    LOGIN,
+    PLUS_V,
+    REFERENCE_S3_BODY,
+    REFERENCE_S3_FRAME,
+    SILENCE,
+    STAR_H,
+    H,
+    MakeFake,
+    Step,
+    raw_exchange,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
-
-REFERENCE_S3_BODY: Final = 'Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\'
-"""The docs/protocol.md "Realtime events" example body (41 characters; with CR, ``LLL`` = 042)."""
-REFERENCE_S3_FRAME: Final = b'\x02F14D      1 &00000Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\\r'
-"""That body in a full PC Log frame: account ``    1``, ``&00000``.
-
-The CRC ``F14D`` was computed by hand with ``testing.crc.crc16_arc`` (pinned by the catalogue check value)
-over the bytes after the CRC field: from the first ``SP`` after ``CRC4`` through the final ``\\``, CR
-excluded ("CRC-16/ARC … over the rest of the line after the CRC field"). It was never produced by
-``s3_frame``, so the builder and ``events.frame`` cannot share a misreading of the span.
-"""
 
 
 @pytest.mark.parametrize(

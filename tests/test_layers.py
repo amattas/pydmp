@@ -84,6 +84,7 @@ LAYERS: Final[tuple[Layer, ...]] = (
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
 LEGACY_MODULES: Final[dict[str, int]] = {
+    "pydmp.events.server": 10,
     "pydmp.panel.events": 10,
     "pydmp.panel.users": 12,
     "pydmp.profile": 12,

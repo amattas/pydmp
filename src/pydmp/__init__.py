@@ -35,6 +35,7 @@ from .crypto import DMPCrypto
 from .entities import Area, Output, Zone
 from .events.model import ParsedEvent, S3Message
 from .events.parser import parse_s3_message
+from .events.server import DMPStatusServer
 from .exceptions import (
     DMPAreaError,
     DMPArmRefusedError,
@@ -59,7 +60,6 @@ from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from .session.transport import DEFAULT_PORT
-from .status_server import DMPStatusServer
 from .sync import DMPPanelSync, DMPTransportSync
 from .sync._legacy import AreaSync, OutputSync, ZoneSync
 from .wire.codes import AuthFailure, NakCode

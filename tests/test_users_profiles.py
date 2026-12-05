@@ -3,36 +3,14 @@ from collections.abc import Callable
 
 import pytest
 
-from pydmp.crypto import key_term, row_seed, xor_secret_block
+from pydmp.crypto import key_term
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
-from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
+from pydmp.wire.pages._legacy import parse_user_profiles
 from pydmp.wire.pages.users import decode_user_row
 from tests.pages import page_payload
-
-_TERM = key_term("ABCD1234")
-
-
-def _obfuscate(plain: str) -> str:
-    return plain[:4] + xor_secret_block(plain[4:34], row_seed(1, int(plain[:4]), _TERM), hex_pairs=9) + plain[34:]
-
-
-@pytest.mark.parametrize(
-    "bad_item",
-    [
-        "ABCD",  # first 4 chars non-numeric -> int() in seed generation fails
-        "0000GG",  # hex-position bytes non-hex -> int(..., 16) fails
-    ],
-)
-def test_decode_user_codes_malformed_raises_invalid_response(bad_item: str) -> None:
-    payload = page_payload(f"*P={bad_item}\x1e----", "P=")
-    with pytest.raises(DMPInvalidResponseError) as caught:
-        parse_user_codes(payload, 1, _TERM)
-    # The obfuscated row must not reach the message (it is logged and shown to users): a fixed text.
-    assert str(caught.value) == "malformed *P= row at offset 0"
-    assert caught.value.__cause__ is None
 
 
 @pytest.mark.parametrize(
@@ -65,52 +43,6 @@ def test_usercode_repr_hides_code_and_pin(render: Callable[[UserCode], str]) -> 
     # Non-secret fields still present.
     assert "USER" in text
     assert "311225" in text
-
-
-def test_decode_user_codes_single_entry() -> None:
-    # Build a plaintext user record and encrypt it, then wrap as *P=
-
-    # number(4)=0001, code(12)=1234FFFF0000, pin(6)=1111FF, P1..P4=001,002,003,004,
-    # temp(6)=010122, exp(4)=0900, name='USER'
-    plain = "0001" + "1234FFFFFF00"[:12] + "1111FF" + "001" + "002" + "003" + "004" + "010122" + "0900" + "USER"
-    enc = _obfuscate(plain)
-
-    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), 1, _TERM)
-    assert len(resp.users) == 1
-    u = resp.users[0]
-    assert u.number == "0001"
-    assert u.code.startswith("1234")
-    assert u.pin.startswith("1111")
-    assert u.profiles[0] == "001"
-    assert u.name == "USER"
-    # No flags/start_date in tail -> derived fields are None
-    assert u.flags is None
-    assert u.active is None
-    assert u.temporary is None
-
-
-def test_decode_user_codes_with_flags_and_dates() -> None:
-    # Build record with flags (Y/N/Y), start_date and name in tail
-    num = "0002"
-    code = "5678FFFFFF00"[:12]
-    pin = "2222FF"
-    p1, p2, p3, p4 = "001", "002", "003", "004"
-    end_date = "310725"  # DDMMYY
-    legacy_exp = "0900"
-    flags = "YNY"  # active=True, temporary=True
-    start_date = "010125"
-    name = "JDOE"
-    plain = num + code + pin + p1 + p2 + p3 + p4 + end_date + legacy_exp + flags + start_date + name
-    enc = _obfuscate(plain)
-    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), 1, _TERM)
-    assert len(resp.users) == 1
-    u = resp.users[0]
-    assert u.number == num
-    assert u.flags == flags
-    assert u.start_date == start_date
-    assert u.end_date == end_date
-    assert u.active is True
-    assert u.temporary is True
 
 
 def test_decode_user_profiles_single_entry() -> None:

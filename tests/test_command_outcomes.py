@@ -165,8 +165,16 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(
             _set_output_read_back, ("!Q001M", "+Q"), OutputState.OFF, {}, None, id="set_output-updates-handle"
         ),
-        # Status tokens: -Q also refuses an alarm silence; it is not an output command, so the base error.
-        pytest.param(_silence, ("!Q000O", "-Q"), DMPCommandNAKError, {"code": NakCode.Q}, None, id="silence_nak"),
+        # Status tokens: -Q also refuses an alarm silence, with its own Remote Link text; it is not an output
+        # command, so the base error.
+        pytest.param(
+            _silence,
+            ("!Q000O", "-Q"),
+            DMPCommandNAKError,
+            {"code": NakCode.Q, "text": "Unable to silence alarm."},
+            None,
+            id="silence_nak",
+        ),
         pytest.param(
             _silence_and_door,
             None,

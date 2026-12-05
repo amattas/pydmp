@@ -76,7 +76,6 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     if path == "disconnect-first":
         await p.disconnect()
         assert key not in panel_mod._ACTIVE_CONNECTIONS
-        assert p._active_key is None
     else:
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()

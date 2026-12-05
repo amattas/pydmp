@@ -64,7 +64,8 @@ def test_frame_reader(stream: bytes, expected: list[bytes] | type[Exception], nu
     else:
         with pytest.raises(expected):
             reader.feed(stream)
-        assert reader.feed(_VALID) == [b"@     1+O"]
+        # No leading STX: only the reset on overflow keeps the stale bytes out of this frame.
+        assert reader.feed(_VALID[1:]) == [b"@     1+O"]
     assert reader.nuls_skipped == nuls
 
 

@@ -81,13 +81,7 @@ class StatusMixin(_PanelCore):
     """
 
     def area(self, number: int) -> Area:
-        """The live handle of area ``number`` (one instance per number, created on first use).
-
-        Args:
-            number: Area number, 1-32.
-
-        Returns:
-            The handle; its ``state`` is ``None`` until a refresh lists the area.
+        """Area ``number`` (1-32): one live handle per number, made on first use, ``state`` ``None`` until read.
 
         Raises:
             DMPInvalidParameterError: If the number is outside 1-32.
@@ -95,13 +89,7 @@ class StatusMixin(_PanelCore):
         return self._registry.area(number)
 
     def zone(self, number: int) -> Zone:
-        """The live handle of zone ``number`` (one instance per number, created on first use).
-
-        Args:
-            number: Zone number, 1-999.
-
-        Returns:
-            The handle; its ``state`` is ``None`` until a refresh lists the zone.
+        """Zone ``number`` (1-999): one live handle per number, made on first use, ``state`` ``None`` until read.
 
         Raises:
             DMPInvalidParameterError: If the number is outside 1-999.
@@ -109,13 +97,7 @@ class StatusMixin(_PanelCore):
         return self._registry.zone(number)
 
     def output(self, number: int) -> Output:
-        """The live handle of output ``number`` (one instance per number, created on first use).
-
-        Args:
-            number: Output number, 1-999.
-
-        Returns:
-            The handle.
+        """Output ``number`` (1-999): one live handle per number, made on first use.
 
         Raises:
             DMPInvalidParameterError: If the number is outside 1-999.

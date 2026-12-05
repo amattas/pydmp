@@ -12,9 +12,8 @@ from ...crypto import DMPCrypto
 from ...exceptions import DMPInvalidResponseError
 from ...profile import UserProfile
 from ...user import UserCode
+from .scans import RECORD_END
 
-RECORD_END: Final = "\x1e"
-"""Terminator of every name-carrying row."""
 _MIN_STATUS_ITEM: Final = 5
 _MIN_USER_ROW: Final = 44
 _PROFILE_NAME_AT: Final = 49

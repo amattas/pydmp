@@ -12,7 +12,7 @@ from ..panel.events import EventCallback, EventSource
 from ..session.transport import DEFAULT_PORT
 from ._adapter import _sync, _sync_property
 from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
-from ._runner import LoopThread
+from ._runner import LoopThread, shutdown
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -68,6 +68,20 @@ class _LoopHopServer:
         if (hop := self._hops.pop(cb, None)) is not None:
             self._server.remove_callback(hop)
 
+    def detach_all(self) -> None:
+        """Remove every hop from the real listener, which may outlive the closed facade."""
+        for hop in self._hops.values():
+            self._server.remove_callback(hop)
+        self._hops.clear()
+
+
+def _teardown(runner: LoopThread, panel: DMPPanel, listeners: dict[EventSource, _LoopHopServer]) -> None:
+    """Detach every listener, disconnect (log out) and stop the loop; never references the facade."""
+    for hop_server in listeners.values():
+        hop_server.detach_all()
+    listeners.clear()
+    shutdown(runner, panel.disconnect)
+
 
 @final
 class DMPPanelSync:
@@ -77,7 +91,7 @@ class DMPPanelSync:
     loop hosted by a daemon thread, so it also works inside a running event loop, and background work
     (``start_keepalive``) keeps running between calls. Callbacks you pass (``on_disconnect``) run on that
     thread: calling a blocking method of this object from one raises ``RuntimeError`` instead of
-    deadlocking. Call :meth:`close` (or use ``with``) to stop the thread.
+    deadlocking. Call :meth:`close` (or use ``with``) to disconnect and stop the thread.
     """
 
     _runner: LoopThread
@@ -94,7 +108,7 @@ class DMPPanelSync:
         self._target = self._runner.run(_build(port, timeout))
         self._shims: dict[int, _EntityShim] = {}
         self._listeners: dict[EventSource, _LoopHopServer] = {}
-        weakref.finalize(self, self._runner.close)
+        weakref.finalize(self, _teardown, self._runner, self._target, self._listeners)
 
     connect = _sync(DMPPanel.connect)
     disconnect = _sync(DMPPanel.disconnect)
@@ -148,12 +162,12 @@ class DMPPanelSync:
             self._runner.run(_on_loop(self._target.detach_status_server, hop))
 
     def close(self) -> None:
-        """Stop the loop thread (idempotent); later calls raise ``DMPConnectionError``.
+        """Detach status listeners, disconnect (``!V0``) and stop the loop thread (idempotent).
 
-        Pending background work (keep-alive) is cancelled; it does not log out (call :meth:`disconnect`
-        first, or use ``with``).
+        Keep-alive stops, and the host, port and account are free for a new connection. Later calls raise
+        ``DMPConnectionError``. Called from a callback on the loop thread, it only stops the thread.
         """
-        self._runner.close()
+        _teardown(self._runner, self._target, self._listeners)
 
     def __enter__(self) -> Self:
         """Context manager entry (the panel is not connected by it).
@@ -164,13 +178,8 @@ class DMPPanelSync:
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Disconnect, then stop the loop thread."""
-        if self._runner.closed:
-            return
-        try:
-            self.disconnect()
-        finally:
-            self.close()
+        """Close: disconnect, then stop the loop thread."""
+        self.close()
 
     def __repr__(self) -> str:
         """String representation."""

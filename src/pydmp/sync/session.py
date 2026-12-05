@@ -9,7 +9,7 @@ from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 from ._adapter import _sync, _sync_property
-from ._runner import LoopThread
+from ._runner import LoopThread, shutdown
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -45,7 +45,7 @@ class DMPTransportSync:
         self._target = Session(account=account)
         self._host, self._port, self._timeout, self._remote_key = host, port, timeout, remote_key
         self._runner = LoopThread(name="pydmp-sync-transport")
-        weakref.finalize(self, self._runner.close)
+        weakref.finalize(self, shutdown, self._runner, self._target.close)
 
     is_connected = _sync_property(Session.is_connected)
     request = _sync(Session.request)
@@ -74,9 +74,7 @@ class DMPTransportSync:
 
     def close(self) -> None:
         """Close the connection (without logging out) and stop the loop thread (idempotent)."""
-        if not self._runner.closed:
-            self._runner.run(self._target.close())
-        self._runner.close()
+        shutdown(self._runner, self._target.close)
 
     def __enter__(self) -> Self:
         """Connect.

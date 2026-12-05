@@ -4,7 +4,7 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import final
 
 from ..exceptions import DMPConnectionError, DMPTimeoutError
@@ -38,6 +38,10 @@ class LoopThread:
     def closed(self) -> bool:
         """Whether :meth:`close` was called."""
         return self._closed
+
+    def on_loop_thread(self) -> bool:
+        """Whether the caller runs on the loop thread (a callback), where a blocking wait would deadlock."""
+        return threading.current_thread() is self._thread
 
     def submit[T](self, coro: Coroutine[object, object, T]) -> concurrent.futures.Future[T]:
         """Schedule ``coro`` on the loop without waiting for it.
@@ -73,7 +77,7 @@ class LoopThread:
                 coroutine is cancelled).
             DMPTimeoutError: If ``timeout`` expires (the coroutine is cancelled).
         """
-        if threading.current_thread() is self._thread:
+        if self.on_loop_thread():
             coro.close()
             raise RuntimeError("a blocking sync call from the facade's own thread would deadlock")
         future = self.submit(coro)
@@ -103,7 +107,7 @@ class LoopThread:
                 return
             self._closed = True
             self._loop.call_soon_threadsafe(self._loop.stop)
-        if threading.current_thread() is not self._thread:
+        if not self.on_loop_thread():
             self._thread.join(timeout)
 
     def _main(self, running: threading.Event) -> None:
@@ -116,6 +120,27 @@ class LoopThread:
             loop.run_until_complete(_drain(loop))
             loop.close()
             _LOGGER.debug("Sync loop thread stopped")
+
+
+def shutdown(runner: LoopThread, release: Callable[[], Coroutine[object, object, None]]) -> None:
+    """Run ``release()`` on the loop, then close ``runner`` (idempotent, from any thread).
+
+    The facades' ``close()`` and finalizers use it, so the connection is released before the loop stops. A
+    release that finds the connection gone, or a runner closed concurrently, is logged at DEBUG (exception
+    type only). From the loop thread itself (a callback) a blocking wait would deadlock, so only the runner
+    is closed there.
+
+    Args:
+        runner: The facade's runner.
+        release: Builds the coroutine that releases the connection (it must not reference the facade).
+    """
+    try:
+        if not runner.closed and not runner.on_loop_thread():
+            runner.run(release())
+    except DMPConnectionError as exc:
+        _LOGGER.debug("Release on close skipped: %s", type(exc).__name__)
+    finally:
+        runner.close()
 
 
 async def _drain(loop: asyncio.AbstractEventLoop) -> None:

@@ -95,9 +95,9 @@ def read_back(mode: OutputState) -> OutputState:
     "Outputs ``?WQ<sss>``": ``O`` is also read back after momentary; every other mode reads back as itself.
 
     Args:
-        mode: A ``!Q`` mode.
+        mode: A ``!Q`` mode, a member or its 1.x letter (``"M"``).
 
     Returns:
-        ``OFF`` for ``MOMENTARY``, else ``mode``.
+        ``OFF`` for ``MOMENTARY``, else ``mode``, always as a member.
     """
-    return OutputState.OFF if mode is OutputState.MOMENTARY else mode
+    return OutputState.OFF if mode == OutputState.MOMENTARY else OutputState(mode)

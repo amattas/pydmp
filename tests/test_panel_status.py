@@ -50,6 +50,9 @@ _UNUSED_ZONES = (
     FakeZone(501, "SMOKE", zone_type="FI"),
 )
 _PAGE = "*WBL001NFRONT\x1e-"
+# Zones ?WB: pages hold at most 11 records and about 144 bytes, so the worst case is one record per page: one
+# page per zone (1-999) and per area header (1-32), the 24-hour phase start and the *WB- end page.
+_WB_BOUND = 999 + 32 + 2
 # Areas ?WA<aa>: 10 rows per page, then ?WA<last+1>; area 12 has no zones, so only ?WA lists it.
 _PAGED_AREAS = (
     FakeArea(1, "MAIN"),
@@ -209,13 +212,13 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "zones-bound (200 ?WB pages without *WB- raise; nothing is kept)",
+            "zones-bound (1033 ?WB pages without *WB- raise; nothing is kept)",
             ScanCase(
                 Scenario(),
                 error=DMPInvalidResponseError,
-                match="did not end within 200 pages",
-                sent={"?WB": ("?WB**Y001", *("?WB",) * 199)},
-                scripts=(("?WB", _PAGE),) * 201,
+                match=f"did not end within {_WB_BOUND} pages",
+                sent={"?WB": ("?WB**Y001", *("?WB",) * (_WB_BOUND - 1))},
+                scripts=(("?WB", _PAGE),) * (_WB_BOUND + 1),
             ),
         ),
         _scan(

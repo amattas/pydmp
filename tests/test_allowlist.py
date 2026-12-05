@@ -76,7 +76,8 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         pytest.param(_build("SENSOR_RESET", selector="257"), DMPInvalidParameterError, "257", id="e257-aliases-e001"),
         pytest.param(_build("SENSOR_RESET", selector="260"), DMPInvalidParameterError, "260", id="e260-aliases-e004"),
         pytest.param(_build("SENSOR_RESET", selector="1"), DMPInvalidParameterError, None, id="e1-not-zero-padded"),
-        # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
+        # "?P=<NNNN>" / "Panel prerequisites and limits": users are 4 digits, max 9999; "?U<NNN>": never
+        # send a profile above 100.
         pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
         pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.

@@ -175,6 +175,7 @@ class OutputSelector:
 
     An ``int`` output 1-999 renders as 3 digits; a door ``"D01"``-``"D96"`` and, with ``favorites``, a
     favorite ``"F01"``-``"F20"`` are sent as given (``F50``-``F74``/``F80``-``F99`` alias wireless outputs).
+    Door control via ``!Q`` is [bench] (docs/protocol.md open item 6).
 
     Attributes:
         name: Template placeholder.

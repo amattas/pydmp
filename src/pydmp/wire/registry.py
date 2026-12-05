@@ -52,7 +52,7 @@ ARM: Final = CommandSpec(
     template="!C{areas},{bypass}{force}{instant}",
     fields=(_AREAS, Flag("bypass"), Flag("force"), Flag("instant")),
 )
-"""Arm ``!C``: concatenated 2-digit areas, then all three flags."""
+"""Arm ``!C``: concatenated 2-digit areas, then all three flags; instant-flag effect **[bench]** (open item 3)."""
 DISARM: Final = CommandSpec(name="disarm", template="!O{areas}", fields=(_AREAS,))
 """Disarm ``!O``: the trailing comma is optional and not sent."""
 BYPASS_ZONE: Final = CommandSpec(name="bypass_zone", template="!X{zone}", fields=(_ZONE,))
@@ -64,7 +64,10 @@ SET_OUTPUT: Final = CommandSpec(
     template="!Q{output}{mode}",
     fields=(OutputSelector(favorites=True), Choice("mode", frozenset("OSPMT"))),
 )
-"""Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
+"""Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it.
+
+``Dnn`` on ``!Q`` is **[bench]** (open item 6).
+"""
 SENSOR_RESET: Final = CommandSpec(
     name="sensor_reset", template="!E{selector}", fields=(Choice("selector", frozenset({"001"})),)
 )
@@ -74,7 +77,8 @@ SENSOR_RESET: Final = CommandSpec(
 USER_CODES: Final = CommandSpec(
     name="user_codes", template="?P={user}", fields=(Digits("user", 4, 0, 9999),), sensitive=True
 )
-"""``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
+"""``?P=<NNNN>`` user codes: 4-digit user number, wire limit 9999 ("Panel prerequisites and limits";
+the loop ends at 9999)."""
 USER_PROFILES: Final = CommandSpec(name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),))
 """``?U<NNN>`` profiles; never send above 100."""
 

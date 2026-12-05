@@ -128,7 +128,8 @@ async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     await p.update_output_status()
-    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
+    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging is [bench], open
+    # item 4, and arrives later).
     assert calls == ["?WQ001"]
 
 

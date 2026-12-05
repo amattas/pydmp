@@ -37,8 +37,12 @@ is now an alias of the internal transport and leaves the public API later in 2.0
   only from `CommandSpec.build`.
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
   **kwargs)` with `send_command(registry.X.build(**values))`.
-- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
-  arm), which is what the panel did before.
+- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N`. 1.x sent two
+  flags, and the panel then read the CR as the third byte. Whether `N` and a missing flag behave the same
+  is unconfirmed (**[bench]**, protocol open item 3).
+- **Arm flags must be `bool`.** `bypass_faulted`, `force_arm` and `instant` (which may also be `None`)
+  raise `DMPInvalidParameterError` for any other value, before anything is sent; 1.x sent `Y`/`N` by
+  truthiness.
 - **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
   with no duplicates and raise `DMPInvalidParameterError` (a `ValueError`) otherwise; `Area(panel, n)`
   accepts 1-32.
@@ -49,7 +53,8 @@ is now an alias of the internal transport and leaves the public API later in 2.0
   stored a longer key must validate it at input and treat this error as an authentication failure.
 - **Unsafe values are rejected client-side.** `!E` selectors other than `001`, output favorites outside
   `F01`-`F20`, door `D00`, user numbers above 9999, profiles above 100 and output modes other than
-  `O S P M T` raise `DMPInvalidParameterError`.
+  `O S P M T` raise `DMPInvalidParameterError`, also from `Output.set_mode`, `Area.arm` and
+  `Area.disarm` (validation runs before their `DMPOutputError`/`DMPAreaError` wrapping).
 
 ## Removed Aliases
 

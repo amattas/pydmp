@@ -48,10 +48,12 @@ class _Panel(MinimalPanel):
         self._protocol = DMPProtocol("1")
 
     async def _send_command(self, request: Request) -> PanelResponse:
-        letter = "X" if "!X" in request.body else "Y" if "!Y" in request.body else "C"
-        ack_nak = "-" if self.nak else "+"
-        line = f"@    1{ack_nak}{letter}U"
-        raw = ("\x02" + line + "\r").encode()
+        # Zone bypass / reset !X !Y: success is bare +X/+Y, failure -XU/-YU; a reply carries
+        # STX @ SP AAAAA (five characters after the space).
+        letter = request.body[1]
+        assert letter in "XY"
+        token = f"-{letter}U" if self.nak else f"+{letter}"
+        raw = ("\x02@     1" + token + "\r").encode()
         return self._protocol.decode_response(raw)
 
     async def get_output(self, n: int) -> _Out:

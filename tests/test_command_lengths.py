@@ -62,7 +62,13 @@ from pydmp.wire.framing import encode_request
         pytest.param("BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"),
         pytest.param("RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"),
         pytest.param("SET_OUTPUT", {"output": 1, "mode": "S"}, b"@    1!Q001S\r", id="output-steady (Outputs !Q)"),
-        pytest.param("SET_OUTPUT", {"output": "D01", "mode": "S"}, b"@    1!QD01S\r", id="output-door (Outputs !Q)"),
+        # !QD01S is unconfirmed: docs/protocol.md open item 6 [bench].
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "D01", "mode": "S"},
+            b"@    1!QD01S\r",
+            id="output-door [bench] open item 6 (Outputs !Q)",
+        ),
         pytest.param(
             "SET_OUTPUT", {"output": "F20", "mode": "P"}, b"@    1!QF20P\r", id="output-favorite-20 (Outputs !Q)"
         ),

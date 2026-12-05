@@ -41,7 +41,7 @@ Print areas and zones separately.
 pydmp arm "1,2,3" [--bypass-faulted|-b] [--force-arm|-f] [--instant|-i/--no-instant] [--json|-j]
 pydmp disarm <AREA> [--json|-j]
 ```
-`arm` accepts a comma-separated list of areas and sends a single `!C` command. `arm` always sends three flags; `--instant` sets the third to `Y`. `disarm` takes a single area and sends `!O`.
+`arm` accepts a comma-separated list of areas and sends a single `!C` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). `disarm` takes a single area and sends `!O`.
 
 ### Zones
 ```bash

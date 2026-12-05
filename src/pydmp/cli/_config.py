@@ -25,6 +25,10 @@ class ConfigError(ValueError):
     """The CLI configuration file cannot be read, parsed or understood."""
 
 
+class ConfigNotFoundError(ConfigError):
+    """The CLI configuration file does not exist."""
+
+
 def config_not_found(path: Path) -> str:
     """Return the message for a configuration file that does not exist at ``path``."""
     return f"Config file not found: {path}"
@@ -51,19 +55,24 @@ def load_settings(path: Path) -> PanelSettings:
         The settings of the one configured panel.
 
     Raises:
-        ConfigError: The file is missing or unreadable (a directory, no permission, not UTF-8), is not valid
-            YAML (the message names only the line and column, never the offending text, which may hold the
-            remote key) or has an unknown shape.
+        ConfigNotFoundError: The file does not exist (a missing file or directory on its path).
+        ConfigError: The file is unreadable (a directory, no permission on it or its directory, not UTF-8), is
+            not valid YAML (the message names only the line and column, never the offending text, which may
+            hold the remote key), holds a value that cannot be built (an impossible date, nesting too deep)
+            or has an unknown shape.
     """
     try:
         with path.open(encoding="utf-8") as stream:
             raw: object = yaml.safe_load(stream)
-    except FileNotFoundError:
-        raise ConfigError(config_not_found(path)) from None
+    except (FileNotFoundError, NotADirectoryError):
+        raise ConfigNotFoundError(config_not_found(path)) from None
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"Cannot read config file: {path} ({type(exc).__name__})") from None
     except yaml.YAMLError as exc:
         raise ConfigError(_parse_error(exc)) from None
+    except (ValueError, RecursionError):
+        # Valid YAML whose value cannot be built, e.g. a timestamp in month 13; never echo the text.
+        raise ConfigError("Error parsing config") from None
     settings = _normalize_config(raw)
     if settings is None:
         raise ConfigError(_INVALID_SHAPE)

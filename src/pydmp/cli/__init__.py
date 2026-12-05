@@ -13,7 +13,7 @@ try:
     import click
 
     from . import control, events, status, users
-    from ._config import ConfigError, load_settings
+    from ._config import ConfigError, ConfigNotFoundError, load_settings
     from ._render import SectionedGroup
     from ._runner import CliState
 except ImportError as exc:
@@ -53,8 +53,11 @@ def cli(ctx: click.Context, *, config: Path, quiet: bool, debug: bool) -> None:
     level = logging.DEBUG if debug else logging.WARNING if quiet else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _LOG.debug("CLI initialized (debug=%s, quiet=%s)", debug, quiet)
+    settings = None  # a missing file is fine here: 'listen' needs none, panel verbs report it
     try:
-        settings = load_settings(config) if config.exists() else None
+        settings = load_settings(config)
+    except ConfigNotFoundError:
+        pass
     except ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
     ctx.obj = CliState(config_path=config, settings=settings)

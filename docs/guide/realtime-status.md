@@ -65,13 +65,14 @@ The listener answers before anything is dispatched:
 |---|---|---|
 | Valid CRC, a `Z` event | ACK `STX <acct5> 0x06 CR` | yes, after the ACK |
 | Valid CRC, not a `Z` event (another dialect) | ACK | no |
-| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel resends) | no |
-| Not a frame (no STX, short or malformed header) | none, one WARNING | no |
+| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel is expected to resend **[bench]**); a WARNING for the first on a connection | no |
+| Not a frame (no STX, short or malformed header) | none; a WARNING for the first on a connection | no |
 
 Events wait in a bounded queue (`queue_size=256`); when it is full the oldest event is dropped and one WARNING
 is logged per overflow. At most `max_connections` (8) panel connections are served at once, a line longer than
-1024 bytes without CR closes its connection, and a connection that sends no complete line for `idle_timeout`
-seconds (300) is closed; the panel reconnects for its next event. Whether the panel keeps an idle connection
+1024 bytes without CR closes its connection, and a connection that sends no valid frame for `idle_timeout`
+seconds (300) is closed; the panel reconnects for its next event. Each limit must be at least 1 (`idle_timeout`
+above 0), or the constructor raises `DMPInvalidParameterError`. Whether the panel keeps an idle connection
 open is not yet confirmed on a real panel **[bench]**.
 
 Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing the
@@ -95,7 +96,7 @@ replays when you update live state; `apply_event()` does unless you pass `includ
   `DMPServiceUserEvent` for `Zm`.
 - `area`/`area_number`/`area_name`, `zone`/`zone_number`/`zone_name`, `device`/`device_name` and
   `user`/`user_name` come from the `a`, `z`, `v` and `u` sub-messages; `qualifiers` from the `e` ones (`"AC"`:
-  all areas armed).
+  all areas armed; the layout after the `e` is not given by the reference **[bench]**).
 - For `Zs` (system message) `system_code` is the number from the type field (`"070"`) and `system_text` its
   text when known.
 
@@ -123,7 +124,8 @@ panel.detach_status_server(server)
 
 Events whose account is not the panel's connected account are ignored, so several panels can share one
 listener. To apply events yourself, subscribe and call `panel.apply_event(event)`; it does no account
-filtering, so check `account_matches(event.account, account)` first. It returns whether a state changed.
+filtering, so check `account_matches(event.account, account)` first. It returns whether a state changed. A zone
+or area an event names is created if the panel holds none with that number yet, as `panel.zone(n)` does.
 
 | Event | State | Source |
 |---|---|---|

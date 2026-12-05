@@ -170,13 +170,15 @@ the supervisor or your own reconnect loop, not both.
    `ParsedEvent` and `parse_s3_message` from `pydmp` (unchanged) or from `pydmp.events.server`,
    `pydmp.events.model` and `pydmp.events.parser`.
 2. `DMPStatusServer` now verifies each frame's CRC-16/ARC. A frame with a bad CRC is answered with NAK
-   (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply.
+   (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply. The
+   first of each on a connection is logged as a WARNING, so frames that never verify are visible.
    Before 2.0 every line with an account was ACKed and delivered.
 3. Callbacks run after the ACK from a bounded queue (256 events by default, `queue_size=`); when it is
    full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its
    traceback and the other callbacks still run. At most `max_connections` (default 8) panel connections are
-   accepted at once, and a connection that sends no complete line for `idle_timeout` seconds (default 300)
-   is closed; the panel reconnects for its next event. Serial 3 frames are not authenticated (the CRC only
+   accepted at once, and a connection that sends no valid frame for `idle_timeout` seconds (default 300)
+   is closed; the panel reconnects for its next event. A limit below 1 (or `idle_timeout` not above 0)
+   raises `DMPInvalidParameterError`. Serial 3 frames are not authenticated (the CRC only
    detects corruption): restrict the listener with firewall rules or bind it to the interface facing the
    panel.
 4. `DMPStatusServer.register_callback()` is deprecated and will be removed in 3.0. Use

@@ -5,6 +5,7 @@ from typing import Final
 import click
 
 from .. import DMPPanel
+from ..exceptions import DMPInvalidParameterError
 from ..model.state import OutputState
 from ._render import Reporter
 from ._runner import panel_command
@@ -30,6 +31,20 @@ def _parse_areas(ctx: click.Context, param: click.Parameter, value: str) -> list
         return [int(item) for item in value.split(",") if item.strip()]
     except ValueError:
         raise click.BadParameter(f"not a comma-separated list of area numbers: {value!r}") from None
+
+
+def _parse_selector(ctx: click.Context, param: click.Parameter, value: str) -> str:
+    """Normalise ``OUTPUT`` (``1``, ``001``, ``D01``, ``F05``) to its selector before any panel is contacted.
+
+    Raises:
+        click.BadParameter: The value is not an output selector (``000``, ``F21`` and ``Z01`` among them).
+    """
+    del ctx, param
+    try:
+        # An unconnected panel's handle lookup applies the library's selector rules; nothing is sent.
+        return DMPPanel().output(int(value) if value.isascii() and value.isdigit() else value).selector
+    except DMPInvalidParameterError as exc:
+        raise click.BadParameter(str(exc)) from None
 
 
 @panel_command("arm")
@@ -81,11 +96,11 @@ async def set_zone_restore(panel: DMPPanel, out: Reporter, *, zone: int) -> None
 
 
 @panel_command("set-output")
-@click.argument("output", type=str)
+@click.argument("output", type=str, callback=_parse_selector)
 @click.argument("action", type=click.Choice([*_OUTPUT_MODES, "toggle"]))
 async def set_output(panel: DMPPanel, out: Reporter, *, output: str, action: str) -> None:
     """Control an output: a number (1, 001), a door (D01) or a favorite (F05)."""
-    handle = panel.output(int(output) if output.isascii() and output.isdigit() else output)
+    handle = panel.output(output)
     out.progress(f"Setting output {handle.selector} to {action}")
     if action == "toggle":
         await panel.get_outputs()  # toggle needs the state the panel reads back

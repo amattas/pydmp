@@ -35,14 +35,22 @@ async def _deliver[M](cb: Callable[[M], Awaitable[None]], msg: M) -> None:
     await cb(msg)
 
 
-def _hop[M](cb: Callable[[M], Awaitable[None]], runner: LoopThread) -> Callable[[M], Awaitable[None]]:
-    """A callback for the listener's loop that runs ``cb`` on the panel loop and returns at once."""
+type _Callback[M] = Callable[[M], Awaitable[None]]
+
+
+def _hop[M](cb: _Callback[M], runner: LoopThread, remove: Callable[[_Callback[M]], None]) -> _Callback[M]:
+    """A callback for the listener's loop that runs ``cb`` on the panel loop and returns at once.
+
+    Once the facade is closed it ``remove``s itself from the listener, so a hop registered while ``close()``
+    ran on another thread cannot outlive the facade.
+    """
 
     async def hop(msg: M) -> None:
         try:
             future = runner.submit(_deliver(cb, msg))
-        except DMPConnectionError as error:
-            _LOGGER.warning("Status event dropped: %s", type(error).__name__)
+        except DMPConnectionError:
+            remove(hop)
+            _LOGGER.debug("Status listener detached from a closed sync panel")
             return
         future.add_done_callback(_log_failure)
 
@@ -59,7 +67,7 @@ class _LoopHopServer:
 
     def register_callback(self, cb: EventCallback) -> None:
         """Register a hop on the real listener that submits ``cb`` to the panel loop without waiting."""
-        hop = _hop(cb, self._runner)
+        hop = _hop(cb, self._runner, self._server.remove_callback)
         self._hops[cb] = hop
         self._server.register_callback(hop)
 
@@ -70,17 +78,17 @@ class _LoopHopServer:
 
     def detach_all(self) -> None:
         """Remove every hop from the real listener, which may outlive the closed facade."""
-        for hop in self._hops.values():
+        while self._hops:  # popitem: safe against a concurrent register or a second close()
+            _, hop = self._hops.popitem()
             self._server.remove_callback(hop)
-        self._hops.clear()
 
 
 def _teardown(runner: LoopThread, panel: DMPPanel, listeners: dict[EventSource, _LoopHopServer]) -> None:
     """Disconnect (log out) as the loop stops, then detach every listener; never references the facade."""
     runner.close(release=panel.disconnect)
-    for hop_server in listeners.values():
+    while listeners:  # popitem: safe against a concurrent attach or a second close()
+        _, hop_server = listeners.popitem()
         hop_server.detach_all()
-    listeners.clear()
 
 
 @final

@@ -145,8 +145,8 @@ async def iter_resend_last[T, K: Hashable](
     """Walk a stateless query by re-sending it from the last record (``?WA<last+1>``, ``?WQ<last>``).
 
     The walk stops after an end page, when ``walk.step`` returns ``None``, or (``walk.end_on_repeat``) on a
-    page with neither a new key nor a malformed record; a page with malformed records steps from ``walk.resume`` when it gives a
-    key. The spec's cursor group, if any, is held for the whole walk.
+    page with neither a new key nor a malformed record; a page with malformed records steps from
+    ``walk.resume`` when it gives a key. The spec's cursor group, if any, is held for the whole walk.
 
     Args:
         session: The logged-in session.

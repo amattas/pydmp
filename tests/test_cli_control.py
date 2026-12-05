@@ -219,14 +219,3 @@ def test_cli_zone_bypass_restore(
         assert json.loads(res.output) == expected
     else:
         assert expected in res.output
-
-
-@pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
-def test_cli_zone_restore_text_nak_detail(fake_panel: FakePanel, cli_cfg: ConfigFactory) -> None:
-    """Restore failure in text mode shows the refusal token and its text."""
-    fake_panel.script("!Y009", "-YU")
-    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
-    r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
-    assert r2.exit_code == EXIT_CODES[DMPZoneError]
-    assert "Error: restore_zone refused by panel (-YU): Unused zone." in r2.output

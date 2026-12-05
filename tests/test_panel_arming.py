@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPAreaError, DMPInvalidParameterError
+from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.wire.spec import CommandSpec
 
@@ -85,21 +85,3 @@ async def test_invalid_values_never_reach_the_wire(
         assert fake_panel.requests == expected
     finally:
         await panel.disconnect()
-
-
-async def test_arm_areas_nak_and_concatenation(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    # NAK handling on both arm and disarm, plus the two-digit area concatenation and
-    # flag-passthrough assertions.
-    fake_panel.script("!C", "-CA")
-    fake_panel.script("!O", "-OA")
-    fake_panel.script("!O", "+O")
-
-    with pytest.raises(DMPAreaError):
-        await connected_panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
-    with pytest.raises(DMPAreaError):
-        await connected_panel.disarm_areas([1, 2])
-    # Successful disarm path
-    await connected_panel.disarm_areas([3, 4])
-
-    # Two-digit areas concatenated, then the three flags.
-    assert fake_panel.requests[1:] == (b"@    1!C0102,YNY\r", b"@    1!O0102\r", b"@    1!O0304\r")

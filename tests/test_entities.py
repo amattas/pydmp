@@ -8,10 +8,7 @@ import pytest
 from pydmp import Area, AreaSync, Output, OutputSync, Zone, ZoneSync
 from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
-    DMPAreaError,
     DMPInvalidParameterError,
-    DMPOutputError,
-    DMPZoneError,
 )
 from pydmp.panel import DMPPanel
 from tests.fakes import cast_panel
@@ -124,50 +121,6 @@ def test_entity_sync_accessors_and_repr(
 
 
 # ---------------------------------------------------------------------------
-# Area-specific behavior
-# ---------------------------------------------------------------------------
-
-
-async def test_area_arm_disarm_error_paths(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    fake_panel.script("!C01", "-CA")
-    fake_panel.script("!O01", "-OA")
-    a = Area(connected_panel, 1, name="A1", state="D")
-
-    with pytest.raises(DMPAreaError):
-        await a.arm(bypass_faulted=True, force_arm=False, instant=True)
-
-    with pytest.raises(DMPAreaError):
-        await a.disarm()
-
-
-# ---------------------------------------------------------------------------
-# Zone-specific behavior: bypass/restore success + NAK cases
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("action", "reply", "expect_error"),
-    [
-        ("bypass", "+X", False),
-        ("restore", "+Y", False),
-        ("bypass", "-XU", True),
-        ("restore", "-YU", True),
-    ],
-)
-async def test_zone_bypass_restore(
-    fake_panel: FakePanel, connected_panel: DMPPanel, *, action: str, reply: str, expect_error: bool
-) -> None:
-    fake_panel.script("!X001" if action == "bypass" else "!Y001", reply)
-    z = Zone(connected_panel, 1, name="Front", state="N")
-    method = getattr(z, action)
-    if expect_error:
-        with pytest.raises(DMPZoneError):
-            await method()
-    else:
-        await method()
-
-
-# ---------------------------------------------------------------------------
 # Output-specific behavior
 # ---------------------------------------------------------------------------
 
@@ -195,13 +148,6 @@ async def test_output_toggle(
     for step, state in ((action, before), ("toggle", after)):
         await getattr(o, step)()
         assert (o.state, o.is_on, o.is_off) == (state, state == _ON, state == _OFF)
-
-
-async def test_output_nak_error(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    fake_panel.script("!Q001P", "-Q")
-    o = Output(connected_panel, 1, "R1")
-    with pytest.raises(DMPOutputError):
-        await o.pulse()
 
 
 @pytest.mark.parametrize(

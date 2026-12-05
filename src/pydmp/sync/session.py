@@ -4,7 +4,7 @@ import logging
 import weakref
 from typing import Self, final
 
-from ..exceptions import DMPConnectionError
+from ..exceptions import DMPCommandError, DMPConnectionError, DMPProtocolError
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
@@ -57,12 +57,12 @@ class DMPTransportSync:
     """Blocking `Session.expect_data` (same arguments, result and errors)."""
 
     def connect(self) -> None:
-        """Open the connection and log in (``!V2``; the login reply is not checked yet).
+        """Open the connection and log in (``!V2``; the login reply is not checked yet); a no-op when connected.
 
         Raises:
-            DMPConnectionError: If the connection fails or the facade is closed.
+            DMPConnectionError: If the connection fails, the facade is closed, or the login reply is not a
+                login reply (the cause is chained and the connection is closed).
             DMPTimeoutError: If the connection or the login reply times out.
-            DMPInvalidResponseError: If the login reply is not a login reply.
         """
         self._runner.run(self._open())
 
@@ -87,7 +87,7 @@ class DMPTransportSync:
             This session.
 
         Raises:
-            DMPConnectionError: If the connection fails.
+            DMPConnectionError: If the connection fails, or the login reply is not a login reply.
             DMPTimeoutError: If the connection or the login reply times out.
         """
         self.connect()
@@ -103,8 +103,14 @@ class DMPTransportSync:
             self.close()
 
     async def _open(self) -> None:
+        if self._target.is_connected:
+            return
         await self._target.open(self._host, self._port, timeout=self._timeout)
-        await self._target.login(self._remote_key)
+        try:
+            await self._target.login(self._remote_key)
+        except (DMPCommandError, DMPProtocolError) as exc:
+            await self._target.close()
+            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
 
     async def _close(self) -> None:
         try:

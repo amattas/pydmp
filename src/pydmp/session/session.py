@@ -55,8 +55,17 @@ def _check_reply(spec: CommandSpec, reply: Reply) -> None:
         raise DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply that answers another command")
 
 
-def _refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError]) -> DMPError:
-    """The one exception for a reply that is not the success ``spec`` expects (the single raise site)."""
+def refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> DMPError:
+    """The one exception for a reply that is not the success ``spec`` expects (the single raise site).
+
+    Args:
+        spec: The command the reply answers.
+        reply: The reply.
+        error: The exception a ``-`` refusal maps to (``-CS``/``-CL`` always map to ``DMPArmRefusedError``).
+
+    Returns:
+        The exception to raise.
+    """
     if isinstance(reply, Nak):
         return (DMPArmRefusedError if reply.code in _ARM_REFUSALS else error)(spec.name, reply)
     if isinstance(reply, Rejected):
@@ -133,12 +142,15 @@ class Session:
         Raises:
             DMPInvalidParameterError: If the key is not at most 8 printable ASCII bytes (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
-            DMPInvalidResponseError: If the reply is not a login reply.
+            DMPSessionExpiredError: If the panel answers ``+V``.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPCommandNAKError: If the panel answers another ``-`` token (e.g. ``-VV``).
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
         reply = await self.request(registry.LOGIN.build(key=remote_key))
-        if not isinstance(reply, LoginAccepted | LoginRefused):
-            raise DMPInvalidResponseError(f"login: a {type(reply).__name__} reply")
-        return reply
+        if isinstance(reply, LoginAccepted | LoginRefused):
+            return reply
+        raise refusal(registry.LOGIN, reply) from None
 
     async def logout(self) -> None:
         """Send ``!V0`` (the panel answers ``+V``).
@@ -257,4 +269,4 @@ class Session:
         reply = await self.request(request)
         if isinstance(reply, kind):
             return reply
-        raise _refusal(request.spec, reply, error) from None
+        raise refusal(request.spec, reply, error) from None

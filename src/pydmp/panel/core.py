@@ -7,8 +7,8 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
-from ..session.session import Session
+from ..exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError
+from ..session.session import Session, refusal
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 from ..wire.replies import SessionClosed
@@ -56,7 +56,8 @@ class _PanelCore:
         """Connect to panel and log in.
 
         A login refusal (``-VC``, ``-VA``, ``-VB``, ``-VU``) is not detected yet: the session stays open,
-        as in 1.x.
+        as in 1.x. A reply that is not a login reply (``--``, ``+V``, an undecodable banner) fails the
+        connect and closes the connection.
 
         Args:
             host: Panel IP address or hostname
@@ -64,8 +65,9 @@ class _PanelCore:
             remote_key: Remote key for authentication
 
         Raises:
-            DMPConnectionError: If the connection fails, or another live panel instance holds the same
-                host, port and account.
+            DMPConnectionError: If the connection fails, the login reply is not a login reply (the decoded
+                error is the ``__cause__``; ``+V`` raises ``DMPSessionExpiredError``), or another live panel
+                instance holds the same host, port and account.
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
                 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -85,13 +87,32 @@ class _PanelCore:
                 "Only one connection is allowed."
             )
         self._session = session
-        await session.open(host, self.port, timeout=self.timeout)
-        _LOGGER.info("Authenticating panel session")
-        await session.login(remote_key)
+        try:
+            await self._open_and_login(session, host, remote_key)
+        except BaseException:
+            # Never leave a half-open, not-logged-in session behind: a retry must log in again.
+            self._session = None
+            await session.close()
+            raise
         self._crypto = DMPCrypto(int(account), remote_key)
         _ACTIVE_CONNECTIONS.add(key)
         self._active_key = key
         _LOGGER.info("Panel connected")
+
+    async def _open_and_login(self, session: Session, host: str, remote_key: str) -> None:
+        """Open ``session`` and log in; a reply that is not a login reply is a failed connection.
+
+        Raises:
+            DMPConnectionError: If the connection or the login fails (a reply that is not a login reply
+                is chained as the cause).
+            DMPTimeoutError: If the connection attempt or the login reply times out.
+        """
+        await session.open(host, self.port, timeout=self.timeout)
+        _LOGGER.info("Authenticating panel session")
+        try:
+            await session.login(remote_key)
+        except (DMPCommandError, DMPProtocolError) as exc:
+            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
 
     async def disconnect(self) -> None:
         """Disconnect from panel.
@@ -196,8 +217,9 @@ class _PanelCore:
             DMPTimeoutError: If no reply arrives in time.
             DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """
-        if isinstance(await self._require_session().request(request), SessionClosed):
-            raise DMPSessionExpiredError("keep_alive: the panel session is not logged in (+V)")
+        reply = await self._require_session().request(request)
+        if isinstance(reply, SessionClosed):
+            raise refusal(request.spec, reply) from None
 
 
 async def _notify(callback: DisconnectCallback | None, error: Exception) -> None:

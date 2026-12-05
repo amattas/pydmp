@@ -83,8 +83,11 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    and is never used for a library error. Scripts that tested for exit 1 should test for non-zero or the
    specific code.
 
-The panel login is unchanged in this release: a refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not
-detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for it.
+A refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not detected by `connect()`; a later 2.0 release
+raises `DMPAuthenticationError` for it. A login reply that is not a login reply at all (`--`, a bare `+V`,
+an undecodable banner) now makes `connect()` raise `DMPConnectionError` (the decoded error is its
+`__cause__`; `+V` raises `DMPSessionExpiredError`) and close the connection, so a retry logs in again; 1.x
+counted it as a successful login.
 
 ## Removed Aliases
 

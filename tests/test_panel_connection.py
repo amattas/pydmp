@@ -23,9 +23,7 @@ if TYPE_CHECKING:
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
-async def test_disconnect_releases_guard_after_socket_drop(
-    fake_panel: FakePanel, path: str
-) -> None:
+async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
@@ -121,9 +119,7 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
-async def test_keepalive_failure_disconnects_and_notifies(
-    fake_panel: FakePanel, mode: str
-) -> None:
+async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback
     # errors are swallowed) and end the loop.
@@ -143,9 +139,7 @@ async def test_keepalive_failure_disconnects_and_notifies(
     async def record_async(exc: Exception) -> None:
         record(exc)
 
-    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[
-        mode
-    ]
+    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
     fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
     await p.start_keepalive(1.0, on_disconnect=callback)
     task = p._keepalive_task

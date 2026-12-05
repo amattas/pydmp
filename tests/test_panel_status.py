@@ -347,8 +347,9 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         _scan(
             "inventory (Inventory ?WX: slow; its 60 s spec timeout beats the 0.1 s session default; status cursor)",
             ScanCase(
-                Scenario(inventory=(2, 3, 25, 4, 7)),
-                inventory=Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7)),
+                # The areas and zones counts are the scenario's programmed areas and zones ("not capacity").
+                Scenario(areas=_MANY_AREAS, zones=(), inventory=(25, 4, 7)),
+                inventory=Inventory(areas=13, zones=0, users=25, unlabelled=(4, 7)),
                 delay=("?WX", 0.2),
                 timeout=0.1,
                 sent={"?WX": ("?WX",), "?WS": ("?WS",)},

@@ -69,8 +69,9 @@ the `DMPConnectionError`. A refused login raises `DMPAuthenticationError`; ask f
 `exc.requires_reauth` is true, and retry later for `AuthFailure.BUSY` or `NOT_ALLOWED`.
 
 `PanelSupervisor` does the reconnecting for you: after a lost connection it retries after 10, 20, 40, …
-up to 300 seconds, logs in again at once after a `+V`, stops on a wrong key or account (`AUTH_FAILED`) and
-reports every availability change.
+up to 300 seconds, logs in again at once after a `+V` that ends a session older than the first delay,
+stops on a wrong key or account (`AUTH_FAILED`) and reports every availability change. A connection lost
+again while `resync` or an availability callback still runs starts the next retry.
 
 ```python
 from pydmp import Availability, DMPError, DMPPanel, PanelCredentials, PanelSupervisor
@@ -89,7 +90,9 @@ async with PanelSupervisor(panel, credentials, resync=panel.refresh) as supervis
 ```
 
 `start()` (or entering the `async with`) connects once and raises if that fails; `stop()` (or leaving it)
-cancels any reconnect and disconnects. `resync` runs after every reconnect.
+cancels any reconnect and disconnects, also when called from an availability callback. `resync` runs after
+every reconnect; an exception from it counts as a failed attempt. `Backoff` rejects delays that never back
+off (`DMPInvalidParameterError`).
 
 ## Disconnect
 

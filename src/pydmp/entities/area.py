@@ -112,12 +112,14 @@ class Area:
         Args:
             bypass_faulted: Bypass faulted zones (default: False)
             force_arm: Force arm bad zones (default: False)
-            instant: Remove entry/exit delays; None sends N, like False.
+            instant: Remove entry/exit delays; None sends N, like False. Its effect depends on the panel's
+                Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Raises:
             DMPArmRefusedError: If faulted zones stopped the arm.
             DMPAreaError: If the panel refuses the command.
-            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
+                established, **[bench]**, docs/protocol.md open item 3).
             DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info(

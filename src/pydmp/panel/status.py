@@ -261,7 +261,8 @@ class StatusMixin(_PanelCore):
     async def update_output_status(self) -> None:
         """Fetch output status from panel (``?WQ001``, up to 11 rows) and update known outputs.
 
-        Paging past the first page arrives with the ``?WQ`` resend loop.
+        Paging by re-sending ``?WQ<last selector>`` is **[bench]** (docs/protocol.md open item 4) and
+        arrives later. A row whose selector is not ASCII digits in 1-999 is skipped.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -270,5 +271,14 @@ class StatusMixin(_PanelCore):
         """
         reply = await self._require_session().expect_data(registry.OUTPUT_STATUS.build(output=1))
         for selector, out in parse_outputs(reply.payload).outputs.items():
-            if selector.isdigit():
-                self._registry.output(int(selector)).update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)
+            if (number := _output_number(selector)) is not None:
+                self._registry.output(number).update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)
+
+
+def _output_number(selector: str) -> int | None:
+    """The 1-999 number of a ``*WQ`` row, or ``None`` (logged, never the row) for a malformed one."""
+    digits = selector.strip()
+    if digits.isascii() and digits.isdigit() and 1 <= int(digits) <= _OUTPUT_MAX:
+        return int(digits)
+    _LOGGER.debug("Skipping an output row with a malformed number")
+    return None

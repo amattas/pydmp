@@ -115,6 +115,9 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(_bypass, ("!X001", "--"), DMPCommandRejectedError, {"command": "bypass_zone"}, id="--"),
         pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, id="+V"),
         pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, id="arm answered +X (desync)"),
+        pytest.param(
+            _bypass, ("!X001", "-CS" + _FAULTED), DMPInvalidResponseError, {}, id="bypass answered -CS (desync)"
+        ),
         pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, id="Zone.bypass after drop"),
         pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, id="zone-bypass-ack (Zone.bypass sends !X005)"),
         pytest.param(_zone_5_restore, ("!Y005", "+Y"), None, {}, id="zone-restore-ack (Zone.restore sends !Y005)"),

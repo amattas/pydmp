@@ -445,33 +445,61 @@ async def test_deprecated_aliases(connected_panel: DMPPanel, alias: str) -> None
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_state"),
+    ("mode", "expected_state", "extra"),
     [
-        ("T", "TP"),
-        ("P", "PL"),
-        ("O", "OF"),
-        ("S", "ON"),
-        ("W", "MO"),
-        ("A", "MO"),
-        ("a", "MO"),
-        ("t", "MO"),
+        ("T", "TP", ""),
+        ("P", "PL", ""),
+        ("O", "OF", ""),
+        ("S", "ON", ""),
+        ("W", "MO", ""),
+        ("A", "MO", ""),
+        ("a", "MO", ""),
+        ("t", "MO", ""),
+        # A selector that is not three ASCII digits (latin-1 superscript two) is skipped.
+        pytest.param("S", "ON", "0\xb22SODD\x1e", id="non-ASCII selector skipped"),
+        # Output 000 does not exist: a panel row naming it is skipped, not a caller's parameter error.
+        pytest.param("S", "ON", "000SZERO\x1e", id="selector 000 skipped"),
     ],
 )
 async def test_update_output_status_maps_modes(
     fake_panel: FakePanel,
     connected_panel: DMPPanel,
+    *,
     mode: str,
     expected_state: str,
+    extra: str,
 ) -> None:
-    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e---")
+    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e{extra}---")
     await connected_panel.update_output_status()
     o1 = await connected_panel.get_output(1)
     assert o1._state == expected_state
+    assert set(connected_panel.outputs) == {1}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param("L1x1NBAD", id="non-digit zone"),
+        pytest.param("L\xb2\xb2\xb2NBAD", id="non-ASCII zone"),
+        pytest.param("L000NBAD", id="zone 000"),
+        pytest.param("A000DBAD", id="area 000"),
+        pytest.param("A 33DBAD", id="area 33"),
+    ],
+)
+async def test_update_status_skips_malformed_numbers(
+    fake_panel: FakePanel, connected_panel: DMPPanel, row: str
+) -> None:
+    # A *WB number that is not ASCII digits in range is a bad panel row: it is skipped, never raised
+    # as a bare ValueError or as the caller's DMPInvalidParameterError.
+    fake_panel.script("?WB**Y001", f"*WBA001DHOUSE\x1eL001NFRONT\x1e{row}\x1e-")
+    await connected_panel.refresh()
+    assert set(connected_panel.zones) == {1}  # areas come from ?WA
 
 
 async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     await connected_panel.update_output_status()
-    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
+    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging is [bench], open
+    # item 4, and arrives later).
     assert _bodies(fake_panel) == [b"?WQ001"]
 
 

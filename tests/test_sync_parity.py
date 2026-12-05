@@ -3,21 +3,25 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import inspect
 import threading
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
+from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
+from pydmp.exceptions import DMPConnectionError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
+from pydmp.sync.panel import _LoopHopServer
 from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
-from pydmp.wire.replies import Ack
+from pydmp.wire.replies import Ack, Data
 from tests.fakes import wait_until
 
 if TYPE_CHECKING:
@@ -88,7 +92,13 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
         problems.append(f"{sync_name}: deprecated on one side only")
     if _marks(async_member) != _marks(sync_member):
         problems.append(f"{sync_name}: __pydmp_* attributes differ")
-    hand_written = callable(sync_member) and not hasattr(sync_member, "__wrapped__") and name not in case.aliases
+    wrapped = getattr(sync_member, "__wrapped__", None)
+    if name not in case.aliases and wrapped is not None and wrapped is not async_member:
+        problems.append(f"{sync_name} delegates to {wrapped.__qualname__}")
+    mirrored = getattr(getattr(sync_member, "_get", None), "__self__", None)
+    if isinstance(async_member, property) and mirrored is not async_member:
+        problems.append(f"{sync_name} mirrors another attribute")
+    hand_written = callable(sync_member) and wrapped is None and name not in case.aliases
     if hand_written and inspect.signature(async_member) != inspect.signature(sync_member):
         problems.append(f"{sync_name}: signature differs")
     return problems
@@ -125,22 +135,49 @@ def _panel_control(fake: FakePanel) -> None:
         assert panel.arm_areas([1], instant=True) == ArmResult(areas=(1,), bypassed=False, forced=False)
         panel.bypass_zone(1)
     assert not panel.is_connected
+    with pytest.raises(AttributeError, match="read-only"):  # a mirror, as the 1.x property was
+        panel.is_connected = True
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
 
 
 def _panel_keepalive(fake: FakePanel) -> None:
     notified: list[threading.Thread] = []
     panel = _panel(fake)
+
+    def on_disconnect(_: Exception) -> None:
+        notified.append(threading.current_thread())
+        panel.close()  # allowed on the loop thread: it only stops the loop
+
     try:
         # The next !H after the drop goes out one (minimum) interval later; it fails and disconnects.
-        panel.start_keepalive(interval=1, on_disconnect=lambda _: notified.append(threading.current_thread()))
+        panel.start_keepalive(interval=1, on_disconnect=on_disconnect)
         wait_until(lambda: b"!H" in _bodies(fake))
         fake.drop()
         wait_until(lambda: notified)
         assert notified == [panel._runner._thread]
-        assert not panel.is_connected
+        wait_until(lambda: not panel._runner._thread.is_alive())
+        assert not panel._target.is_connected
     finally:
         panel.close()
+
+
+def _panel_close_releases(fake: FakePanel) -> None:
+    # close() without disconnect() logs out and frees (host, port, account) for the next connection.
+    _panel(fake).close()
+    # A facade dropped without close() after a getter (shims cached) is finalized by refcount on the
+    # dropping thread, not left to a cyclic GC pass that may fire on any thread.
+    dropped = _panel(fake)
+    dropped.get_area(1)
+    gone = weakref.ref(dropped)
+    gc.disable()
+    try:
+        del dropped
+        assert gone() is None
+    finally:
+        gc.enable()
+    with _panel(fake) as panel:
+        assert panel.is_connected
+    assert [body for body in _bodies(fake) if body.startswith(b"!V")] == [b"!V2ABCD1234", b"!V0"] * 3
 
 
 def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
@@ -153,9 +190,10 @@ def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
     zone, output = panel.get_zone(1), panel.get_output(1)
     zone.bypass_sync()
     output.turn_on_sync()
-    same = panel.get_area(1) is areas[0]
     shims = [(shim.number, shim.name, shim.state, repr(shim)) for shim in (areas[0], zone, output)]
-    seen = (state, same, shims)
+    output.toggle_sync()  # 1.x local state: on, so the toggle turns it off
+    same = panel.get_area(1) is areas[0]
+    seen = (state, same, shims, output.is_off)
     panel.disconnect()
     panel.close()
     return seen
@@ -166,6 +204,7 @@ def _legacy_script(fake: FakePanel) -> None:
     fake.script("!C01", "+C")
     fake.script("!X001", "+X")
     fake.script("!Q001S", "+Q")
+    fake.script("!Q001O", "+Q")
     with pytest.warns(DeprecationWarning, match=r"_sync\(\) is deprecated; use DMPPanelSync\.") as record:
         seen = _run_1x_script(fake)
     assert seen == (
@@ -174,16 +213,35 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            (1, "Output 1", "unknown", "<OutputSync 1: Output 1 (unknown)>"),
+            (1, "Output 1", "ON", "<OutputSync 1: Output 1 (ON)>"),
         ],
+        True,
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [
         "AreaSync.arm_sync()",
         "AreaSync.get_state_sync()",
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
+        "OutputSync.toggle_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
+    # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
+    advertised = {
+        name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation
+        for name in ("get_areas", "get_area", "get_zones", "get_zone", "get_outputs", "get_output")
+    }
+    assert advertised == {
+        "get_areas": list[AreaSync],
+        "get_area": AreaSync,
+        "get_zones": list[ZoneSync],
+        "get_zone": ZoneSync,
+        "get_outputs": list[OutputSync],
+        "get_output": OutputSync,
+    }
+
+
+async def _ignore(_: S3Message) -> None:
+    pass
 
 
 class _ListenerDouble:
@@ -221,7 +279,16 @@ def _panel_status_server(fake: FakePanel) -> None:
         wait_until(lambda: b"?P=0000" in _bodies(fake))
         panel.detach_status_server(listener)
         assert listener.callbacks == []
+        panel.attach_status_server(listener)
+    assert listener.callbacks == []  # leaving the block detaches what is still attached
+    with pytest.raises(DMPConnectionError, match="closed"):
+        panel.attach_status_server(listener)
+    assert panel._listeners == {}  # the refused attach leaves nothing for a teardown that already ran
     assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
+    # A hop registered while close() runs on another thread removes itself at its first message.
+    _LoopHopServer(listener, panel._runner).register_callback(_ignore)
+    listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
+    assert listener.callbacks == []
 
 
 def _transport_request(fake: FakePanel) -> None:
@@ -229,14 +296,28 @@ def _transport_request(fake: FakePanel) -> None:
     idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
     idle.disconnect()  # never connected: the failed logout is logged, not raised
     idle.close()
+    # As DMPPanel.connect: a reply that is not a login reply (--, +V) is a DMPConnectionError, not a typed
+    # refusal, and the socket is closed.
+    for login_reply in ("--", "+V"):
+        fake.script("!V2", login_reply)
+        refused = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0)
+        with pytest.raises(DMPConnectionError) as caught:
+            refused.connect()
+        assert type(caught.value) is DMPConnectionError
+        assert not refused.is_connected
+        refused.close()
     with DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0) as transport:
         # Login !V2: the key goes out as exactly 8 bytes, right-padded with spaces.
-        assert fake.requests == (b"@    1!V2TESTKEY \r",)
+        assert fake.requests == (b"@    1!V2TESTKEY \r",) * 3
         assert transport.is_connected
+        transport.connect()  # already connected: a no-op, as in 1.x
+        # A ?WA/?WB/?WX request holds the status cursor for that one call, as send_command() did.
+        areas = transport.request(registry.AREA_STATUS.build(area=1))
         reply = transport.request(registry.SENSOR_RESET.build(selector="001"))
+    assert isinstance(areas, Data)
     assert reply == Ack(AckCode.E)
     assert not transport.is_connected
-    assert fake.requests[1:] == (b"@    1!E001\r", b"@    1!V0\r")
+    assert fake.requests[3:] == (b"@    1?WA01\r", b"@    1!E001\r", b"@    1!V0\r")
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -245,6 +326,7 @@ def _transport_request(fake: FakePanel) -> None:
     [
         pytest.param(_panel_control, None, id="panel-control"),
         pytest.param(_panel_keepalive, None, id="panel-keepalive"),
+        pytest.param(_panel_close_releases, None, id="panel-close-releases"),
         pytest.param(_panel_status_server, None, id="panel-status-server"),
         pytest.param(_legacy_script, None, id="legacy-script"),
         pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),

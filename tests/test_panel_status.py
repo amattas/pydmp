@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanel
-from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
-from pydmp.model.snapshot import AreaInfo, ZoneInfo
-from pydmp.model.state import AreaState, ZoneState
+from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.model.snapshot import AreaInfo, OutputInfo, ZoneInfo
+from pydmp.model.state import AreaState, OutputState, ZoneState
 from pydmp.sync._adapter import _sync
-from pydmp.testing import FakeArea, FakeZone, Scenario
+from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -55,10 +55,44 @@ _PAGED_AREAS = (
 )
 _PAGED_ZONES = (FakeZone(1, "FRONT", area=1), FakeZone(2, "BACK", area=11))
 _TOP_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(22, 33))
+# Outputs ?WQ<sss>: 14 outputs in walk order (1-6, 450-474, 480-499, 500+, then doors), listed out of order
+# so the order comes from the panel; 11 rows a page, so ?WQ001, ?WQ501 (its first row repeats 501) and
+# ?WQD18 (only the repeated row: nothing new) end the walk.
+_MANY_OUTPUTS = (
+    FakeOutput("D17", "GATE", "S"),
+    FakeOutput("001", "SIREN", "S"),
+    FakeOutput("002"),
+    FakeOutput("003", "STROBE", "P"),
+    FakeOutput("004", "BELL", "T"),
+    FakeOutput("005", "LIGHT", "W"),
+    FakeOutput("006", "PANIC", "a"),
+    FakeOutput("450", "", "t"),
+    FakeOutput("451", "PORCH"),
+    FakeOutput("480", "SHED"),
+    FakeOutput("500", "LX 1"),
+    FakeOutput("501", "LX 2", "S"),
+    FakeOutput("D01", "FRONT DOOR"),
+    FakeOutput("D18", "DOCK"),
+)
+_WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "500", "501", "D01", "D17", "D18")
 
 
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
     return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
+
+
+def _outputs(*selectors: str) -> tuple[OutputInfo, ...]:
+    """The scenario's outputs in the given order, as the panel reads them back."""
+    by_selector = {output.selector: output for output in _MANY_OUTPUTS}
+    return tuple(
+        OutputInfo(
+            selector=selector,
+            number=int(selector) if selector.isdigit() else None,
+            name=by_selector[selector].name,
+            state=OutputState(by_selector[selector].state),
+        )
+        for selector in selectors
+    )
 
 
 def _areas(*areas: FakeArea) -> tuple[AreaInfo, ...]:
@@ -82,7 +116,9 @@ class ScanCase:
     scenario: Scenario
     zones: tuple[ZoneInfo, ...] | None = None
     areas: tuple[AreaInfo, ...] | None = None
+    outputs: tuple[OutputInfo, ...] | None = None
     error: type[Exception] | None = None
+    match: str | None = None  # the error message pattern
     sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
@@ -104,6 +140,34 @@ class _Recorder[T]:
     def __call__(self, payload: str) -> ScanPage[T]:
         self.payloads.append(payload)
         return self.decode(payload)
+
+
+async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
+    """Panel-agnostic facts of "Outputs ?WQ<sss>" (bench item 4), re-walking ``?WQ`` raw."""
+    from pydmp.session.paging import ResendWalk, iter_resend_last
+    from pydmp.wire import registry
+    from pydmp.wire.pages.scans import decode_wq_page
+
+    session = panel._session
+    assert session is not None
+    wq, resent = _Recorder(decode_wq_page), []
+
+    def step(last: str) -> str:
+        resent.append(last)
+        return last
+
+    walk = ResendWalk(key=lambda output: output.selector, step=step, decode=wq, max_pages=200)
+    walked = [
+        output async for page in iter_resend_last(session, registry.OUTPUT_STATUS, 1, walk) for output in page.records
+    ]
+    pages = [decode_wq_page(payload) for payload in wq.payloads]
+    selectors = [output.selector for output in snapshot.outputs]
+    # ?WQ001 first, then each request re-sends the last selector of the page before it.
+    assert resent == [page.records[-1].selector for page in pages[: len(resent)]]
+    assert len(pages) == len(resent) + 1 < 200  # the walk ended within the bound
+    assert len(selectors) == len(set(selectors))  # no selector repeats
+    assert selectors == [output.selector for output in walked]
+    assert all(isinstance(output.state, OutputState) for output in snapshot.outputs)
 
 
 async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
@@ -129,6 +193,7 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
     assert len(numbers) == len(set(numbers))  # no zone number repeats
     assert headers <= listed  # every ?WB header area is a ?WA area
     assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
+    await _assert_output_invariants(panel, snapshot)
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
@@ -152,9 +217,9 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         await _check_get_zones(panel, fake, case, case.zone_first)
         return
     if case.error is not None:
-        with pytest.raises(case.error, match="did not end within 200 pages"):
+        with pytest.raises(case.error, match=case.match):
             await panel.refresh()
-        assert (panel._last_snapshot, dict(panel.areas), dict(panel.zones)) == (None, {}, {})
+        assert (panel._last_snapshot, dict(panel.areas), dict(panel.zones), dict(panel.outputs)) == (None, {}, {}, {})
         return
     snapshot = await panel.refresh()
     assert panel._last_snapshot is snapshot
@@ -162,6 +227,11 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         assert snapshot.areas == case.areas
     if case.zones is not None:
         assert snapshot.zones == case.zones
+    if case.outputs is not None:
+        assert snapshot.outputs == case.outputs
+        # The live handles, keyed by selector, carry the read-back names and states.
+        handles = {selector: (output.name, output.state) for selector, output in panel.outputs.items()}
+        assert handles == {info.selector: (info.name, info.state) for info in case.outputs}
     if case.invariants:
         await _assert_scan_invariants(panel, snapshot)
 
@@ -190,6 +260,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ScanCase(
                 Scenario(),
                 error=DMPInvalidResponseError,
+                match="did not end within 200 pages",
                 sent={"?WB": ("?WB**Y001", *("?WB",) * 199)},
                 scripts=(("?WB", _PAGE),) * 201,
             ),
@@ -222,7 +293,28 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA)",
+            "outputs_multi_page (Outputs ?WQ<sss>: re-send the last selector, drop the repeat, stop when nothing new)",
+            ScanCase(
+                Scenario(outputs=_MANY_OUTPUTS),
+                outputs=_outputs(*_WALK_ORDER),
+                sent={"?WQ": ("?WQ001", "?WQ501", "?WQD18")},
+            ),
+        ),
+        _scan(
+            "outputs_none (Outputs ?WQ<sss>: no outputs, one empty page)",
+            ScanCase(Scenario(outputs=()), outputs=(), sent={"?WQ": ("?WQ001",)}),
+        ),
+        _scan(
+            "outputs_refused (a refused ?WQ fails refresh(); nothing is kept)",
+            ScanCase(
+                Scenario(),
+                error=DMPCommandRejectedError,
+                sent={"?WQ": ("?WQ001",)},
+                scripts=(("?WQ001", "--"),),
+            ),
+        ),
+        _scan(
+            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA, ?WQ re-send walk)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),
@@ -287,15 +379,30 @@ def _entities(panel: DMPPanel) -> tuple[set[tuple[int, str, str | None]], set[tu
 
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
-@pytest.mark.parametrize("alias", ["update_status"])
-async def test_deprecated_aliases(connected_panel: DMPPanel, alias: str) -> None:
-    # update_status() keeps its 1.x contract (a coroutine returning None) and leaves the live handles
-    # exactly as refresh() does.
+@pytest.mark.parametrize(
+    ("alias", "wq_reply"),
+    [
+        pytest.param("update_status", None, id="update_status"),
+        # hass-dmp reads no outputs: a failing ?WQ walk must not fail its area/zone update.
+        pytest.param("update_status", "--", id="update_status-no-wq"),
+    ],
+)
+async def test_deprecated_aliases(
+    fake_panel: FakePanel, connected_panel: DMPPanel, alias: str, wq_reply: str | None
+) -> None:
+    # update_status() keeps its 1.x contract (a coroutine returning None) and its 1.x scope (?WA + ?WB, no
+    # ?WQ), and leaves the area and zone handles exactly as refresh() does.
+    if wq_reply is not None:
+        fake_panel.script("?WQ001", wq_reply)
     assert inspect.iscoroutinefunction(getattr(DMPPanel, alias))
     with pytest.raises(TypeError):  # a _sync copy would warn on the loop thread under the async name
         _sync(getattr(DMPPanel, alias))
     assert await getattr(connected_panel, alias)() is None
     after_alias = _entities(connected_panel)
+    assert [body for body in _bodies(fake_panel) if body.startswith(b"?WQ")] == []
+    assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
+    if wq_reply is not None:
+        return
     snapshot = await connected_panel.refresh()
     expected = (
         {(area.number, area.name, area.state) for area in snapshot.areas},
@@ -343,7 +450,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
 
 
 # Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no
-# connection: connect, disconnect and stop_keepalive manage it; get_output(s) create handles locally;
+# connection: connect, disconnect and stop_keepalive manage it; get_output creates a handle locally;
 # check_code answers from its cache and reads a failed refresh as "not found".
 _IO_METHODS: dict[str, tuple[object, ...]] = {
     "refresh": (),
@@ -352,7 +459,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_area": (1,),
     "get_zones": (),
     "get_zone": (1,),
-    "update_output_status": (),
+    "get_outputs": (),
     "start_keepalive": (),
     "arm_areas": ([1],),
     "disarm_areas": ([1],),
@@ -368,7 +475,6 @@ _LOCAL_METHODS = frozenset(
         "connect",
         "disconnect",
         "stop_keepalive",
-        "get_outputs",
         "get_output",
         "check_code",
     }

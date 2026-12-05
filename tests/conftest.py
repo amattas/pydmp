@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -15,6 +16,9 @@ from .fakes import (
     install_fake_transport,
     make_user_code,
 )
+
+if TYPE_CHECKING:
+    from pydmp.testing import FakePanel, Scenario
 
 __all__ = [
     "FakeReader",
@@ -57,3 +61,35 @@ def cli_panel(monkeypatch: pytest.MonkeyPatch) -> Callable[[type[object]], None]
         monkeypatch.setattr(pydmp.cli._runner, "DMPPanel", panel_cls)
 
     return _install
+
+
+@pytest.fixture
+def make_fake_panel() -> Iterator[Callable[..., FakePanel]]:
+    """Factory for started :class:`pydmp.testing.FakePanel` instances.
+
+    Every fake is stopped at teardown, and none may have recorded a protocol violation (pipelined
+    requests, ``?WA``/``?WX`` inside a ``?WB`` scan): a test that provokes one must take it.
+    """
+    from pydmp.testing import FakePanel
+
+    started: list[FakePanel] = []
+
+    def _make(scenario: Scenario | None = None, *, nul: bool = True) -> FakePanel:
+        fake = FakePanel(scenario, nul=nul)
+        fake.start()
+        started.append(fake)
+        return fake
+
+    yield _make
+    for fake in started:
+        fake.stop()
+    assert [fake.take_violations() for fake in started] == [() for _ in started]
+
+
+@pytest.fixture
+def fake_panel(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> FakePanel:
+    """One started fake panel; indirect param: a ``Scenario`` or ``{"nul": bool}``."""
+    param = getattr(request, "param", None)
+    if isinstance(param, dict):
+        return make_fake_panel(nul=param["nul"])
+    return make_fake_panel(param)

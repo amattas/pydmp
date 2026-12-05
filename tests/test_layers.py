@@ -42,6 +42,7 @@ _DATA: Final = (
 _PURE: Final = (
     "pydmp.wire",
     "pydmp.crypto",
+    "pydmp.events",
     "pydmp.events.frame",
     "pydmp.events.parser",
     "pydmp.events.model",

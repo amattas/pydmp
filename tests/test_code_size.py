@@ -24,7 +24,6 @@ MAX_FUNCTION_LINES: Final = 50
 MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
 FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {
     "src/pydmp/crypto.py::DMPCrypto.encrypt_string": (12, 65),
-    "src/pydmp/status_parser.py::parse_s3_message": (10, 90),
 }
 
 

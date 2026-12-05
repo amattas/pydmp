@@ -14,20 +14,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+
+from .events.model import S3Message
+
+__all__ = ["DMPStatusServer", "S3Message"]
 
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass
-class S3Message:
-    """Parsed Serial 3 Z-frame."""
-
-    account: str
-    definition: str  # e.g., 'Za', 'Zq', 'Zc'
-    type_code: str | None  # e.g., 'BU', 'OP', 'ON', etc.
-    fields: list[str]  # raw fields split on '\\'
-    raw: str  # full raw line (ASCII)
 
 
 Callback = Callable[[S3Message], Awaitable[None] | None]

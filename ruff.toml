@@ -44,7 +44,6 @@ convention = "google"
 # baseline: PR 9
 "src/pydmp/const/strings.py" = ["ERA001", "RUF002"]
 # baseline: PR 10
-"src/pydmp/const/events.py" = ["D101", "ERA001", "RUF002", "RUF003"]
 # baseline: PR 10
 "src/pydmp/status_parser.py" = ["C901", "D202", "PLR0912", "PLR0915", "RUF002", "TC001"]
 # baseline: PR 10

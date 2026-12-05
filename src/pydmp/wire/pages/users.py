@@ -12,7 +12,8 @@ from ...crypto import row_seed, xor_secret_block
 from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserCode
-from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, RowLayout
+from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, NumberedPage, RowLayout
+from ..replies import Data
 
 _PIN_DIGITS: Final = 6
 _PROFILE_DIGITS: Final = 12
@@ -127,3 +128,14 @@ def decode_user_row(row: str, *, level: FirmwareLevel, account: int, key_term: i
             names the field and the user number only, and no cause is chained.
     """
     return _user(USER_ROWS.decode(row, level), account, key_term)
+
+
+def decode_user_page(data: Data, *, level: FirmwareLevel, account: int, key_term: int) -> NumberedPage[UserCode]:
+    """Decode one ``*P=`` page (red stub: every chunk is a row).
+
+    Raises:
+        DMPInvalidResponseError: If a row is malformed.
+    """
+    rows = [row for row in data.payload.split("\x1e") if row]
+    users = tuple(decode_user_row(row, level=level, account=account, key_term=key_term) for row in rows)
+    return NumberedPage(records=users, last_number=users[-1].number if users else None)

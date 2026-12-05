@@ -11,7 +11,8 @@ from typing import Final
 from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserProfile
-from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, RowLayout
+from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, NumberedPage, RowLayout
+from ..replies import Data
 
 _HEX: Final = frozenset("0123456789ABCDEF")
 _MASK_DIGITS: Final = 8
@@ -163,3 +164,14 @@ def decode_profile_row(row: str, *, level: FirmwareLevel) -> UserProfile:
             names the field and the profile number only, and no cause is chained.
     """
     return _profile(PROFILE_ROWS.decode(row, level))
+
+
+def decode_profile_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[UserProfile]:
+    """Decode one ``*U`` page (red stub: every chunk is a row).
+
+    Raises:
+        DMPInvalidResponseError: If a row is malformed.
+    """
+    rows = [row for row in data.payload.split("\x1e") if row]
+    profiles = tuple(decode_profile_row(row, level=level) for row in rows)
+    return NumberedPage(records=profiles, last_number=profiles[-1].number if profiles else None)

@@ -1,4 +1,5 @@
 import functools
+import logging
 import traceback
 from collections.abc import Callable
 from dataclasses import replace
@@ -10,8 +11,11 @@ from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
-from pydmp.wire.pages.profiles import decode_profile_row
-from pydmp.wire.pages.users import decode_user_row
+from pydmp.wire.layouts import NumberedPage
+from pydmp.wire.pages.profiles import decode_profile_page, decode_profile_row
+from pydmp.wire.pages.users import decode_user_page, decode_user_row
+from pydmp.wire.replies import Data
+from tests.pages import page_payload
 
 
 @pytest.mark.parametrize(
@@ -239,3 +243,48 @@ _profile = functools.partial(replace, _PROFILE)
 )
 def test_decode_profile_row(row: str, level: int, expected: UserProfile) -> None:
     assert decode_profile_row(row, level=FirmwareLevel(level)) == expected
+
+
+_MASKS_ROW = "004" + "C8000001" + "0F000000" + "000" + "00000000" + "-" * 16 + "000" + "000" + "000000000000" + "MASKS"
+_USER_NINE = _user(9, "2468", flags=(True, True, True), start="010125", name="NINE")
+
+
+def _user_page(data: Data) -> NumberedPage[UserCode]:
+    return decode_user_page(data, level=FirmwareLevel(213), account=_ACCOUNT, key_term=key_term(_KAT_ABCD.key))
+
+
+def _profile_page(data: Data) -> NumberedPage[UserProfile]:
+    return decode_profile_page(data, level=FirmwareLevel(213))
+
+
+# Reply "- tail" and "?P=": "*P=" + 0..2 rows + "----", where "----" is fill on every reply, never "more".
+@pytest.mark.parametrize(
+    ("decode", "body", "expected"),
+    [
+        pytest.param(_user_page, "*P=----", NumberedPage(records=(), last_number=None), id="p-empty"),
+        pytest.param(
+            _user_page,
+            "*P="
+            + _KAT_ABCD.row
+            + "\x1e"
+            + render_user_row(_USER_NINE, level=213, account=1, key="ABCD1234")
+            + "\x1e----",
+            NumberedPage(records=(_KAT_ABCD.user, _USER_NINE), last_number=9),
+            id="p-two-rows",
+        ),
+        # A malformed last row is counted, and its clear number still advances the pager.
+        pytest.param(
+            _profile_page,
+            "*U" + _MASKS_ROW + "\x1e" + "005G" + _MASKS_ROW[4:] + "\x1e----",
+            NumberedPage(records=(decode_profile_row(_MASKS_ROW, level=FirmwareLevel(213)),), last_number=5, skipped=1),
+            id="u-bad-row-skipped",
+        ),
+    ],
+)
+def test_decode_numbered_page(
+    caplog: pytest.LogCaptureFixture, decode: Callable[[Data], object], body: str, expected: object
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    root = "P=" if body.startswith("*P=") else "U"
+    assert decode(Data(root, page_payload(body, root))) == expected
+    assert caplog.records == []  # page decoders are pure: the panel logs the count

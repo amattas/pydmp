@@ -1,32 +1,29 @@
 """Session rules of the fake panel: what a logged-in or logged-out session answers (docs/protocol.md).
 
-Pure functions over a :class:`Session` and the :class:`Scenario`; the socket, the account check and
+Pure functions over a :class:`Connection` and the :class:`Scenario`; the socket, the account check and
 scripted replies stay in :mod:`pydmp.testing.server`.
 """
 
-import asyncio
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from .pages import EMPTY_WB, wa_page, wb_pages, wq_page
+from ._pages import EMPTY_WB, wa_page, wb_pages, wq_page
 from .scenario import Scenario
 
 Violate = Callable[[str], None]
 
 
 @dataclass(eq=False)
-class Session:
-    """Per-connection session state.
+class Connection:
+    """Session state of one client connection (no socket).
 
     Attributes:
-        writer: The client's stream.
         logged_in: Whether the session is logged in.
         wb_pages: Pages left in the current ``?WB`` scan; ``None`` once ``*WB-`` was sent.
     """
 
-    writer: asyncio.StreamWriter
     logged_in: bool = False
     wb_pages: deque[str] | None = None
 
@@ -36,12 +33,12 @@ class Session:
         self.wb_pages = None
 
 
-def answer(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def answer(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     """Reply bodies for one request body from the panel's own account.
 
     Args:
         scenario: Panel state.
-        session: The requesting session.
+        session: The requesting connection.
         body: Request after ``@AAAAA``, e.g. ``"!H"``.
         violate: Records a protocol violation.
 
@@ -57,7 +54,7 @@ def answer(scenario: Scenario, session: Session, body: str, violate: Violate) ->
     return handler(scenario, session, body, violate) if handler is not None else ["--"]
 
 
-def _login(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _login(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del violate
     if not scenario.login_allowed:
         session.reset()
@@ -68,22 +65,22 @@ def _login(scenario: Scenario, session: Session, body: str, violate: Violate) ->
         session.reset()
         return ["-VC"]
     session.logged_in = True
-    account = scenario.account.strip().zfill(5)
+    account = scenario.account_digits
     return ["+V02" + account + account * len(scenario.areas)]
 
 
-def _logout(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _logout(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del scenario, body, violate
     session.reset()
     return ["+V"]
 
 
-def _keep_alive(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _keep_alive(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del scenario, session, body, violate
     return ["*H"]
 
 
-def _zones(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _zones(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del violate
     if len(body) > 3:
         pages = wb_pages(scenario, body[3:])
@@ -96,29 +93,29 @@ def _zones(scenario: Scenario, session: Session, body: str, violate: Violate) ->
     return [session.wb_pages.popleft()]
 
 
-def _check_cursor(session: Session, body: str, violate: Violate) -> None:
+def _check_cursor(session: Connection, body: str, violate: Violate) -> None:
     if session.wb_pages is not None:
         # Framing/Session: ?WA, ?WB and ?WX share per-session cursor state.
         violate(f"{body[:3]} sent inside a ?WB scan (before its *WB-)")
 
 
-def _areas(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _areas(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     _check_cursor(session, body, violate)
     return [wa_page(scenario, body[3:]) or "--"]
 
 
-def _inventory(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _inventory(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del scenario
     _check_cursor(session, body, violate)
     return ["--"]  # ?WX is not modelled yet: generic reject.
 
 
-def _outputs(scenario: Scenario, session: Session, body: str, violate: Violate) -> list[str]:
+def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del session, violate
     return [wq_page(scenario, body[3:]) or "--"]
 
 
-_HANDLERS: Final[dict[str, Callable[[Scenario, Session, str, Violate], list[str]]]] = {
+_HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "!V2": _login,
     "!V0": _logout,
     "!H": _keep_alive,

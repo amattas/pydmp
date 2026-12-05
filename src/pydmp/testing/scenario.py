@@ -45,6 +45,22 @@ OUTPUT_STATES: Final = frozenset("OPSTWat")
 _OUTPUT_RANGES: Final = ((1, 6), (450, 474), (480, 499), (500, 999))
 
 
+def selector_key(selector: str) -> tuple[int, int] | None:
+    """Parse an output selector into its ``?WQ`` walk key (outputs first, then doors).
+
+    Args:
+        selector: ``sss`` (3 digits) or ``Dnn`` (door).
+
+    Returns:
+        ``(0, sss)`` or ``(1, nn)``, or ``None`` when the selector is malformed.
+    """
+    door = selector[:1] == "D"
+    digits = selector[1:] if door else selector
+    if len(digits) != (2 if door else 3) or not (digits.isascii() and digits.isdigit()):
+        return None
+    return int(door), int(digits)
+
+
 @dataclass(frozen=True)
 class FakeArea:
     """One enabled area and its ``?WA`` flags.
@@ -131,12 +147,12 @@ class FakeOutput:
 
     def __post_init__(self) -> None:
         """Validate the output."""
-        door = self.selector[:1] == "D"
-        digits = self.selector[1:] if door else self.selector
-        if len(digits) != (2 if door else 3) or not (digits.isascii() and digits.isdigit()):
+        key = selector_key(self.selector)
+        if key is None:
             raise ValueError("output selector must be 3 digits or D + 2 digits")
+        door, number = key
         ranges = ((1, 96),) if door else _OUTPUT_RANGES
-        if not any(low <= int(digits) <= high for low, high in ranges):
+        if not any(low <= number <= high for low, high in ranges):
             raise ValueError("output selector is outside the panel's output ranges")
         _check_name(self.name)
         if len(self.state) != 1 or self.state not in OUTPUT_STATES:
@@ -164,7 +180,9 @@ class Scenario:
         zones: Programmed zones; each zone's area must be in ``areas``.
         outputs: Outputs and doors.
         login_required: The listener answers ``+V`` to non-``V`` frames before login; when false the
-            first frame logs in implicitly (which mode port 2011 runs is unconfirmed **[bench]**).
+            first frame logs in implicitly (which mode port 2011 runs is unconfirmed, open item 1
+            **[bench]**), and a later ``!V2`` gets the ``+V0`` banner where a logged-in session would
+            get ``-VB`` (open item 2 **[bench]**).
         login_allowed: When false every ``!V2`` is answered ``-VA``.
         busy: When true every ``!V2`` is answered ``-VB``.
 
@@ -193,3 +211,8 @@ class Scenario:
         _check_unique("output", [output.selector for output in self.outputs])
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
+
+    @property
+    def account_digits(self) -> str:
+        """The account as the 5 digits of the request and reply headers, e.g. ``"00001"``."""
+        return self.account.strip(" ").zfill(5)

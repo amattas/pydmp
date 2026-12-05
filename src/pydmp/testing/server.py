@@ -11,8 +11,8 @@ from collections import deque
 from collections.abc import Callable
 from typing import Final, Self, final
 
+from ._rules import Connection, answer
 from .frames import reply, split_requests
-from .rules import Session, answer
 from .scenario import Scenario
 
 _HOST: Final = "127.0.0.1"
@@ -50,7 +50,7 @@ class FakePanel:
         self._violations: list[str] = []
         self._scripts: dict[str, deque[tuple[str, ...]]] = {}
         self._held = False
-        self._sessions: set[Session] = set()
+        self._sessions: dict[Connection, asyncio.StreamWriter] = {}
         self._tasks: set[asyncio.Task[None]] = set()
         self._server: asyncio.Server | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -168,10 +168,10 @@ class FakePanel:
         """
 
         def expire() -> None:
-            for session in self._sessions:
+            for session, writer in self._sessions.items():
                 if session.logged_in:
                     session.reset()
-                    session.writer.write(reply(self.scenario.account, "+V", nul=self._nul))
+                    writer.write(reply(self.scenario.account, "+V", nul=self._nul))
 
         self._control(expire)
 
@@ -213,8 +213,8 @@ class FakePanel:
             self._violations.append(what)
 
     def _close_sessions(self) -> None:
-        for session in self._sessions:
-            session.writer.close()
+        for writer in self._sessions.values():
+            writer.close()
 
     async def _shutdown(self) -> None:
         if self._server is not None:
@@ -230,19 +230,19 @@ class FakePanel:
         task = asyncio.current_task()
         if task is not None:
             self._tasks.add(task)
-        session = Session(writer)
-        self._sessions.add(session)
+        session = Connection()
+        self._sessions[session] = writer
         try:
-            await self._read_loop(reader, session)
+            await self._read_loop(reader, writer, session)
         except (ConnectionError, asyncio.CancelledError):
             pass
         finally:
-            self._sessions.discard(session)
+            self._sessions.pop(session, None)
             writer.close()
             if task is not None:
                 self._tasks.discard(task)
 
-    async def _read_loop(self, reader: asyncio.StreamReader, session: Session) -> None:
+    async def _read_loop(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, session: Connection) -> None:
         pending = b""
         while chunk := await reader.read(_READ_SIZE):
             frames, pending = split_requests(pending + chunk)
@@ -253,19 +253,19 @@ class FakePanel:
             if len(frames) > 1:
                 # Framing/Request: two requests in one read are parsed as a single frame.
                 self._violate(f"{len(frames)} requests in one read: send one and wait for its reply")
-                await self._send(session, ["--"])
+                await self._send(writer, ["--"])
             else:
-                await self._send(session, self._answer(session, frames[0][:-1].decode("latin-1")))
+                await self._send(writer, self._answer(session, frames[0][:-1].decode("latin-1")))
 
-    async def _send(self, session: Session, bodies: list[str] | None) -> None:
+    async def _send(self, writer: asyncio.StreamWriter, bodies: list[str] | None) -> None:
         if self._held or not bodies:
             return
         # One write per request, so every reply frame to it reaches the client together.
-        session.writer.write(b"".join(reply(self.scenario.account, body, nul=self._nul) for body in bodies))
-        await session.writer.drain()
+        writer.write(b"".join(reply(self.scenario.account, body, nul=self._nul) for body in bodies))
+        await writer.drain()
 
-    def _answer(self, session: Session, text: str) -> list[str] | None:
-        if text[:1] != "@" or text[1:6].replace(" ", "0") != self.scenario.account.strip().zfill(5):
+    def _answer(self, session: Connection, text: str) -> list[str] | None:
+        if text[:1] != "@" or text[1:6].replace(" ", "0") != self.scenario.account_digits:
             # Framing/Request: a V root gets -VU, anything else is dropped.
             return ["-VU"] if text[7:8] == "V" else None
         body = text[6:]

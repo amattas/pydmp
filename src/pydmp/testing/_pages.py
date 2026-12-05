@@ -13,7 +13,7 @@ Interpretations where the reference is approximate or unconfirmed:
 from typing import Final
 
 from .frames import page
-from .scenario import ZONE_TYPES_24H, FakeArea, FakeOutput, FakeZone, Scenario
+from .scenario import ZONE_TYPES_24H, FakeArea, FakeOutput, FakeZone, Scenario, selector_key
 
 EMPTY_WB: Final = page("WB", (), "-")
 """``*WB-``: the only end-of-list signal of a ``?WB`` scan."""
@@ -84,10 +84,6 @@ def _area_row(area: FakeArea) -> str:
     return f"{area.number:02d}{status}{flags}{area.name}"
 
 
-def _walk_key(selector: str) -> tuple[int, int]:
-    return (1, int(selector[1:])) if selector[:1] == "D" else (0, int(selector))
-
-
 def wq_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?WQ<sss|Dnn>``: up to 11 outputs from the selector inclusive, in walk order + ``---``.
 
@@ -101,15 +97,15 @@ def wq_page(scenario: Scenario, args: str) -> str | None:
     """
     if args in {"", "000"}:
         return page("WQ", (), "---")
-    door = args[:1] == "D"
-    if _digits(args[1:] if door else args, 2 if door else 3) is None:
+    start = selector_key(args)
+    if start is None:
         return None
-    start = _walk_key(args)
-    outputs = sorted(
-        (output for output in scenario.outputs if _walk_key(output.selector) >= start),
-        key=lambda output: _walk_key(output.selector),
-    )
+    outputs = sorted((output for output in scenario.outputs if _walk_key(output) >= start), key=_walk_key)
     return page("WQ", (_output_row(output) for output in outputs[:_WQ_ROWS]), "---")
+
+
+def _walk_key(output: FakeOutput) -> tuple[int, int]:
+    return selector_key(output.selector) or (0, 0)  # never None: FakeOutput validated the selector
 
 
 def _output_row(output: FakeOutput) -> str:

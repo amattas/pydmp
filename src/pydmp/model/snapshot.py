@@ -1,9 +1,12 @@
 """Frozen values read from the panel: one area, zone or output and the whole :class:`PanelSnapshot`."""
 
 from dataclasses import dataclass
-from typing import final
+from typing import NewType, final
 
 from .state import AreaState, OutputState, ZoneState
+
+FirmwareLevel = NewType("FirmwareLevel", int)
+"""The panel's firmware level from the version reply (``213`` for v213), which selects row layouts."""
 
 
 @final

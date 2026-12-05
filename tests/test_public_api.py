@@ -28,6 +28,8 @@ from pydmp.exceptions import (
     DMPCommandNAKError,
     DMPConnectionError,
     DMPError,
+    DMPProtocolError,
+    DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
 from pydmp.model.results import ArmResult, FaultedZone
@@ -73,6 +75,12 @@ def _one_zone_per_number(panel: object) -> bool:
     """hass-dmp keeps zone references: ``zone(n)`` is get-or-create, one live instance per number."""
     assert isinstance(panel, DMPPanel)
     return panel.zone(1) is panel.zone(1)
+
+
+def _pickles_level(error: object) -> bool:
+    """hass-dmp may hand errors across processes: the firmware level survives pickling."""
+    assert isinstance(error, DMPUnsupportedFirmwareError)
+    return pickle.loads(pickle.dumps(error)).level == error.level
 
 
 def _realtime_example() -> S3Message:
@@ -232,6 +240,14 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         bases=(DMPAreaError,),
     ),
     ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
+    # Migration "Panel identity": a page older than every known row layout.
+    ApiRow(
+        "pydmp:DMPUnsupportedFirmwareError",
+        make=lambda: DMPUnsupportedFirmwareError(102),
+        values=(("level", 102),),
+        bases=(DMPProtocolError,),
+        holds=(_pickles_level,),
+    ),
     # 2.0 top-level names (migration: reply model): DEFAULT_PORT moved from pydmp.const.protocol.
     ApiRow("pydmp:DEFAULT_PORT", make=lambda: importlib.import_module("pydmp").DEFAULT_PORT, values=(("real", 2011),)),
     *(

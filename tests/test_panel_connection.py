@@ -118,11 +118,12 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
+@pytest.mark.parametrize("mode", ["sync", "async", "none", "raising", "desync"])
 async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
     # A failed keep-alive send must drop the connection (is_connected False,
     # guard released), notify the optional callback (sync or async; callback
-    # errors are swallowed) and end the loop.
+    # errors are swallowed) and end the loop. "desync": another request closes the
+    # session while the loop sleeps; the next keep-alive still disconnects and notifies.
     import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
@@ -139,11 +140,18 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
     async def record_async(exc: Exception) -> None:
         record(exc)
 
-    callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
-    fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
+    callback = {"sync": record, "raising": record, "async": record_async, "none": None, "desync": record_async}[mode]
+    if mode != "desync":
+        fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
     await p.start_keepalive(1.0, on_disconnect=callback)
     task = p._keepalive_task
     assert task is not None
+    if mode == "desync":
+        while b"@    1!H\r" not in fake_panel.requests:  # noqa: ASYNC110 - polls the fake's request log
+            await asyncio.sleep(0.01)
+        fake_panel.script("!X005", "+C")  # a reply that answers another command closes the session
+        with pytest.raises(DMPInvalidResponseError):
+            await p.bypass_zone(5)
 
     await asyncio.wait_for(asyncio.shield(task), timeout=5)
     assert not p.is_connected

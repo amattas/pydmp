@@ -1,8 +1,9 @@
 """Control commands: arm, disarm, zone bypass/restore, outputs, alarm silence and sensor reset."""
 
+from ..entities.output import SELECTOR
 from ..exceptions import DMPAreaError, DMPOutputError, DMPZoneError
 from ..model.results import ArmResult
-from ..model.state import OutputState
+from ..model.state import OutputState, read_back
 from ..wire import registry
 from ..wire.codes import AckCode
 from .core import _PanelCore
@@ -89,7 +90,7 @@ class ControlMixin(_PanelCore):
         await self._require_session().expect_ack(registry.RESTORE_ZONE.build(zone=zone), error=DMPZoneError)
 
     async def set_output(self, selector: int | str, mode: OutputState) -> None:
-        """Set an output: ``!Q<SSS><M>``.
+        """Set an output: ``!Q<SSS><M>``; once accepted, its live handle (if any) takes the read-back letter.
 
         Args:
             selector: Output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` (door)
@@ -105,6 +106,8 @@ class ControlMixin(_PanelCore):
         """
         request = registry.SET_OUTPUT.build(output=selector, mode=mode)
         await self._require_session().expect_ack(request, error=DMPOutputError)
+        if (handle := self._registry.outputs.get(SELECTOR.normalise(selector))) is not None:
+            handle.update_state(read_back(mode))
 
     async def silence_alarm(self) -> None:
         """Silence the alarm: ``!Q000O`` (Outputs ``!Q``).

@@ -87,3 +87,17 @@ def parse_state[S: StrEnum](kind: type[S], value: S | str) -> S:
         return kind(value)
     except ValueError:
         raise DMPInvalidParameterError(f"{kind.__name__}: not a panel state letter") from None
+
+
+def read_back(mode: OutputState) -> OutputState:
+    """The ``?WQ`` letter an output reads back after the panel accepted ``!Q`` ``mode``.
+
+    "Outputs ``?WQ<sss>``": ``O`` is also read back after momentary; every other mode reads back as itself.
+
+    Args:
+        mode: A ``!Q`` mode.
+
+    Returns:
+        ``OFF`` for ``MOMENTARY``, else ``mode``.
+    """
+    return OutputState.OFF if mode is OutputState.MOMENTARY else mode

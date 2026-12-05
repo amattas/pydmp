@@ -3,9 +3,9 @@
 import logging
 from typing import TYPE_CHECKING, Any
 
-from .const.commands import DMPCommand
 from .const.events import DMPRealTimeStatusEvent
 from .exceptions import DMPInvalidParameterError, DMPOutputError
+from .wire import registry
 
 if TYPE_CHECKING:
     from .panel import DMPPanel
@@ -81,15 +81,17 @@ class Output:
         """Set output mode.
 
         Args:
-            mode: Output mode ('O'=Off, 'P'=Pulse, 'S'=Steady, 'M'=Momentary)
+            mode: Output mode ('O'=Off, 'P'=Pulse, 'S'=Steady, 'M'=Momentary, 'T'=Temporal)
 
         Raises:
+            DMPInvalidParameterError: If the mode is not one of ``O S P M T``, before anything is sent.
             DMPOutputError: If command fails
         """
+        request = registry.SET_OUTPUT.build(output=self.number, mode=mode)
         try:
             _LOGGER.info("Setting output %s to mode %s", self.number, mode)
 
-            response = await self.panel._send_command(DMPCommand.OUTPUT.value, output=self.formatted_number, mode=mode)
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPOutputError(f"Panel rejected mode {mode} for output {self.number}")

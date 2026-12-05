@@ -8,7 +8,6 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .area import Area
-from .const.commands import DMPCommand
 from .const.events import DMPEventType
 from .const.protocol import DEFAULT_PORT
 from .exceptions import DMPAuthenticationError, DMPConnectionError
@@ -24,6 +23,9 @@ from .protocol import (
 from .status_parser import parse_s3_message
 from .transport import DMPTransport
 from .user import UserCode
+from .wire import registry
+from .wire.framing import encode_request
+from .wire.spec import Request
 from .zone import Zone
 
 _LOGGER = logging.getLogger(__name__)
@@ -86,11 +88,14 @@ class DMPPanel:
         Raises:
             DMPAuthenticationError: If the panel rejects the remote key
             DMPConnectionError: If connection fails
+            DMPInvalidParameterError: If the account or remote key cannot form the login frame (before any I/O)
             DMPTimeoutError: If the connection attempt times out
         """
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
+        login = registry.LOGIN.build(key=remote_key)
+        encode_request(account, login.body)  # an unframeable account fails here, before any I/O
 
         _LOGGER.info(f"Connecting to panel at {host}:{self.port}")
 
@@ -105,14 +110,11 @@ class DMPPanel:
                 "Only one connection is allowed."
             )
 
-        # Initialize transport and protocol
         self._connection = DMPTransport(host, self.port, self.timeout)
         self._protocol = DMPProtocol(account, remote_key)
         await self._connection.connect()
-        # Authenticate via protocol
         _LOGGER.info("Authenticating panel session")
-        auth_cmd = self._protocol.encode_command(DMPCommand.AUTH.value, key=remote_key)
-        response = await self._connection.send_and_receive(auth_cmd)
+        response = await self._send_request(login)
         if _AUTH_NAK_RE.search(response):
             # Release the socket so a retry (e.g. after a reauth) can reconnect.
             _LOGGER.error("Panel rejected remote key for account %s", account)
@@ -145,8 +147,7 @@ class DMPPanel:
         try:
             if self.is_connected and self._connection and self._protocol:
                 _LOGGER.debug("Sending panel disconnect command")
-                disc = self._protocol.encode_command(DMPCommand.DISCONNECT.value)
-                await self._connection.send_and_receive(disc)
+                await self._send_request(registry.LOGOUT.build())
         except Exception as e:
             _LOGGER.debug("Panel disconnect send failed: %s", e)
 
@@ -177,13 +178,11 @@ class DMPPanel:
         # Request zone status (this returns both areas and zones)
         # First command: ?WB**Y001 (initial query)
         # Subsequent: ?WB (continuation)
-        commands: list[tuple[str, dict[str, Any]]] = [(DMPCommand.GET_ZONE_STATUS.value, {"zone": "001"})] + [
-            (DMPCommand.GET_ZONE_STATUS_CONT.value, {})
-        ] * 10
+        requests = [registry.ZONE_SCAN_START.build(start=1)] + [registry.ZONE_SCAN_NEXT.build()] * 10
 
         responses: list[StatusResponse] = []
-        for cmd, params in commands:
-            response = await self._send_command(cmd, **params)
+        for request in requests:
+            response = await self._send_command(request)
             if isinstance(response, StatusResponse):
                 responses.append(response)
 
@@ -234,7 +233,7 @@ class DMPPanel:
         """Get specific area by number.
 
         Args:
-            number: Area number (1-8)
+            number: Area number (1-32)
 
         Returns:
             Area object
@@ -334,24 +333,16 @@ class DMPPanel:
     async def update_output_status(self) -> None:
         """Fetch output status from panel (*WQ) and update known outputs.
 
-        The panel returns a stream of output entries in frames. We request
-        the initial page for output 001, then continue with '?WQ' a few times
-        to collect subsequent chunks.
+        Requests only the first page from output 001 (``?WQ001``, up to 11 rows). Paging by re-sending
+        ``?WQ<last selector>`` is **[bench]** (docs/protocol.md open item 4) and is not implemented here.
 
         Note: Many residential installations only use outputs 1-4.
         """
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
 
-        commands: list[tuple[str, dict[str, Any]]] = [(DMPCommand.GET_OUTPUT_STATUS.value, {"output": "001"})] + [
-            (DMPCommand.GET_OUTPUT_STATUS_CONT.value, {})
-        ] * 5
-
-        outputs: dict[str, Any] = {}
-        for cmd, params in commands:
-            resp = await self._send_command(cmd, **params)
-            if isinstance(resp, OutputsResponse):
-                outputs.update(resp.outputs)
+        resp = await self._send_command(registry.OUTPUT_STATUS.build(output=1))
+        outputs = resp.outputs if isinstance(resp, OutputsResponse) else {}
 
         # Update/create Output objects
         for num_str, out in outputs.items():
@@ -383,7 +374,7 @@ class DMPPanel:
         """Send sensor reset command to the panel (!E001)."""
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
-        await self._send_command(DMPCommand.SENSOR_RESET.value)
+        await self._send_command(registry.SENSOR_RESET.build(selector="001"))
 
     async def get_user_codes(self) -> list[UserCode]:
         """Retrieve all user codes from the panel (decrypting entries)."""
@@ -391,12 +382,12 @@ class DMPPanel:
             raise DMPConnectionError("Not connected to panel")
 
         users: list[UserCode] = []
-        start = "0000"
+        start = 0
         max_pages = 200
         pages = 0
         while pages < max_pages:
             pages += 1
-            resp = await self._send_command(DMPCommand.GET_USER_CODES.value, user=start)
+            resp = await self._send_command(registry.USER_CODES.build(user=start))
             if not isinstance(resp, UserCodesResponse):
                 break
 
@@ -408,12 +399,9 @@ class DMPPanel:
                     last = int(resp.last_number)
                 except ValueError:
                     break
-                if last < 9999:
-                    next_start = f"{last + 1:04d}"
-                    # If the panel keeps returning the same page, stop
-                    if next_start == start:
-                        break
-                    start = next_start
+                # A page number below the page start (corrupt reply) ends the scan.
+                if start <= last < 9999:
+                    start = last + 1
                     continue
             break
         return users
@@ -424,12 +412,12 @@ class DMPPanel:
             raise DMPConnectionError("Not connected to panel")
 
         profiles: list[UserProfile] = []
-        start = "000"
+        start = 0
         max_pages = 50
         pages = 0
         while pages < max_pages:
             pages += 1
-            resp = await self._send_command(DMPCommand.GET_USER_PROFILES.value, profile=start)
+            resp = await self._send_command(registry.USER_PROFILES.build(profile=start))
             if not isinstance(resp, UserProfilesResponse):
                 break
 
@@ -440,11 +428,9 @@ class DMPPanel:
                     last = int(resp.last_number)
                 except ValueError:
                     break
-                if last < 99:
-                    next_start = f"{last + 1:03d}"
-                    if next_start == start:
-                        break
-                    start = next_start
+                # "?U<NNN>": loop until no rows or last >= 100; a page number below the page start ends it.
+                if start <= last < 100:
+                    start = last + 1
                     continue
             break
         return profiles
@@ -564,6 +550,7 @@ class DMPPanel:
 
         await self.stop_keepalive()
         self._keepalive_interval = max(1.0, float(interval))
+        keep_alive = registry.KEEP_ALIVE.build()
 
         async def _loop() -> None:
             _LOGGER.debug("Keep-alive loop started (%.1fs)", self._keepalive_interval)
@@ -571,8 +558,7 @@ class DMPPanel:
                 while self.is_connected and self._connection:
                     try:
                         if self._protocol and self._connection:
-                            ka = self._protocol.encode_command(DMPCommand.KEEP_ALIVE.value)
-                            await self._connection.send_and_receive(ka)
+                            await self._send_request(keep_alive)
                     except Exception as e:
                         _LOGGER.warning("Keep-alive send failed, disconnecting: %s", e)
                         # Detach first so disconnect() does not cancel this task.
@@ -613,46 +599,35 @@ class DMPPanel:
         force_arm: bool = False,
         instant: bool | None = None,
     ) -> None:
-        """Arm one or more areas in a single command.
+        """Arm one or more areas in a single command: ``!C<AA>[<AA>…],<B><F><I>``.
 
-        Concatenates two-digit area numbers per DMP format and sends
-        !C{areas},{bypass}{force}.
+        All three flags are always sent; ``instant=None`` sends ``N``. What the instant flag does depends
+        on the panel's Instant Arm option (**[bench]**, docs/protocol.md open item 3).
+
+        Raises:
+            DMPConnectionError: If not connected, or the panel rejects the command.
+            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32, or a
+                flag is not a ``bool`` (``instant`` may also be ``None``); raised before anything is sent.
         """
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
-        if not area_numbers:
-            raise ValueError("area_numbers must not be empty")
-        for n in area_numbers:
-            if not 1 <= int(n) <= 8:
-                raise ValueError(f"Invalid area number: {n}")
-
-        areas_concat = "".join(f"{int(n):02d}" for n in area_numbers)
-        bypass = "Y" if bypass_faulted else "N"
-        force = "Y" if force_arm else "N"
-        instant_flag = "Y" if instant is True else ("N" if instant is False else "")
-
-        resp = await self._send_command(
-            DMPCommand.ARM.value,
-            area=areas_concat,
-            bypass=bypass,
-            force=force,
-            instant=instant_flag,
-        )
+        instant_flag = False if instant is None else instant
+        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=instant_flag)
+        resp = await self._send_command(request)
         if resp == "NAK":
             raise DMPConnectionError("Panel rejected arm command")
 
     async def disarm_areas(self, area_numbers: list[int] | tuple[int, ...]) -> None:
-        """Disarm one or more areas in a single command: !O{areas}."""
+        """Disarm one or more areas in a single command: ``!O<AA>[<AA>…]``.
+
+        Raises:
+            DMPConnectionError: If not connected, or the panel rejects the command.
+            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
+                (raised before anything is sent).
+        """
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
-        if not area_numbers:
-            raise ValueError("area_numbers must not be empty")
-        for n in area_numbers:
-            if not 1 <= int(n) <= 8:
-                raise ValueError(f"Invalid area number: {n}")
-
-        areas_concat = "".join(f"{int(n):02d}" for n in area_numbers)
-        resp = await self._send_command(DMPCommand.DISARM.value, area=areas_concat)
+        resp = await self._send_command(registry.DISARM.build(areas=area_numbers))
         if resp == "NAK":
             raise DMPConnectionError("Panel rejected disarm command")
 
@@ -670,12 +645,23 @@ class DMPPanel:
         status = "connected" if self.is_connected else "disconnected"
         return f"<DMPPanel {status}, {len(self._areas)} areas, {len(self._zones)} zones>"
 
-    async def _send_command(self, command: str, **kwargs: Any) -> Any:
-        """Encode, send and decode a protocol command via transport."""
-        if not self._connection:
-            raise DMPConnectionError("Not connected to panel")
+    async def _send_command(self, request: Request) -> Any:
+        """Send one registry request and decode the reply."""
+        response = await self._send_request(request)
         if not self._protocol:
             raise DMPConnectionError("Not connected to panel")
-        encoded = self._protocol.encode_command(command, **kwargs)
-        response = await self._connection.send_and_receive(encoded)
         return self._protocol.decode_response(response)
+
+    async def _send_request(self, request: Request) -> bytes:
+        """Frame and send one registry request; return the raw reply bytes.
+
+        Raises:
+            DMPInvalidParameterError: If the request's spec is not in the registry or its body does not
+                match its values, before any I/O.
+            DMPConnectionError: If there is no transport or protocol.
+        """
+        body = registry.require_registered(request)
+        if not self._connection or not self._protocol:
+            raise DMPConnectionError("Not connected to panel")
+        frame = encode_request(self._protocol.account_number, body)
+        return await self._connection.send_and_receive(frame)

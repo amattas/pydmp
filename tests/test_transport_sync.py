@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from pydmp.transport_sync import DMPTransportSync
+from pydmp.wire import registry
 
 
 class _FakeTransport:
@@ -37,15 +38,15 @@ def test_transport_sync_connect_disconnect(monkeypatch: pytest.MonkeyPatch) -> N
 
     monkeypatch.setattr(ts, "DMPTransport", _FakeTransport)
 
-    t = DMPTransportSync("h", "1", "KEY", port=2011, timeout=1.0)
+    t = DMPTransportSync("h", "1", "TESTKEY", port=2011, timeout=1.0)
     t.connect()
     assert t.is_connected
-    # During connect, AUTH should be sent
+    # Login !V2: the key goes out as exactly 8 bytes, right-padded with spaces.
     assert isinstance(t._transport, _FakeTransport)
-    assert any(b"!V2" in s for s in t._transport.sent)
+    assert t._transport.sent == [b"@    1!V2TESTKEY \r"]
 
     # A command goes out framed for the account; an empty reply decodes to None.
-    assert t.send_command("!H") is None
+    assert t.send_command(registry.KEEP_ALIVE.build()) is None
     assert t._transport.sent[-1] == b"@    1!H\r"
 
     t.disconnect()

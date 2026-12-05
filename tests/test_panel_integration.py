@@ -3,11 +3,9 @@ attach/detach, check_code caching paths, and paginated fetch loops."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
 from pydmp.const.events import DMPEventType
 from pydmp.panel import DMPPanel
 from pydmp.profile import UserProfile
@@ -17,13 +15,12 @@ from pydmp.protocol import (
 )
 from pydmp.status_server import S3Message
 from pydmp.user import UserCode as ProtoUserCode
+from pydmp.wire.spec import Request
 from tests.fakes import cast_protocol, cast_transport, make_user_code
 
 
 class _DummyProtocol:
-    def encode_command(self, cmd: str, **kwargs: object) -> bytes:
-        del kwargs
-        return b"KA" if cmd == DMPCommand.KEEP_ALIVE.value else b"X"
+    account_number = "    1"
 
     def decode_response(self, data: bytes) -> None:
         del data
@@ -51,7 +48,7 @@ async def test_keepalive_start_stop() -> None:
     await p.start_keepalive(interval=0.01)
     await p.start_keepalive(interval=0.01)
     await asyncio.sleep(0.05)
-    assert conn.sent == [b"KA"]
+    assert conn.sent == [b"@    1!H\r"]
 
     await p.stop_keepalive()
     assert p._keepalive_task is None
@@ -196,50 +193,48 @@ def _prof(num: str) -> UserProfile:
     )
 
 
+def _page(panel_method: str, number: str | None) -> UserCodesResponse | UserProfilesResponse:
+    """One reply page: a single row ``number``, or no row when ``None``; ``----`` fills every reply."""
+    if panel_method == "get_user_codes":
+        return UserCodesResponse(users=[_uc(number)] if number else [], has_more=True, last_number=number)
+    return UserProfilesResponse(profiles=[_prof(number)] if number else [], has_more=True, last_number=number)
+
+
 @pytest.mark.parametrize(
-    ("panel_method", "make_page", "response_cls"),
+    ("panel_method", "pages", "sent"),
     [
-        ("get_user_codes", lambda n: [_uc(n)], UserCodesResponse),
-        ("get_user_profiles", lambda n: [_prof(n)], UserProfilesResponse),
+        # "?P=<NNNN>" / "?U<NNN>": loop ?P=<last+1> / ?U<last+1> until a reply has no row.
+        pytest.param("get_user_codes", ["001", "002", None], ["?P=0000", "?P=0002", "?P=0003"], id="user_codes"),
+        pytest.param("get_user_profiles", ["001", "002", None], ["?U000", "?U002", "?U003"], id="user_profiles"),
+        # ... or last = 9999 (users) / last >= 100 (profiles), so a page ending at 99 still asks for 100.
+        pytest.param("get_user_codes", ["9998", "9999"], ["?P=0000", "?P=9999"], id="codes-last-9999"),
+        pytest.param("get_user_profiles", ["099", "100"], ["?U000", "?U100"], id="profiles-last-99"),
+        # A page number below the page start (corrupt or hostile reply) ends the scan cleanly.
+        pytest.param("get_user_codes", ["-05"], ["?P=0000"], id="codes-negative-last"),
+        pytest.param("get_user_profiles", ["-05"], ["?U000"], id="profiles-negative-last"),
     ],
-    ids=["user_codes", "user_profiles"],
 )
 async def test_get_user_codes_and_profiles_pagination(
-    monkeypatch: pytest.MonkeyPatch,
-    panel_method: str,
-    make_page: Callable[[str], list[ProtoUserCode] | list[UserProfile]],
-    response_cls: type[UserCodesResponse] | type[UserProfilesResponse],
+    monkeypatch: pytest.MonkeyPatch, panel_method: str, pages: list[str | None], sent: list[str]
 ) -> None:
     # Merge of test_panel_commands.py::test_get_user_codes_pagination and
     # test_panel_send_sequences.py::test_get_user_profiles_pagination:
-    # identical two-page pagination loop, parameterized over entity type.
+    # the paging loop, parameterized over entity type and page numbers.
     p = DMPPanel()
 
     class _Conn:
         is_connected = True
 
     p._connection = cast_transport(_Conn())
+    replies = [_page(panel_method, number) for number in pages]
+    bodies: list[str] = []
 
-    if response_cls is UserCodesResponse:
-        user_page = cast(Callable[[str], list[ProtoUserCode]], make_page)
-        pages: list[UserCodesResponse | UserProfilesResponse] = [
-            UserCodesResponse(users=user_page("001"), has_more=True, last_number="001"),
-            UserCodesResponse(users=user_page("002"), has_more=False, last_number="002"),
-        ]
-    else:
-        profile_page = cast(Callable[[str], list[UserProfile]], make_page)
-        pages = [
-            UserProfilesResponse(profiles=profile_page("001"), has_more=True, last_number="001"),
-            UserProfilesResponse(profiles=profile_page("002"), has_more=False, last_number="002"),
-        ]
-    state = {"i": 0}
-
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> UserCodesResponse | UserProfilesResponse:
-        del self, command, kwargs
-        i = state["i"]
-        state["i"] = min(i + 1, len(pages) - 1)
-        return pages[i]
+    async def fake_send(self: DMPPanel, request: Request) -> UserCodesResponse | UserProfilesResponse:
+        del self
+        bodies.append(request.body)
+        return replies[min(len(bodies), len(replies)) - 1]
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     results = await getattr(p, panel_method)()
-    assert [r.number for r in results] == ["001", "002"]
+    assert bodies == sent
+    assert [r.number for r in results] == [number for number in pages if number]

@@ -4,8 +4,7 @@ from typing import Final, Literal
 
 import click
 
-from .. import DMPPanel
-from ..const.commands import DMPCommand
+from .. import DMPPanel, Zone
 from ..exceptions import DMPZoneError
 from ._render import Reporter
 from ._runner import panel_command
@@ -55,20 +54,25 @@ async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
 
 
 async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zone: int) -> None:
-    """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) without a status fetch.
+    """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) through ``Zone``, without a status fetch.
 
-    The CLI's only reach into private panel members; PR 5 replaces it with public panel calls.
+    The NAK detail is the CLI's only reach into private panel members; PR 5 replaces it with public
+    panel calls.
 
     Raises:
-        DMPZoneError: The panel answered with a NAK.
+        DMPZoneError: The panel answered with a NAK, or the send failed.
     """
-    command, letter = (DMPCommand.BYPASS_ZONE, "X") if verb == "bypass" else (DMPCommand.RESTORE_ZONE, "Y")
-    resp = await panel._send_command(command.value, zone=f"{zone:03d}")
-    if resp == "NAK":
+    target = Zone(panel, zone)
+    try:
+        await (target.bypass() if verb == "bypass" else target.restore())
+    except DMPZoneError as exc:
+        if not isinstance(exc.__cause__, DMPZoneError):  # a send failure, not a panel NAK
+            raise
         protocol = getattr(panel, "_protocol", None)
         detail = (protocol.last_nak_detail if protocol else None) or ""
         reason = " (undefined)" if len(detail) == 2 and detail[1] == "U" else ""
-        raise DMPZoneError(f"Panel NAK (-{detail or letter}): {verb} zone {zone}{reason}")
+        letter = "X" if verb == "bypass" else "Y"
+        raise DMPZoneError(f"Panel NAK (-{detail or letter}): {verb} zone {zone}{reason}") from exc
 
 
 @panel_command("set-zone-bypass")

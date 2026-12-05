@@ -7,8 +7,9 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.exceptions import DMPOutputError
+from pydmp.exceptions import DMPConnectionError, DMPOutputError
 from pydmp.protocol import DMPProtocol
+from pydmp.wire.spec import Request
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
 
@@ -46,12 +47,13 @@ class _Panel(MinimalPanel):
         super().__init__(port, timeout)
         self._protocol = DMPProtocol("1")
 
-    async def _send_command(self, command: str, **kwargs: object) -> PanelResponse:
-        del kwargs
-        letter = "X" if "!X" in command else "Y" if "!Y" in command else "C"
-        ack_nak = "-" if self.nak else "+"
-        line = f"@    1{ack_nak}{letter}U"
-        raw = ("\x02" + line + "\r").encode()
+    async def _send_command(self, request: Request) -> PanelResponse:
+        # Zone bypass / reset !X !Y: success is bare +X/+Y, failure -XU/-YU; a reply carries
+        # STX @ SP AAAAA (five characters after the space).
+        letter = request.body[1]
+        assert letter in "XY"
+        token = f"-{letter}U" if self.nak else f"+{letter}"
+        raw = ("\x02@     1" + token + "\r").encode()
         return self._protocol.decode_response(raw)
 
     async def get_output(self, n: int) -> _Out:
@@ -189,26 +191,34 @@ def test_cli_zone_bypass_restore_ack(
         assert done in res.output
 
 
+class _NakPanel(_Panel):
+    nak = True
+
+
+class _SendFailsPanel(_Panel):
+    async def _send_command(self, request: Request) -> PanelResponse:
+        del request
+        raise DMPConnectionError("boom")
+
+
 @pytest.mark.parametrize(
-    ("command", "message"),
+    ("panel", "command", "message"),
     [
-        ("set-zone-bypass", "Panel NAK (-XU): bypass zone 5 (undefined)"),
-        ("set-zone-restore", "Panel NAK (-YU): restore zone 5 (undefined)"),
+        (_NakPanel, "set-zone-bypass", "Panel NAK (-XU): bypass zone 5 (undefined)"),
+        (_NakPanel, "set-zone-restore", "Panel NAK (-YU): restore zone 5 (undefined)"),
+        # A send failure is not a NAK: it keeps Zone's own message.
+        (_SendFailsPanel, "set-zone-bypass", "Failed to bypass zone 5: boom"),
     ],
 )
 def test_cli_zone_bypass_restore_nak_json(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, command: str, message: str
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, panel: type[_Panel], command: str, message: str
 ) -> None:
     """NAK path is decoded via the real DMPProtocol.decode_response() and the
     '(-XU)'/'(undefined)' detail rendering in cli/control.py is exercised genuinely
     (PYDMP-023), not through a stubbed last_nak_detail.
     """
     cfg = cli_cfg()
-
-    class NakPanel(_Panel):
-        nak = True
-
-    cli_panel(NakPanel)
+    cli_panel(panel)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5", "--json"])
     assert res.exit_code == 1
     assert json.loads(res.output) == {"ok": False, "error": message}
@@ -223,8 +233,8 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
             super().__init__(port, timeout)
             self._protocol.last_nak_detail = "YU"  # the !Y (restore) NAK token
 
-        async def _send_command(self, command: str, **kwargs: object) -> str:
-            del command, kwargs
+        async def _send_command(self, request: Request) -> str:
+            del request
             return "NAK"
 
     cli_panel(P2)

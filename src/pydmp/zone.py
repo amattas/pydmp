@@ -3,7 +3,6 @@
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from .const.commands import DMPCommand
 from .const.responses import (
     ZONE_STATUS_BYPASSED,
     ZONE_STATUS_LOW_BATTERY,
@@ -13,6 +12,7 @@ from .const.responses import (
     ZONE_STATUS_SHORT,
 )
 from .exceptions import DMPInvalidParameterError, DMPZoneError
+from .wire import registry
 
 if TYPE_CHECKING:
     from .panel import DMPPanel
@@ -104,10 +104,11 @@ class Zone:
         Raises:
             DMPZoneError: If bypass fails
         """
+        request = registry.BYPASS_ZONE.build(zone=self.number)
         try:
             _LOGGER.info("Bypassing zone %s", self.number)
 
-            response = await self.panel._send_command(DMPCommand.BYPASS_ZONE.value, zone=self.formatted_number)
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPZoneError(f"Panel rejected bypass command for zone {self.number}")
@@ -123,10 +124,11 @@ class Zone:
         Raises:
             DMPZoneError: If restore fails
         """
+        request = registry.RESTORE_ZONE.build(zone=self.number)
         try:
             _LOGGER.info("Restoring zone %s", self.number)
 
-            response = await self.panel._send_command(DMPCommand.RESTORE_ZONE.value, zone=self.formatted_number)
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPZoneError(f"Panel rejected restore command for zone {self.number}")

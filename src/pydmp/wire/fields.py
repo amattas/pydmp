@@ -1,0 +1,220 @@
+"""Request field validators: each renders one argument of a command body to its exact wire text.
+
+Every field rejects anything the reference does not allow with :class:`DMPInvalidParameterError`
+(``"<field>: <constraint>"``); the message never contains the offending value, so a key or code cannot
+leak through an error. A ``str`` or ``int`` subclass (an enum member included) is first copied to the
+exact builtin, so its own ``__eq__``/``__format__`` can neither pass a check nor change the rendered text.
+"""
+
+from collections.abc import Sequence
+from dataclasses import KW_ONLY, dataclass
+from typing import Final, Protocol, final
+
+from ..exceptions import DMPInvalidParameterError
+
+AREA_MAX: Final = 32
+"""Largest area number on any XR model (XR550, docs/protocol.md "Panel prerequisites and limits")."""
+_KEY_BYTES: Final = 8
+_SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
+
+
+class Field(Protocol):
+    """One validated argument of a command template."""
+
+    @property
+    def name(self) -> str:
+        """Template placeholder the rendered text fills."""
+        ...
+
+    def render(self, value: object) -> str:
+        """Validate ``value`` and return its exact wire text, the text placed in the template.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not allowed.
+        """
+        ...
+
+
+def _reject(name: str, constraint: str) -> DMPInvalidParameterError:
+    return DMPInvalidParameterError(f"{name}: {constraint}")
+
+
+def _plain_str(value: object) -> str | None:
+    """Return ``value`` as an exact ``str``, or ``None`` if it is not a ``str``."""
+    return str.__str__(value) if isinstance(value, str) else None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Digits:
+    """A fixed-width decimal number (docs/protocol.md "Framing": parsers never reject a non-digit).
+
+    Attributes:
+        name: Template placeholder.
+        width: Exact number of digits sent, zero-padded.
+        lo: Smallest allowed value.
+        hi: Largest allowed value.
+    """
+
+    name: str
+    width: int
+    lo: int
+    hi: int
+
+    def __post_init__(self) -> None:
+        """Raise ``ValueError`` (a spec definition error, at import) if ``lo..hi`` does not fit ``width``."""
+        if not (self.width >= 1 and 0 <= self.lo <= self.hi < 10**self.width):
+            raise ValueError(f"{self.name}: bounds do not fit {self.width} digits")
+
+    def render(self, value: object) -> str:
+        """Render an ``int`` in ``lo..hi`` (``bool`` excluded) as exactly ``width`` ASCII digits.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not an ``int`` in range.
+        """
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise _reject(self.name, "must be an int")
+        number = int.__index__(value)
+        if not self.lo <= number <= self.hi:
+            raise _reject(self.name, f"must be {self.lo}-{self.hi}")
+        return f"{number:0{self.width}d}"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class AreaList:
+    """Concatenated 2-digit area numbers (docs/protocol.md "Arm ``!C``", "Disarm ``!O``").
+
+    Attributes:
+        name: Template placeholder.
+        max_area: Largest area number (XR550 capacity); ``00`` matches nothing and there is no
+            all-areas form, so areas are 1 to ``max_area``.
+    """
+
+    name: str = "areas"
+    max_area: int = AREA_MAX
+
+    def __post_init__(self) -> None:
+        """Raise ``ValueError`` (a spec definition error, at import) if ``max_area`` is not 1-99."""
+        self._area()
+
+    def _area(self) -> Digits:
+        return Digits(self.name, 2, 1, self.max_area)
+
+    def render(self, value: object) -> str:
+        """Render a non-empty sequence of distinct ``int`` areas as ``"0102…"``, in the given order.
+
+        Raises:
+            DMPInvalidParameterError: If the sequence is empty, repeats an area, or holds anything but
+                an ``int`` from 1 to ``max_area``.
+        """
+        if isinstance(value, str | bytes) or not isinstance(value, Sequence) or not value:
+            raise _reject(self.name, "must be a non-empty sequence of ints")
+        area = self._area()
+        rendered = [area.render(number) for number in value]
+        if len(set(rendered)) != len(rendered):
+            raise _reject(self.name, "must not repeat an area")
+        return "".join(rendered)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Flag:
+    """A ``Y``/``N`` flag byte; ``name`` is the template placeholder."""
+
+    name: str
+
+    def render(self, value: object) -> str:
+        """Render ``True`` as ``Y`` and ``False`` as ``N``.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``bool`` (``None`` included).
+        """
+        if not isinstance(value, bool):
+            raise _reject(self.name, "must be a bool")
+        return "Y" if value else "N"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Choice:
+    """One literal out of the closed set ``options``; ``name`` is the template placeholder."""
+
+    name: str
+    options: frozenset[str]
+
+    def render(self, value: object) -> str:
+        """Return the value if it is one of ``options``.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not one of ``options``.
+        """
+        text = _plain_str(value)
+        if text is None or text not in self.options:
+            raise _reject(self.name, f"must be one of {', '.join(sorted(self.options))}")
+        return text
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class OutputSelector:
+    """An output selector (docs/protocol.md "Outputs ``?WQ<sss>``", "Outputs ``!Q``").
+
+    An ``int`` output 1-999 renders as 3 digits; a door ``"D01"``-``"D96"`` and, with ``favorites``, a
+    favorite ``"F01"``-``"F20"`` are sent as given (``F50``-``F74``/``F80``-``F99`` alias wireless outputs).
+    Door control via ``!Q`` is [bench] (docs/protocol.md open item 6).
+
+    Attributes:
+        name: Template placeholder.
+        favorites: Whether ``Fnn`` favorites are accepted (``!Q`` only).
+    """
+
+    name: str = "output"
+    _: KW_ONLY
+    favorites: bool
+
+    def render(self, value: object) -> str:
+        """Render an output number, door or favorite selector.
+
+        Raises:
+            DMPInvalidParameterError: If the value is none of the allowed selectors.
+        """
+        if isinstance(value, int) and not isinstance(value, bool):
+            return Digits(self.name, 3, 1, 999).render(value)
+        letters = "DF" if self.favorites else "D"
+        text = _plain_str(value)
+        if text is None or len(text) != 3 or text[0] not in letters:
+            raise _reject(self.name, f"must be an int 1-999 or {' / '.join(letters)} + 2 digits")
+        letter, digits = text[0], text[1:]
+        lo, hi = _SELECTOR_RANGES[letter]
+        if not (digits.isascii() and digits.isdigit() and lo <= int(digits) <= hi):
+            raise _reject(self.name, f"{letter}nn must be {letter}{lo:02d}-{letter}{hi:02d}")
+        return text
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Key8:
+    """The remote key as exactly 8 bytes (docs/protocol.md "Login ``!V2``"); ``name`` is the placeholder.
+
+    Trailing spaces are stripped, then the key is right-padded with spaces: a blank key of any length
+    becomes 8 spaces. No case conversion.
+    """
+
+    name: str = "key"
+
+    def render(self, value: object) -> str:
+        """Render the key as exactly 8 characters.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``str``, is longer than 8 characters after
+                stripping trailing spaces, or holds a character outside 0x20-0x7E (CR or tab included).
+        """
+        if (text := _plain_str(value)) is None:
+            raise _reject(self.name, "must be a str")
+        key = text.rstrip(" ")
+        if len(key) > _KEY_BYTES:
+            raise _reject(self.name, f"must be at most {_KEY_BYTES} characters")
+        if not all(" " <= char <= "~" for char in key):
+            raise _reject(self.name, "must be printable ASCII")
+        return key.ljust(_KEY_BYTES)

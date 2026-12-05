@@ -1,6 +1,5 @@
 """Constants for DMP protocol."""
 
-from .commands import DMPCommand
 from .events import (
     DMPAccessEvent,
     DMPArmingEvent,
@@ -29,7 +28,6 @@ from .responses import (
 from .strings import AREA_STATUS, SYSTEM_MESSAGES, ZONE_STATUS
 
 __all__ = [
-    "DMPCommand",
     "DMPEvent",
     "DMPEventType",
     "DMPZoneEvent",

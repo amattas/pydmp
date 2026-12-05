@@ -51,12 +51,8 @@ class _FakeTransport:
 
 class _FakeProtocol:
     def __init__(self, account: str, remote_key: str) -> None:
-        self.account = account
+        self.account_number = account.rjust(5)
         self.remote_key = remote_key
-
-    def encode_command(self, command: str, **kwargs: object) -> bytes:
-        del command, kwargs
-        return b"x"
 
 
 def _install(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -107,23 +103,26 @@ async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel) -> 
 
 
 @pytest.mark.parametrize(
-    ("sync", "remote_key"),
+    ("sync", "account", "remote_key"),
     [
-        pytest.param(False, "ABCD1234\n", id="async: trailing LF"),
-        pytest.param(True, "ABCDÄ234", id="sync: non-ASCII"),
+        pytest.param(False, "1", "ABCD1234\n", id="async: trailing LF"),
+        pytest.param(True, "1", "ABCDÄ234", id="sync: non-ASCII"),
+        # Framing: AAAAA is 1-5 digits; int() alone would accept a sign or an underscore.
+        pytest.param(False, "+1", "ABCD1234", id="async: signed account"),
+        pytest.param(True, "1_0", "ABCD1234", id="sync: underscore account"),
     ],
 )
-async def test_connect_rejects_unframeable_key_before_opening_socket(
-    fake_panel: FakePanel, *, sync: bool, remote_key: str
+async def test_connect_rejects_unframeable_login_before_opening_socket(
+    fake_panel: FakePanel, *, sync: bool, account: str, remote_key: str
 ) -> None:
-    # Framing/Request: a key that cannot form a printable-ASCII !V2 body fails before any socket opens.
+    # Framing/Request: a login that cannot form a valid !V2 frame fails before any socket opens.
     panel = DMPPanel(port=fake_panel.port)
     if sync:
         with pytest.raises(DMPInvalidParameterError):
-            DMPTransportSync(fake_panel.host, "1", remote_key, port=fake_panel.port)
+            DMPTransportSync(fake_panel.host, account, remote_key, port=fake_panel.port)
     else:
         with pytest.raises(DMPInvalidParameterError):
-            await panel.connect(fake_panel.host, "1", remote_key)
+            await panel.connect(fake_panel.host, account, remote_key)
     assert not panel.is_connected
     await asyncio.sleep(0.05)
     assert fake_panel.requests == ()

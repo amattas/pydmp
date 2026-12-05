@@ -1,8 +1,7 @@
-"""DMP protocol encoder and decoder."""
+"""DMP protocol reply decoder (requests are built by ``pydmp.wire.registry``)."""
 
 import logging
 from dataclasses import dataclass
-from typing import Any
 
 from .const.protocol import (
     RESPONSE_DELIMITER,
@@ -21,10 +20,9 @@ from .const.responses import (
     DMPResponse,
 )
 from .crypto import DMPCrypto
-from .exceptions import DMPInvalidParameterError, DMPInvalidResponseError, DMPProtocolError
+from .exceptions import DMPInvalidParameterError, DMPInvalidResponseError
 from .profile import UserProfile
 from .user import UserCode
-from .wire.framing import encode_request
 from .wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
@@ -85,7 +83,7 @@ class UserProfilesResponse:
 
 
 class DMPProtocol:
-    """DMP protocol encoder/decoder."""
+    """DMP protocol reply decoder."""
 
     def __init__(self, account_number: str, remote_key: str = ""):
         """Initialize protocol handler.
@@ -116,33 +114,6 @@ class DMPProtocol:
         _LOGGER.debug(f"Protocol initialized for account: {self.account_number}")
         # Last NAK detail code seen (e.g., 'XU' for bypass NAK undefined)
         self.last_nak_detail: str | None = None
-
-    def encode_command(
-        self,
-        command: str,
-        **kwargs: Any,
-    ) -> bytes:
-        """Encode a command for transmission to panel.
-
-        Args:
-            command: Command template (e.g., "!C{area},{bypass}{force}")
-            **kwargs: Parameters to substitute into command template
-
-        Returns:
-            Encoded command as bytes
-
-        Raises:
-            DMPProtocolError: If command cannot be encoded
-            DMPInvalidParameterError: If the account or the formatted command cannot form one
-                request frame (see ``pydmp.wire.framing.encode_request``)
-        """
-        try:
-            formatted_command = command.format(**kwargs)
-        except (KeyError, ValueError) as e:
-            raise DMPProtocolError(f"Failed to encode command: {e}") from e
-        message = encode_request(self.account_number, formatted_command)
-        _LOGGER.debug("Encoded command: %s", redact(message.strip()))
-        return message
 
     def decode_response(
         self, response: bytes
@@ -285,7 +256,7 @@ class DMPProtocol:
         """
         # Status data format: [Type][Number][State][Name]\x1e...
         # Type: 'A' = Area, 'L' = Zone (Line)
-        # Area: A[X][State][Name] where X is 1-8
+        # Area: A[XXX][State][Name] where XXX is the area number 1-32 (space/zero padded)
         # Zone: L[XXX][State][Name] where XXX is 001-999
 
         if not status_data or status_data.startswith("-\r"):

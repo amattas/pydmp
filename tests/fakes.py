@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -19,6 +19,9 @@ from pydmp.protocol import (
 )
 from pydmp.transport import DMPTransport
 from pydmp.user import UserCode
+
+if TYPE_CHECKING:
+    from pydmp.wire.spec import Request
 
 ConfigFactory = Callable[..., Path]
 CliPanel = Callable[[type[object]], None]
@@ -136,6 +139,6 @@ class MinimalPanel:
     async def disconnect(self) -> None:
         return None
 
-    async def _send_command(self, command: str, **kwargs: object) -> PanelResponse:
-        del command, kwargs
+    async def _send_command(self, request: Request) -> PanelResponse:
+        del request
         return "ACK"

@@ -52,6 +52,8 @@ from .exceptions import (
 )
 from .model.results import ArmResult, FaultedZone
 from .panel import DMPPanel
+from .session.keepalive import Clock, MonotonicClock
+from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from .session.transport import DEFAULT_PORT
 from .status_parser import ParsedEvent, parse_s3_message
 from .status_server import DMPStatusServer, S3Message
@@ -103,6 +105,13 @@ __all__ = [
     "AuthFailure",
     "NakCode",
     "DEFAULT_PORT",
+    # Staying connected
+    "PanelSupervisor",
+    "PanelCredentials",
+    "Backoff",
+    "Availability",
+    "Clock",
+    "MonotonicClock",
     # Low-level API (advanced use)
     "DMPTransportSync",
     "DMPStatusServer",

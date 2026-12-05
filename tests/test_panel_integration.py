@@ -184,6 +184,11 @@ _PROFILES: Final = ("get_user_profiles", "*U", _profile_row)
         ),
         pytest.param(
             _USERS,
+            (("?P=0000", ("9998",)), ("?P=9999", ("9999",))),
+            id="user_codes: 9999 is the last",
+        ),
+        pytest.param(
+            _USERS,
             (("?P=0000", ("0050",)), ("?P=0051", ("0010",))),
             id="user_codes: backwards page ends",
         ),

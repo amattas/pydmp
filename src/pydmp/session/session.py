@@ -148,7 +148,8 @@ class Session:
             The reply: one of the spec's expected kinds, or ``Nak``, ``Rejected`` or ``SessionClosed``.
 
         Raises:
-            DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPInvalidParameterError: If the request's spec is not a registry spec or its body does not match
+                its values (nothing is sent).
             RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
                 nothing is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
@@ -156,7 +157,7 @@ class Session:
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
                 is then closed).
         """
-        registry.require_registered(request)
+        body = registry.require_registered(request)
         group = request.spec.cursor
         if group is not None and self._cursor_owners[group] is not asyncio.current_task():
             raise RuntimeError(f"{request.spec.name}: send it inside session.cursor({group.name})")
@@ -164,7 +165,7 @@ class Session:
         if transport is None:
             raise DMPConnectionError("Not connected to panel")
         spec = request.spec
-        frame = encode_request(self._account, request.body)
+        frame = encode_request(self._account, body)
         log_frame(">>>", frame, sensitive=spec.sensitive)
         raw = await transport.exchange(frame)
         log_frame("<<<", raw, sensitive=spec.sensitive, nul=transport.last_nul)

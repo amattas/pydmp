@@ -31,14 +31,21 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 ### Typed command registry
 
 - **`DMPCommand` and `pydmp.const.commands` removed.** Commands are frozen `CommandSpec`s in
-  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. Hand-written command strings can no
-  longer be sent.
-- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
-  only from `CommandSpec.build`.
+  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. `DMPPanel`, its entities and
+  `DMPTransportSync.send_command` send only registry requests; hand-written command strings are rejected
+  there. `DMPTransport` itself is removed (see "Typed replies and errors").
+- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; the panel and
+  sync facade take bodies only from `CommandSpec.build`.
+- **`DMPPanel._send_command` is removed.** Test stubs that replaced it should run the panel against
+  `pydmp.testing.FakePanel` instead (see "Panel Command Shim Removed").
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
   **kwargs)` with `send_command(registry.X.build(**values))`.
-- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
-  arm), which is what the panel did before.
+- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N`. 1.x sent two
+  flags, and the panel then read the CR as the third byte. Whether `N` and a missing flag behave the same
+  is unconfirmed (**[bench]**, protocol open item 3).
+- **Arm flags must be `bool`.** `bypass_faulted`, `force_arm` and `instant` (which may also be `None`)
+  raise `DMPInvalidParameterError` for any other value, before anything is sent; 1.x sent `Y`/`N` by
+  truthiness.
 - **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
   with no duplicates and raise `DMPInvalidParameterError` (a `ValueError`) otherwise; `Area(panel, n)`
   accepts 1-32.
@@ -49,7 +56,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
   stored a longer key must validate it at input and treat this error as an authentication failure.
 - **Unsafe values are rejected client-side.** `!E` selectors other than `001`, output favorites outside
   `F01`-`F20`, door `D00`, user numbers above 9999, profiles above 100 and output modes other than
-  `O S P M T` raise `DMPInvalidParameterError`.
+  `O S P M T` raise `DMPInvalidParameterError`, also from `Output.set_mode`, `Area.arm` and
+  `Area.disarm` (validation runs before their `DMPOutputError`/`DMPAreaError` wrapping).
 
 ### Typed replies and errors
 

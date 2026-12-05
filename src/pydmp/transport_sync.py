@@ -94,7 +94,8 @@ class DMPTransportSync:
         A ``?WA``/``?WB``/``?WX`` request holds its cursor group for this one request only.
 
         Raises:
-            DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
+            DMPInvalidParameterError: If the request's spec is not in the registry or its body does not
+                match its values, before any I/O.
             DMPConnectionError: If not connected or the connection fails.
             DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """

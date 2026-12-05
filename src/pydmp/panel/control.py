@@ -19,7 +19,8 @@ class ControlMixin(_PanelCore):
     ) -> ArmResult:
         """Arm one or more areas in a single command: ``!C<AA>[<AA>…],<B><F><I>``.
 
-        All three flags are always sent; ``instant=None`` sends ``N``.
+        All three flags are always sent; ``instant=None`` sends ``N``. What the instant flag does depends
+        on the panel's Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Args:
             area_numbers: Areas 1-32, each once.
@@ -42,9 +43,18 @@ class ControlMixin(_PanelCore):
         """
         session = self._require_session()
         instant_flag = False if instant is None else instant
-        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=instant_flag)
+        request = registry.ARM.build(
+            areas=area_numbers,
+            bypass=bypass_faulted,
+            force=force_arm,
+            instant=instant_flag,
+        )
         ack = await session.expect_ack(request, error=DMPAreaError)
-        return ArmResult(areas=tuple(area_numbers), bypassed=ack.code is AckCode.CB, forced=ack.code is AckCode.CF)
+        return ArmResult(
+            areas=tuple(area_numbers),
+            bypassed=ack.code is AckCode.CB,
+            forced=ack.code is AckCode.CF,
+        )
 
     async def disarm_areas(self, area_numbers: list[int] | tuple[int, ...]) -> None:
         """Disarm one or more areas in a single command: ``!O<AA>[<AA>…]``.

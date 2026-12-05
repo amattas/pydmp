@@ -101,7 +101,8 @@ async def test_update_status_command_sequence(fake_panel: FakePanel, connected_p
 
 async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     await connected_panel.update_output_status()
-    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
+    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging is [bench], open
+    # item 4, and arrives later).
     assert _bodies(fake_panel) == [b"?WQ001"]
 
 

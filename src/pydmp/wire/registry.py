@@ -102,14 +102,25 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
 """Every spec above; a request whose spec is not one of these is never sent."""
 
 
-def require_registered(request: Request) -> None:
-    """Check that ``request`` was built from a spec in :data:`ALL_SPECS` (by identity).
+def require_registered(request: Request) -> str:
+    """Check ``request`` against :data:`ALL_SPECS` and return the body to send.
+
+    The stored body is not trusted: it is rendered again from the request's values through the spec's
+    field validators and must match.
 
     Args:
         request: The request about to be sent.
 
+    Returns:
+        The validated body.
+
     Raises:
-        DMPInvalidParameterError: If its spec is not a registry spec.
+        DMPInvalidParameterError: If its spec is not a registry spec (by identity), its values are
+            invalid, or its stored body does not match its values.
     """
     if not any(request.spec is spec for spec in ALL_SPECS):
         raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")
+    body = request.spec._render(dict(request.values))
+    if body != request.body:
+        raise DMPInvalidParameterError(f"{request.spec.name}: body does not match its values")
+    return body

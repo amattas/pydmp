@@ -91,11 +91,16 @@ class Area:
         Args:
             bypass_faulted: Bypass faulted zones (default: False)
             force_arm: Force arm bad zones (default: False)
-            instant: Remove entry/exit delays; None sends N, like False.
+            instant: Request instant arm (takes effect only if the panel's Instant Arm option allows
+                it; [bench], docs/protocol.md open item 3); None sends N, like False.
 
         Raises:
+            DMPInvalidParameterError: If a flag is not a ``bool`` (``instant`` may also be ``None``),
+                before anything is sent.
             DMPAreaError: If arm fails
         """
+        instant_flag = False if instant is None else instant
+        request = registry.ARM.build(areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=instant_flag)
         try:
             _LOGGER.info(
                 "Arming area %s (bypass=%s, force=%s, instant=%s)",
@@ -103,9 +108,6 @@ class Area:
                 bypass_faulted,
                 force_arm,
                 instant,
-            )
-            request = registry.ARM.build(
-                areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=bool(instant)
             )
             response = await self.panel._send_command(request)
 
@@ -127,10 +129,11 @@ class Area:
         Raises:
             DMPAreaError: If disarm fails
         """
+        request = registry.DISARM.build(areas=[self.number])
         try:
             _LOGGER.info("Disarming area %s", self.number)
 
-            response = await self.panel._send_command(registry.DISARM.build(areas=[self.number]))
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPAreaError(f"Panel rejected disarm command for area {self.number}")

@@ -332,8 +332,8 @@ class DMPPanel:
     async def update_output_status(self) -> None:
         """Fetch output status from panel (*WQ) and update known outputs.
 
-        Requests the first page from output 001 (``?WQ001``, up to 11 rows); paging past it
-        arrives with the ``?WQ`` resend loop.
+        Requests only the first page from output 001 (``?WQ001``, up to 11 rows). Paging by re-sending
+        ``?WQ<last selector>`` is **[bench]** (docs/protocol.md open item 4) and is not implemented here.
 
         Note: Many residential installations only use outputs 1-4.
         """
@@ -398,12 +398,9 @@ class DMPPanel:
                     last = int(resp.last_number)
                 except ValueError:
                     break
-                if last < 9999:
-                    next_start = last + 1
-                    # If the panel keeps returning the same page, stop
-                    if next_start == start:
-                        break
-                    start = next_start
+                # A page number below the page start (corrupt reply) ends the scan.
+                if start <= last < 9999:
+                    start = last + 1
                     continue
             break
         return users
@@ -430,11 +427,9 @@ class DMPPanel:
                     last = int(resp.last_number)
                 except ValueError:
                     break
-                if last < 99:
-                    next_start = last + 1
-                    if next_start == start:
-                        break
-                    start = next_start
+                # "?U<NNN>": loop until no rows or last >= 100; a page number below the page start ends it.
+                if start <= last < 100:
+                    start = last + 1
                     continue
             break
         return profiles
@@ -605,16 +600,18 @@ class DMPPanel:
     ) -> None:
         """Arm one or more areas in a single command: ``!C<AA>[<AA>…],<B><F><I>``.
 
-        All three flags are always sent; ``instant=None`` sends ``N``.
+        All three flags are always sent; ``instant=None`` sends ``N``. What the instant flag does depends
+        on the panel's Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Raises:
             DMPConnectionError: If not connected, or the panel rejects the command.
-            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
-                (raised before anything is sent).
+            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32, or a
+                flag is not a ``bool`` (``instant`` may also be ``None``); raised before anything is sent.
         """
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
-        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=bool(instant))
+        instant_flag = False if instant is None else instant
+        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=instant_flag)
         resp = await self._send_command(request)
         if resp == "NAK":
             raise DMPConnectionError("Panel rejected arm command")
@@ -658,11 +655,12 @@ class DMPPanel:
         """Frame and send one registry request; return the raw reply bytes.
 
         Raises:
-            DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
+            DMPInvalidParameterError: If the request's spec is not in the registry or its body does not
+                match its values, before any I/O.
             DMPConnectionError: If there is no transport or protocol.
         """
-        registry.require_registered(request)
+        body = registry.require_registered(request)
         if not self._connection or not self._protocol:
             raise DMPConnectionError("Not connected to panel")
-        frame = encode_request(self._protocol.account_number, request.body)
+        frame = encode_request(self._protocol.account_number, body)
         return await self._connection.send_and_receive(frame)

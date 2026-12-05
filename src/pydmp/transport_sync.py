@@ -80,13 +80,13 @@ class DMPTransportSync:
         """Send a registry request and return the decoded response.
 
         Raises:
-            DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
+            DMPInvalidParameterError: If the request's spec is not in the registry or its body does not
+                match its values, before any I/O.
         """
         return self._protocol.decode_response(self._send(request))
 
     def _send(self, request: Request) -> bytes:
-        registry.require_registered(request)
-        frame = encode_request(self._protocol.account_number, request.body)
+        frame = encode_request(self._protocol.account_number, registry.require_registered(request))
         reply: bytes = self._run(self._transport.send_and_receive(frame))
         return reply
 

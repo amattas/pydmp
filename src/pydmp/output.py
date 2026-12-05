@@ -84,12 +84,14 @@ class Output:
             mode: Output mode ('O'=Off, 'P'=Pulse, 'S'=Steady, 'M'=Momentary, 'T'=Temporal)
 
         Raises:
+            DMPInvalidParameterError: If the mode is not one of ``O S P M T``, before anything is sent.
             DMPOutputError: If command fails
         """
+        request = registry.SET_OUTPUT.build(output=self.number, mode=mode)
         try:
             _LOGGER.info("Setting output %s to mode %s", self.number, mode)
 
-            response = await self.panel._send_command(registry.SET_OUTPUT.build(output=self.number, mode=mode))
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPOutputError(f"Panel rejected mode {mode} for output {self.number}")

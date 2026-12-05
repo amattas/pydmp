@@ -61,6 +61,15 @@ class Digits:
     lo: int
     hi: int
 
+    def __post_init__(self) -> None:
+        """Check that every value in ``lo..hi`` renders in exactly ``width`` digits.
+
+        Raises:
+            ValueError: If the bounds do not fit (a spec definition error, raised at import).
+        """
+        if not (self.width >= 1 and 0 <= self.lo <= self.hi < 10**self.width):
+            raise ValueError(f"{self.name}: bounds do not fit {self.width} digits")
+
     def render(self, value: object) -> str:
         """Render an ``int`` in ``lo..hi`` (``bool`` excluded) as exactly ``width`` ASCII digits.
 
@@ -88,6 +97,14 @@ class AreaList:
 
     name: str = "areas"
     max_area: int = AREA_MAX
+
+    def __post_init__(self) -> None:
+        """Check that every area renders in exactly 2 digits.
+
+        Raises:
+            ValueError: If ``max_area`` is not 1-99 (a spec definition error, raised at import).
+        """
+        Digits(self.name, 2, 1, self.max_area)
 
     def render(self, value: object) -> str:
         """Render a non-empty sequence of distinct ``int`` areas as ``"0102…"``, in the given order.

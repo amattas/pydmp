@@ -104,10 +104,11 @@ class Zone:
         Raises:
             DMPZoneError: If bypass fails
         """
+        request = registry.BYPASS_ZONE.build(zone=self.number)
         try:
             _LOGGER.info("Bypassing zone %s", self.number)
 
-            response = await self.panel._send_command(registry.BYPASS_ZONE.build(zone=self.number))
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPZoneError(f"Panel rejected bypass command for zone {self.number}")
@@ -123,10 +124,11 @@ class Zone:
         Raises:
             DMPZoneError: If restore fails
         """
+        request = registry.RESTORE_ZONE.build(zone=self.number)
         try:
             _LOGGER.info("Restoring zone %s", self.number)
 
-            response = await self.panel._send_command(registry.RESTORE_ZONE.build(zone=self.number))
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPZoneError(f"Panel rejected restore command for zone {self.number}")

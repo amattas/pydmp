@@ -1,6 +1,8 @@
 """The command allow-list: field validators and registry integrity (docs/protocol.md "Do not send")."""
 
+import copy
 import dataclasses
+import pickle  # nosec B403 -- round-trips a request built in this test
 from collections.abc import Callable
 from string import Formatter
 
@@ -10,7 +12,7 @@ from hypothesis import strategies as st
 
 from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.wire import registry
-from pydmp.wire.fields import Choice, Digits
+from pydmp.wire.fields import AreaList, Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
@@ -114,6 +116,10 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
             "260",
             id="request-replace-values",
         ),
+        # A field whose bounds do not fit its width would shift every fixed-position field after it.
+        pytest.param(lambda: Digits("n", 2, 0, 100), ValueError, None, id="digits-hi-wider-than-width"),
+        pytest.param(lambda: Digits("n", 3, -5, 5), ValueError, None, id="digits-negative-lo"),
+        pytest.param(lambda: AreaList(max_area=100), ValueError, None, id="arealist-max-over-99"),
     ],
 )
 def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
@@ -124,6 +130,18 @@ def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception
     if raises is DMPInvalidParameterError:
         assert isinstance(exc_info.value, ValueError)
         assert probe is None or probe not in str(exc_info.value)
+
+
+def test_request_is_an_immutable_value_that_survives_copies() -> None:
+    areas = [1]
+    request = registry.ARM.build(areas=areas, instant=False, **_NO_FLAGS)
+    areas.append(33)
+    # A snapshot of the caller's values: hashable, and later mutation changes neither values nor body.
+    assert hash(request) == hash(dataclasses.replace(request))
+    assert dict(request.values)["areas"] == (1,)
+    # Copies keep the registry spec's identity, so the send gate re-renders the same body.
+    for copied in (copy.copy(request), copy.deepcopy(request), pickle.loads(pickle.dumps(request))):  # noqa: S301
+        assert registry.require_registered(copied) == "!C01,NNN"
 
 
 @st.composite

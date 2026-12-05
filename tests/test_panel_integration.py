@@ -3,7 +3,6 @@ attach/detach, check_code caching paths, and paginated fetch loops."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import cast
 
 import pytest
 
@@ -194,50 +193,45 @@ def _prof(num: str) -> UserProfile:
     )
 
 
+def _page(panel_method: str, number: str, *, more: bool) -> UserCodesResponse | UserProfilesResponse:
+    if panel_method == "get_user_codes":
+        return UserCodesResponse(users=[_uc(number)], has_more=more, last_number=number)
+    return UserProfilesResponse(profiles=[_prof(number)], has_more=more, last_number=number)
+
+
 @pytest.mark.parametrize(
-    ("panel_method", "make_page", "response_cls"),
+    ("panel_method", "pages", "sent"),
     [
-        ("get_user_codes", lambda n: [_uc(n)], UserCodesResponse),
-        ("get_user_profiles", lambda n: [_prof(n)], UserProfilesResponse),
+        pytest.param("get_user_codes", [("001", True), ("002", False)], ["?P=0000", "?P=0002"], id="user_codes"),
+        pytest.param("get_user_profiles", [("001", True), ("002", False)], ["?U000", "?U002"], id="user_profiles"),
+        # "?U<NNN>": loop until no rows or last >= 100, so a page ending at 99 still asks for 100.
+        pytest.param("get_user_profiles", [("099", True), ("100", False)], ["?U000", "?U100"], id="profiles-last-99"),
+        # A page number below the page start (corrupt or hostile reply) ends the scan cleanly.
+        pytest.param("get_user_codes", [("-05", True)], ["?P=0000"], id="codes-negative-last"),
+        pytest.param("get_user_profiles", [("-05", True)], ["?U000"], id="profiles-negative-last"),
     ],
-    ids=["user_codes", "user_profiles"],
 )
 async def test_get_user_codes_and_profiles_pagination(
-    monkeypatch: pytest.MonkeyPatch,
-    panel_method: str,
-    make_page: Callable[[str], list[ProtoUserCode] | list[UserProfile]],
-    response_cls: type[UserCodesResponse] | type[UserProfilesResponse],
+    monkeypatch: pytest.MonkeyPatch, panel_method: str, pages: list[tuple[str, bool]], sent: list[str]
 ) -> None:
     # Merge of test_panel_commands.py::test_get_user_codes_pagination and
     # test_panel_send_sequences.py::test_get_user_profiles_pagination:
-    # identical two-page pagination loop, parameterized over entity type.
+    # the paging loop, parameterized over entity type and page numbers.
     p = DMPPanel()
 
     class _Conn:
         is_connected = True
 
     p._connection = cast_transport(_Conn())
-
-    if response_cls is UserCodesResponse:
-        user_page = cast(Callable[[str], list[ProtoUserCode]], make_page)
-        pages: list[UserCodesResponse | UserProfilesResponse] = [
-            UserCodesResponse(users=user_page("001"), has_more=True, last_number="001"),
-            UserCodesResponse(users=user_page("002"), has_more=False, last_number="002"),
-        ]
-    else:
-        profile_page = cast(Callable[[str], list[UserProfile]], make_page)
-        pages = [
-            UserProfilesResponse(profiles=profile_page("001"), has_more=True, last_number="001"),
-            UserProfilesResponse(profiles=profile_page("002"), has_more=False, last_number="002"),
-        ]
-    state = {"i": 0}
+    replies = [_page(panel_method, number, more=more) for number, more in pages]
+    bodies: list[str] = []
 
     async def fake_send(self: DMPPanel, request: Request) -> UserCodesResponse | UserProfilesResponse:
-        del self, request
-        i = state["i"]
-        state["i"] = min(i + 1, len(pages) - 1)
-        return pages[i]
+        del self
+        bodies.append(request.body)
+        return replies[min(len(bodies), len(replies)) - 1]
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     results = await getattr(p, panel_method)()
-    assert [r.number for r in results] == ["001", "002"]
+    assert bodies == sent
+    assert [r.number for r in results] == [number for number, _ in pages]

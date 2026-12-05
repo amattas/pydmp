@@ -18,17 +18,7 @@ from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
 
 from .bench import PanelTarget, select_bench_target
-from .fake_client import (
-    BANNER,
-    LOGIN,
-    PLUS_V,
-    SILENCE,
-    STAR_H,
-    H,
-    MakeFake,
-    Step,
-    raw_exchange,
-)
+from .fake_client import BANNER, LOGIN, PLUS_V, SILENCE, STAR_H, H, MakeFake, Step, raw_exchange
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -40,14 +30,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
 @pytest.mark.parametrize(
     ("scenario", "nul", "steps", "expected", "violations"),
     [
-        pytest.param(
-            ONE_AREA,
-            True,
-            [H],
-            [PLUS_V],
-            0,
-            id="Framing/Session: pre-login non-V frame -> +V",
-        ),
+        pytest.param(ONE_AREA, True, [H], [PLUS_V], 0, id="Framing/Session: pre-login non-V frame -> +V"),
         pytest.param(
             replace(ONE_AREA, login_required=False),
             True,
@@ -56,14 +39,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
             0,
             id="Framing/Session [bench] open item 1: no login required, implicit login",
         ),
-        pytest.param(
-            ONE_AREA,
-            True,
-            [LOGIN, H],
-            [BANNER, STAR_H],
-            0,
-            id="Login !V2 +V0 banner; Keep-alive !H *H",
-        ),
+        pytest.param(ONE_AREA, True, [LOGIN, H], [BANNER, STAR_H], 0, id="Login !V2 +V0 banner; Keep-alive !H *H"),
         pytest.param(
             ONE_AREA,
             True,
@@ -97,12 +73,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
             id="Login !V2 [bench] open item 2: second !V2 on a logged-in session -VB",
         ),
         pytest.param(
-            replace(ONE_AREA, busy=True),
-            True,
-            [LOGIN],
-            [b"\x02@     1-VB\r\x00"],
-            0,
-            id="Login !V2: busy -VB",
+            replace(ONE_AREA, busy=True), True, [LOGIN], [b"\x02@     1-VB\r\x00"], 0, id="Login !V2: busy -VB"
         ),
         pytest.param(
             ONE_AREA,
@@ -120,14 +91,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
             0,
             id="Framing/Request: account mismatch or missing @, other root dropped",
         ),
-        pytest.param(
-            ONE_AREA,
-            True,
-            [b"@00001!V2ABCD1234\r"],
-            [BANNER],
-            0,
-            id="Framing/Request: a space reads as 0",
-        ),
+        pytest.param(ONE_AREA, True, [b"@00001!V2ABCD1234\r"], [BANNER], 0, id="Framing/Request: a space reads as 0"),
         pytest.param(
             ONE_AREA,
             False,
@@ -137,12 +101,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
             id="Framing/Reply [bench] open item 1: trailing NUL optional",
         ),
         pytest.param(
-            ONE_AREA,
-            True,
-            [LOGIN, b"@    1!V0\r", H],
-            [BANNER, PLUS_V, PLUS_V],
-            0,
-            id="Logout !V0: +V, session reset",
+            ONE_AREA, True, [LOGIN, b"@    1!V0\r", H], [BANNER, PLUS_V, PLUS_V], 0, id="Logout !V0: +V, session reset"
         ),
         pytest.param(
             ONE_AREA,
@@ -187,14 +146,7 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
         pytest.param(
             replace(ONE_AREA, outputs=(FakeOutput("001", "SIREN"),)),
             True,
-            [
-                LOGIN,
-                b"@    1!Q001S\r",
-                b"@    1!Q999S\r",
-                b"@    1!QF05S\r",
-                b"@    1!QG01S\r",
-                b"@    1!Q000O\r",
-            ],
+            [LOGIN, b"@    1!Q001S\r", b"@    1!Q999S\r", b"@    1!QF05S\r", b"@    1!QG01S\r", b"@    1!Q000O\r"],
             [BANNER, PLUS_Q, MINUS_Q, PLUS_Q, MINUS_Q, PLUS_Q],
             0,
             id="Outputs !Q: +Q for a listed output, a favorite F01-F20 and !Q000O, else -Q [bench] open item 6",
@@ -262,11 +214,7 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
 @pytest.mark.parametrize(
     ("frame", "expected"),
     [
-        pytest.param(
-            nak("1", "VC"),
-            b"\x02@     1-VC\r\x00",
-            id="Framing/Reply: nak -VC, header @ SP AAAAA",
-        ),
+        pytest.param(nak("1", "VC"), b"\x02@     1-VC\r\x00", id="Framing/Reply: nak -VC, header @ SP AAAAA"),
         pytest.param(
             data("12345", "WQ", ["001OSIREN"], "---", nul=False),
             b"\x02@ 12345*WQ001OSIREN\x1e---\r",
@@ -293,95 +241,31 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
     ("build", "error"),
     [
         pytest.param(lambda: FakeArea(0, "A"), "area must be 1-32", id="Capacity: areas 1-32"),
-        pytest.param(
-            lambda: FakeArea(1, "x" * 33),
-            "at most 32 printable",
-            id="Framing/Reply: names up to 32",
-        ),
-        pytest.param(
-            lambda: FakeArea(1, "A\x1e"),
-            "at most 32 printable",
-            id="Framing/Reply: names printable",
-        ),
-        pytest.param(
-            lambda: FakeArea(1, " A"),
-            "trimmed",
-            id="Framing/Reply: names trimmed, leading space",
-        ),
-        pytest.param(
-            lambda: FakeZone(1, "Z "),
-            "trimmed",
-            id="Framing/Reply: names trimmed, trailing space",
-        ),
-        pytest.param(
-            lambda: FakeArea(1, "A", burglary=True),
-            "armed status",
-            id="Areas ?WA: B is an armed status",
-        ),
-        pytest.param(
-            lambda: FakeZone(1, "Z", zone_type="ZZ"),
-            "zone type",
-            id="Programming ?ZL: zone type code",
-        ),
-        pytest.param(
-            lambda: FakeZone(1, "Z", status="Q"),
-            "zone type or status",
-            id="Zones ?WB: status character",
-        ),
+        pytest.param(lambda: FakeArea(1, "x" * 33), "at most 32 printable", id="Framing/Reply: names up to 32"),
+        pytest.param(lambda: FakeArea(1, "A\x1e"), "at most 32 printable", id="Framing/Reply: names printable"),
+        pytest.param(lambda: FakeArea(1, " A"), "trimmed", id="Framing/Reply: names trimmed, leading space"),
+        pytest.param(lambda: FakeZone(1, "Z "), "trimmed", id="Framing/Reply: names trimmed, trailing space"),
+        pytest.param(lambda: FakeArea(1, "A", burglary=True), "armed status", id="Areas ?WA: B is an armed status"),
+        pytest.param(lambda: FakeZone(1, "Z", zone_type="ZZ"), "zone type", id="Programming ?ZL: zone type code"),
+        pytest.param(lambda: FakeZone(1, "Z", status="Q"), "zone type or status", id="Zones ?WB: status character"),
         pytest.param(lambda: FakeZone(10, "Z"), None, id="Limits: zones 1-10 on-board"),
-        pytest.param(
-            lambda: FakeZone(164, "Z"),
-            None,
-            id="Limits: zones k1-k4 for keypad-bus device 16",
-        ),
+        pytest.param(lambda: FakeZone(164, "Z"), None, id="Limits: zones k1-k4 for keypad-bus device 16"),
         pytest.param(lambda: FakeZone(500, "Z"), None, id="Limits: zones 500+ LX-Bus"),
-        pytest.param(
-            lambda: FakeZone(15, "Z"),
-            "zone number",
-            id="Limits: zone k5 does not exist",
-        ),
-        pytest.param(
-            lambda: FakeZone(20, "Z"),
-            "zone number",
-            id="Limits: zone k0 does not exist",
-        ),
-        pytest.param(
-            lambda: FakeZone(171, "Z"),
-            "zone number",
-            id="Limits: no keypad-bus device 17",
-        ),
+        pytest.param(lambda: FakeZone(15, "Z"), "zone number", id="Limits: zone k5 does not exist"),
+        pytest.param(lambda: FakeZone(20, "Z"), "zone number", id="Limits: zone k0 does not exist"),
+        pytest.param(lambda: FakeZone(171, "Z"), "zone number", id="Limits: no keypad-bus device 17"),
         pytest.param(lambda: FakeZone(499, "Z"), "zone number", id="Limits: below LX-Bus 500"),
         pytest.param(lambda: FakeOutput("01"), "3 digits", id="Outputs ?WQ: 3-digit selector"),
-        pytest.param(
-            lambda: FakeOutput("007"),
-            "output ranges",
-            id="Outputs ?WQ: 007 outside the output ranges",
-        ),
+        pytest.param(lambda: FakeOutput("007"), "output ranges", id="Outputs ?WQ: 007 outside the output ranges"),
         pytest.param(lambda: FakeOutput("D97"), "output ranges", id="Outputs ?WQ: doors D01-D96"),
+        pytest.param(lambda: FakeOutput("001", state="Z"), "state letter", id="Outputs ?WQ: state letter"),
+        pytest.param(lambda: Scenario(account="123456"), "1-5 digits", id="Framing/Request: account 1-5 digits"),
+        pytest.param(lambda: Scenario(key="ABCD123"), "exactly 8", id="Login !V2: key exactly 8 bytes"),
         pytest.param(
-            lambda: FakeOutput("001", state="Z"),
-            "state letter",
-            id="Outputs ?WQ: state letter",
+            lambda: Scenario(areas=(FakeArea(1, "A"), FakeArea(1, "B"))), "duplicate area", id="Areas ?WA: unique"
         ),
         pytest.param(
-            lambda: Scenario(account="123456"),
-            "1-5 digits",
-            id="Framing/Request: account 1-5 digits",
-        ),
-        pytest.param(
-            lambda: Scenario(key="ABCD123"),
-            "exactly 8",
-            id="Login !V2: key exactly 8 bytes",
-        ),
-        pytest.param(
-            lambda: Scenario(areas=(FakeArea(1, "A"), FakeArea(1, "B"))),
-            "duplicate area",
-            id="Areas ?WA: unique",
-        ),
-        pytest.param(
-            lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)),
-            "zone's area",
-            id="Zones ?WB: zone area enabled",
+            lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
         ),
     ],
 )
@@ -394,40 +278,20 @@ def test_scenario_validation(build: Callable[[], object], error: str | None) -> 
         build()
 
 
-BENCH_ENV = {
-    "PYDMP_BENCH_HOST": "192.0.2.10",
-    "PYDMP_BENCH_ACCOUNT": "1",
-    "PYDMP_BENCH_KEY": "ABCD1234",
-}
+BENCH_ENV = {"PYDMP_BENCH_HOST": "192.0.2.10", "PYDMP_BENCH_ACCOUNT": "1", "PYDMP_BENCH_KEY": "ABCD1234"}
 
 
 @pytest.mark.parametrize(
     ("bench", "marked", "environ", "expected"),
     [
         pytest.param(False, True, BENCH_ENV, None, id="env alone -> fake"),
-        pytest.param(
-            True,
-            False,
-            BENCH_ENV,
-            pytest.fail.Exception,
-            id="--bench, unmarked test -> error",
-        ),
+        pytest.param(True, False, BENCH_ENV, pytest.fail.Exception, id="--bench, unmarked test -> error"),
         pytest.param(True, True, {}, pytest.UsageError, id="--bench without env -> usage error"),
-        pytest.param(
-            True,
-            True,
-            BENCH_ENV,
-            PanelTarget("192.0.2.10", 2011, "1", "ABCD1234"),
-            id="all three -> XR150",
-        ),
+        pytest.param(True, True, BENCH_ENV, PanelTarget("192.0.2.10", 2011, "1", "ABCD1234"), id="all three -> XR150"),
     ],
 )
 def test_bench_target_selection(
-    *,
-    bench: bool,
-    marked: bool,
-    environ: dict[str, str],
-    expected: PanelTarget | type[BaseException] | None,
+    *, bench: bool, marked: bool, environ: dict[str, str], expected: PanelTarget | type[BaseException] | None
 ) -> None:
     if isinstance(expected, type):
         with pytest.raises(expected):

@@ -114,11 +114,7 @@ async def test_output_toggle(
         return
     await o.toggle()
     assert fake_panel.requests[1:] == (f"@    1!Q001{after.value}\r".encode(),)
-    assert (o.state, o.is_on, o.is_off) == (
-        after,
-        after is OutputState.STEADY,
-        after is OutputState.OFF,
-    )
+    assert (o.state, o.is_on, o.is_off) == (after, after is OutputState.STEADY, after is OutputState.OFF)
 
 
 @pytest.mark.parametrize(

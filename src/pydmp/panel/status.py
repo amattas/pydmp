@@ -6,6 +6,7 @@ from typing import Final, cast
 from ..entities import Area, CommandSender, Output, Zone
 from ..wire import registry
 from ..wire.pages._legacy import AreaStatus, ZoneStatus, parse_outputs, parse_status
+from ..wire.spec import CursorGroup
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
@@ -47,10 +48,11 @@ class StatusMixin(_PanelCore):
         requests = [registry.ZONE_SCAN_START.build(start=1)] + [registry.ZONE_SCAN_NEXT.build()] * _SCAN_CONTINUATIONS
         areas: dict[str, AreaStatus] = {}
         zones: dict[str, ZoneStatus] = {}
-        for request in requests:
-            page = parse_status((await session.expect_data(request)).payload)
-            areas.update(page.areas)
-            zones.update(page.zones)
+        async with session.cursor(CursorGroup.STATUS):
+            for request in requests:
+                page = parse_status((await session.expect_data(request)).payload)
+                areas.update(page.areas)
+                zones.update(page.zones)
         for area in areas.values():
             number = int(area.number)
             if number in self._areas:

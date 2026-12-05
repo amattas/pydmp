@@ -6,6 +6,10 @@ reply is decoded and checked against the command's spec, so a reply to some othe
 raises instead of passing for this one.
 """
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager
 from typing import Final, final
 
 from ..exceptions import (
@@ -31,7 +35,7 @@ from ..wire.replies import (
     SessionClosed,
     decode_reply,
 )
-from ..wire.spec import CommandSpec, Request
+from ..wire.spec import CommandSpec, CursorGroup, Request
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
 
 _ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
@@ -92,6 +96,8 @@ class Session:
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
+        self._cursor_locks = {group: asyncio.Lock() for group in CursorGroup}
+        self._cursor_owners: dict[CursorGroup, asyncio.Task[object] | None] = dict.fromkeys(CursorGroup)
 
     @property
     def is_connected(self) -> bool:
@@ -148,6 +154,29 @@ class Session:
         if self._transport is not None:
             await self._transport.disconnect()
 
+    def cursor(self, group: CursorGroup) -> AbstractAsyncContextManager[None]:
+        """Hold a cursor group for a whole scan (docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share it).
+
+        Only the task that entered the context may send the group's commands; other tasks wait for the
+        group, while commands without a cursor (keep-alive, control) still share the wire between pages.
+
+        Args:
+            group: The cursor group.
+
+        Returns:
+            An async context manager holding the group's lock.
+        """
+        return self._hold(group)
+
+    @contextlib.asynccontextmanager
+    async def _hold(self, group: CursorGroup) -> AsyncIterator[None]:
+        async with self._cursor_locks[group]:
+            self._cursor_owners[group] = asyncio.current_task()
+            try:
+                yield
+            finally:
+                self._cursor_owners[group] = None
+
     async def request(self, request: Request) -> Reply:
         """Send one request and return its decoded reply.
 
@@ -159,11 +188,16 @@ class Session:
 
         Raises:
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
+                nothing is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
         registry.require_registered(request)
+        group = request.spec.cursor
+        if group is not None and self._cursor_owners[group] is not asyncio.current_task():
+            raise RuntimeError(f"{request.spec.name}: send it inside session.cursor({group.name})")
         transport = self._transport
         if transport is None:
             raise DMPConnectionError("Not connected to panel")

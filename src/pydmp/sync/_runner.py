@@ -69,7 +69,8 @@ class LoopThread:
 
         Raises:
             RuntimeError: If called from the loop thread itself (a blocking wait there would deadlock).
-            DMPConnectionError: If the runner is closed.
+            DMPConnectionError: If the runner is closed, or another thread closes it during the call (the
+                coroutine is cancelled).
             DMPTimeoutError: If ``timeout`` expires (the coroutine is cancelled).
         """
         if threading.current_thread() is self._thread:
@@ -84,7 +85,10 @@ class LoopThread:
         if not done:
             future.cancel()
             raise DMPTimeoutError(f"sync call did not finish within {timeout} s")
-        return future.result()
+        try:
+            return future.result()
+        except concurrent.futures.CancelledError as exc:  # only close() cancels a task this call waits on
+            raise DMPConnectionError("sync facade was closed during the call") from exc
 
     def close(self, *, timeout: float = 5.0) -> None:
         """Cancel pending tasks, stop the loop and join the thread (idempotent).

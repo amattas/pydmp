@@ -8,7 +8,7 @@ PR 9: :mod:`pydmp.wire.pages.scans`).
 from dataclasses import dataclass
 from typing import Final
 
-from ...crypto import DMPCrypto
+from ...crypto import row_seed, xor_secret_block
 from ...exceptions import DMPInvalidResponseError
 from ...profile import UserProfile
 from ...user import UserCode
@@ -66,12 +66,23 @@ def _user_code(plain: str) -> UserCode:
     )
 
 
-def parse_user_codes(payload: str, crypto: DMPCrypto) -> UserCodesResponse:
+def _deobfuscate(item: str, account: int, key_term: int) -> str:
+    """The row with its secret block (code, PIN, profiles) deobfuscated.
+
+    Raises:
+        ValueError: If the number or the secret block is malformed.
+    """
+    seed = row_seed(account, int(item[:4]), key_term)
+    return item[:4] + xor_secret_block(item[4:34], seed, hex_pairs=9) + item[34:]
+
+
+def parse_user_codes(payload: str, account: int, key_term: int) -> UserCodesResponse:
     """Parse a ``*P=`` page, de-obfuscating each row.
 
     Args:
         payload: The ``*P=`` reply after its root.
-        crypto: The session's LFSR keystream (account and remote key).
+        account: The panel account number.
+        key_term: The session key's seed term.
 
     Returns:
         The user codes, whether the page ended in ``----`` and the last user number.
@@ -91,7 +102,7 @@ def parse_user_codes(payload: str, crypto: DMPCrypto) -> UserCodesResponse:
             has_more = True
             continue
         try:
-            plain = crypto.decrypt_string(item)
+            plain = _deobfuscate(item, account, key_term)
         except ValueError:
             # The row is obfuscated secret material: the message names its offset only.
             raise DMPInvalidResponseError(f"malformed *P= row at offset {start}") from None

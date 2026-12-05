@@ -5,7 +5,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, ClassVar, Self, cast
 
-from ..crypto import DMPCrypto
+from ..crypto import key_term
 from ..entities import CommandSender, EntityRegistry
 from ..exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError, DMPTimeoutError
 from ..model.snapshot import PanelIdentity
@@ -71,7 +71,9 @@ class _PanelCore:
         self.port = port
         self.timeout = timeout
         self._session: Session | None = None
-        self._crypto: DMPCrypto | None = None
+        # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
+        self._account_number = 0
+        self._key_term: int | None = None
         self._active_key: tuple[str, int, str] | None = None
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
         self._registry = EntityRegistry(cast("CommandSender", self))
@@ -123,7 +125,7 @@ class _PanelCore:
             _LOGGER.warning("Already connected")
             return
         session = Session(account=account)
-        registry.LOGIN.build(key=remote_key)
+        key8 = registry.LOGIN.build(key=remote_key).body[len("!V2") :]
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._last_snapshot = None
         self._claim((host, self.port, account.strip().rjust(5, "0")))
@@ -138,7 +140,7 @@ class _PanelCore:
             self._release()
             await session.close()
             raise
-        self._crypto = DMPCrypto(int(account), remote_key)
+        self._account_number, self._key_term = int(account), key_term(key8)
         _LOGGER.info("Panel connected")
 
     def _claim(self, key: tuple[str, int, str]) -> None:
@@ -177,7 +179,7 @@ class _PanelCore:
             return
         _LOGGER.info("Disconnecting from panel")
         await self.stop_keepalive()
-        session, self._session, self._crypto = self._session, None, None
+        session, self._session, self._key_term = self._session, None, None
         self._last_snapshot = None
         if session is not None and session.is_connected:
             try:

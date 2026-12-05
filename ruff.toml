@@ -44,13 +44,9 @@ convention = "google"
 # baseline: PR 9
 "src/pydmp/const/strings.py" = ["ERA001", "RUF002"]
 # baseline: PR 12
-"src/pydmp/crypto.py" = ["ANN204", "C901", "PLR2004", "RET504"]
-# baseline: PR 12
 "src/pydmp/profile.py" = ["D100"]
 # baseline: PR 12
 "src/pydmp/user.py" = ["D100"]
-# baseline: PR 12
-"tests/test_crypto_edges.py" = ["PT018"]
 # baseline: PR 15
 "scripts/docs_versioning.py" = ["PLW1510", "TC003"]
 # baseline: PR 15

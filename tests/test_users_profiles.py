@@ -2,13 +2,17 @@ from collections.abc import Callable
 
 import pytest
 
-from pydmp.crypto import DMPCrypto
+from pydmp.crypto import key_term, row_seed, xor_secret_block
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.users import UserCode
 from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
 from tests.pages import page_payload
 
-_CRYPTO = DMPCrypto(1, "ABCD1234")
+_TERM = key_term("ABCD1234")
+
+
+def _obfuscate(plain: str) -> str:
+    return plain[:4] + xor_secret_block(plain[4:34], row_seed(1, int(plain[:4]), _TERM), hex_pairs=9) + plain[34:]
 
 
 @pytest.mark.parametrize(
@@ -21,7 +25,7 @@ _CRYPTO = DMPCrypto(1, "ABCD1234")
 def test_decode_user_codes_malformed_raises_invalid_response(bad_item: str) -> None:
     payload = page_payload(f"*P={bad_item}\x1e----", "P=")
     with pytest.raises(DMPInvalidResponseError) as caught:
-        parse_user_codes(payload, _CRYPTO)
+        parse_user_codes(payload, 1, _TERM)
     # The obfuscated row must not reach the message (it is logged and shown to users): a fixed text.
     assert str(caught.value) == "malformed *P= row at offset 0"
     assert caught.value.__cause__ is None
@@ -64,21 +68,10 @@ def test_decode_user_codes_single_entry() -> None:
 
     # number(4)=0001, code(12)=1234FFFF0000, pin(6)=1111FF, P1..P4=001,002,003,004,
     # temp(6)=010122, exp(4)=0900, name='USER'
-    plain = (
-        "0001"
-        + "1234FFFFFF00"[:12]
-        + "1111FF"
-        + "001"
-        + "002"
-        + "003"
-        + "004"
-        + "010122"
-        + "0900"
-        + "USER"
-    )
-    enc = _CRYPTO.encrypt_string(plain)
+    plain = "0001" + "1234FFFFFF00"[:12] + "1111FF" + "001" + "002" + "003" + "004" + "010122" + "0900" + "USER"
+    enc = _obfuscate(plain)
 
-    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), _CRYPTO)
+    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), 1, _TERM)
     assert len(resp.users) == 1
     u = resp.users[0]
     assert u.number == "0001"
@@ -103,22 +96,9 @@ def test_decode_user_codes_with_flags_and_dates() -> None:
     flags = "YNY"  # active=True, temporary=True
     start_date = "010125"
     name = "JDOE"
-    plain = (
-        num
-        + code
-        + pin
-        + p1
-        + p2
-        + p3
-        + p4
-        + end_date
-        + legacy_exp
-        + flags
-        + start_date
-        + name
-    )
-    enc = _CRYPTO.encrypt_string(plain)
-    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), _CRYPTO)
+    plain = num + code + pin + p1 + p2 + p3 + p4 + end_date + legacy_exp + flags + start_date + name
+    enc = _obfuscate(plain)
+    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), 1, _TERM)
     assert len(resp.users) == 1
     u = resp.users[0]
     assert u.number == num
@@ -131,16 +111,7 @@ def test_decode_user_codes_with_flags_and_dates() -> None:
 
 def test_decode_user_profiles_single_entry() -> None:
     # Minimal profile: number 001, masks, output group, menu, rearm, name
-    prof = (
-        "001"
-        + "C3000000"
-        + "C3000000"
-        + "001"
-        + "MENUOPTS"
-        + (" " * 16)
-        + "005"
-        + "ADMIN"
-    )
+    prof = "001" + "C3000000" + "C3000000" + "001" + "MENUOPTS" + (" " * 16) + "005" + "ADMIN"
     resp = parse_user_profiles(page_payload(f"*U{prof}\x1e----", "U"))
     assert len(resp.profiles) == 1
     p = resp.profiles[0]

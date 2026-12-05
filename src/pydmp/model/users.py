@@ -56,9 +56,7 @@ class UserCode:
         Returns:
             The fields, profiles as a list.
         """
-        secrets: dict[str, object] = (
-            {"code": self.code, "pin": self.pin} if include_secrets else {}
-        )
+        secrets: dict[str, object] = {"code": self.code, "pin": self.pin} if include_secrets else {}
         return {
             "number": self.number,
             **secrets,
@@ -125,8 +123,6 @@ class UserProfile:
             "schedules": list(self.schedules),
             "rearm_delay": self.rearm_delay,
             "inactive_audit_days": self.inactive_audit_days,
-            "private_doors": (
-                None if self.private_doors is None else list(self.private_doors)
-            ),
+            "private_doors": (None if self.private_doors is None else list(self.private_doors)),
             "name": self.name,
         }

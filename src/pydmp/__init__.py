@@ -31,7 +31,6 @@ from importlib.metadata import version as _dist_version
 
 from . import _log as _log
 from . import const, exceptions
-from .crypto import DMPCrypto
 from .entities import Area, Output, Zone
 from .events.model import ParsedEvent, S3Message, account_matches
 from .events.parser import parse_s3_message
@@ -145,7 +144,6 @@ __all__ = [
     "ParsedEvent",
     "parse_s3_message",
     "account_matches",
-    "DMPCrypto",
     # Exceptions
     "DMPError",
     "DMPConnectionError",

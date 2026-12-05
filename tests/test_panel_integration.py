@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.crypto import DMPCrypto
+from pydmp.crypto import key_term, row_seed, xor_secret_block
 from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
@@ -178,7 +178,8 @@ async def test_check_code_cached_short_circuit_during_concurrent_refresh(
 def _user_row(number: str) -> str:
     # ?P= row: number, code, PIN, four profiles, expiration date, "----", name (obfuscated per row).
     plain = number + "1234FFFFFF00" + "1111FF" + "001002003004" + "010122" + "0900" + f"U{number}"
-    return DMPCrypto(1, "ABCD1234").encrypt_string(plain)
+    seed = row_seed(1, int(number), key_term("ABCD1234"))
+    return plain[:4] + xor_secret_block(plain[4:34], seed, hex_pairs=9) + plain[34:]
 
 
 def _profile_row(number: str) -> str:

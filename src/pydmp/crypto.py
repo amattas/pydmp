@@ -1,200 +1,116 @@
-"""LFSR-based encryption for DMP user codes.
+"""The ``?P=`` row obfuscation (docs/protocol.md "``?P=<NNNN>`` user codes", Obfuscation).
 
-DMP uses a Linear Feedback Shift Register (LFSR) algorithm for encrypting
-user codes in certain commands. The algorithm is symmetric (encrypt = decrypt).
+Each user row is reseeded from its clear user number: ``seed = ((account & 0xFF) + user) ^ key_term``, with
+the key term derived once from the 8-byte ``!V2`` key. The LFSR keystream starts one step after the seed;
+code and PIN bytes travel as hex pairs XOR the keystream and the four profiles as decimal triplets XOR the
+keystream. XOR is symmetric, so one transform both obfuscates and deobfuscates. Pure: nothing here logs, and
+no message carries a block's text.
 """
 
 from typing import Final
 
+_HEX: Final = "0123456789ABCDEF"
+_NOT_HEX: Final = 0xFF
+_BYTE: Final = 0xFF
+_TRIPLETS: Final = 4
+_TRIPLET: Final = 3
+_PAIR: Final = 2
+_KEY_BYTES: Final = 8
+
+
+def _nibble(char: str) -> int:
+    """The firmware's lookup: the index in uppercase ``0123456789ABCDEF``, ``0xFF`` for any other byte."""
+    index = _HEX.find(char)
+    return _NOT_HEX if index < 0 else index
+
+
+def _pair(high: str, low: str) -> int:
+    return ((_nibble(high) << 4) + _nibble(low)) & _BYTE
+
 
 def key_term(key8: str) -> int:
-    """The key term of the ``?P=`` seed (1.x rule)."""
-    try:
-        return int(key8[0:2], 16) ^ int(key8[6:8], 16) if len(key8) >= 8 else 0
-    except ValueError:
-        return 0
+    """The key's contribution to every row seed: ``h(K0,K1) ^ h(K6,K7)``.
+
+    Args:
+        key8: The key exactly as ``!V2`` sends it (8 bytes, space-padded by ``Key8``).
+
+    Returns:
+        The key term, 0-255; a blank key (8 spaces) gives 0.
+
+    Raises:
+        ValueError: If ``key8`` is not 8 characters.
+    """
+    if len(key8) != _KEY_BYTES:
+        raise ValueError("the key must be exactly 8 characters")
+    return _pair(key8[0], key8[1]) ^ _pair(key8[6], key8[7])
 
 
 def row_seed(account: int, user_number: int, key_term: int) -> int:
-    """The seed of one ``?P=`` row (1.x rule)."""
-    return ((account + user_number) & 0xFF) ^ key_term
+    """The keystream seed of one row.
+
+    Args:
+        account: The panel account number.
+        user_number: The row's clear user number.
+        key_term: :func:`key_term` of the session's key.
+
+    Returns:
+        ``((account & 0xFF) + user_number) ^ key_term``, mod 256.
+    """
+    return (((account & _BYTE) + user_number) ^ key_term) & _BYTE
 
 
-class DMPCrypto:
-    """LFSR encryption for DMP user codes."""
+def keystream(seed: int, count: int) -> bytes:
+    """``count`` LFSR bytes, the first one step after ``seed``.
 
-    # Control string defines which characters to encrypt and how
-    # '-' = skip, '2' = 2-char hex, '3' = 3-digit decimal
-    LFSR_CONTROL_STRING: Final[str] = "----2222222223333"
+    Args:
+        seed: The row seed, 0-255.
+        count: Number of bytes.
 
-    def __init__(self, account_number: int, remote_key: str = ""):
-        """Initialize crypto with account number and optional remote key.
+    Returns:
+        The keystream.
+    """
+    state, out = seed & _BYTE, bytearray()
+    for _ in range(count):
+        feedback = (state ^ state >> 2 ^ state >> 3 ^ state >> 4) & 1
+        state = (state >> 1) | (feedback << 7) or _BYTE
+        out.append(state)
+    return bytes(out)
 
-        Args:
-            account_number: 5-digit account number (1-99999)
-            remote_key: Remote key for authentication (not used for Entree connections)
-        """
-        if not 1 <= account_number <= 99999:
-            raise ValueError("Account number must be between 1 and 99999")
 
-        self.account_number = account_number
-        self.remote_key = remote_key
-        self._seed = 0
+def _hex_byte(text: str) -> int:
+    if len(text) != _PAIR or not set(text) <= set(_HEX):
+        raise ValueError("not an uppercase hex pair")
+    return int(text, 16)
 
-    def _generate_seed(self, user_code: str) -> int:
-        """Generate LFSR seed from user code.
 
-        Args:
-            user_code: 4-6 digit user code
+def _triplet(text: str) -> int:
+    if not (text.isascii() and text.isdigit()) or int(text) > _BYTE:
+        raise ValueError("not a decimal byte")
+    return int(text)
 
-        Returns:
-            8-bit seed value
-        """
-        # Extract first 4 digits of user code
-        code_int = int(user_code[:4])
 
-        # Base seed: (account + code) & 0xFF
-        base_seed = (self.account_number + code_int) & 0xFF
+def xor_secret_block(block: str, seed: int, *, hex_pairs: int) -> str:
+    """Apply the row's keystream to its secret block (symmetric: obfuscates and deobfuscates).
 
-        # System seed (for remote link)
-        # For remote: system_seed = remote_key[0:2] XOR remote_key[6:8]
-        system_seed = 0
-        rk = self.remote_key or ""
-        if len(rk) >= 8:
-            try:
-                a = int(rk[0:2], 16)
-                b = int(rk[6:8], 16)
-                system_seed = a ^ b
-            except ValueError:
-                system_seed = 0
+    Args:
+        block: ``hex_pairs`` uppercase hex pairs (code, then PIN) followed by 4 decimal triplets (profiles).
+        seed: The row seed.
+        hex_pairs: Number of hex pairs (9, or 8 below firmware 103).
 
-        # Final seed
-        final_seed = base_seed ^ system_seed
-        return final_seed
+    Returns:
+        The transformed block, same shape: hex pairs uppercase, triplets ``%03d``.
 
-    def _perform_lfsr(self) -> int:
-        """Perform one LFSR iteration.
-
-        Returns:
-            Next 8-bit LFSR value
-        """
-        seed = self._seed
-
-        # Extract bits for XOR feedback
-        bit0 = seed & 1
-        bit2 = (seed >> 2) & 1
-        bit3 = (seed >> 3) & 1
-        bit4 = (seed >> 4) & 1
-
-        # Calculate feedback bit
-        bit_val = bit0 ^ bit2 ^ bit3 ^ bit4
-
-        # Shift right and insert feedback at MSB
-        seed = seed >> 1
-        if bit_val == 1:
-            seed |= 0x80
-
-        # Handle zero case
-        if seed == 0:
-            seed = 255
-
-        self._seed = seed
-        return seed
-
-    def encrypt_string(self, string_to_encrypt: str) -> str:
-        """Encrypt a string using LFSR algorithm.
-
-        The control string determines which positions are encrypted:
-        - '-': Skip (no encryption)
-        - '2': Encrypt 2-char hex value
-        - '3': Encrypt 3-digit decimal value
-
-        Args:
-            string_to_encrypt: String to encrypt (typically user code + data)
-
-        Returns:
-            Encrypted string
-        """
-        # Generate seed from first 4 characters (user code)
-        self._seed = self._generate_seed(string_to_encrypt[:4])
-
-        result = list(string_to_encrypt)
-        string_pos = 0
-
-        for control_char in self.LFSR_CONTROL_STRING:
-            if string_pos >= len(result):
-                break
-
-            if control_char == "3":
-                # Encrypt 3-digit decimal
-                if string_pos + 3 <= len(result):
-                    work_num = int("".join(result[string_pos : string_pos + 3]))
-                    work_num = (work_num & 0xFF) ^ self._perform_lfsr()
-                    encrypted = f"{work_num:03d}"
-                    result[string_pos : string_pos + 3] = encrypted
-                    string_pos += 3
-
-            elif control_char == "2":
-                # Encrypt 2-char hex
-                if string_pos + 2 <= len(result):
-                    work_num = int("".join(result[string_pos : string_pos + 2]), 16)
-                    work_num = work_num ^ self._perform_lfsr()
-                    encrypted = f"{work_num:02X}"
-                    result[string_pos : string_pos + 2] = encrypted
-                    string_pos += 2
-
-            elif control_char == "H":
-                # Encrypt high nibble
-                if string_pos + 1 <= len(result):
-                    work_num = int(result[string_pos], 16)
-                    work_num = work_num ^ self._perform_lfsr()
-                    work_num = (work_num >> 4) & 0x0F
-                    result[string_pos] = f"{work_num:X}"
-                    string_pos += 1
-
-            elif control_char == "L":
-                # Encrypt low nibble
-                if string_pos + 1 <= len(result):
-                    work_num = int(result[string_pos], 16)
-                    work_num = work_num ^ self._perform_lfsr()
-                    work_num = work_num & 0x0F
-                    result[string_pos] = f"{work_num:X}"
-                    string_pos += 1
-
-            else:  # '-' or unknown
-                # Skip this position
-                string_pos += 1
-
-        return "".join(result)
-
-    def decrypt_string(self, string_to_decrypt: str) -> str:
-        """Decrypt a string using LFSR algorithm.
-
-        Since LFSR XOR is symmetric, decryption is identical to encryption.
-
-        Args:
-            string_to_decrypt: String to decrypt
-
-        Returns:
-            Decrypted string
-        """
-        return self.encrypt_string(string_to_decrypt)
-
-    def encrypt_user_code(self, user_code: str) -> str:
-        """Encrypt a user code for use in disarm commands.
-
-        Args:
-            user_code: 4-6 digit user code
-
-        Returns:
-            Encrypted user code
-        """
-        if not user_code.isdigit() or not 4 <= len(user_code) <= 6:
-            raise ValueError("User code must be 4-6 digits")
-
-        # Pad to 6 digits if needed
-        padded_code = user_code.ljust(6, "0")
-
-        # For disarm command, we encrypt the entire code
-        # Control string is applied to the formatted string
-        return self.encrypt_string(padded_code)
+    Raises:
+        ValueError: If the block has the wrong length, a pair is not uppercase hex or a triplet is not a
+            decimal 000-255 (the message never carries the block).
+    """
+    if len(block) != 2 * hex_pairs + _TRIPLETS * _TRIPLET:
+        raise ValueError("secret block of the wrong length")
+    stream = keystream(seed, hex_pairs + _TRIPLETS)
+    pairs = (_hex_byte(block[2 * i : 2 * i + 2]) ^ stream[i] for i in range(hex_pairs))
+    base = 2 * hex_pairs
+    triplets = (
+        _triplet(block[base + _TRIPLET * i : base + _TRIPLET * (i + 1)]) ^ stream[hex_pairs + i]
+        for i in range(_TRIPLETS)
+    )
+    return "".join(f"{value:02X}" for value in pairs) + "".join(f"{value:03d}" for value in triplets)

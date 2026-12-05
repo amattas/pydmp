@@ -65,11 +65,11 @@ class UsersMixin(_PanelCore):
         users: list[UserCode] = []
         start: int | None = 0
         for _ in range(_MAX_USER_PAGES):
-            crypto = self._crypto
-            if start is None or crypto is None:
+            term = self._key_term
+            if start is None or term is None:
                 break
             reply = await session.expect_data(registry.USER_CODES.build(user=start))
-            page = parse_user_codes(reply.payload, crypto)
+            page = parse_user_codes(reply.payload, self._account_number, term)
             users.extend(page.users)
             start = _next_start(page, start, _LAST_USER)
         return users

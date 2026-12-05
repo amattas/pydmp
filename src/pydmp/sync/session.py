@@ -26,12 +26,7 @@ class DMPTransportSync:
     _target: Session
 
     def __init__(  # noqa: PLR0917 - the 1.x positional call shape
-        self,
-        host: str,
-        account: str,
-        remote_key: str,
-        port: int = DEFAULT_PORT,
-        timeout: float = 10.0,
+        self, host: str, account: str, remote_key: str, port: int = DEFAULT_PORT, timeout: float = 10.0
     ) -> None:
         """Create a closed session (no socket opens).
 
@@ -48,12 +43,7 @@ class DMPTransportSync:
         """
         registry.LOGIN.build(key=remote_key)
         self._target = Session(account=account)
-        self._host, self._port, self._timeout, self._remote_key = (
-            host,
-            port,
-            timeout,
-            remote_key,
-        )
+        self._host, self._port, self._timeout, self._remote_key = host, port, timeout, remote_key
         self._runner = LoopThread(name="pydmp-sync-transport")
         weakref.finalize(self, self._runner.close)
 

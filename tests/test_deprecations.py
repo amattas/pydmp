@@ -37,13 +37,7 @@ OWNERS: Final[dict[type, Callable[[DMPPanelSync], _EntityShim]]] = {
 # Required parameter name -> the value a row passes.
 SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S"}
 # Scripted replies for the commands the deprecated actions send (the fake does not model them).
-REPLIES: Final = (
-    ("!C01", "+C"),
-    ("!O01", "+O"),
-    ("!X001", "+X"),
-    ("!Y001", "+Y"),
-    ("!Q001", "+Q"),
-)
+REPLIES: Final = (("!C01", "+C"), ("!O01", "+O"), ("!X001", "+X"), ("!Y001", "+Y"), ("!Q001", "+Q"))
 
 
 def _table() -> dict[str, str]:

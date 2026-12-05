@@ -1,18 +1,23 @@
-"""Status/zone/area/output-status update paths, plus command-sequence
-and not-connected edge cases from the panel test cluster."""
+"""Status scans over the fake panel (docs/protocol.md "Status queries"), output status, sensor reset and the
+not-connected guard of every panel coroutine."""
 
 from __future__ import annotations
 
 import inspect
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPConnectionError
+from pydmp import DMPPanel
+from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
+from pydmp.model.snapshot import ZoneInfo
+from pydmp.model.state import ZoneState
+from pydmp.testing import FakeArea, FakeZone, Scenario
 
 if TYPE_CHECKING:
-    from pydmp import DMPPanel
     from pydmp.testing import FakePanel
+    from tests.bench import PanelTarget
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
@@ -20,24 +25,93 @@ def _bodies(fake: FakePanel) -> list[bytes]:
     return [request[6:-1] for request in fake.requests[1:]]
 
 
-async def test_update_status_merges_areas_and_zones_across_frames(
-    connected_panel: DMPPanel,
-) -> None:
-    # The default scenario's ?WB scan spans two data pages (one per area) before *WB-: the
-    # areas and zones of every page are merged.
-    await connected_panel.update_status()
+# 13 areas of 2 zones each plus two 24-hour zones: every area starts a new ?WB page (Zones ?WB), so a
+# complete scan needs 1 + 13 data pages and the end page, more than the 11 requests 1.x sent.
+_MANY_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(1, 14))
+_MANY_ZONES = (
+    FakeZone(501, "SMOKE", area=1, zone_type="FI"),
+    FakeZone(502, "CO", area=1, zone_type="CO"),
+    *(FakeZone(600 + 2 * n + k, f"Z{n}-{k}", area=n) for n in range(1, 14) for k in range(2)),
+)
+_UNUSED_ZONES = (
+    FakeZone(1, "FRONT", status="X"),
+    FakeZone(3, "HALL", status="-"),
+    FakeZone(501, "SMOKE", zone_type="FI"),
+)
+_PAGE = "*WBL001NFRONT\x1e-"
 
-    areas = await connected_panel.get_areas()
-    zones = await connected_panel.get_zones()
-    assert [(a.number, a.name, a.state) for a in areas] == [
-        (1, "PERIMETER", "D"),
-        (2, "INTERIOR", "D"),
-    ]
-    assert [(z.number, z.name) for z in zones] == [
-        (1, "FRONT DOOR"),
-        (2, "BACK DOOR"),
-        (3, "HALL MOTION"),
-    ]
+
+def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
+    return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
+
+
+@dataclass(frozen=True)
+class ScanCase:
+    """One status scan: the panel state, scripted replies, what ``refresh()`` returns and what was sent."""
+
+    scenario: Scenario
+    zones: tuple[ZoneInfo, ...] | None = None
+    error: type[Exception] | None = None
+    sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
+    scripts: tuple[tuple[str, str], ...] = ()
+
+
+def _scan(row_id: str, case: ScanCase) -> object:
+    """One ``test_panel_scan`` row; the fake serves the case's scenario."""
+    return pytest.param(case, case.scenario, id=row_id)
+
+
+@pytest.mark.parametrize(
+    ("case", "panel_target"),
+    [
+        _scan(
+            "zones-multi-page (Zones ?WB: a new area starts a new page; only *WB- ends the scan)",
+            ScanCase(
+                Scenario(areas=_MANY_AREAS, zones=_MANY_ZONES),
+                zones=_zones(*_MANY_ZONES),
+                sent={"?WB": ("?WB**Y001", *("?WB",) * 14)},
+            ),
+        ),
+        _scan(
+            "zones-unused-24h (Zones ?WB: 24-hour zones first; - is the fourth state)",
+            ScanCase(
+                Scenario(areas=(FakeArea(1, "MAIN"),), zones=_UNUSED_ZONES),
+                zones=_zones(_UNUSED_ZONES[2], _UNUSED_ZONES[0], _UNUSED_ZONES[1]),
+                sent={"?WB": ("?WB**Y001", "?WB", "?WB")},
+            ),
+        ),
+        _scan(
+            "zones-bound (200 ?WB pages without *WB- raise; nothing is kept)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                sent={"?WB": ("?WB**Y001", *("?WB",) * 199)},
+                scripts=(("?WB", _PAGE),) * 201,
+            ),
+        ),
+    ],
+    indirect=["panel_target"],
+)
+async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
+    fake = panel_target.fake
+    assert fake is not None
+    for prefix, reply in case.scripts:
+        fake.script(prefix, reply)
+    panel = DMPPanel(port=panel_target.port, timeout=2.0)
+    await panel.connect(panel_target.host, panel_target.account, panel_target.key)
+    try:
+        if case.error is not None:
+            with pytest.raises(case.error, match="did not end within 200 pages"):
+                await panel.refresh()
+            assert panel._last_snapshot is None
+        else:
+            snapshot = await panel.refresh()
+            assert snapshot.zones == case.zones
+            assert panel._last_snapshot is snapshot
+    finally:
+        await panel.disconnect()
+    sent = [body.decode() for body in _bodies(fake)]
+    assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
 
 
 @pytest.mark.parametrize(
@@ -65,12 +139,6 @@ async def test_update_output_status_maps_modes(
     assert o1._state == expected_state
 
 
-async def test_update_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    await connected_panel.update_status()
-    # initial + 10 continuations
-    assert _bodies(fake_panel) == [b"?WB**Y001"] + [b"?WB"] * 10
-
-
 async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     await connected_panel.update_output_status()
     # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
@@ -88,6 +156,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
 # connection: connect, disconnect and stop_keepalive manage it; get_output(s) create handles locally;
 # check_code answers from its cache and reads a failed refresh as "not found".
 _IO_METHODS: dict[str, tuple[object, ...]] = {
+    "refresh": (),
     "update_status": (),
     "get_areas": (),
     "get_area": (1,),
@@ -104,12 +173,19 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
 }
-_LOCAL_METHODS = frozenset({"connect", "disconnect", "stop_keepalive", "get_outputs", "get_output", "check_code"})
+_LOCAL_METHODS = frozenset(
+    {
+        "connect",
+        "disconnect",
+        "stop_keepalive",
+        "get_outputs",
+        "get_output",
+        "check_code",
+    }
+)
 
 
 def _io_coroutines() -> list[str]:
-    from pydmp import DMPPanel
-
     public = {name for name, _ in inspect.getmembers(DMPPanel, inspect.iscoroutinefunction) if name[0] != "_"}
     return sorted(public - _LOCAL_METHODS)
 

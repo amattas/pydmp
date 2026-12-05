@@ -44,12 +44,12 @@ async def arm(
 
 
 @panel_command("disarm")
-@click.argument("area", type=int)
-async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
-    """Disarm area."""
-    out.progress(f"Disarming area {area}")
-    await panel.disarm_areas([area])
-    out.done(f"Area {area} disarmed", {"action": "disarm", "area": area})
+@click.argument("areas", type=str, callback=_parse_areas)
+async def disarm(panel: DMPPanel, out: Reporter, *, areas: list[int]) -> None:
+    """Disarm one or more areas, e.g. "1,2"."""
+    out.progress(f"Disarming areas {areas}")
+    await panel.disarm_areas(areas)
+    out.done(f"Areas {areas} disarmed", {"action": "disarm", "areas": areas})
 
 
 @panel_command("set-zone-bypass")

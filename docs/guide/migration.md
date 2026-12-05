@@ -31,10 +31,14 @@ is now an alias of the internal transport and leaves the public API later in 2.0
 ### Typed command registry
 
 - **`DMPCommand` and `pydmp.const.commands` removed.** Commands are frozen `CommandSpec`s in
-  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. Hand-written command strings can no
-  longer be sent.
-- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
-  only from `CommandSpec.build`.
+  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. `DMPPanel`, its entities and
+  `DMPTransportSync.send_command` send only registry requests; hand-written command strings are rejected
+  there. `DMPTransport.send_and_receive` still writes raw frames until it leaves the public API later in
+  2.0.
+- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; the panel and
+  sync facade take bodies only from `CommandSpec.build`.
+- **`DMPPanel._send_command` takes one `Request`.** Test stubs that replace it now receive a
+  `pydmp.wire.spec.Request` (read `request.body` for the wire text) instead of `(command, **kwargs)`.
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
   **kwargs)` with `send_command(registry.X.build(**values))`.
 - **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N`. 1.x sent two
@@ -66,11 +70,12 @@ These were transitional names kept during refactors and are now removed to keep 
 
 ## Panel Command Shim Removed
 
-`DMPPanel` no longer falls back to a connection object that implements a `send_command(...)` coroutine. The panel always uses its configured `DMPTransport` and `DMPProtocol` to encode and send bytes.
+`DMPPanel` no longer falls back to a connection object that implements a `send_command(...)` coroutine. The panel always uses its configured `DMPTransport` to send registry requests framed by `pydmp.wire.framing.encode_request`, and its `DMPProtocol` to decode replies.
 
 If you previously injected a stub connection with a `send_command` for tests, update your tests to either:
 
-- Patch `panel._send_command` to route through your stub, or
+- Patch `panel._send_command` to route through your stub; from 2.0 the stub takes one
+  `pydmp.wire.spec.Request` (see "Typed command registry" above), or
 - Provide a lightweight fake `DMPTransport`/`DMPProtocol` if you want to exercise encoding/decoding.
 
 Example (tests):

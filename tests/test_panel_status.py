@@ -58,6 +58,7 @@ async def test_update_status_merges_areas_and_zones_across_frames(
 async def test_update_output_status_maps_modes(
     fake_panel: FakePanel,
     connected_panel: DMPPanel,
+    *,
     mode: str,
     expected_state: str,
     extra: str,

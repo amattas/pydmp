@@ -177,8 +177,8 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            # Output 1 was never read; turn_on_sync()'s +Q left it S.
-            (1, "SIREN", "S", "<OutputSync 1: SIREN (S)>"),
+            # Output 1 was never read (default name); turn_on_sync()'s +Q left it S.
+            (1, "Output 1", "S", "<OutputSync 1: Output 1 (S)>"),
         ],
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [

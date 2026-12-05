@@ -112,16 +112,17 @@ class AreaSync(_EntityShim):
 
     @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> AreaState | None:
-        """Refresh the panel status and return this area's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
         Returns:
             The area state (``None`` if the panel does not list the area).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._facade.refresh()
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final
@@ -170,16 +171,17 @@ class ZoneSync(_EntityShim):
 
     @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> ZoneState | None:
-        """Refresh the panel status and return this zone's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 
         Returns:
             The zone state (``None`` if the panel does not list the zone).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._facade.refresh()
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final

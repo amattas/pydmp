@@ -44,11 +44,12 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
 | `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code) |
 | `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
-| `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
-| `panel.py` / `panel_sync.py` | `DMPPanel` controller / `DMPPanelSync` facade |
-| `area.py`, `zone.py`, `output.py` | `Area`, `Zone`, `Output` entities and their `*Sync` wrappers |
+| `panel/` | `DMPPanel` controller |
+| `sync/` | Blocking facades on a private loop thread: `LoopThread` and `shutdown` (`_runner`), `_sync`/`_sync_property` (`_adapter`), `DMPPanelSync` (`panel`), `DMPTransportSync` (`session`), deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`) |
+| `_compat.py` | `deprecated`, `Deprecation`, `iter_deprecated`: the only deprecation mechanism |
+| `area.py`, `zone.py`, `output.py` | `Area`, `Zone`, `Output` entities |
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |

@@ -98,10 +98,16 @@ detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for
 3. **The sync API runs on its own thread.** Each `DMPPanelSync`/`DMPTransportSync` owns a private event
    loop on a daemon thread, so it now works inside a running event loop and keeps keep-alive running
    between calls. Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync
-   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread;
-   `DMPPanelSync.__init__` takes the same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every
-   `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
-4. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
+   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread:
+   `DMPPanelSync.close()` also detaches status listeners and disconnects (`!V0`), and
+   `DMPTransportSync.close()` closes the connection without logging out. `DMPPanelSync.__init__` takes the
+   same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every `DMPPanel` method (`arm_areas`,
+   `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
+4. **Leaving a `with` block closes the sync object.** A `DMPPanelSync` or `DMPTransportSync` cannot be
+   reused after its `with` block (every call raises `DMPConnectionError`); create a new one. In 1.x the
+   block only disconnected. `DMPTransportSync.disconnect()` no longer hides a malformed logout reply: it
+   raises `DMPInvalidResponseError` after closing the connection.
+5. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
    result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
 
 ### Deprecated in 2.0, removed in 3.0

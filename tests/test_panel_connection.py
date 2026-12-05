@@ -3,16 +3,105 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPTransportSync
-from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
+from pydmp import AuthFailure, DMPTransportSync
+from pydmp.exceptions import (
+    DMPAuthenticationError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPTimeoutError,
+)
 from pydmp.panel import DMPPanel
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
+
+    from .bench import PanelTarget
+
+
+async def _connect_once(via: str, target: PanelTarget, account: str, key: str, timeout: float) -> DMPError | None:  # noqa: ASYNC109
+    """Connect (async ``DMPPanel`` or ``DMPTransportSync``) and disconnect; return what ``connect()`` raised."""
+    if via == "sync":
+        transport = DMPTransportSync(target.host, account, key, port=target.port, timeout=timeout)
+        try:
+            transport.connect()
+            transport.disconnect()
+        except DMPError as exc:
+            assert not transport.is_connected
+            return exc
+        finally:
+            transport.close()
+        return None
+    panel = DMPPanel(port=target.port, timeout=timeout)
+    try:
+        await panel.connect(target.host, account, key)
+    except DMPError as exc:
+        assert not panel.is_connected
+        return exc
+    await panel.disconnect()
+    return None
+
+
+@pytest.mark.parametrize(
+    ("via", "script", "wrong", "expected"),
+    [
+        pytest.param("async", None, "", None, id="+V0", marks=pytest.mark.bench),
+        pytest.param("sync", "+V1200001", "", None, id="+V1"),
+        pytest.param("sync", None, "key", AuthFailure.WRONG_KEY, id="-VC", marks=pytest.mark.bench),
+        pytest.param("async", "-VA", "", AuthFailure.NOT_ALLOWED, id="-VA"),
+        pytest.param("async", "-VB", "", AuthFailure.BUSY, id="-VB"),
+        pytest.param("async", None, "account", AuthFailure.ACCOUNT_MISMATCH, id="-VU", marks=pytest.mark.bench),
+        pytest.param("async", "--", "", DMPConnectionError, id="--"),
+        pytest.param("async", "", "", DMPConnectionError, id="empty"),
+        pytest.param("async", "hold", "", DMPTimeoutError, id="silence"),
+        pytest.param("implicit", None, "", None, id="implicit-login-listener", marks=pytest.mark.bench),
+    ],
+)
+async def test_login_outcomes(
+    panel_target: PanelTarget,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    via: str,
+    script: str | None,
+    wrong: str,
+    expected: AuthFailure | type[DMPError] | None,
+) -> None:
+    # Login !V2: only +V0/+V1 log in; -VC/-VA/-VB/-VU are typed refusals; anything else is a connection
+    # error. The key never reaches a message or a log line, and a failed connect() leaves nothing behind.
+    fake = panel_target.fake
+    if via == "implicit":
+        # Framing/Session [bench] open item 1: what port 2011 answers to the first !V2 is panel
+        # configuration; connect() must neither hang nor raise an untyped error.
+        if fake is not None:
+            pytest.skip("bench only: the reply of an implicit-login listener is unconfirmed")
+        outcome = await asyncio.wait_for(
+            _connect_once("async", panel_target, panel_target.account, panel_target.key, 2.0),
+            10,
+        )
+        logging.getLogger(__name__).warning("implicit-login listener: connect() -> %r", type(outcome).__name__)
+        return
+    if fake is not None and script is not None:
+        fake.hold() if script == "hold" else fake.script("!V2", script)
+    account = str(int(panel_target.account) + 1) if wrong == "account" else panel_target.account
+    key = panel_target.key[::-1] if wrong == "key" else panel_target.key
+    with caplog.at_level(logging.DEBUG, logger="pydmp"):
+        error = await _connect_once(via, panel_target, account, key, 0.2 if script == "hold" else 2.0)
+    if isinstance(expected, AuthFailure):
+        assert type(error) is DMPAuthenticationError
+        assert error.reason is expected
+        assert error.requires_reauth is (expected is AuthFailure.WRONG_KEY)
+    else:
+        assert type(error) is expected if expected is not None else error is None
+    for secret in {key, panel_target.key}:
+        assert secret not in f"{error!s}{error!r}{caplog.text}"
+    if error is not None and script != "hold":
+        # The socket and the one-connection guard are released: a retry with the right key logs in.
+        assert await _connect_once("async", panel_target, panel_target.account, panel_target.key, 2.0) is None
 
 
 @pytest.mark.usefixtures("rate_limit_off")

@@ -11,6 +11,7 @@ from typing import Final, final
 
 from ..exceptions import DMPInvalidParameterError
 from .fields import Field
+from .replies import Reply
 
 _BUILD_TOKEN: Final = object()
 
@@ -44,6 +45,10 @@ class CommandSpec:
         cursor: Cursor state the command shares, if any.
         sensitive: Whether the request body or the reply rows carry secrets.
         timeout: Reply timeout override in seconds, if the command is slow.
+        expects: The reply kinds that answer the command (besides ``Nak``, ``Rejected`` and
+            ``SessionClosed``, which may answer any command).
+        reply_codes: The ``Ack`` codes or ``Data`` roots that answer it; another code or root is a
+            reply to a different request (``+X`` answering ``!C`` is a desync).
     """
 
     name: str
@@ -53,6 +58,8 @@ class CommandSpec:
     cursor: CursorGroup | None = None
     sensitive: bool = False
     timeout: float | None = None
+    expects: frozenset[type[Reply]] = frozenset()
+    reply_codes: frozenset[str] = frozenset()
 
     def build(self, **values: object) -> "Request":
         """Validate ``values`` and build the request.

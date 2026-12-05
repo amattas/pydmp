@@ -6,13 +6,13 @@ import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
-from pydmp.session.session import Session
 
 from pydmp.exceptions import (
     DMPConnectionError,
     DMPInvalidParameterError,
     DMPTimeoutError,
 )
+from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.wire import registry
 from pydmp.wire.replies import LoginAccepted
@@ -22,23 +22,23 @@ if TYPE_CHECKING:
     from pydmp.testing import FakePanel
 
 
-async def _session(fake: FakePanel, *, timeout: float = 1.0, login: bool = True) -> Session:
+async def _session(fake: FakePanel, *, reply_timeout: float = 1.0, login: bool = True) -> Session:
     session = Session(account=fake.scenario.account, pacer=IntervalPacer(0))
-    await session.open(fake.host, fake.port, timeout=timeout)
+    await session.open(fake.host, fake.port, timeout=reply_timeout)
     if login:
         assert isinstance(await session.login(fake.scenario.key), LoginAccepted)
     return session
 
 
 async def _wait_for_request(fake: FakePanel, count: int) -> None:
-    while len(fake.requests) < count:
+    while len(fake.requests) < count:  # noqa: ASYNC110 - the fake records requests on its own thread
         await asyncio.sleep(0.01)
 
 
 @pytest.mark.parametrize("interruption", ["timeout", "cancel"])
 async def test_request_interrupted_closes_session(fake_panel: FakePanel, interruption: str) -> None:
     # Framing: a reply that arrives after its request gave up must never answer the next request.
-    session = await _session(fake_panel, timeout=0.2)
+    session = await _session(fake_panel, reply_timeout=0.2)
     sensor_reset = registry.SENSOR_RESET.build(selector="001")
     if interruption == "timeout":
         fake_panel.hold()

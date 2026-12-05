@@ -9,40 +9,77 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
+from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request
 
 _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
+_ACK: Final = frozenset({Ack})
+_DATA: Final = frozenset({Data})
+
+
+def _codes(*codes: str) -> frozenset[str]:
+    return frozenset(codes)
+
 
 # Session commands
-LOGIN: Final = CommandSpec(name="login", template="!V2{key}", fields=(Key8(),), sensitive=True)
+LOGIN: Final = CommandSpec(
+    name="login",
+    template="!V2{key}",
+    fields=(Key8(),),
+    sensitive=True,
+    expects=frozenset({LoginAccepted, LoginRefused}),
+)
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
-LOGOUT: Final = CommandSpec(name="logout", template="!V0")
+LOGOUT: Final = CommandSpec(name="logout", template="!V0", expects=frozenset({SessionClosed}))
 """Logout ``!V0``."""
-KEEP_ALIVE: Final = CommandSpec(name="keep_alive", template="!H")
+KEEP_ALIVE: Final = CommandSpec(name="keep_alive", template="!H", expects=frozenset({KeepAlive}))
 """Keep-alive ``!H``."""
 
 # Status queries
-VERSION: Final = CommandSpec(name="version", template="? ")
+VERSION: Final = CommandSpec(name="version", template="? ", expects=_DATA, reply_codes=_codes(" "))
 """Version ``? ``."""
-IDENTITY: Final = CommandSpec(name="identity", template="?ZX1")
+IDENTITY: Final = CommandSpec(name="identity", template="?ZX1", expects=_DATA, reply_codes=_codes("ZX1"))
 """Identity ``?ZX1``."""
-SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS")
+SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS", expects=_DATA, reply_codes=_codes("WS"))
 """System status ``?WS``."""
-INVENTORY: Final = CommandSpec(name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0)
+INVENTORY: Final = CommandSpec(
+    name="inventory",
+    template="?WX",
+    cursor=CursorGroup.STATUS,
+    timeout=60.0,
+    expects=_DATA,
+    reply_codes=_codes("WX"),
+)
 """Inventory ``?WX``: slow, needs a long timeout; shares the ``?WA``/``?WB`` cursor ("Session")."""
 AREA_STATUS: Final = CommandSpec(
-    name="area_status", template="?WA{area}", fields=(Digits("area", 2, 1, AREA_MAX),), cursor=CursorGroup.STATUS
+    name="area_status",
+    template="?WA{area}",
+    fields=(Digits("area", 2, 1, AREA_MAX),),
+    cursor=CursorGroup.STATUS,
+    expects=_DATA,
+    reply_codes=_codes("WA"),
 )
 """Areas ``?WA<aa>``: 2-digit start area; there is no bare continuation."""
 ZONE_SCAN_START: Final = CommandSpec(
-    name="zone_scan_start", template="?WB**Y{start}", fields=(Digits("start", 3, 1, 999),), cursor=CursorGroup.STATUS
+    name="zone_scan_start",
+    template="?WB**Y{start}",
+    fields=(Digits("start", 3, 1, 999),),
+    cursor=CursorGroup.STATUS,
+    expects=_DATA,
+    reply_codes=_codes("WB"),
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
-ZONE_SCAN_NEXT: Final = CommandSpec(name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS)
+ZONE_SCAN_NEXT: Final = CommandSpec(
+    name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS, expects=_DATA, reply_codes=_codes("WB")
+)
 """Zones ``?WB`` bare continuation."""
 OUTPUT_STATUS: Final = CommandSpec(
-    name="output_status", template="?WQ{output}", fields=(OutputSelector(favorites=False),)
+    name="output_status",
+    template="?WQ{output}",
+    fields=(OutputSelector(favorites=False),),
+    expects=_DATA,
+    reply_codes=_codes("WQ"),
 )
 """Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door."""
 
@@ -51,31 +88,56 @@ ARM: Final = CommandSpec(
     name="arm",
     template="!C{areas},{bypass}{force}{instant}",
     fields=(_AREAS, Flag("bypass"), Flag("force"), Flag("instant")),
+    expects=_ACK,
+    reply_codes=_codes("C", "CB", "CF"),
 )
 """Arm ``!C``: concatenated 2-digit areas, then all three flags."""
-DISARM: Final = CommandSpec(name="disarm", template="!O{areas}", fields=(_AREAS,))
+DISARM: Final = CommandSpec(
+    name="disarm", template="!O{areas}", fields=(_AREAS,), expects=_ACK, reply_codes=_codes("O")
+)
 """Disarm ``!O``: the trailing comma is optional and not sent."""
-BYPASS_ZONE: Final = CommandSpec(name="bypass_zone", template="!X{zone}", fields=(_ZONE,))
+BYPASS_ZONE: Final = CommandSpec(
+    name="bypass_zone", template="!X{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("X")
+)
 """Zone bypass ``!X<ZZZ>``."""
-RESTORE_ZONE: Final = CommandSpec(name="restore_zone", template="!Y{zone}", fields=(_ZONE,))
+RESTORE_ZONE: Final = CommandSpec(
+    name="restore_zone", template="!Y{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("Y")
+)
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
     name="set_output",
     template="!Q{output}{mode}",
     fields=(OutputSelector(favorites=True), Choice("mode", frozenset("OSPMT"))),
+    expects=_ACK,
+    reply_codes=_codes("Q"),
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
 SENSOR_RESET: Final = CommandSpec(
-    name="sensor_reset", template="!E{selector}", fields=(Choice("selector", frozenset({"001"})),)
+    name="sensor_reset",
+    template="!E{selector}",
+    fields=(Choice("selector", frozenset({"001"})),),
+    expects=_ACK,
+    reply_codes=_codes("E"),
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
 
 # User codes and profiles
 USER_CODES: Final = CommandSpec(
-    name="user_codes", template="?P={user}", fields=(Digits("user", 4, 0, 9999),), sensitive=True
+    name="user_codes",
+    template="?P={user}",
+    fields=(Digits("user", 4, 0, 9999),),
+    sensitive=True,
+    expects=_DATA,
+    reply_codes=_codes("P="),
 )
 """``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
-USER_PROFILES: Final = CommandSpec(name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),))
+USER_PROFILES: Final = CommandSpec(
+    name="user_profiles",
+    template="?U{profile}",
+    fields=(Digits("profile", 3, 0, 100),),
+    expects=_DATA,
+    reply_codes=_codes("U"),
+)
 """``?U<NNN>`` profiles; never send above 100."""
 
 ALL_SPECS: Final[tuple[CommandSpec, ...]] = (

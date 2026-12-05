@@ -1,0 +1,153 @@
+"""``Session``: typed requests and replies over one panel connection (docs/protocol.md "Framing", "Session").
+
+Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path, one
+frame is on the wire at a time (the transport's wire lock), both frames are logged redacted, and the
+reply is decoded and checked against the command's spec, so a reply to some other request (a desync)
+raises instead of passing for this one.
+"""
+
+from typing import Final, final
+
+from ..exceptions import DMPConnectionError, DMPInvalidResponseError
+from ..wire import registry
+from ..wire.framing import encode_request
+from ..wire.replies import (
+    Ack,
+    Data,
+    LoginAccepted,
+    LoginRefused,
+    Nak,
+    Rejected,
+    Reply,
+    SessionClosed,
+    decode_reply,
+)
+from ..wire.spec import CommandSpec, Request
+from .transport import ConnectionFactory, Pacer, Transport, log_frame
+
+_ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
+
+
+def _check_reply(spec: CommandSpec, reply: Reply) -> None:
+    """Raise unless ``reply`` can answer a request built from ``spec``.
+
+    Raises:
+        DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command.
+    """
+    if isinstance(reply, _ANY_COMMAND):
+        return
+    code = reply.code if isinstance(reply, Ack) else reply.root if isinstance(reply, Data) else None
+    if type(reply) not in spec.expects or (code is not None and code not in spec.reply_codes):
+        raise DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply that answers another command")
+
+
+@final
+class Session:
+    """One panel connection: open, log in, send typed requests, log out, close.
+
+    A request interrupted after its frame was sent (timeout or cancellation) leaves the session closed,
+    because its late reply could otherwise be read as the next request's: the transport closes itself
+    on every exchange failure.
+    """
+
+    def __init__(
+        self,
+        *,
+        account: str,
+        pacer: Pacer | None = None,
+        connection_factory: ConnectionFactory | None = None,
+    ) -> None:
+        """Create a closed session.
+
+        Args:
+            account: Panel account, 1-5 digits.
+            pacer: Send pacing; default the transport's 0.3 s interval.
+            connection_factory: Opens the stream; default ``asyncio.open_connection``.
+        """
+        self._account = account
+        self._pacer = pacer
+        self._factory = connection_factory
+        self._transport: Transport | None = None
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the connection is open."""
+        return self._transport is not None and self._transport.is_connected
+
+    async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
+        """Open the connection.
+
+        Args:
+            host: Panel host.
+            port: Panel port.
+            timeout: Seconds to wait for the connection and for each reply.
+
+        Raises:
+            DMPTimeoutError: If the connection is not established in time.
+            DMPConnectionError: If the connection fails.
+        """
+        self._transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
+        await self._transport.connect()
+
+    async def login(self, remote_key: str) -> LoginAccepted | LoginRefused:
+        """Send ``!V2`` and return the decoded login reply.
+
+        A refusal is returned, not raised (the panel's caller decides what it means).
+
+        Args:
+            remote_key: The remote key (right-padded with spaces to 8 bytes).
+
+        Returns:
+            The banner or the refusal.
+
+        Raises:
+            DMPInvalidParameterError: If the key is not at most 8 printable ASCII bytes (nothing is sent).
+            DMPConnectionError: If the session is closed or the connection fails.
+            DMPInvalidResponseError: If the reply is not a login reply.
+        """
+        reply = await self.request(registry.LOGIN.build(key=remote_key))
+        if not isinstance(reply, LoginAccepted | LoginRefused):
+            raise DMPInvalidResponseError(f"login: a {type(reply).__name__} reply")
+        return reply
+
+    async def logout(self) -> None:
+        """Send ``!V0`` (the panel answers ``+V``).
+
+        Raises:
+            DMPConnectionError: If the session is closed or the connection fails.
+            DMPInvalidResponseError: If the reply answers another command.
+        """
+        await self.request(registry.LOGOUT.build())
+
+    async def close(self) -> None:
+        """Close the connection; a no-op when closed."""
+        if self._transport is not None:
+            await self._transport.disconnect()
+
+    async def request(self, request: Request) -> Reply:
+        """Send one request and return its decoded reply.
+
+        Args:
+            request: A request built from a :mod:`pydmp.wire.registry` spec.
+
+        Returns:
+            The reply: one of the spec's expected kinds, or ``Nak``, ``Rejected`` or ``SessionClosed``.
+
+        Raises:
+            DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
+            DMPTimeoutError: If no reply arrives in time (the session is then closed).
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+        """
+        registry.require_registered(request)
+        transport = self._transport
+        if transport is None:
+            raise DMPConnectionError("Not connected to panel")
+        spec = request.spec
+        frame = encode_request(self._account, request.body)
+        log_frame(">>>", frame, sensitive=spec.sensitive)
+        raw = await transport.exchange(frame)
+        log_frame("<<<", raw, sensitive=spec.sensitive, nul=transport.last_nul)
+        reply = decode_reply(raw)
+        _check_reply(spec, reply)
+        return reply

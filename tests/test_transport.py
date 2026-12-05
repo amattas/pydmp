@@ -13,8 +13,10 @@ from pydmp.exceptions import (
     DMPInvalidResponseError,
     DMPTimeoutError,
 )
+from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer, Transport
 from pydmp.transport import DMPTransport
+from pydmp.wire import registry
 from pydmp.wire.framing import MAX_FRAME_BYTES, encode_request
 
 from .fakes import FakeWriter, as_stream_writer
@@ -251,26 +253,27 @@ async def test_transport_debug_log_redacts(
     secret: str,
     marker: str,
 ) -> None:
-    # Frames are logged whole and redacted; raw chunks never are, so a secret split across reads cannot leak.
+    # Frames are logged whole and redacted, by the session; raw chunks never are, so a secret split across
+    # reads cannot leak.
     async def split(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         del host, port
         assert pieces is not None
         return _SplitReader(pieces), as_stream_writer(FakeWriter())
 
     factory = None if pieces is None else split
-    transport = Transport(fake_panel.host, fake_panel.port, timeout=1.0, connection_factory=factory)
-    await transport.connect()
+    session = Session(account=fake_panel.scenario.account, connection_factory=factory)
+    await session.open(fake_panel.host, fake_panel.port, timeout=1.0)
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         if pieces is None:
-            await transport.exchange(LOGIN)
+            await session.login(fake_panel.scenario.key)
             if script:
                 fake_panel.script(*script)
-            await transport.exchange(H)
+            await session.request(registry.KEEP_ALIVE.build())
             assert ">>> '@    1!H\\r'" in caplog.text
             assert "<<< '@     1*H' (nul=True)" in caplog.text
             assert ("<<< dropped" in caplog.text) == bool(script)
         else:
-            await transport.exchange(b"@    1?P=0001\r")
-    await transport.disconnect()
+            await session.request(registry.USER_CODES.build(user=1))
+    await session.close()
     assert secret not in caplog.text
     assert marker in caplog.text

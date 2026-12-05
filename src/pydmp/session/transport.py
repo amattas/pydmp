@@ -22,7 +22,37 @@ _READ_SIZE: Final = 4096
 _REPLY_HEADER_LEN: Final = 7
 _REQUEST_HEADER_LEN: Final = 6
 
-__all__ = ["DEFAULT_PORT", "RATE_LIMIT_SECONDS", "ConnectionFactory", "IntervalPacer", "Pacer", "Transport"]
+__all__ = [
+    "DEFAULT_PORT",
+    "RATE_LIMIT_SECONDS",
+    "ConnectionFactory",
+    "IntervalPacer",
+    "Pacer",
+    "Transport",
+    "log_frame",
+]
+
+
+def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
+    """Log one whole frame at DEBUG, redacted: the only frame logger in pydmp.
+
+    Args:
+        direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
+        frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
+        sensitive: The command's request or reply may carry a secret; a frame without a redaction marker is
+            then logged by length only.
+        nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
+            requests.
+    """
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    text = redact(frame)
+    if sensitive and "<redacted>" not in text:
+        text = f"<{len(frame)} bytes>"
+    if nul is None:
+        _LOGGER.debug("%s %r", direction, text)
+    else:
+        _LOGGER.debug("%s %r (nul=%s)", direction, text, nul)
 
 
 class Pacer(Protocol):
@@ -82,6 +112,8 @@ class Transport:
         host: Panel host.
         port: Panel port.
         timeout: Default seconds to wait for a connection or a reply.
+        last_nul: Whether a NUL was skipped in the read that completed the last reply (logged by the
+            session with that reply).
     """
 
     def __init__(
@@ -112,6 +144,7 @@ class Transport:
         self._writer: asyncio.StreamWriter | None = None
         self._frames = FrameReader()
         self._wire_lock = asyncio.Lock()
+        self.last_nul = False
 
     @property
     def is_connected(self) -> bool:
@@ -177,8 +210,6 @@ class Transport:
             if reader is None or writer is None:
                 raise DMPConnectionError("Not connected to panel")
             await self._pacer.wait_turn()
-            if _LOGGER.isEnabledFor(logging.DEBUG):
-                _LOGGER.debug(">>> %r", redact(request))
             try:
                 return await asyncio.wait_for(
                     self._round_trip(reader, writer, request), self.timeout if timeout is None else timeout
@@ -240,10 +271,9 @@ class Transport:
                 raise DMPConnectionError("Panel closed the connection")
             nuls = self._frames.nuls_skipped
             frames = self._frames.feed(chunk)
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            _LOGGER.debug("<<< %r (nul=%s)", redact(frames[0]), self._frames.nuls_skipped > nuls)
-            for stale in frames[1:]:
-                _LOGGER.debug("<<< dropped %r: not a reply to this request", redact(stale))
+        self.last_nul = self._frames.nuls_skipped > nuls
+        for stale in frames[1:]:
+            log_frame("<<< dropped", stale, sensitive=False)
         if _is_session_closed(request, frames[0]):
             # The real reply may still be queued behind the +V: close so it can never answer the next request.
             self._close(writer)

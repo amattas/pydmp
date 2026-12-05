@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from ._pages import EMPTY_WB, identity_reply, inventory_reply, version_reply, wa_page, wb_pages, wq_page
+from .frames import page
 from .scenario import Scenario
 
 Violate = Callable[[str], None]
@@ -111,7 +112,7 @@ def _inventory(scenario: Scenario, session: Connection, body: str, violate: Viol
 
 def _system_status(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del session, violate
-    return ["*WS" + scenario.system if body == "?WS" else "--"]
+    return [page("WS", (), scenario.system) if body == "?WS" else "--"]
 
 
 def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:

@@ -238,6 +238,9 @@ class FakePanel:
 
         asyncio.run_coroutine_threadsafe(run(), loop).result(_CONTROL_TIMEOUT)
 
+    def _delay_for(self, body: str) -> float:
+        return max((seconds for prefix, seconds in self._delays.items() if body.startswith(prefix)), default=0.0)
+
     def _violate(self, what: str) -> None:
         with self._lock:
             self._violations.append(what)
@@ -287,7 +290,7 @@ class FakePanel:
             else:
                 text = frames[0][:-1].decode("latin-1")
                 bodies = self._answer(session, text)
-                await asyncio.sleep(max((s for p, s in self._delays.items() if text[6:].startswith(p)), default=0.0))
+                await asyncio.sleep(self._delay_for(text[6:]))
                 await self._send(writer, bodies)
 
     async def _send(self, writer: asyncio.StreamWriter, bodies: list[str] | None) -> None:

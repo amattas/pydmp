@@ -264,9 +264,10 @@ class Scenario:
         _check_unique("output", [output.selector for output in self.outputs])
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
-        self._check_identity()
+        self._check_reports()
 
-    def _check_identity(self) -> None:
+    def _check_reports(self) -> None:
+        """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""
         _check_range("firmware", self.firmware, 0, 999)
         if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
             raise ValueError("model must be 4 printable ASCII characters")

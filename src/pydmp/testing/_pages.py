@@ -132,7 +132,7 @@ def version_reply(scenario: Scenario) -> str:
         The reply body.
     """
     level = f"{scenario.firmware:03d}"
-    return f"* {level} {scenario.model}{scenario.build_date:%m/%d/%y}{level} "
+    return page(" ", (), f"{level} {scenario.model}{scenario.build_date:%m/%d/%y}{level} ")
 
 
 def identity_reply(scenario: Scenario) -> str:
@@ -144,7 +144,7 @@ def identity_reply(scenario: Scenario) -> str:
     Returns:
         The reply body.
     """
-    return f"*ZX1{scenario.mac}{scenario.serial}"
+    return page("ZX1", (), scenario.mac + scenario.serial)
 
 
 def inventory_reply(scenario: Scenario) -> str:
@@ -157,4 +157,4 @@ def inventory_reply(scenario: Scenario) -> str:
         The reply body.
     """
     areas, zones, users, first, second = scenario.inventory
-    return f"*WX1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}"
+    return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")

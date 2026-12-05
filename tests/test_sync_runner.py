@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gc
 import subprocess
 import sys
@@ -90,6 +91,24 @@ def _after_close(runner: LoopThread) -> None:
     assert [str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)] == []
 
 
+def _close_during_run(runner: LoopThread) -> None:
+    started, cancelled = threading.Event(), threading.Event()
+    caught: list[Exception] = []
+
+    def worker() -> None:
+        try:
+            runner.run(_wait_cancelled(started, cancelled))
+        except (DMPConnectionError, concurrent.futures.CancelledError) as exc:
+            caught.append(exc)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    assert started.wait(_WAIT)
+    runner.close()
+    thread.join(_WAIT)
+    assert [type(exc) for exc in caught] == [DMPConnectionError]
+
+
 def _close_cancels_background(runner: LoopThread) -> None:
     started, cancelled = threading.Event(), threading.Event()
     runner.submit(_wait_cancelled(started, cancelled))
@@ -123,6 +142,7 @@ def runner() -> Iterator[LoopThread]:
         pytest.param(_from_loop_thread, id="from-loop-thread"),
         pytest.param(_timeout_cancels, id="timeout-cancels"),
         pytest.param(_after_close, id="after-close"),
+        pytest.param(_close_during_run, id="close-during-run"),
         pytest.param(_close_cancels_background, id="close-cancels-background"),
         pytest.param(_interpreter_exit, id="interpreter-exit"),
     ],

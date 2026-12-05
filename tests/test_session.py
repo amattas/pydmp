@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import logging
 from typing import TYPE_CHECKING
 
@@ -119,14 +120,33 @@ _SENSOR_RESET = registry.SENSOR_RESET.build(selector="001")
 
 
 async def _stray_after_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
-    fake.script("!H", "*H", _STRAY_P)
+    # The peer controls how many stray frames arrive: WARNING only on the 1st, 2nd, 4th, 8th... drop.
+    fake.script("!H", "*H", _STRAY_P, _STRAY_P, _STRAY_P)
     fake.script("!E001", "+E")
     with caplog.at_level(logging.WARNING, logger="pydmp"):
         assert await session.request(registry.KEEP_ALIVE.build()) == KeepAlive()
         assert await session.request(_SENSOR_RESET) == Ack(AckCode.E)
-    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert [record.levelno for record in caplog.records] == [logging.WARNING] * 2
     assert "Data" in caplog.text
     assert "1A2B3C4D5E6F" not in caplog.text
+
+
+async def _drop_while_sending(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    # The reader fails the pending reply while the send still waits on the pacer: the caller gets one
+    # DMPConnectionError and asyncio never logs an unretrieved future exception.
+    del session
+    paced = Session(account=fake.scenario.account, pacer=IntervalPacer(0.3))
+    await paced.open(fake.host, fake.port, timeout=2.0)
+    try:
+        await paced.login(fake.scenario.key)  # the next send waits 0.3 s for its turn
+        fake.drop()
+        with caplog.at_level(logging.ERROR, logger="asyncio"):
+            with pytest.raises(DMPConnectionError):
+                await paced.request(_SENSOR_RESET)
+            gc.collect()
+    finally:
+        await paced.close()
+    assert "never retrieved" not in caplog.text
 
 
 async def _late_keep_alive_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
@@ -146,6 +166,7 @@ _SCRIPTED = {
     "stray-after-reply": (_stray_after_reply, None),
     "late-*H-while-pending": (_late_keep_alive_reply, None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
+    "drop-while-sending": (_drop_while_sending, DMPConnectionError),
 }
 
 
@@ -174,6 +195,7 @@ async def test_unsolicited_frames(panel_target: PanelTarget, caplog: pytest.LogC
             fake.drop() if row == "idle-eof" else fake.expire_session()
         expected = DMPConnectionError if row == "idle-eof" else DMPSessionExpiredError
         assert type(await asyncio.wait_for(closed, _IDLE_EXPIRY_WAIT)) is expected
+        assert not session.is_connected  # an expired session is not connected, though its socket is open
         with pytest.raises(expected):
             await session.request(_SENSOR_RESET)
         if fake is not None:

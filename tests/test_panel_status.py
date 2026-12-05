@@ -74,6 +74,11 @@ _MANY_OUTPUTS = (
     FakeOutput("D01", "FRONT DOOR"),
     FakeOutput("D18", "DOCK"),
 )
+# Outputs ?WQ<sss> sets no minimum rows a page ("0..11 rows"): 211 pages of the repeated row plus one new
+# output each must still end the walk (re-send-last paging is docs/protocol.md open item 4 **[bench]**).
+_SHORT_WQ_PAGES = tuple(
+    (f"?WQ{n:03}", f"*WQ{n:03}O\x1e" + (f"{n + 1:03}O\x1e" if n < 211 else "") + "---") for n in range(1, 212)
+)
 _WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "500", "501", "D01", "D17", "D18")
 
 
@@ -299,6 +304,17 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 Scenario(outputs=_MANY_OUTPUTS),
                 outputs=_outputs(*_WALK_ORDER),
                 sent={"?WQ": ("?WQ001", "?WQ501", "?WQD18")},
+            ),
+        ),
+        _scan(
+            "outputs_short_pages (Outputs ?WQ<sss>: one new row a page still ends within the bound)",
+            ScanCase(
+                Scenario(),
+                outputs=tuple(
+                    OutputInfo(selector=f"{n:03}", number=n, name="", state=OutputState.OFF) for n in range(1, 212)
+                ),
+                sent={"?WQ": tuple(body for body, _ in _SHORT_WQ_PAGES)},
+                scripts=_SHORT_WQ_PAGES,
             ),
         ),
         _scan(

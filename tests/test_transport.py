@@ -58,6 +58,7 @@ async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> Non
         pytest.param("hold", DMPTimeoutError, id="hold"),
         pytest.param("drop", DMPConnectionError, id="drop"),
         pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
+        pytest.param("expire_session", DMPConnectionError, id="Framing/Session [bench] open item 2: unsolicited +V"),
         pytest.param("never-connected", DMPConnectionError, id="never connected"),
     ],
 )
@@ -69,7 +70,7 @@ async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: 
         await transport.exchange(LOGIN)
     if control == "oversize":
         fake_panel.script("!H", "*" + "X" * MAX_FRAME_BYTES)
-    elif control in {"hold", "drop"}:
+    elif control in {"hold", "drop", "expire_session"}:
         getattr(fake_panel, control)()
     # The hold row goes through the public shim: before this PR it returned b"" on silence.
     send = transport.send_and_receive if control == "hold" else transport.exchange
@@ -94,7 +95,7 @@ class _RecordingPacer:
 @pytest.mark.parametrize(
     ("script", "concurrent"),
     [
-        pytest.param(("!H", "*H", "+X001"), False, id="Framing: a frame read with a reply never answers the next"),
+        pytest.param(("!H", "*H", "+X"), False, id="Framing: a frame read with a reply never answers the next"),
         pytest.param((), True, id="Framing: concurrent callers never pipeline"),
     ],
 )
@@ -164,16 +165,18 @@ class _SplitReader(asyncio.StreamReader):
         return chunk
 
 
-P_REPLY = b"\x02@     1*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----\r\x00"
+P_BODY = "*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----"
+P_REPLY = b"\x02@     1" + P_BODY.encode() + b"\r\x00"
 
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("pieces", "secret", "marker"),
+    ("pieces", "script", "secret", "marker"),
     [
-        pytest.param(None, "ABCD1234", "!V2<redacted>", id="login key"),
-        pytest.param([P_REPLY[:20], P_REPLY[20:]], "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the code"),
-        pytest.param([P_REPLY[:9], P_REPLY[9:]], "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the marker"),
+        pytest.param(None, (), "ABCD1234", "!V2<redacted>", id="login key"),
+        pytest.param(None, ("!H", "*H", P_BODY), "1A2B3C4D5E6F", "*P=<redacted>", id="frame dropped after the reply"),
+        pytest.param([P_REPLY[:20], P_REPLY[20:]], (), "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the code"),
+        pytest.param([P_REPLY[:9], P_REPLY[9:]], (), "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the marker"),
     ],
 )
 async def test_transport_debug_log_redacts(
@@ -181,6 +184,7 @@ async def test_transport_debug_log_redacts(
     caplog: pytest.LogCaptureFixture,
     *,
     pieces: list[bytes] | None,
+    script: tuple[str, ...],
     secret: str,
     marker: str,
 ) -> None:
@@ -196,8 +200,12 @@ async def test_transport_debug_log_redacts(
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         if pieces is None:
             await transport.exchange(LOGIN)
+            if script:
+                fake_panel.script(*script)
             await transport.exchange(H)
+            assert ">>> '@    1!H\\r'" in caplog.text
             assert "<<< '@     1*H' (nul=True)" in caplog.text
+            assert ("<<< dropped" in caplog.text) == bool(script)
         else:
             await transport.exchange(b"@    1?P=0001\r")
     await transport.disconnect()

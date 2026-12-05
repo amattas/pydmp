@@ -6,6 +6,8 @@ framing bug in the fake cannot hide behind itself. Pager rows live in ``test_tes
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -114,7 +116,7 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             [LOGIN, H + H, H],
             [BANNER, b"\x02@     1--\r\x00", STAR_H],
             1,
-            id="Framing/Request: two requests in one read are one frame",
+            id="Framing/Request: two requests in one read -> violation (fake answers one --)",
         ),
         pytest.param(
             ONE_AREA,
@@ -148,6 +150,19 @@ async def test_fake_session_rules(
     sent = b"".join(step for step in steps if isinstance(step, bytes))
     assert fake.requests == tuple(part + b"\r" for part in sent.split(b"\r")[:-1])
     assert len(fake.take_violations()) == violations
+
+
+def test_fake_start_timeout_stops_its_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A server that never comes up is reported as such, and its thread does not outlive start().
+    async def never(*args: object, **kwargs: object) -> None:
+        del args, kwargs
+        await asyncio.sleep(10)
+
+    monkeypatch.setattr("pydmp.testing.server._CONTROL_TIMEOUT", 0.2)
+    monkeypatch.setattr("asyncio.start_server", never)
+    with pytest.raises(RuntimeError, match="fake panel did not start"):
+        FakePanel(ONE_AREA).start()
+    assert not any(thread.name == "pydmp-fake-panel" for thread in threading.enumerate())
 
 
 async def test_fake_restart_serves_a_clean_panel() -> None:

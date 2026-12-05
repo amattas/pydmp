@@ -75,7 +75,7 @@ THIRTEEN_OUTPUTS = Scenario(
             [b"?WB**Y001", b"?WB", b"?WB", b"?WB"],
             [WB_24H, WB_AREA1, WB_AREA2, WB_END],
             0,
-            id="Zones ?WB [bench] open item 4: a new area starts a page, zone-less area absent, end *WB-",
+            id="Zones ?WB: a new area starts a page, zone-less area absent, end *WB-",
         ),
         pytest.param(
             WB_SCENARIO,
@@ -91,7 +91,13 @@ THIRTEEN_OUTPUTS = Scenario(
             0,
             id="Zones ?WB: zzz is the start zone",
         ),
-        pytest.param(WB_SCENARIO, [b"?WB**Y000"], [WB_END], 0, id="Zones ?WB: zzz=000 returns an empty page"),
+        pytest.param(
+            Scenario(areas=(FakeArea(1, "MAIN"),), zones=(FakeZone(21, "KEYPAD"), FakeZone(500, "LX")), outputs=()),
+            [b"?WB**Y000", b"?WB**N015", b"?WB**N499"],
+            [WB_END, WB_END, WB_END],
+            0,
+            id="Zones ?WB: zzz=000 or an invalid zone (k5, below LX-Bus) returns an empty page",
+        ),
         pytest.param(
             TWELVE_ZONES,
             [b"?WB**N001", b"?WB", b"?WB"],
@@ -130,7 +136,7 @@ THIRTEEN_OUTPUTS = Scenario(
             [b"?WA01", b"?WA04"],
             [b"*WA01YY--PERIMETER\x1e02N-Y-INTERIOR\x1e03B--YGARAGE\x1e--", b"*WA--"],
             0,
-            id="Areas ?WA [bench] open item 4: status, flags, zone-less area listed, end *WA--",
+            id="Areas ?WA: status, flags, zone-less area listed, end *WA--",
         ),
         pytest.param(
             TWELVE_AREAS,
@@ -163,6 +169,13 @@ THIRTEEN_OUTPUTS = Scenario(
             id="Outputs ?WQ [bench] open item 4: re-send of the last selector restarts inclusive",
         ),
         pytest.param(WQ_SCENARIO, [b"?WQ", b"?WQ000"], [b"*WQ---", b"*WQ---"], 0, id="Outputs ?WQ: bare and 000 empty"),
+        pytest.param(
+            WQ_SCENARIO,
+            [b"?WB9*Y001", b"?WA1", b"?WQD1", b"?WQ12"],
+            [b"--", b"--", b"--", b"--"],
+            0,
+            id="Framing/Reply: malformed ?WB/?WA/?WQ selector -> --, no ?WB cursor opened",
+        ),
     ],
 )
 async def test_fake_pages(

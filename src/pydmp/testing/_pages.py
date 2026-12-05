@@ -16,7 +16,16 @@ Interpretations where the reference is approximate or unconfirmed:
 from typing import Final
 
 from .frames import page
-from .scenario import ZONE_TYPES_24H, FakeArea, FakeOutput, FakeZone, Scenario, is_zone_number, selector_key
+from .scenario import (
+    ZONE_TYPES_24H,
+    FakeArea,
+    FakeOutput,
+    FakeZone,
+    Scenario,
+    fixed_digits,
+    is_zone_number,
+    selector_key,
+)
 
 EMPTY_WB: Final = page("WB", (), "-")
 """``*WB-``: the only end-of-list signal of a ``?WB`` scan."""
@@ -24,10 +33,6 @@ EMPTY_WB: Final = page("WB", (), "-")
 _WB_RECORDS: Final = 11
 _WA_ROWS: Final = 10
 _WQ_ROWS: Final = 11
-
-
-def _digits(text: str, width: int) -> int | None:
-    return int(text) if len(text) == width and text.isascii() and text.isdigit() else None
 
 
 def _zone_record(zone: FakeZone) -> str:
@@ -49,8 +54,8 @@ def wb_pages(scenario: Scenario, args: str) -> list[str] | None:
         The data pages in order (empty for ``zzz`` = ``000`` or an invalid or non-numeric zone), or
         ``None`` when the area selector is malformed.
     """
-    area_filter = None if args[:2] == "**" else _digits(args[:2], 2)
-    start = _digits(args[3:], 3)
+    area_filter = None if args[:2] == "**" else fixed_digits(args[:2], 2)
+    start = fixed_digits(args[3:], 3)
     if args[:2] != "**" and area_filter is None:
         return None
     if not start or not is_zone_number(start):
@@ -74,7 +79,7 @@ def wa_page(scenario: Scenario, args: str) -> str | None:
     Returns:
         The page body, or ``None`` when ``aa`` is not 2 digits (there is no bare ``?WA``).
     """
-    start = _digits(args, 2)
+    start = fixed_digits(args, 2)
     if start is None:
         return None
     areas = sorted((area for area in scenario.areas if area.number >= start), key=lambda area: area.number)

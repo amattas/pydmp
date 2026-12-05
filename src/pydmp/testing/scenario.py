@@ -52,6 +52,19 @@ OUTPUT_STATES: Final = frozenset("OPSTWat")
 _OUTPUT_RANGES: Final = ((1, 6), (450, 474), (480, 499), (500, 999))
 
 
+def fixed_digits(text: str, width: int) -> int | None:
+    """Parse a fixed-width ASCII digit field.
+
+    Args:
+        text: The field, e.g. ``"015"``.
+        width: Its exact width.
+
+    Returns:
+        The number, or ``None`` when ``text`` is not exactly ``width`` ASCII digits.
+    """
+    return int(text) if len(text) == width and text.isascii() and text.isdigit() else None
+
+
 def selector_key(selector: str) -> tuple[int, int] | None:
     """Parse an output selector into its ``?WQ`` walk key (outputs first, then doors).
 
@@ -62,10 +75,8 @@ def selector_key(selector: str) -> tuple[int, int] | None:
         ``(0, sss)`` or ``(1, nn)``, or ``None`` when the selector is malformed.
     """
     door = selector[:1] == "D"
-    digits = selector[1:] if door else selector
-    if len(digits) != (2 if door else 3) or not (digits.isascii() and digits.isdigit()):
-        return None
-    return int(door), int(digits)
+    number = fixed_digits(selector[1:], 2) if door else fixed_digits(selector, 3)
+    return None if number is None else (int(door), number)
 
 
 @dataclass(frozen=True)

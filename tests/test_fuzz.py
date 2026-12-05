@@ -18,9 +18,11 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.status_parser import parse_s3_message
 from pydmp.status_server import DMPStatusServer, S3Message
 from pydmp.testing.frames import RECORD_END
+from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
 
 FUZZ_DIR = Path(__file__).resolve().parents[1] / "fuzz"
 CORPUS_DIR = FUZZ_DIR / "corpus"
@@ -90,3 +92,24 @@ def test_parse_s3_message_properties(definition: str, type_code: str | None, fie
     assert evt.type_code == type_code
     assert evt.category is None or evt.category.value == definition
     assert evt.code_enum is None or evt.category is not None
+
+
+# Bias generated pages toward record syntax: kinds, digits, status letters, the terminator and the tails.
+_page_text = st.text(
+    alphabet=st.one_of(st.sampled_from([*"AL0123YNBDX-", RECORD_END]), st.characters()),
+    max_size=200,
+)
+
+
+@given(payload=_page_text)
+@example(payload=f"L000N{RECORD_END}A033DX{RECORD_END}33N---X{RECORD_END}-")
+def test_scan_page_properties(payload: str) -> None:
+    # Zones ?WB / Areas ?WA<aa>: any page text decodes or raises DMPInvalidResponseError only; every record
+    # kept is in range (zones 1-999, areas 1-32) and an end page carries no record.
+    for decode, high in ((decode_wb_page, 999), (decode_wa_page, 32)):
+        try:
+            page = decode(payload)
+        except DMPInvalidResponseError:
+            continue
+        assert all(1 <= record.number <= high for record in page.records)
+        assert not (page.end and (page.records or page.skipped))

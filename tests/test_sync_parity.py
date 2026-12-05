@@ -1,0 +1,125 @@
+"""Sync facades: every public async member has a sync counterpart, and the facades work over a real socket."""
+
+from __future__ import annotations
+
+import inspect
+import threading
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+import pytest
+
+from pydmp import DMPPanel, DMPPanelSync
+from pydmp.model.results import ArmResult
+from tests.fakes import wait_until
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pydmp.testing import FakePanel
+
+
+@dataclass(frozen=True)
+class ParityCase:
+    """One async class and its sync facade."""
+
+    name: str
+    async_cls: type
+    sync_cls: type
+    aliases: dict[str, str] = field(default_factory=dict)  # async member -> sync member
+    excluded: dict[str, str] = field(default_factory=dict)  # async member -> reason
+    sync_only: frozenset[str] = frozenset()
+
+
+PAIRS = [
+    ParityCase("panel", DMPPanel, DMPPanelSync, sync_only=frozenset({"close"})),
+]
+
+
+def _public(cls: type) -> set[str]:
+    return {name for name in dir(cls) if not name.startswith("_")} | {"__init__"}
+
+
+def _marks(member: object) -> dict[str, object]:
+    found = getattr(member, "__dict__", {})
+    return {key: value for key, value in found.items() if key.startswith("__pydmp_") and key != "__pydmp_deprecated__"}
+
+
+def _mismatches(case: ParityCase, name: str) -> list[str]:
+    """What is wrong with the sync counterpart of the async member ``name`` (empty when it matches)."""
+    sync_name = case.aliases.get(name, name)
+    async_member = inspect.getattr_static(case.async_cls, name)
+    sync_member = inspect.getattr_static(case.sync_cls, sync_name)
+    problems = []
+    if inspect.iscoroutinefunction(sync_member):
+        problems.append(f"{sync_name} is a coroutine function")
+    if isinstance(async_member, property) and callable(getattr(case.sync_cls, sync_name)):
+        problems.append(f"{sync_name} must be a property")
+    if hasattr(async_member, "__pydmp_deprecated__") != hasattr(sync_member, "__pydmp_deprecated__"):
+        problems.append(f"{sync_name}: deprecated on one side only")
+    if _marks(async_member) != _marks(sync_member):
+        problems.append(f"{sync_name}: __pydmp_* attributes differ")
+    hand_written = callable(sync_member) and not hasattr(sync_member, "__wrapped__") and name not in case.aliases
+    if hand_written and inspect.signature(async_member) != inspect.signature(sync_member):
+        problems.append(f"{sync_name}: signature differs")
+    return problems
+
+
+@pytest.mark.parametrize("case", [pytest.param(case, id=case.name) for case in PAIRS])
+def test_sync_parity(case: ParityCase) -> None:
+    wanted = _public(case.async_cls) - set(case.excluded)
+    missing = sorted(name for name in wanted if not hasattr(case.sync_cls, case.aliases.get(name, name)))
+    assert not missing, f"missing sync members: {', '.join(missing)}"
+    problems = [problem for name in sorted(wanted) for problem in _mismatches(case, name)]
+    assert not problems, problems
+    mapped = {case.aliases.get(name, name) for name in wanted}
+    unexplained = sorted(_public(case.sync_cls) - mapped - case.sync_only)
+    assert not unexplained, f"sync-only members without a reason: {unexplained}"
+
+
+def _bodies(fake: FakePanel) -> list[bytes]:
+    """Request bodies after ``@AAAAA``, without the status-scan pages."""
+    return [frame[6:-1] for frame in fake.requests if not frame[6:].startswith(b"?WB")]
+
+
+def _panel(fake: FakePanel) -> DMPPanelSync:
+    panel = DMPPanelSync(port=fake.port, timeout=2.0)
+    panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+    return panel
+
+
+def _panel_control(fake: FakePanel) -> None:
+    fake.script("!C01", "+C")
+    fake.script("!X001", "+X")
+    with _panel(fake) as panel:
+        assert [area.number for area in panel.get_areas()] == [1, 2]
+        assert panel.arm_areas([1], instant=True) == ArmResult(areas=(1,), bypassed=False, forced=False)
+        panel.bypass_zone(1)
+    assert not panel.is_connected
+    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
+
+
+def _panel_keepalive(fake: FakePanel) -> None:
+    notified: list[threading.Thread] = []
+    panel = _panel(fake)
+    try:
+        panel.start_keepalive(on_disconnect=lambda _: notified.append(threading.current_thread()))
+        wait_until(lambda: b"!H" in _bodies(fake))
+        fake.drop()
+        wait_until(lambda: notified)
+        assert notified == [panel._runner._thread]
+        assert not panel.is_connected
+    finally:
+        panel.close()
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(_panel_control, id="panel-control"),
+        pytest.param(_panel_keepalive, id="panel-keepalive"),
+    ],
+)
+def test_sync_facade_over_fake(fake_panel: FakePanel, scenario: Callable[[FakePanel], None]) -> None:
+    scenario(fake_panel)

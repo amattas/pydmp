@@ -45,8 +45,8 @@ def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None
         frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
         sensitive: The command's request or reply may carry a secret; a frame without a redaction marker is
             then logged by length only.
-        nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
-            requests.
+        nul: Whether a NUL (the optional trailing NUL after CR, open item 1 **[bench]**) was skipped in
+            the read that completed this reply; ``None`` for requests.
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return

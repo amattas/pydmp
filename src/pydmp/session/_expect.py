@@ -1,46 +1,14 @@
-"""Reply checks for ``Session.request`` and its ``expect_ack``/``expect_data`` helpers.
+"""``expect_ack``/``expect_data``: ``Session.request`` narrowed to the success reply a command expects.
 
-A reply must be one the request's spec expects (or ``Nak``/``Rejected``, which answer any command), so a
-reply to another request (a desync) raises instead of passing for this one.
+The reply checks and the refusal mapping live in :mod:`._outcome`.
 """
 
-from typing import Final, Protocol
+from typing import Protocol
 
-from ..exceptions import (
-    DMPArmRefusedError,
-    DMPCommandNAKError,
-    DMPCommandRejectedError,
-    DMPError,
-    DMPInvalidResponseError,
-)
-from ..wire.codes import NakCode
-from ..wire.replies import Ack, Data, Nak, Rejected, Reply
-from ..wire.spec import CommandSpec, Request
-
-_ANY_COMMAND: Final = (Nak, Rejected)
-_ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
-
-
-def check_reply(spec: CommandSpec, reply: Reply) -> None:
-    """Raise unless ``reply`` can answer a request built from ``spec``.
-
-    Raises:
-        DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command.
-    """
-    if isinstance(reply, _ANY_COMMAND):
-        return
-    code = reply.code if isinstance(reply, Ack) else reply.root if isinstance(reply, Data) else None
-    if type(reply) not in spec.expects or (code is not None and code not in spec.reply_codes):
-        raise DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply that answers another command")
-
-
-def _refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError]) -> DMPError:
-    """The one exception for a reply that is not the success ``spec`` expects (the single raise site)."""
-    if isinstance(reply, Nak):
-        return (DMPArmRefusedError if reply.code in _ARM_REFUSALS else error)(spec.name, reply)
-    if isinstance(reply, Rejected):
-        return DMPCommandRejectedError(spec.name, reply)
-    return DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply")
+from ..exceptions import DMPCommandNAKError
+from ..wire.replies import Ack, Data, Reply
+from ..wire.spec import Request
+from ._outcome import error_for
 
 
 class _Requester(Protocol):
@@ -66,11 +34,14 @@ class ExpectReplies:
         Raises:
             DMPCommandNAKError: ``error`` (or ``DMPArmRefusedError``) when the panel refuses the command.
             DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
+            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
+                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
+                it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         return await _expect(self, request, Ack, error)
 
@@ -89,11 +60,14 @@ class ExpectReplies:
         Raises:
             DMPCommandNAKError: ``error`` when the panel refuses the query.
             DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
+            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
+                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
+                it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         return await _expect(self, request, Data, error)
 
@@ -104,4 +78,4 @@ async def _expect[R: (Ack, Data)](
     reply = await requester.request(request)
     if isinstance(reply, kind):
         return reply
-    raise _refusal(request.spec, reply, error) from None
+    raise error_for(request.spec, reply, error) from None

@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, ClassVar, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPConnectionError, DMPError
+from ..exceptions import DMPConnectionError, DMPError, DMPInvalidParameterError
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
@@ -15,6 +15,7 @@ from ..wire import registry
 
 if TYPE_CHECKING:
     from ..entities import Area, Output, Zone
+    from .events import EventCallback, EventSource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +51,12 @@ class _PanelCore:
         self._outputs: dict[int, Output] = {}
         self._keepalive: KeepAlive | None = None
         self._teardown: asyncio.Task[None] | None = None
+        self._user_cache_lock = asyncio.Lock()
+        self._status_callbacks: dict[EventSource, EventCallback] = {}
+
+    async def _refresh_user_cache(self) -> None:
+        """Refresh the user-code cache (``UsersMixin`` implements it)."""
+        raise NotImplementedError
 
     @property
     def is_connected(self) -> bool:
@@ -74,15 +81,14 @@ class _PanelCore:
                 ``requires_reauth`` is true only for a wrong key.
             DMPConnectionError: If the connection fails, the login reply is not a login reply, another
                 live panel instance holds the same host, port and account, or ``disconnect()`` ran meanwhile.
-            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
-                printable ASCII bytes (before any I/O).
+            DMPInvalidParameterError: If the account is not 1-99999 (1-5 digits) or the remote key is not
+                at most 8 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
         """
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session = Session(account=account)
-        registry.LOGIN.build(key=remote_key)
+        session, crypto = Session(account=account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._claim((host, self.port, account.strip().rjust(5, "0")))
@@ -101,7 +107,7 @@ class _PanelCore:
         if self._session is not session:  # disconnect() (or a newer connect()) ran meanwhile
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
-        self._crypto = DMPCrypto(int(account), remote_key)
+        self._crypto = crypto
         _LOGGER.info("Panel connected")
 
     def _claim(self, key: tuple[str, int, str]) -> None:
@@ -134,10 +140,11 @@ class _PanelCore:
         """Disconnect from panel.
 
         Always releases the active-connection registration and clears state, even when the connection has
-        already dropped, so a later ``connect()`` can succeed. The registration is released before the
-        ``!V0``, so a slow logout never releases a newer connection's; a teardown still running (the
-        keep-alive's) is waited for, so the old socket is closed when this returns. A keep-alive ``!H`` on the
-        wire is not waited for: it is cancelled, which closes the session (no ``!V0`` then).
+        already dropped or the call is cancelled during the logout, so a later ``connect()`` can succeed. The
+        registration is released before the ``!V0``, so a slow logout never releases a newer connection's; a
+        teardown still running (the keep-alive's) is waited for, so the old socket is closed when this
+        returns. A keep-alive ``!H`` on the wire is not waited for: it is cancelled, which closes the session
+        (no ``!V0`` then).
         """
         await self._stop_keepalive(abort=True)
         self._detach()
@@ -156,10 +163,11 @@ class _PanelCore:
         """Start the keep-alive (``!H`` every ``interval`` seconds, send to send) while connected.
 
         Only ``*H`` counts as an answer. After 3 consecutive missing or wrong replies, the panel's ``+V``
-        (idle expiry) or the loss of the connection, the panel is disconnected (so ``is_connected`` is
-        False and the active-connection guard is released), then ``on_disconnect`` is called once with
-        ``DMPTimeoutError``, ``DMPSessionExpiredError`` or the ``DMPConnectionError``, and the loop ends.
-        The callback does not wait for the ``!V0`` to the lost session; a later ``disconnect()`` does.
+        (idle expiry) or the loss of the connection, including because another request closed the session
+        in between, the panel is disconnected (so ``is_connected`` is False and the active-connection guard
+        is released), then ``on_disconnect`` is called once with ``DMPTimeoutError``,
+        ``DMPSessionExpiredError`` or the ``DMPConnectionError``, and the loop ends. The callback does not
+        wait for the ``!V0`` to the lost session; a later ``disconnect()`` does.
 
         Args:
             interval: Seconds between keep-alive messages (default 10, at least 1)
@@ -218,6 +226,19 @@ class _PanelCore:
         if session is None or not (session.is_connected or session.expired):
             raise DMPConnectionError("Not connected to panel")
         return session  # an expired session raises DMPSessionExpiredError from its request, sending nothing
+
+
+def _credentials(account: str, remote_key: str) -> DMPCrypto:
+    """Validate the login before any I/O and return the user-code de-obfuscation key.
+
+    Raises:
+        DMPInvalidParameterError: If the account is not 1-99999 or the key cannot form a ``!V2`` body.
+    """
+    registry.LOGIN.build(key=remote_key)
+    try:
+        return DMPCrypto(int(account), remote_key)
+    except ValueError:
+        raise DMPInvalidParameterError("account must be 1-99999") from None
 
 
 async def _close(session: Session) -> None:

@@ -13,6 +13,7 @@ import pytest
 from pydmp.exceptions import (
     DMPConnectionError,
     DMPInvalidParameterError,
+    DMPInvalidResponseError,
     DMPSessionExpiredError,
     DMPTimeoutError,
 )
@@ -63,14 +64,19 @@ def _fed_connection() -> tuple[ConnectionFactory, Callable[[str], None], FakeWri
     return connect, feed, writer
 
 
-@pytest.mark.parametrize("interruption", ["timeout", "cancel"])
+@pytest.mark.parametrize("interruption", ["timeout", "cancel", "desync", "undecodable"])
 async def test_request_interrupted_closes_session(fake_panel: FakePanel, interruption: str) -> None:
-    # Framing: a reply that arrives after its request gave up must never answer the next request.
+    # Framing: a reply that arrives after its request gave up must never answer the next request. A
+    # reply to another command (desync) or an undecodable one means the real reply may still be queued.
     session = await _session(fake_panel, reply_timeout=0.2)
     sensor_reset = registry.SENSOR_RESET.build(selector="001")
     if interruption == "timeout":
         fake_panel.hold()
         with pytest.raises(DMPTimeoutError):
+            await session.request(sensor_reset)
+    elif interruption in {"desync", "undecodable"}:
+        fake_panel.script("!E001", "+X" if interruption == "desync" else "+ZZ")
+        with pytest.raises(DMPInvalidResponseError):
             await session.request(sensor_reset)
     else:
         fake_panel.script("!E001")  # recorded, never answered
@@ -124,10 +130,12 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
     # between pages (it shares only the wire).
     fake_panel.script("!X001", "+X")
     await asyncio.gather(
-        connected_panel.update_status(), connected_panel.update_status(), connected_panel.bypass_zone(1)
+        connected_panel.update_status(),
+        connected_panel.update_status(),
+        connected_panel.bypass_zone(1),
     )
     scans = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] == b"?WB"]
-    assert scans == ([b"?WB**Y001"] + [b"?WB"] * 10) * 2
+    assert scans == [b"?WB**Y001", b"?WB", b"?WB"] * 2
     assert b"@    1!X001\r" in fake_panel.requests
     assert [zone.number for zone in await connected_panel.get_zones()] == [1, 2, 3]
     assert [area.number for area in await connected_panel.get_areas()] == [1, 2]

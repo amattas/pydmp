@@ -30,7 +30,8 @@ from ..wire.replies import (
 )
 from ..wire.spec import Request
 from ._cursor import CursorLocks
-from ._expect import ExpectReplies, check_reply
+from ._expect import ExpectReplies
+from ._outcome import check_reply
 from ._pump import Pump, SessionState
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
 
@@ -43,10 +44,11 @@ _LOGOUT: Final = registry.LOGOUT.build()
 class Session(ExpectReplies, CursorLocks):
     """One panel connection: open, log in, send typed requests, log out, close.
 
-    A request interrupted after its frame was sent (timeout or cancellation) leaves the session closed,
-    because its late reply could otherwise be read as the next request's. A keep-alive timeout leaves it
-    open instead: the next other request first waits for that late reply (any kind), and closes the session
-    without sending if it never comes.
+    A request interrupted after its frame was sent (timeout or cancellation), or answered by a reply that
+    cannot be decoded or answers another command, leaves the session closed, because its real reply could
+    otherwise be read as the next request's. A keep-alive timeout leaves it open instead: the next other
+    request first waits for that late reply (any kind), and closes the session without sending if it never
+    comes.
     """
 
     def __init__(
@@ -87,7 +89,7 @@ class Session(ExpectReplies, CursorLocks):
         return self._pump is not None and self._pump.state is SessionState.EXPIRED
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
-        """Open the connection.
+        """Open the connection, closing any connection this session still holds (never orphaned).
 
         Args:
             host: Panel host.
@@ -123,7 +125,8 @@ class Session(ExpectReplies, CursorLocks):
             DMPAuthenticationError: If the panel refuses (``-VC``, ``-VA``, ``-VB``, ``-VU``); ``reason`` says why.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPConnectionError: If the session is closed, the connection fails or the reply is not a login
-                reply (empty, ``--``, ``+V``, malformed or another command's).
+                reply (empty, ``--``, ``+V``, malformed or another command's; an undecodable or foreign
+                reply also closes the session).
         """
         request = registry.LOGIN.build(key=remote_key)
         _LOGGER.info("Logging in to account %s", self._account.strip())
@@ -201,7 +204,8 @@ class Session(ExpectReplies, CursorLocks):
             The reply: one of the spec's expected kinds, or ``Nak`` or ``Rejected``.
 
         Raises:
-            DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPInvalidParameterError: If the request's spec is not a registry spec or its body does not match
+                its values (nothing is sent).
             RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
                 nothing is sent).
             DMPSessionExpiredError: If the panel answers ``+V``, or already ended the session (then nothing
@@ -209,9 +213,10 @@ class Session(ExpectReplies, CursorLocks):
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
             DMPTimeoutError: If no reply arrives in time (the session is then closed, except after a
                 keep-alive), or a timed-out keep-alive's late reply never came (closed; nothing sent).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
-        registry.require_registered(request)
+        registry.require_registered(request)  # the body now matches its values: request.body is the checked body
         self._require_cursor(request.spec)
         async with self._wire:
             return await self._exchange(request)
@@ -230,17 +235,18 @@ class Session(ExpectReplies, CursorLocks):
         try:
             await transport.send(frame)
             reply = await asyncio.wait_for(future, transport.timeout)
+            check_reply(spec, reply)
         except TimeoutError as exc:
             if KeepAlive not in spec.expects:
                 await self.close()
             raise DMPTimeoutError("No reply from panel within the timeout") from exc
-        except asyncio.CancelledError:
+        except (asyncio.CancelledError, DMPInvalidResponseError):
+            # Out of step with the panel: the real reply may still come and must never answer the next request.
             await self.close()
             raise
         finally:  # a !H timeout leaves its slot open: the late reply goes there (see _settle)
             if future.done() and not future.cancelled():
                 future.exception()  # the reader failed it while send() raised: mark it retrieved
-        check_reply(spec, reply)
         return reply
 
     async def _settle(self) -> None:

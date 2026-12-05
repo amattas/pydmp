@@ -5,6 +5,7 @@ from typing import Final, cast
 
 from ..entities import Area, CommandSender, Output, Zone
 from ..wire import registry
+from ..wire.fields import AREA_MAX
 from ..wire.pages._legacy import AreaStatus, ZoneStatus, parse_outputs, parse_status
 from ..wire.spec import CursorGroup
 from .core import _PanelCore
@@ -12,7 +13,9 @@ from .core import _PanelCore
 _LOGGER = logging.getLogger(__name__)
 
 _SCAN_CONTINUATIONS: Final = 10
+_END_PAGE: Final = "-"  # the payload of *WB-
 _OUTPUT_MAX: Final = 999
+_ZONE_MAX: Final = 999
 _DEFAULT_OUTPUTS: Final = range(1, 5)
 # ?WQ letter -> the Output state 1.x reports (Outputs ?WQ<sss>).
 _OUTPUT_STATE: Final = {
@@ -36,7 +39,10 @@ class StatusMixin(_PanelCore):
         return cast("CommandSender", self)
 
     async def update_status(self) -> None:
-        """Update status of all areas and zones from panel (``?WB**Y001`` then 10 bare ``?WB``).
+        """Update status of all areas and zones from panel (``?WB**Y001`` then up to 10 bare ``?WB``).
+
+        The scan stops at the end page ``*WB-``, the only end-of-list signal (docs/protocol.md "Zones ?WB").
+        A row whose number is not ASCII digits in range (areas 1-32, zones 1-999) is skipped.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -50,17 +56,22 @@ class StatusMixin(_PanelCore):
         zones: dict[str, ZoneStatus] = {}
         async with session.cursor(CursorGroup.STATUS):
             for request in requests:
-                page = parse_status((await session.expect_data(request)).payload)
+                payload = (await session.expect_data(request)).payload
+                if payload == _END_PAGE:
+                    break
+                page = parse_status(payload)
                 areas.update(page.areas)
                 zones.update(page.zones)
         for area in areas.values():
-            number = int(area.number)
+            if (number := _row_number(area.number, AREA_MAX, "area")) is None:
+                continue
             if number in self._areas:
                 self._areas[number].update_state(area.state, area.name)
             else:
                 self._areas[number] = Area(self._sender, number, area.name, area.state)
         for zone in zones.values():
-            number = int(zone.number)
+            if (number := _row_number(zone.number, _ZONE_MAX, "zone")) is None:
+                continue
             if number in self._zones:
                 self._zones[number].update_state(zone.state, zone.name)
             else:
@@ -169,7 +180,8 @@ class StatusMixin(_PanelCore):
     async def update_output_status(self) -> None:
         """Fetch output status from panel (``?WQ001``, up to 11 rows) and update known outputs.
 
-        Paging past the first page arrives with the ``?WQ`` resend loop.
+        Paging by re-sending ``?WQ<last selector>`` is **[bench]** (docs/protocol.md open item 4) and
+        arrives later. A row whose selector is not ASCII digits in 1-999 is skipped.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -178,9 +190,17 @@ class StatusMixin(_PanelCore):
         """
         reply = await self._require_session().expect_data(registry.OUTPUT_STATUS.build(output=1))
         for selector, out in parse_outputs(reply.payload).outputs.items():
-            if not selector.isdigit():
+            if (number := _row_number(selector, _OUTPUT_MAX, "output")) is None:
                 continue
-            number = int(selector)
             if number not in self._outputs:
                 self._outputs[number] = Output(self._sender, number, out.name)
             self._outputs[number].update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)
+
+
+def _row_number(text: str, high: int, kind: str) -> int | None:
+    """The 1..``high`` number of a panel row, or ``None`` (logged, never the row) for a malformed one."""
+    digits = text.strip()
+    if digits.isascii() and digits.isdigit() and 1 <= int(digits) <= high:
+        return int(digits)
+    _LOGGER.debug("Skipping a %s row with a malformed number", kind)
+    return None

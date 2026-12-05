@@ -41,16 +41,18 @@ async def test_update_status_merges_areas_and_zones_across_frames(
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_state"),
+    ("mode", "expected_state", "extra"),
     [
-        ("T", "TP"),
-        ("P", "PL"),
-        ("O", "OF"),
-        ("S", "ON"),
-        ("W", "MO"),
-        ("A", "MO"),
-        ("a", "MO"),
-        ("t", "MO"),
+        ("T", "TP", ""),
+        ("P", "PL", ""),
+        ("O", "OF", ""),
+        ("S", "ON", ""),
+        ("W", "MO", ""),
+        ("A", "MO", ""),
+        ("a", "MO", ""),
+        ("t", "MO", ""),
+        # A selector that is not three ASCII digits (latin-1 superscript two) is skipped.
+        pytest.param("S", "ON", "0\xb22SODD\x1e", id="non-ASCII selector skipped"),
     ],
 )
 async def test_update_output_status_maps_modes(
@@ -58,11 +60,13 @@ async def test_update_output_status_maps_modes(
     connected_panel: DMPPanel,
     mode: str,
     expected_state: str,
+    extra: str,
 ) -> None:
-    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e---")
+    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e{extra}---")
     await connected_panel.update_output_status()
     o1 = await connected_panel.get_output(1)
     assert o1._state == expected_state
+    assert set(connected_panel._outputs) == {1}
 
 
 async def test_update_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:

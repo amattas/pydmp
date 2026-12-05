@@ -187,6 +187,11 @@ _PROFILES: Final = ("get_user_profiles", "*U", _profile_row)
             (("?P=0000", ("0050",)), ("?P=0051", ("0010",))),
             id="user_codes: backwards page ends",
         ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("0\xb21",)),),
+            id="user_profiles: non-ASCII digit ends",
+        ),
     ],
 )
 async def test_get_user_codes_and_profiles_pagination(

@@ -78,7 +78,13 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
         problems.append(f"{sync_name}: deprecated on one side only")
     if _marks(async_member) != _marks(sync_member):
         problems.append(f"{sync_name}: __pydmp_* attributes differ")
-    hand_written = callable(sync_member) and not hasattr(sync_member, "__wrapped__") and name not in case.aliases
+    wrapped = getattr(sync_member, "__wrapped__", None)
+    if name not in case.aliases and wrapped is not None and wrapped is not async_member:
+        problems.append(f"{sync_name} delegates to {wrapped.__qualname__}")
+    mirrored = getattr(getattr(sync_member, "_get", None), "__self__", None)
+    if isinstance(async_member, property) and mirrored is not async_member:
+        problems.append(f"{sync_name} mirrors another attribute")
+    hand_written = callable(sync_member) and wrapped is None and name not in case.aliases
     if hand_written and inspect.signature(async_member) != inspect.signature(sync_member):
         problems.append(f"{sync_name}: signature differs")
     return problems

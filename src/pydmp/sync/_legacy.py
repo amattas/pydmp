@@ -6,6 +6,7 @@ action is one call to the facade method its warning names.
 """
 
 import functools
+import inspect
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Concatenate, Self, final
 
@@ -265,6 +266,14 @@ def _cached[S: _EntityShim](cache: dict[int, _EntityShim], cls: type[S], handle:
     return shim
 
 
+def _advertise[F: Callable[..., object]](getter: F, fn: Callable[..., object], returns: object, cls: type) -> F:
+    """Make ``help()``, ``inspect.signature()`` and ``get_type_hints()`` report the shim ``getter`` returns."""
+    getter.__dict__["__signature__"] = inspect.signature(fn).replace(return_annotation=returns)
+    getter.__annotations__ = {**fn.__annotations__, "return": returns}
+    getter.__doc__ = f"{inspect.getdoc(fn)}\n\nIn 2.x this returns the deprecated 1.x ``{cls.__name__}`` wrapper."
+    return getter
+
+
 def _shim_one[**P, H: _Handle, S: _EntityShim](
     fn: Callable[Concatenate[DMPPanel, P], Coroutine[object, object, H]], cls: type[S]
 ) -> Callable[Concatenate["DMPPanelSync", P], S]:
@@ -274,7 +283,7 @@ def _shim_one[**P, H: _Handle, S: _EntityShim](
     def getter(self: "DMPPanelSync", /, *args: P.args, **kwargs: P.kwargs) -> S:
         return _cached(self._shims, cls, self._runner.run(fn(self._target, *args, **kwargs)), self)
 
-    return getter
+    return _advertise(getter, fn, cls, cls)
 
 
 def _shim_list[**P, H: _Handle, S: _EntityShim](
@@ -287,4 +296,4 @@ def _shim_list[**P, H: _Handle, S: _EntityShim](
         handles = self._runner.run(fn(self._target, *args, **kwargs))
         return [_cached(self._shims, cls, handle, self) for handle in handles]
 
-    return getter
+    return _advertise(getter, fn, list[cls], cls)  # type: ignore[valid-type]

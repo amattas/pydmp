@@ -40,7 +40,7 @@ def test_one_input(data: bytes) -> None:
     while b"\r" in buf:
         line, buf = buf.split(b"\r", 1)
         if line:
-            _LOOP.run_until_complete(_SERVER._process_line(line, _WRITER))
+            _LOOP.run_until_complete(_SERVER._process_line(line, _WRITER))  # noqa: SLF001 - the listener's frame path
     for msg in _MESSAGES:
         parse_s3_message(msg)
 

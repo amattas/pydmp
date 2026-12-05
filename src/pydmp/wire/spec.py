@@ -119,4 +119,4 @@ class Request:
         """
         if self._token is not _BUILD_TOKEN:
             raise TypeError("a Request is created only by CommandSpec.build")
-        object.__setattr__(self, "body", self.spec._render(dict(self.values)))
+        object.__setattr__(self, "body", self.spec._render(dict(self.values)))  # noqa: SLF001 - one unit with CommandSpec

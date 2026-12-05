@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from typing import ClassVar, NoReturn
+from typing import ClassVar, Final, NoReturn
 
 import click
 from rich.console import Console
@@ -13,6 +13,8 @@ from rich.table import Table
 from ..exceptions import DMPCommandNAKError
 
 console = Console()
+_DDMMYY: Final = 6
+_LAST_2000S_YEAR: Final = 79  # two-digit years up to here are 20xx, later ones 19xx
 _LOG = logging.getLogger(__name__)
 
 
@@ -106,10 +108,10 @@ def fmt_ddmmyy(value: str | None) -> str:
 
     Two-digit years 00-79 map to 2000-2079 and 80-99 to 1980-1999.
     """
-    if not value or len(value) != 6 or not value.isdigit() or value == "000000":
+    if not value or len(value) != _DDMMYY or not value.isdigit() or value == "000000":
         return ""
     yy = int(value[4:6])
-    year = 2000 + yy if yy <= 79 else 1900 + yy
+    year = 2000 + yy if yy <= _LAST_2000S_YEAR else 1900 + yy
     try:
         return dt.date(year, int(value[2:4]), int(value[0:2])).strftime("%d %b %Y")
     except ValueError:

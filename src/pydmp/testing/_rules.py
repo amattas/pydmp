@@ -82,7 +82,7 @@ def _keep_alive(scenario: Scenario, session: Connection, body: str, violate: Vio
 
 def _zones(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del violate
-    if len(body) > 3:
+    if len(body) > len("?WB"):
         pages = wb_pages(scenario, body[3:])
         if pages is None:
             return ["--"]

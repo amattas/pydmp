@@ -9,6 +9,12 @@ from typing import Final
 
 _MAX_NAME: Final = 32
 _KEY_BYTES: Final = 8
+_ACCOUNT_DIGITS: Final = 5
+_ONBOARD_ZONES: Final = 10
+_KEYPAD_DEVICES: Final = 16
+_ZONES_PER_KEYPAD: Final = 4
+_LX_BUS_FIRST: Final = 500
+_LX_BUS_LAST: Final = 999
 
 
 def _check_name(name: str) -> None:
@@ -27,8 +33,8 @@ def is_zone_number(number: int) -> bool:
     Returns:
         True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
     """
-    keypad_bus = 1 <= number // 10 <= 16 and 1 <= number % 10 <= 4
-    return 1 <= number <= 10 or keypad_bus or 500 <= number <= 999
+    keypad_bus = 1 <= number // 10 <= _KEYPAD_DEVICES and 1 <= number % 10 <= _ZONES_PER_KEYPAD
+    return 1 <= number <= _ONBOARD_ZONES or keypad_bus or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
 
 
 def _check_range(what: str, number: int, low: int, high: int) -> None:
@@ -220,7 +226,7 @@ class Scenario:
     def __post_init__(self) -> None:
         """Validate the scenario."""
         digits = self.account.strip(" ")
-        if not (1 <= len(digits) <= 5 and digits.isascii() and digits.isdigit()):
+        if not (1 <= len(digits) <= _ACCOUNT_DIGITS and digits.isascii() and digits.isdigit()):
             raise ValueError("account must be 1-5 digits")
         if len(self.key) != _KEY_BYTES or not all(" " <= char <= "~" for char in self.key):
             raise ValueError("key must be exactly 8 printable ASCII characters")

@@ -14,6 +14,7 @@ from ..exceptions import DMPInvalidParameterError
 AREA_MAX: Final = 32
 """Largest area number on any XR model (XR550, docs/protocol.md "Panel prerequisites and limits")."""
 _KEY_BYTES: Final = 8
+_SELECTOR_WIDTH: Final = 3  # "sss", "Dnn" or "Fnn"
 _SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
 
 
@@ -177,7 +178,7 @@ class OutputSelector:
         if isinstance(value, int) and not isinstance(value, bool):
             return Digits(self.name, 3, 1, 999).render(value)
         letters = "DF" if self.favorites else "D"
-        if not isinstance(value, str) or len(value) != 3 or value[0] not in letters:
+        if not isinstance(value, str) or len(value) != _SELECTOR_WIDTH or value[0] not in letters:
             raise _reject(self.name, f"must be an int 1-999 or {' / '.join(letters)} + 2 digits")
         letter, digits = value[0], value[1:]
         lo, hi = _SELECTOR_RANGES[letter]

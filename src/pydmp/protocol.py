@@ -256,7 +256,7 @@ class DMPProtocol:
         """
         # Status data format: [Type][Number][State][Name]\x1e...
         # Type: 'A' = Area, 'L' = Zone (Line)
-        # Area: A[X][State][Name] where X is 1-8
+        # Area: A[XXX][State][Name] where XXX is the area number 1-32 (space/zero padded)
         # Zone: L[XXX][State][Name] where XXX is 001-999
 
         if not status_data or status_data.startswith("-\r"):

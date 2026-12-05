@@ -15,12 +15,15 @@ from pydmp.exceptions import (
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.wire import registry
-from pydmp.wire.replies import LoginAccepted
+from pydmp.wire.codes import AuthFailure
+from pydmp.wire.replies import LoginAccepted, LoginRefused
 from pydmp.wire.spec import CommandSpec
 
 if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.testing import FakePanel
+
+    from .bench import PanelTarget
 
 
 async def _session(fake: FakePanel, *, reply_timeout: float = 1.0, login: bool = True) -> Session:
@@ -85,3 +88,24 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
     assert b"@    1!X001\r" in fake_panel.requests
     assert [zone.number for zone in await connected_panel.get_zones()] == [1, 2, 3]
     assert [area.number for area in await connected_panel.get_areas()] == [1, 2]
+
+
+@pytest.mark.bench
+@pytest.mark.parametrize("row", ["logout-first", "raw-second-v2"])
+async def test_relogin_on_open_socket_sends_logout_first(panel_target: PanelTarget, row: str) -> None:
+    # Logout !V0: "Send it before logging in again on the same socket"; Login !V2 [bench] open item 2: a
+    # second !V2 on a logged-in session gets -VB.
+    session = Session(account=panel_target.account)
+    await session.open(panel_target.host, panel_target.port, timeout=2.0)
+    try:
+        await session.login(panel_target.key)
+        if row == "raw-second-v2":
+            if panel_target.fake is not None:
+                pytest.skip("bench only: the fake's -VB rule is pinned by test_fake_session_rules")
+            assert await session.request(registry.LOGIN.build(key=panel_target.key)) == LoginRefused(AuthFailure.BUSY)
+            return
+        assert isinstance(await session.login(panel_target.key), LoginAccepted)
+        if panel_target.fake is not None:
+            assert [frame[6:9] for frame in panel_target.fake.requests] == [b"!V2", b"!V0", b"!V2"]
+    finally:
+        await session.close()

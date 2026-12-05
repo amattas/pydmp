@@ -137,9 +137,12 @@ class Transport:
         """Send one request frame and return the next reply frame.
 
         Holds the wire lock from pacing to the reply, so concurrent callers never pipeline. The reply
-        is the first frame read after the send: an unsolicited frame (the ``+V`` of an idle-expired
-        session) is returned as if it answered ``request``; handling it is the session's job. Further
-        frames that arrive in the same read are logged and discarded, never kept for a later request.
+        is the first frame read after the send. A bare ``+V`` answers only ``!V0``; to any other
+        request it means the session was logged out (the unsolicited ``+V`` of idle expiry) and the
+        real reply may still be queued, so the transport closes itself and raises. Further complete
+        frames that arrive in the same read are logged and discarded. A frame still incomplete when the
+        reply is returned, or one that arrives in a later read, is returned by the next exchange; other
+        unsolicited frames are the session's job.
 
         Args:
             request: One encoded request (``pydmp.wire.framing.encode_request``).
@@ -149,7 +152,8 @@ class Transport:
             The frame between STX and CR, e.g. ``b"@     1*H"``.
 
         Raises:
-            DMPConnectionError: If not connected, the panel closed the socket or the socket failed.
+            DMPConnectionError: If not connected, the panel closed the socket, the socket failed or a
+                request other than ``!V0`` was answered by a bare ``+V`` (session logged out).
             DMPTimeoutError: If no complete frame arrives within the timeout.
             DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
         """
@@ -184,7 +188,10 @@ class Transport:
             The reply frame with its STX and CR restored (the optional NUL is dropped).
 
         Raises:
-            DMPConnectionError: As for :meth:`exchange` (also its timeout and overflow errors).
+            DMPConnectionError: As for :meth:`exchange`: not connected, socket closed or failed, or the
+                session logged out (bare ``+V``).
+            DMPTimeoutError: If no reply frame arrives within the timeout.
+            DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
         """
         return b"\x02" + await self.exchange(data) + b"\r"
 
@@ -218,6 +225,9 @@ class Transport:
             _LOGGER.debug("<<< %r (nul=%s)", redact(frames[0]), self._frames.nuls_skipped > nuls)
             for stale in frames[1:]:
                 _LOGGER.debug("<<< dropped %r: not a reply to this request", redact(stale))
+        if frames[0][7:] == b"+V" and request[6:9] != b"!V0":
+            # Framing/Session: +V outside !V0 is a logged-out session (idle expiry, open item 2 [bench]).
+            raise DMPConnectionError("Panel session expired (unsolicited +V)")
         return frames[0]
 
     def _close(self, writer: asyncio.StreamWriter) -> None:

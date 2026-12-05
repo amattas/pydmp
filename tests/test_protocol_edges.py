@@ -1,22 +1,5 @@
-from pydmp.wire.pages._legacy import parse_outputs, parse_status, parse_user_profiles
+from pydmp.wire.pages._legacy import parse_outputs, parse_user_profiles
 from tests.pages import page_payload
-
-
-def test_decode_unknown_states() -> None:
-    # Area with unknown state
-    sr = parse_status(page_payload("*WBA001ZAreaOne\x1e-", "WB"))
-    assert sr.areas["001"].state == "unknown"
-
-    # Zones unknown state
-    sr2 = parse_status(page_payload("*WBL001ZFront\x1e-", "WB"))
-    assert sr2.zones["001"].state == "unknown"
-
-
-def test_empty_status_segments() -> None:
-    # Empty WB
-    sr = parse_status(page_payload("*WB-", "WB"))
-    assert not sr.areas
-    assert not sr.zones
 
 
 def test_output_status_decode() -> None:

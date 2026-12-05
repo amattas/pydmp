@@ -1,22 +1,21 @@
-"""Status scans: areas and zones (``?WB``), outputs (``?WQ``) and the entity lookups built on them."""
+"""Status scans: areas (``?WA``), zones (``?WB``), outputs (``?WQ``) and the entity lookups built on them."""
 
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from typing import Final, cast
 
 from ..entities import Area, CommandSender, Output, Zone
-from ..model.snapshot import PanelSnapshot
-from ..session.paging import iter_cursor_pages
+from ..model.snapshot import AreaInfo, PanelSnapshot
+from ..session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
 from ..wire import registry
-from ..wire.pages._legacy import AreaStatus, StatusResponse, ZoneStatus, parse_outputs, parse_status
-from ..wire.pages.scans import ScanPage, decode_wb_page
+from ..wire.fields import AREA_MAX
+from ..wire.pages._legacy import parse_outputs
+from ..wire.pages.scans import ScanPage, decode_wa_page, decode_wb_page
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
-type _Decode[T] = Callable[[str], ScanPage[T]]
-
-_SCAN_PAGES: Final = 200
+_ZONE_PAGES: Final = 200
 """Page bound of one ``?WB`` scan (pages hold at most 11 records)."""
 _OUTPUT_MAX: Final = 999
 _DEFAULT_OUTPUTS: Final = range(1, 5)
@@ -33,6 +32,19 @@ _OUTPUT_STATE: Final = {
 }
 
 
+def _area_number(area: AreaInfo) -> int:
+    return area.number
+
+
+def _next_area(last: int) -> int | None:
+    """``?WA<last+1>``; ``None`` past the last area, so ``?WA33`` is never built."""
+    return last + 1 if last < AREA_MAX else None
+
+
+_AREA_WALK: Final = ResendWalk(key=_area_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
+"""Areas ``?WA<aa>``: every page that continues the walk adds an area, so 32 areas end it in 33 pages."""
+
+
 async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:
     """Every record of a scan; one count-only WARNING when malformed records were skipped."""
     records: list[T] = []
@@ -45,10 +57,6 @@ async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, 
     return tuple(records)
 
 
-def _legacy_page(payload: str) -> ScanPage[StatusResponse]:
-    return ScanPage((parse_status(payload),), end=payload == "-")
-
-
 class StatusMixin(_PanelCore):
     """Area, zone and output status."""
 
@@ -57,14 +65,12 @@ class StatusMixin(_PanelCore):
         """This panel as its handles see it (``DMPPanel`` adds the commands from ``ControlMixin``)."""
         return cast("CommandSender", self)
 
-    def _zone_pages[T](self, decode: _Decode[T]) -> AsyncIterator[ScanPage[T]]:
-        seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
-        return iter_cursor_pages(self._require_session(), seed, cont, max_pages=_SCAN_PAGES, decode=decode)
-
     async def refresh(self) -> PanelSnapshot:
-        """Read every zone from the panel (``?WB**Y001``, then bare ``?WB`` until the empty page ``*WB-``).
+        """Read every area and zone from the panel.
 
-        Never call it inside ``session.cursor()``: the scan holds the status cursor itself.
+        Areas come from ``?WA01``, then ``?WA<last+1>`` until ``*WA--``; zones from ``?WB**Y001``, then bare
+        ``?WB`` until the empty page ``*WB-``. The two scans run one after the other, each holding the status
+        cursor, so never call this inside ``session.cursor()``.
 
         Returns:
             The snapshot.
@@ -76,38 +82,34 @@ class StatusMixin(_PanelCore):
             DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
                 scan does not end within 200 pages.
         """
-        zones = await _collect(self._zone_pages(decode_wb_page), "?WB")
-        snapshot = PanelSnapshot(zones=zones)
+        session = self._require_session()
+        areas = await _collect(iter_resend_last(session, registry.AREA_STATUS, 1, _AREA_WALK), "?WA")
+        seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
+        zone_pages = iter_cursor_pages(session, seed, cont, max_pages=_ZONE_PAGES, decode=decode_wb_page)
+        snapshot = PanelSnapshot(areas=areas, zones=await _collect(zone_pages, "?WB"))
         self._last_snapshot = snapshot
         _LOGGER.debug("Refreshed: %d areas, %d zones", len(snapshot.areas), len(snapshot.zones))
         return snapshot
 
     async def update_status(self) -> None:
-        """Update status of all areas and zones from panel (``?WB**Y001``, then bare ``?WB`` until ``*WB-``).
+        """Update status of all areas and zones from panel (one :meth:`refresh`).
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
             DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
         """
-        _LOGGER.debug("Updating panel status")
-        areas: dict[str, AreaStatus] = {}
-        zones: dict[str, ZoneStatus] = {}
-        for page in await _collect(self._zone_pages(_legacy_page), "?WB"):
-            areas.update(page.areas)
-            zones.update(page.zones)
-        for area in areas.values():
-            number = int(area.number)
-            if number in self._areas:
-                self._areas[number].update_state(area.state, area.name)
+        snapshot = await self.refresh()
+        for area in snapshot.areas:
+            if area.number in self._areas:
+                self._areas[area.number].update_state(area.state, area.name)
             else:
-                self._areas[number] = Area(self._sender, number, area.name, area.state)
-        for zone in zones.values():
-            number = int(zone.number)
-            if number in self._zones:
-                self._zones[number].update_state(zone.state, zone.name)
+                self._areas[area.number] = Area(self._sender, area.number, area.name, area.state)
+        for zone in snapshot.zones:
+            if zone.number in self._zones:
+                self._zones[zone.number].update_state(zone.state, zone.name)
             else:
-                self._zones[number] = Zone(self._sender, number, zone.name, state=zone.state)
+                self._zones[zone.number] = Zone(self._sender, zone.number, zone.name, state=zone.state)
         _LOGGER.info("Status updated: %d areas, %d zones", len(self._areas), len(self._zones))
 
     async def get_areas(self) -> list[Area]:

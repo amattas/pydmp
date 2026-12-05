@@ -97,8 +97,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if not frame[6:].startswith(b"?WB")]
+    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB`` status-scan pages."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:

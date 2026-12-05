@@ -7,18 +7,46 @@ page bound. The cursor lock is not re-entrant: never iterate a helper inside ``s
 helper to the end, or close it (``contextlib.aclosing``), so the cursor is released.
 """
 
-from collections.abc import AsyncIterator, Callable
+import contextlib
+from collections.abc import AsyncIterator, Callable, Hashable
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from typing import final
 
 from ..exceptions import DMPInvalidResponseError
 from ..wire.pages.scans import ScanPage
-from ..wire.spec import Request
+from ..wire.spec import CommandSpec, Request
 from .session import Session
 
 _ROOT_WIDTH = 3  # class + 2-letter root, e.g. "?WB"
 
 
-def _unended(request: Request, max_pages: int) -> DMPInvalidResponseError:
-    return DMPInvalidResponseError(f"{request.body[:_ROOT_WIDTH]} scan did not end within {max_pages} pages")
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ResendWalk[T, K: Hashable]:
+    """How :func:`iter_resend_last` walks a stateless query.
+
+    Attributes:
+        key: The walk key of a record (a record whose key was seen is a duplicate and dropped).
+        step: The next request's field value from the last new key, or ``None`` to stop (``?WA``: last + 1
+            up to 32; ``?WQ``: the last selector itself).
+        decode: Decodes one ``Data.payload`` into a page.
+        max_pages: Requests to send at most.
+    """
+
+    key: Callable[[T], K]
+    step: Callable[[K], object | None]
+    decode: Callable[[str], ScanPage[T]]
+    max_pages: int
+
+
+def _unended(body: str, max_pages: int) -> DMPInvalidResponseError:
+    return DMPInvalidResponseError(f"{body[:_ROOT_WIDTH]} scan did not end within {max_pages} pages")
+
+
+def _hold(session: Session, spec: CommandSpec) -> AbstractAsyncContextManager[None]:
+    """The spec's cursor group, held for the whole walk; nothing for a command without one."""
+    return contextlib.nullcontext() if spec.cursor is None else session.cursor(spec.cursor)
 
 
 async def iter_cursor_pages[T](
@@ -51,10 +79,9 @@ async def iter_cursor_pages[T](
         DMPCommandNAKError: If the panel refuses a page.
         DMPConnectionError: If the session is closed or the connection fails.
     """
-    group = seed.spec.cursor
-    if group is None or cont.spec.cursor is not group:
+    if seed.spec.cursor is None or cont.spec.cursor is not seed.spec.cursor:
         raise ValueError(f"{seed.spec.name}/{cont.spec.name}: a cursor scan needs one shared cursor group")
-    async with session.cursor(group):
+    async with _hold(session, seed.spec):
         request = seed
         for _ in range(max_pages):
             page = decode((await session.expect_data(request)).payload)
@@ -62,4 +89,46 @@ async def iter_cursor_pages[T](
             if page.end:
                 return
             request = cont
-    raise _unended(seed, max_pages)
+    raise _unended(seed.body, max_pages)
+
+
+async def iter_resend_last[T, K: Hashable](
+    session: Session, spec: CommandSpec, start: object, walk: ResendWalk[T, K]
+) -> AsyncIterator[ScanPage[T]]:
+    """Walk a stateless query by re-sending it from the last record (``?WA<last+1>``, ``?WQ<last>``).
+
+    The walk stops after an end page, a page with no new key, or when ``walk.step`` returns ``None``; the
+    spec's cursor group, if any, is held for the whole walk.
+
+    Args:
+        session: The logged-in session.
+        spec: A spec with exactly one field, the start value.
+        start: The first request's field value.
+        walk: The walk rules.
+
+    Yields:
+        Every page, with records whose key was already seen removed.
+
+    Raises:
+        ValueError: If ``spec`` does not have exactly one field (nothing is sent).
+        DMPInvalidParameterError: If ``start`` or a stepped value is not valid for the field.
+        DMPInvalidResponseError: If the walk does not end within ``walk.max_pages``, a reply is not this
+            command's data or a page cannot be decoded.
+        DMPCommandRejectedError: If the panel answers ``--``.
+        DMPCommandNAKError: If the panel refuses a page.
+        DMPConnectionError: If the session is closed or the connection fails.
+    """
+    if len(spec.fields) != 1:
+        raise ValueError(f"{spec.name}: a resend walk needs exactly one field")
+    name = spec.fields[0].name
+    seen: set[K] = set()
+    value: object | None = start
+    async with _hold(session, spec):
+        for _ in range(walk.max_pages):
+            page = walk.decode((await session.expect_data(spec.build(**{name: value}))).payload)
+            fresh = tuple(record for record in page.records if walk.key(record) not in seen)
+            seen.update(walk.key(record) for record in fresh)
+            yield ScanPage(fresh, end=page.end, skipped=page.skipped)
+            if page.end or not fresh or (value := walk.step(walk.key(fresh[-1]))) is None:
+                return
+    raise _unended(spec.template, walk.max_pages)

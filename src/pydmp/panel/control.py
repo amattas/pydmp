@@ -37,11 +37,12 @@ class ControlMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
                 established, **[bench]**, docs/protocol.md open item 3).
             DMPConnectionError: If not connected, or the connection fails.
-            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
-                (raised before anything is sent).
+            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32, or a
+                flag is not a ``bool`` (``instant`` may also be ``None``); raised before anything is sent.
         """
         session = self._require_session()
-        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=bool(instant))
+        instant_flag = False if instant is None else instant
+        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=instant_flag)
         ack = await session.expect_ack(request, error=DMPAreaError)
         return ArmResult(areas=tuple(area_numbers), bypassed=ack.code is AckCode.CB, forced=ack.code is AckCode.CF)
 

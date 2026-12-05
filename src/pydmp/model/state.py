@@ -60,6 +60,18 @@ class OutputState(StrEnum):
     MOMENTARY = "M"
 
 
+@unique
+class SystemItemState(StrEnum):
+    """State of one ``?WS`` system item (docs/protocol.md "System status ``?WS``").
+
+    The panel writes ``N`` or ``R`` for normal (both read as :attr:`NORMAL`) and ``T`` for trouble; an item
+    the panel does not use reads ``-`` and is reported as ``None``, not as a member.
+    """
+
+    NORMAL = "N"
+    TROUBLE = "T"
+
+
 OUTPUT_COMMAND_MODES: Final[frozenset[OutputState]] = frozenset(
     {OutputState.OFF, OutputState.STEADY, OutputState.PULSE, OutputState.MOMENTARY, OutputState.TEMPORAL}
 )

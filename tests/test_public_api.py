@@ -278,8 +278,13 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "PanelSnapshot",
             "AreaInfo",
             "ZoneInfo",
+            # 2.0 panel identity, system status and inventory (migration: panel identity).
+            "PanelIdentity",
+            "SystemStatus",
+            "Inventory",
         )
     ),
+    ApiRow("pydmp:SystemItemState", members=("NORMAL", "TROUBLE")),
     # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.
     ApiRow(
         "pydmp:PanelSupervisor",

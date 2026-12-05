@@ -4,7 +4,8 @@ Row ids carry the mapping's provenance. ``ref-``: the event means what the ``?WB
 (docs/protocol.md "Realtime events" and "Zones ``?WB``": ``X`` bypassed, ``L`` low battery, ``M`` missing;
 ``Zq`` ``OP`` disarmed, ``CL`` armed, ``LA`` late to arm). ``hass-``: hass-dmp's mapping, not a protocol
 fact, unverified until a bench capture compares it with ``?WB`` **[bench]**. The reference's precedence holds
-over both: ``X`` wins over every other letter, ``L`` only replaces ``N`` and ``M`` only replaces ``O``.
+over both: ``X`` wins over every other letter, ``L`` only replaces ``N`` (and ``N`` does not clear it) and ``M``
+only replaces ``O``.
 """
 
 from __future__ import annotations
@@ -47,12 +48,14 @@ APPLY_CASES: list[tuple[str, ParsedEvent, bool, str, bool, str, str]] = [
     ("ref-Zx-X", _zone("Zx", 't "BU'), False, "N", True, "X", "HALL"),
     ("ref-Zh-M", _zone("Zh"), False, "O", True, "M", "HALL"),
     # "Zones ?WB" precedence: X bypassed wins over every other letter, L only replaces N and M only replaces O.
-    # A refused event changes nothing, its name included; a zone not read yet ("") is not guessed into L or M.
+    # A refused event changes nothing, its name included; a zone not held yet ("") is not guessed into L or M,
+    # nor created. N is the reading L refines ("N normal (L low battery)"): an N event leaves L.
     ("ref-X-wins-over-Zc-DO", _zone("Zc", 't "DO'), False, "X", False, "X", "OLD"),
+    ("ref-L-kept-on-Zc-DC", _zone("Zc", 't "DC'), False, "L", False, "L", "OLD"),
     ("ref-X-wins-over-Zr", _zone("Zr", 't "BU'), False, "X", False, "X", "OLD"),
     ("ref-Zd-on-open-keeps-O", _zone("Zd"), False, "O", False, "O", "OLD"),
     ("ref-Zh-on-normal-keeps-N", _zone("Zh"), False, "N", False, "N", "OLD"),
-    ("ref-Zd-on-unread-zone-ignored", _zone("Zd"), False, "", False, "", ""),
+    ("ref-Zd-on-unheld-zone-not-created", _zone("Zd"), False, "", False, "", ""),
     ("hass-Zy-resets-X", _zone("Zy", 't "BU'), False, "X", True, "N", "HALL"),
     ("ref-Zq-CL-armed", _arming("CL"), False, "D", True, "A", "MAIN"),
     ("ref-Zq-OP-disarmed", _arming("OP"), False, "A", True, "D", "MAIN"),
@@ -85,11 +88,13 @@ def test_apply_event(
     event: ParsedEvent, *, include_replays: bool, before: str, returns: bool, after: str, name: str
 ) -> None:
     registry = EntityRegistry(cast("CommandSender", object()))
-    entity = registry.area(1) if event.category == "Zq" else registry.zone(3)
+    is_area = event.category == "Zq"
     if before:
-        entity.update_state(before, "OLD")
+        (registry.area(1) if is_area else registry.zone(3)).update_state(before, "OLD")
     assert apply_event(registry, event, include_replays=include_replays) is returns
-    assert (entity.state or "", entity.name) == (after, name)
+    entity = registry.areas.get(1) if is_area else registry.zones.get(3)
+    held = None if entity is None else (entity.state or "", entity.name)
+    assert held == ((after, name) if after else None)
 
 
 ZX_BODY = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')

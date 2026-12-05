@@ -128,7 +128,7 @@ Events whose account is not the account of the panel's last successful `connect(
 them before the first one), so several panels can share one listener. Events are applied while the command
 session is down too: Serial 3 is the panel's own connection and keeps reporting. To apply events yourself, subscribe and call `panel.apply_event(event)`; it does no account
 filtering, so check `account_matches(event.account, account)` first. It returns whether a state changed. A zone
-or area an event names is created if the panel holds none with that number yet, as `panel.zone(n)` does.
+or area an applied event names is created if the panel holds none with that number yet, as `panel.zone(n)` does.
 
 | Event | State | Source |
 |---|---|---|
@@ -142,7 +142,9 @@ or area an event names is created if the panel holds none with that number yet, 
 
 Every mapping obeys the precedence of the `?WB` letter: `X` bypassed wins over every other letter, so a
 bypassed zone leaves `X` only on a `Zy` reset; `L` only replaces `N` and `M` only replaces `O`, and a zone not
-read yet is not guessed into either. An event the precedence refuses changes nothing.
+read yet is not guessed into either. `L` refines `N` ("N normal (L low battery)"), so an event mapped to `N`
+leaves `L`; the next `refresh()` clears it. An event the precedence refuses changes nothing and creates no zone
+or area.
 
 Every other event (`Za` alarm, `Zb` force-arm, `Zf` walk-test fail, …) changes no state: track alarms in your
 application. The event's names update the zone or area name.

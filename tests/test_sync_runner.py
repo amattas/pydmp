@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
-from pydmp.sync._runner import LoopThread
+from pydmp.sync._runner import LoopThread, shutdown
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -109,6 +109,19 @@ def _close_during_run(runner: LoopThread) -> None:
     assert [type(exc) for exc in caught] == [DMPConnectionError]
 
 
+def _shutdown_releases_first(runner: LoopThread) -> None:
+    released: list[threading.Thread] = []
+
+    async def release() -> None:
+        released.append(threading.current_thread())
+        raise DMPConnectionError("already gone")  # a failed release still closes the runner
+
+    shutdown(runner, release)
+    shutdown(runner, release)  # idempotent: nothing left to release
+    assert released == [runner._thread]
+    assert runner.closed
+
+
 def _close_cancels_background(runner: LoopThread) -> None:
     started, cancelled = threading.Event(), threading.Event()
     runner.submit(_wait_cancelled(started, cancelled))
@@ -143,6 +156,7 @@ def runner() -> Iterator[LoopThread]:
         pytest.param(_timeout_cancels, id="timeout-cancels"),
         pytest.param(_after_close, id="after-close"),
         pytest.param(_close_during_run, id="close-during-run"),
+        pytest.param(_shutdown_releases_first, id="shutdown-releases-first"),
         pytest.param(_close_cancels_background, id="close-cancels-background"),
         pytest.param(_interpreter_exit, id="interpreter-exit"),
     ],

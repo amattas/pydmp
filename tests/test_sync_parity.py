@@ -122,7 +122,10 @@ def _panel_keepalive(fake: FakePanel) -> None:
     panel = _panel(fake)
     try:
         # The next !H after the drop goes out one (minimum) interval later; it fails and disconnects.
-        panel.start_keepalive(interval=1, on_disconnect=lambda _: notified.append(threading.current_thread()))
+        panel.start_keepalive(
+            interval=1,
+            on_disconnect=lambda _: notified.append(threading.current_thread()),
+        )
         wait_until(lambda: b"!H" in _bodies(fake))
         fake.drop()
         wait_until(lambda: notified)
@@ -130,6 +133,14 @@ def _panel_keepalive(fake: FakePanel) -> None:
         assert not panel.is_connected
     finally:
         panel.close()
+
+
+def _panel_close_releases(fake: FakePanel) -> None:
+    # close() without disconnect() logs out and frees (host, port, account) for the next connection.
+    _panel(fake).close()
+    with _panel(fake) as panel:
+        assert panel.is_connected
+    assert _bodies(fake) == [b"!V2ABCD1234", b"!V0", b"!V2ABCD1234", b"!V0"]
 
 
 def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
@@ -210,6 +221,8 @@ def _panel_status_server(fake: FakePanel) -> None:
         wait_until(lambda: b"?P=0000" in _bodies(fake))
         panel.detach_status_server(listener)
         assert listener.callbacks == []
+        panel.attach_status_server(listener)
+    assert listener.callbacks == []  # leaving the block detaches what is still attached
     assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
 
 
@@ -234,6 +247,7 @@ def _transport_request(fake: FakePanel) -> None:
     [
         pytest.param(_panel_control, None, id="panel-control"),
         pytest.param(_panel_keepalive, None, id="panel-keepalive"),
+        pytest.param(_panel_close_releases, None, id="panel-close-releases"),
         pytest.param(_panel_status_server, None, id="panel-status-server"),
         pytest.param(_legacy_script, None, id="legacy-script"),
         pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),

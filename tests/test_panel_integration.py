@@ -10,6 +10,7 @@ import pytest
 
 from pydmp.const.events import DMPEventType
 from pydmp.crypto import DMPCrypto
+from pydmp.exceptions import DMPConnectionError
 from pydmp.panel import DMPPanel
 from pydmp.status_server import S3Message
 from tests.fakes import make_user_code
@@ -203,3 +204,14 @@ async def test_get_user_codes_and_profiles_pagination(
     results = await getattr(connected_panel, panel_method)()
     assert [r.number for r in results] == [number for _, numbers in pages for number in numbers]
     assert [r[6:-1].decode() for r in fake_panel.requests[1:]] == [request for request, _ in pages]
+
+
+async def test_get_user_codes_disconnect_mid_walk_raises(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    # ?P=<NNNN>: a disconnect() while a page is in flight fails the walk; the pages read so far never pass
+    # for the whole user set (check_code would cache it).
+    fake_panel.script("?P=0000", "*P=" + _user_row("0001") + "\x1e----")
+    walk = asyncio.create_task(connected_panel.get_user_codes())
+    await asyncio.sleep(0)  # the walk sends ?P=0000 and waits for its reply
+    await connected_panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await walk

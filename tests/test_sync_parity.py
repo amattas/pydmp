@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import (
+    DMPConnectionError,
     DMPPanel,
     DMPPanelSync,
     DMPStatusServer,
@@ -253,6 +254,8 @@ def _status_server(fake: FakePanel) -> None:
         # The callback runs on the listener's loop thread, after the ACK.
         assert seen == [("Za", server._runner._thread)]
         assert server.last_event_at is not None
+    with pytest.raises(DMPConnectionError, match="closed"):
+        server.subscribe(print)  # like every other member once closed: no silent registration
 
 
 def _transport_request(fake: FakePanel) -> None:

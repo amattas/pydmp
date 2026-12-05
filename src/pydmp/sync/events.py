@@ -5,6 +5,7 @@ from typing import Self, final
 
 from ..events.model import EventCallback
 from ..events.server import DMPStatusServer
+from ..exceptions import DMPConnectionError
 from ..model.types import Unsubscribe
 from ._adapter import _sync, _sync_property
 from ._runner import LoopThread
@@ -75,7 +76,12 @@ class DMPStatusServerSync:
 
         Returns:
             A function that removes the callback (idempotent, callable from any thread).
+
+        Raises:
+            DMPConnectionError: If the facade is closed (the callback would never run).
         """
+        if self._runner.closed:
+            raise DMPConnectionError("sync facade is closed")
         return self._target.subscribe(callback)
 
     def close(self) -> None:

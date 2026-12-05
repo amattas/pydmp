@@ -6,10 +6,14 @@ provenances (and the realtime guide's table carries the same split):
 - **Reference-derived** (the event means what the letter means; docs/protocol.md "Realtime events" and
   "Zones ``?WB``"): ``Zx`` → ``X`` bypassed, ``Zd`` → ``L`` low battery, ``Zh`` → ``M`` missing; area from
   ``a``: ``Zq`` ``CL`` → ``A`` armed, ``OP`` → ``D`` disarmed, ``LA`` (late to arm) no change.
-- **Consumer-derived** (hass-dmp's mapping, not a protocol fact; unverified until bench item 8 compares it with
-  ``?WB``): ``Zt``/``Zw`` → ``S``, ``Zr``/``Zy`` → ``N``, ``Zc`` ``DO``/``HO``/``FO`` → ``O``, ``Zc`` ``DC`` → ``N``.
+- **Consumer-derived** (hass-dmp's mapping, not a protocol fact; unverified until a bench capture compares it
+  with ``?WB`` **[bench]**): ``Zt``/``Zw`` → ``S``, ``Zr``/``Zy`` → ``N``, ``Zc`` ``DO``/``HO``/``FO`` → ``O``,
+  ``Zc`` ``DC`` → ``N``.
 
-Every other event (``Za`` alarm, ``Zb`` force-arm, ``Zf`` walk-test fail, …) changes nothing.
+Both obey the precedence "Zones ``?WB``" gives the letter: ``X`` bypassed wins over every other letter, so a
+bypassed zone leaves ``X`` only on a ``Zy`` reset; ``L`` only replaces ``N`` and ``M`` only replaces ``O`` (a
+zone not read yet is not guessed into either). Every other event (``Za`` alarm, ``Zb`` force-arm, ``Zf``
+walk-test fail, …) changes nothing.
 """
 
 from typing import Final
@@ -52,6 +56,17 @@ def _state(event: ParsedEvent) -> ZoneState | AreaState | None:
     return _ZONE_STATES.get(event.category) if event.category is not None else None
 
 
+def _allowed(before: ZoneState | AreaState | None, state: ZoneState | AreaState, event: ParsedEvent) -> bool:
+    """Whether ``state`` may replace ``before`` under the ``?WB`` letter precedence."""
+    if before is ZoneState.BYPASSED:
+        return state is ZoneState.BYPASSED or event.category is DMPEventType.ZONE_RESET
+    if state is ZoneState.LOW_BATTERY:
+        return before in {ZoneState.NORMAL, ZoneState.LOW_BATTERY}
+    if state is ZoneState.MISSING:
+        return before in {ZoneState.OPEN, ZoneState.MISSING}
+    return True
+
+
 def _entity(registry: EntityRegistry, event: ParsedEvent) -> Zone | Area | None:
     """The area (``Zq``) or zone the event names, created on first use; ``None`` when it names none."""
     try:
@@ -64,6 +79,8 @@ def _entity(registry: EntityRegistry, event: ParsedEvent) -> Zone | Area | None:
 
 def apply_event(registry: EntityRegistry, event: ParsedEvent, *, include_replays: bool = False) -> bool:
     """Update the zone or area an event names to the state it implies, and take the event's name.
+
+    The ``?WB`` letter precedence holds (module docstring): an event it refuses changes nothing.
 
     No account filtering is done here: Serial 3 frames are not authenticated (CRC-16/ARC is computable by
     anyone), so a caller subscribed to a listener shared by several panels must first check
@@ -85,6 +102,8 @@ def apply_event(registry: EntityRegistry, event: ParsedEvent, *, include_replays
     if state is None or entity is None:
         return False
     before = entity.state
+    if not _allowed(before, state, event):
+        return False
     name = event.area_name if isinstance(entity, Area) else event.zone_name
     entity.update_state(state, name)
     return entity.state != before

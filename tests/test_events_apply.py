@@ -3,7 +3,8 @@
 Row ids carry the mapping's provenance. ``ref-``: the event means what the ``?WB``/``?WA`` letter means
 (docs/protocol.md "Realtime events" and "Zones ``?WB``": ``X`` bypassed, ``L`` low battery, ``M`` missing;
 ``Zq`` ``OP`` disarmed, ``CL`` armed, ``LA`` late to arm). ``hass-``: hass-dmp's mapping, not a protocol
-fact, unverified until the bench session compares it with ``?WB`` (bench item 8).
+fact, unverified until a bench capture compares it with ``?WB`` **[bench]**. The reference's precedence holds
+over both: ``X`` wins over every other letter, ``L`` only replaces ``N`` and ``M`` only replaces ``O``.
 """
 
 from __future__ import annotations
@@ -44,7 +45,15 @@ def _arming(code: str) -> ParsedEvent:
 APPLY_CASES: list[tuple[str, ParsedEvent, bool, str, bool, str, str]] = [
     ("ref-Zd-L", _zone("Zd"), False, "N", True, "L", "HALL"),
     ("ref-Zx-X", _zone("Zx", 't "BU'), False, "N", True, "X", "HALL"),
-    ("ref-Zh-M", _zone("Zh"), False, "N", True, "M", "HALL"),
+    ("ref-Zh-M", _zone("Zh"), False, "O", True, "M", "HALL"),
+    # "Zones ?WB" precedence: X bypassed wins over every other letter, L only replaces N and M only replaces O.
+    # A refused event changes nothing, its name included; a zone not read yet ("") is not guessed into L or M.
+    ("ref-X-wins-over-Zc-DO", _zone("Zc", 't "DO'), False, "X", False, "X", "OLD"),
+    ("ref-X-wins-over-Zr", _zone("Zr", 't "BU'), False, "X", False, "X", "OLD"),
+    ("ref-Zd-on-open-keeps-O", _zone("Zd"), False, "O", False, "O", "OLD"),
+    ("ref-Zh-on-normal-keeps-N", _zone("Zh"), False, "N", False, "N", "OLD"),
+    ("ref-Zd-on-unread-zone-ignored", _zone("Zd"), False, "", False, "", ""),
+    ("hass-Zy-resets-X", _zone("Zy", 't "BU'), False, "X", True, "N", "HALL"),
     ("ref-Zq-CL-armed", _arming("CL"), False, "D", True, "A", "MAIN"),
     ("ref-Zq-OP-disarmed", _arming("OP"), False, "A", True, "D", "MAIN"),
     ("ref-Zq-LA-ignored", _arming("LA"), False, "D", False, "D", "OLD"),
@@ -77,9 +86,10 @@ def test_apply_event(
 ) -> None:
     registry = EntityRegistry(cast("CommandSender", object()))
     entity = registry.area(1) if event.category == "Zq" else registry.zone(3)
-    entity.update_state(before, "OLD")
+    if before:
+        entity.update_state(before, "OLD")
     assert apply_event(registry, event, include_replays=include_replays) is returns
-    assert (entity.state, entity.name) == (after, name)
+    assert (entity.state or "", entity.name) == (after, name)
 
 
 ZX_BODY = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
@@ -156,6 +166,29 @@ async def _zu_rate_limited(panel: DMPPanel, fake: FakePanel, server: DMPStatusSe
     assert 59 < wait <= 60
 
 
+async def _zu_in_flight_detach(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    await _load_users(panel, fake)
+    panel.attach_status_server(server)
+    fake.script("?P=0000")  # no reply: the refresh's ?P= request stays on the wire
+    await client.send(ZU)
+    await _until(lambda: _user_scans(fake) == 2)
+    # Cancelling a request already sent closes the session, so detach leaves an in-flight refresh to finish.
+    panel.detach_status_server(server)
+    await asyncio.sleep(0.1)
+    assert panel.is_connected
+
+
+async def _events_while_disconnected(
+    panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client
+) -> None:
+    del fake
+    panel.attach_status_server(server)
+    # Serial 3 is the panel's own connection: it keeps reporting while the command session is down.
+    await panel.disconnect()
+    await client.send(ZX_1)
+    await _until(lambda: panel.zone(1).state == "X")
+
+
 def _refresh_tasks() -> list[asyncio.Task[object]]:
     return [task for task in asyncio.all_tasks() if task.get_name() == "pydmp-user-refresh"]
 
@@ -200,6 +233,8 @@ async def listener() -> AsyncIterator[DMPStatusServer]:
         pytest.param(_zu_rate_limited, id="zu-rate-limited"),
         pytest.param(_zu_refresh_cancelled("detach"), id="zu-refresh-cancelled-on-detach"),
         pytest.param(_zu_refresh_cancelled("disconnect"), id="zu-refresh-cancelled-on-disconnect"),
+        pytest.param(_zu_in_flight_detach, id="zu-refresh-in-flight-survives-detach"),
+        pytest.param(_events_while_disconnected, id="events-applied-while-disconnected"),
     ],
 )
 async def test_attached_server_updates_panel(

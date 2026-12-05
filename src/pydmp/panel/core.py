@@ -45,6 +45,7 @@ class _PanelCore:
         self._session: Session | None = None
         self._crypto: DMPCrypto | None = None
         self._active_key: tuple[str, int, str] | None = None
+        self._login_account: str | None = None  # the last successful login's; kept across disconnects
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
         self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
@@ -94,6 +95,7 @@ class _PanelCore:
             await session.close()
             raise
         self._crypto = DMPCrypto(int(account), remote_key)
+        self._login_account = account
         _LOGGER.info("Panel connected")
 
     def _claim(self, key: tuple[str, int, str]) -> None:

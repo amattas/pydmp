@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from pydmp import DMPPanel
+    from pydmp.events.model import EventCallback
+    from pydmp.model.types import Unsubscribe
     from pydmp.testing import FakePanel
 
 
@@ -148,6 +150,31 @@ async def _detach(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, cli
     assert panel.zone(1).state is None
 
 
+class _HeldSource:
+    """A listener whose events are handed over by the test, so one can be queued before a detach."""
+
+    def __init__(self) -> None:
+        self.callbacks: list[EventCallback] = []
+
+    def subscribe(self, callback: EventCallback) -> Unsubscribe:
+        self.callbacks.append(callback)
+        return lambda: None
+
+
+async def _queued_then_detached(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    del server, client
+    await _load_users(panel, fake)
+    source = _HeldSource()
+    panel.attach_status_server(source)
+    # A thread-hosted listener's events reach the panel loop through call_soon_threadsafe: one queued before
+    # the detach runs after it, and must change nothing nor start a ?P= refresh.
+    for body in (ZX_BODY, ZU_BODY):
+        source.callbacks[0](parse_s3_message(message_from_body("    1", body)))
+    panel.detach_status_server(source)
+    await asyncio.sleep(0.2)
+    assert (panel.zone(1).state, _user_scans(fake)) == (None, 1)
+
+
 async def _foreign_account(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
     await _load_users(panel, fake)
     panel.attach_status_server(server)
@@ -237,6 +264,7 @@ async def listener() -> AsyncIterator[DMPStatusServer]:
         pytest.param(_zx, id="Zx-and-Zu-without-loaded-cache"),
         pytest.param(_zu, id="Zu"),
         pytest.param(_detach, id="detach"),
+        pytest.param(_queued_then_detached, id="event-queued-before-detach-ignored"),
         pytest.param(_foreign_account, id="foreign-account-ignored"),
         pytest.param(_zu_rate_limited, id="zu-rate-limited"),
         pytest.param(_zu_refresh_cancelled("detach"), id="zu-refresh-cancelled-on-detach"),

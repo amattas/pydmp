@@ -7,19 +7,21 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
+from pydmp.exceptions import DMPCommandRejectedError, DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
+from pydmp.testing.scenario import TEST_USER
 from pydmp.wire import registry
 from pydmp.wire.pages.system import decode_inventory
 from pydmp.wire.spec import CursorGroup
-from tests.fakes import ManualClock, make_user_code
+from tests.fakes import ManualClock
 
 if TYPE_CHECKING:
-    from pydmp.model.users import UserCode as ProtoUserCode
+    from collections.abc import Awaitable, Callable
+
     from pydmp.testing import FakePanel
 
 
@@ -103,70 +105,65 @@ async def test_keepalive_reply_handling(
     await session.close()
 
 
+def _user_scans(fake: FakePanel) -> int:
+    return sum(frame[6:-1] == b"?P=0000" for frame in fake.requests)
+
+
+async def _refresh_hit(panel: DMPPanel, fake: FakePanel) -> None:
+    # Empty cache: the refresh loads the code (or the PIN) and finds it.
+    found = await panel.check_code(TEST_USER.code)
+    assert found == TEST_USER
+    assert await panel.check_code(TEST_USER.pin, refresh_if_missing=False) == TEST_USER
+    assert _user_scans(fake) == 1
+
+
+async def _miss_no_refresh(panel: DMPPanel, fake: FakePanel) -> None:
+    # The first refresh finds no user; without refresh_if_missing the miss is final, although a second
+    # refresh would find the code.
+    fake.script("?P=0000", "*P=----")
+    assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is None
+    assert _user_scans(fake) == 1
+
+
+async def _refresh_raises(panel: DMPPanel, fake: FakePanel) -> None:
+    # A refused refresh is an error, never "not found".
+    fake.script("?P=0000", "--")
+    with pytest.raises(DMPCommandRejectedError):
+        await panel.check_code(TEST_USER.code)
+
+
+async def _concurrent_refresh_no_empty_window(panel: DMPPanel, fake: FakePanel) -> None:
+    # A refresh in flight never empties the cache: a cached reader gets the old entry before and after the
+    # refresh fails.
+    old = await panel.check_code(TEST_USER.code)
+    fake.hold()
+    refresh = asyncio.create_task(panel.check_code("9999"))
+    async with asyncio.timeout(5):
+        while _user_scans(fake) < 2:  # noqa: ASYNC110 - the fake records on its own thread
+            await asyncio.sleep(0.01)
+    assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is old
+    with pytest.raises(DMPTimeoutError):
+        await refresh
+    assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is old
+
+
 @pytest.mark.parametrize(
-    ("refresh", "expected"),
+    "row",
     [
-        pytest.param("loads", 1, id="refresh-hit"),
-        pytest.param("off", None, id="miss-no-refresh"),
-        pytest.param("raises", None, id="refresh-raises"),
+        pytest.param(_refresh_hit, id="refresh-hit"),
+        pytest.param(_miss_no_refresh, id="miss-no-refresh"),
+        pytest.param(_refresh_raises, id="refresh-raises"),
+        pytest.param(_concurrent_refresh_no_empty_window, id="concurrent-refresh-no-empty-window"),
     ],
 )
-async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: int | None) -> None:
-    # Empty cache: a refresh that loads the code finds it; a miss with
-    # refresh_if_missing=False resolves to None even though a second refresh
-    # would find the code; a refresh that raises resolves to None.
-    p = DMPPanel()
-    p._user_cache_by_code = {}
-    p._user_cache_by_pin = {}
-    calls = 0
-
-    async def fake_refresh() -> None:
-        nonlocal calls
-        calls += 1
-        if refresh == "raises":
-            raise RuntimeError("boom")
-        if refresh == "loads" or calls > 1:
-            u = make_user_code(code="1234", pin="1111")
-            p._user_cache_by_code = {"1234": u}
-            p._user_cache_by_pin = {"1111": u}
-
-    monkeypatch.setattr(p, "_refresh_user_cache", fake_refresh)
-
-    got = await p.check_code("1234", include_pin=True, refresh_if_missing=refresh != "off")
-    assert (got.number if got else None) == expected
-
-
-async def test_check_code_cached_short_circuit_during_concurrent_refresh(
-    monkeypatch: pytest.MonkeyPatch,
+async def test_check_code(
+    make_fake_panel: Callable[..., FakePanel],
+    row: Callable[[DMPPanel, FakePanel], Awaitable[None]],
 ) -> None:
-    # test_panel_more.py::test_refresh_user_cache_no_empty_window (PYDMP-006):
-    # a concurrent refresh must never expose an emptied cache to check_code;
-    # a cached reader short-circuits to the old entry until the atomic swap.
-    p = DMPPanel()
-    old = make_user_code()
-    new = make_user_code()
-    p._user_cache_by_code = {"1234": old}
-    p._user_cache_by_pin = {}
-
-    gate = asyncio.Event()
-
-    async def slow_get_user_codes() -> list[ProtoUserCode]:
-        # Mid-refresh the live cache must still expose the old entry
-        # (no clear-then-repopulate window).
-        assert p._user_cache_by_code.get("1234") is old
-        await gate.wait()
-        return [new]
-
-    monkeypatch.setattr(p, "get_user_codes", slow_get_user_codes)
-
-    task = asyncio.create_task(p._refresh_user_cache())
-    await asyncio.sleep(0)  # let refresh reach the await inside get_user_codes
-
-    # Concurrent reader during the refresh window still resolves the code
-    # (cached short-circuit path; no refresh triggered).
-    got = await p.check_code("1234", refresh_if_missing=False)
-    assert got is old
-
-    gate.set()
-    await task
-    assert p._user_cache_by_code["1234"] is new
+    fake = make_fake_panel()
+    panel = DMPPanel(port=fake.port, timeout=0.3)
+    await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+    try:
+        await row(panel, fake)
+    finally:
+        await panel.disconnect()

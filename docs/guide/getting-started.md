@@ -59,8 +59,10 @@ print(identity.mac, identity.serial, identity.model, identity.firmware_level, id
 # 000b9402c5a9 00035FE1 X150 213 2021-12-17
 ```
 
-`mac` is 12 lowercase hex digits (as SDDP discovery reports it), `serial` 8 uppercase hex digits, and `model` the
-version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`. A panel newer than
+`mac` is 12 lowercase hex digits (pydmp's canonical form: `?ZX1` sends uppercase, and the case discovery's
+`Host` uses is unconfirmed **[bench]**, "Discovery (SDDP)" in the protocol reference), `serial` 8 uppercase
+hex digits, and `model` the version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`,
+compared case-insensitively. A panel newer than
 firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
 newest row layouts.
 

@@ -16,7 +16,9 @@ class PanelIdentity:
     """What the panel reports about itself (docs/protocol.md "Version ``? ``", "Identity ``?ZX1``").
 
     Attributes:
-        mac: The MAC address, 12 lowercase hex digits (as SDDP discovery reports it).
+        mac: The MAC address, 12 lowercase hex digits: pydmp's canonical form (``?ZX1`` sends uppercase, and
+            the case of SDDP's ``Host`` is unconfirmed **[bench]**, docs/protocol.md "Discovery (SDDP)"), so
+            compare MACs case-insensitively.
         serial: The serial number, 8 uppercase hex digits.
         model: The model token of the version reply, e.g. ``"X150"`` (not the SDDP ``"XR150"``).
         firmware_level: The firmware level, e.g. ``213``.

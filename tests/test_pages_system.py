@@ -61,7 +61,7 @@ def _status(**items: SystemItemState | None) -> SystemStatus:
                 firmware_level=FirmwareLevel(213),
                 build_date=date(2021, 12, 17),
             ),
-            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC lowercased as SDDP)",
+            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC normalised to lowercase)",
         ),
         pytest.param(
             "*WS---N-NN-NN-N-N",

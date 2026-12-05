@@ -61,6 +61,14 @@ def _zone_handle_bypass(panel: DMPPanel) -> Awaitable[object]:
     return Zone(panel, 1).bypass()
 
 
+def _zone_5_bypass(panel: DMPPanel) -> Awaitable[object]:
+    return Zone(panel, 5, name="Front").bypass()
+
+
+def _zone_5_restore(panel: DMPPanel) -> Awaitable[object]:
+    return Zone(panel, 5, name="Front").restore()
+
+
 async def _area_arm_state(panel: DMPPanel) -> object:
     area = Area(panel, 1)
     await area.arm(bypass_faulted=True, force_arm=False, instant=True)
@@ -108,6 +116,8 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, id="+V"),
         pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, id="arm answered +X (desync)"),
         pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, id="Zone.bypass after drop"),
+        pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, id="zone-bypass-ack (Zone.bypass sends !X005)"),
+        pytest.param(_zone_5_restore, ("!Y005", "+Y"), None, {}, id="zone-restore-ack (Zone.restore sends !Y005)"),
         # An accepted arm or disarm invents no state: Area.state changes only on the next read (unread: None).
         pytest.param(_area_arm_state, ("!C01,YNY", "+C"), None, {}, id="Area.arm +C keeps state"),
         pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, id="Area.disarm +O keeps state"),

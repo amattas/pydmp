@@ -133,26 +133,20 @@ async def test_output_set_mode_mapping(
 # ---------------------------------------------------------------------------
 
 
-async def test_zone_bypass_restore_and_helpers(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    fake_panel.script("!X005", "+X")
-    fake_panel.script("!Y005", "+Y")
-
-    z = Zone(connected_panel, 5, name="Front", state="N")
+def test_zone_helpers() -> None:
+    # The Zone.bypass()/restore() wire bytes are rows of test_command_outcomes (zone-bypass-ack/restore-ack).
+    z = Zone(cast_panel(_FakePanel()), 5, name="Front", state="N")
     assert z.is_normal
     assert not z.is_open
     assert not z.is_bypassed
     assert z.formatted_number == "005"
 
-    await z.bypass()
     z.update_state("X")
     assert z.is_bypassed
     assert z.has_fault is False
 
     z.update_state("S")
     assert z.has_fault is True
-
-    await z.restore()
-    assert [r[6:-1] for r in fake_panel.requests[1:]] == [b"!X005", b"!Y005"]
 
 
 # ---------------------------------------------------------------------------

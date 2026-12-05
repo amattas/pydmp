@@ -284,11 +284,12 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "get-zones-after-zone-n (hass-dmp cache: zone(n) first, then one scan; get_zones() lists the scan's zones)",
+            "get-zones-after-zone-n (hass-dmp cache: zone(n) first, then one ?WA + ?WB scan, no ?WQ (1.x scope); "
+            "get_zones() lists the scan's zones)",
             ScanCase(
                 Scenario(),
                 zones=_zones(*Scenario().zones),
-                sent={"?WA": ("?WA01", "?WA03"), "?WB": ("?WB**Y001", "?WB", "?WB")},
+                sent={"?WA": ("?WA01", "?WA03"), "?WB": ("?WB**Y001", "?WB", "?WB"), "?WQ": ()},
                 zone_first=5,
             ),
         ),
@@ -399,9 +400,9 @@ async def test_deprecated_aliases(
         _sync(getattr(DMPPanel, alias))
     assert await getattr(connected_panel, alias)() is None
     after_alias = _entities(connected_panel)
-    assert [body for body in _bodies(fake_panel) if body.startswith(b"?WQ")] == []
-    assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
     if wq_reply is not None:
+        assert [body for body in _bodies(fake_panel) if body.startswith(b"?WQ")] == []
+        assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
         return
     snapshot = await connected_panel.refresh()
     expected = (

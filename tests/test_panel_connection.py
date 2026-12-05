@@ -10,6 +10,7 @@ import pytest
 from pydmp import DMPTransportSync
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
+from tests.fakes import wait_until
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
@@ -33,8 +34,7 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     if path == "logout-cancelled":
         fake_panel.script("!V0")  # no answer
         task = asyncio.create_task(p.disconnect())
-        while b"@    1!V0\r" not in fake_panel.requests:
-            await asyncio.sleep(0.01)
+        await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task

@@ -71,6 +71,8 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers --cov --cov-report=term-missing:skip-covered"
+# An empty enumeration (test_deprecated_members_warn) fails collection instead of skipping.
+empty_parameter_set_mark = "fail_at_collect"
 markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set"]
 
 [tool.coverage.run]

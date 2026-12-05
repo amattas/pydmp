@@ -123,12 +123,38 @@ def _panel_keepalive(fake: FakePanel) -> None:
         panel.close()
 
 
+def _legacy_script(fake: FakePanel) -> None:
+    """The 1.x README sync script (D19), plus one zone and one output call, on the deprecated shims."""
+    fake.script("!C01", "+C")
+    fake.script("!X001", "+X")
+    fake.script("!Q001S", "+Q")
+    with pytest.warns(DeprecationWarning):
+        panel = DMPPanelSync(port=fake.port)
+        panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+        areas = panel.get_areas()
+        areas[0].arm_sync()
+        state = areas[0].get_state_sync()
+        panel.get_zone(1).bypass_sync()
+        panel.get_output(1).turn_on_sync()
+        assert panel.get_area(1) is areas[0]
+        assert (areas[0].number, areas[0].name, repr(areas[0])) == (
+            1,
+            "PERIMETER",
+            "<AreaSync 1: PERIMETER (D)>",
+        )
+        panel.disconnect()
+    panel.close()
+    assert state == "D"
+    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     "scenario",
     [
         pytest.param(_panel_control, id="panel-control"),
         pytest.param(_panel_keepalive, id="panel-keepalive"),
+        pytest.param(_legacy_script, id="legacy-script"),
     ],
 )
 def test_sync_facade_over_fake(fake_panel: FakePanel, scenario: Callable[[FakePanel], None]) -> None:

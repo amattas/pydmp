@@ -10,7 +10,8 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.exceptions import DMPOutputError
+from pydmp.cli._runner import EXIT_CODES
+from pydmp.exceptions import DMPOutputError, DMPZoneError
 from pydmp.testing import Scenario
 from pydmp.wire.codes import NakCode
 from pydmp.wire.replies import Nak
@@ -62,7 +63,6 @@ class _FailingOutputPanel(_Panel):
 
 
 _OUTPUT_REFUSED = "set_output refused by panel (-Q): Unable to send output command."
-_OUTPUT_REFUSED_JSON = {"ok": False, "error": _OUTPUT_REFUSED, "code": "Q"}
 _OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
 
 
@@ -140,7 +140,7 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
         pytest.param(
             _FailingOutputPanel,
             ["1", "on", "--json"],
-            1,
+            EXIT_CODES[DMPOutputError],
             {"ok": False, "error": _OUTPUT_REFUSED, "code": "Q"},
             id="json-error",
         ),
@@ -185,14 +185,14 @@ def test_cli_set_output(
         pytest.param(
             "set-zone-bypass",
             "-XU",
-            1,
+            EXIT_CODES[DMPZoneError],
             {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"},
             id="bypass-nak",
         ),
         pytest.param(
             "set-zone-restore",
             "-YU",
-            1,
+            EXIT_CODES[DMPZoneError],
             {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone.", "code": "YU"},
             id="restore-nak",
         ),
@@ -228,5 +228,5 @@ def test_cli_zone_restore_text_nak_detail(fake_panel: FakePanel, cli_cfg: Config
     fake_panel.script("!Y009", "-YU")
     cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
-    assert r2.exit_code == 1
+    assert r2.exit_code == EXIT_CODES[DMPZoneError]
     assert "Error: restore_zone refused by panel (-YU): Unused zone." in r2.output

@@ -6,17 +6,55 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Concatenate
+from types import MappingProxyType
+from typing import Concatenate, Final
 
 import click
 
 from .. import DMPPanel
+from .. import exceptions as exc_
 from ._config import PanelSettings, config_not_found
 from ._render import Reporter
 
 _LOG = logging.getLogger(__name__)
 
 type CommandBody = Callable[Concatenate[DMPPanel, Reporter, ...], Awaitable[None]]
+
+FALLBACK_EXIT_CODE: Final = 1
+"""Exit status of a failure no ``EXIT_CODES`` entry covers (2 is click's usage error, never ours)."""
+
+EXIT_CODES: Final[Mapping[type[exc_.DMPError], int]] = MappingProxyType(
+    {
+        exc_.DMPConnectionError: 3,
+        exc_.DMPAuthenticationError: 4,
+        exc_.DMPSessionExpiredError: 5,
+        exc_.DMPTimeoutError: 6,
+        exc_.DMPProtocolError: 7,
+        exc_.DMPInvalidResponseError: 8,
+        exc_.DMPCommandError: 9,
+        exc_.DMPCommandRejectedError: 10,
+        exc_.DMPCommandNAKError: 11,
+        exc_.DMPAreaError: 12,
+        exc_.DMPArmRefusedError: 13,
+        exc_.DMPZoneError: 14,
+        exc_.DMPOutputError: 15,
+        exc_.DMPInvalidParameterError: 16,
+    }
+)
+"""Exit status per ``DMPError`` subclass (docs/guide/cli.md). Codes are never renumbered; new classes append."""
+
+
+def exit_code_for(error: BaseException) -> int:
+    """Return the exit status for ``error``: its most specific ``EXIT_CODES`` class along the MRO.
+
+    Args:
+        error: The command failure.
+
+    Returns:
+        The mapped code, or ``FALLBACK_EXIT_CODE`` for anything ``EXIT_CODES`` does not cover.
+    """
+    codes: Mapping[type, int] = EXIT_CODES
+    return next((codes[cls] for cls in type(error).__mro__ if cls in codes), FALLBACK_EXIT_CODE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,8 +119,8 @@ async def _execute(
         await body(panel, out, **params)
     except (click.ClickException, click.Abort):
         raise  # click's own usage errors and aborts keep click's text and exit status
-    except Exception as exc:  # noqa: BLE001 -- the one CLI failure boundary; exit status 1 via Reporter.fail
+    except Exception as exc:  # noqa: BLE001 -- the one CLI failure boundary; exit status via exit_code_for
         _LOG.debug("CLI command %s failed", name, exc_info=True)
-        out.fail(exc)
+        out.fail(exc, exit_code=exit_code_for(exc))
     finally:
         await panel.disconnect()

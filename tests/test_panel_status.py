@@ -3,7 +3,6 @@ and not-connected edge cases from the panel test cluster."""
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
 from pydmp.exceptions import DMPConnectionError
 from pydmp.panel import DMPPanel
 from pydmp.protocol import (
@@ -14,6 +13,7 @@ from pydmp.protocol import (
     StatusResponse,
     ZoneStatus,
 )
+from pydmp.wire.spec import Request
 
 from .fakes import cast_transport
 
@@ -36,8 +36,8 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
     ]
     state = {"i": 0}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> StatusResponse | None:
-        del self, command, kwargs
+    async def fake_send(self: DMPPanel, request: Request) -> StatusResponse | None:
+        del self, request
         i = state["i"]
         state["i"] = min(i + 1, len(frames) - 1)
         return frames[i]
@@ -82,8 +82,8 @@ async def test_update_output_status_maps_modes(
 
     outs = {"001": OutputStatus(number="001", mode=mode, name="O1")}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> OutputsResponse:
-        del self, command, kwargs
+    async def fake_send(self: DMPPanel, request: Request) -> OutputsResponse:
+        del self, request
         return OutputsResponse(outputs=outs)
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
@@ -101,17 +101,15 @@ async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -
     p._connection = cast_transport(_Conn())
     calls: list[str] = []
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> None:
-        del self, kwargs
-        calls.append(command)
+    async def fake_send(self: DMPPanel, request: Request) -> None:
+        del self
+        calls.append(request.body)
         return None
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     await p.update_status()
     # initial + 10 continuations
-    assert len(calls) == 11
-    assert calls[0] == DMPCommand.GET_ZONE_STATUS.value
-    assert all(c == DMPCommand.GET_ZONE_STATUS_CONT.value for c in calls[1:])
+    assert calls == ["?WB**Y001"] + ["?WB"] * 10
 
 
 async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,16 +121,15 @@ async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyP
     p._connection = cast_transport(_Conn())
     calls: list[str] = []
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> None:
-        del self, kwargs
-        calls.append(command)
+    async def fake_send(self: DMPPanel, request: Request) -> None:
+        del self
+        calls.append(request.body)
         return None
 
     monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
     await p.update_output_status()
-    assert len(calls) == 6
-    assert calls[0] == DMPCommand.GET_OUTPUT_STATUS.value
-    assert all(c == DMPCommand.GET_OUTPUT_STATUS_CONT.value for c in calls[1:])
+    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
+    assert calls == ["?WQ001"]
 
 
 async def test_sensor_reset_wire_bytes() -> None:

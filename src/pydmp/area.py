@@ -3,13 +3,14 @@
 import logging
 from typing import TYPE_CHECKING, Any, cast
 
-from .const.commands import DMPCommand
 from .const.responses import (
     AREA_STATUS_ARMED_AWAY,
     AREA_STATUS_ARMED_STAY,
     AREA_STATUS_DISARMED,
 )
 from .exceptions import DMPAreaError, DMPInvalidParameterError
+from .wire import registry
+from .wire.fields import AREA_MAX
 
 if TYPE_CHECKING:
     from .panel import DMPPanel
@@ -32,12 +33,15 @@ class Area:
 
         Args:
             panel: Parent panel instance
-            number: Area number (1-8)
+            number: Area number (1-32)
             name: Area name
             state: Current area state
+
+        Raises:
+            DMPInvalidParameterError: If the number is outside 1-32.
         """
-        if not 1 <= number <= 8:
-            raise DMPInvalidParameterError("Area number must be between 1 and 8")
+        if not 1 <= number <= AREA_MAX:
+            raise DMPInvalidParameterError(f"Area number must be between 1 and {AREA_MAX}")
 
         self.panel = panel
         self.number = number
@@ -87,7 +91,7 @@ class Area:
         Args:
             bypass_faulted: Bypass faulted zones (default: False)
             force_arm: Force arm bad zones (default: False)
-            instant: Remove entry/exit delays (Y/N). If None, omit third flag.
+            instant: Remove entry/exit delays; None sends N, like False.
 
         Raises:
             DMPAreaError: If arm fails
@@ -100,17 +104,10 @@ class Area:
                 force_arm,
                 instant,
             )
-            bypass = "Y" if bypass_faulted else "N"
-            force = "Y" if force_arm else "N"
-            instant_flag = "Y" if instant is True else ("N" if instant is False else "")
-
-            response = await self.panel._send_command(
-                DMPCommand.ARM.value,
-                area=f"{self.number:02d}",
-                bypass=bypass,
-                force=force,
-                instant=instant_flag,
+            request = registry.ARM.build(
+                areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=bool(instant)
             )
+            response = await self.panel._send_command(request)
 
             if response == "NAK":
                 raise DMPAreaError(f"Panel rejected arm command for area {self.number}")
@@ -133,10 +130,7 @@ class Area:
         try:
             _LOGGER.info("Disarming area %s", self.number)
 
-            response = await self.panel._send_command(
-                DMPCommand.DISARM.value,
-                area=f"{self.number:02d}",
-            )
+            response = await self.panel._send_command(registry.DISARM.build(areas=[self.number]))
 
             if response == "NAK":
                 raise DMPAreaError(f"Panel rejected disarm command for area {self.number}")

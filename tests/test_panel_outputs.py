@@ -4,6 +4,7 @@ import pytest
 
 from pydmp.panel import DMPPanel
 from pydmp.protocol import StatusResponse
+from pydmp.wire.spec import Request
 from tests.fakes import cast_transport
 
 
@@ -34,8 +35,8 @@ async def test_get_missing_entity_raises(monkeypatch: pytest.MonkeyPatch, getter
 
     p._connection = cast_transport(_Conn())
 
-    async def empty_status(self: DMPPanel, command: str, **kwargs: object) -> StatusResponse:
-        del self, command, kwargs
+    async def empty_status(self: DMPPanel, request: Request) -> StatusResponse:
+        del self, request
         return StatusResponse(areas={}, zones={})
 
     monkeypatch.setattr(DMPPanel, "_send_command", empty_status)

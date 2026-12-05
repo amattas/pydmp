@@ -15,6 +15,7 @@ from pydmp.exceptions import (
 from pydmp.output import Output, OutputSync
 from pydmp.panel import DMPPanel
 from pydmp.panel_sync import DMPPanelSync
+from pydmp.wire.spec import Request
 from pydmp.zone import Zone, ZoneSync
 from tests.fakes import PanelResponse, cast_panel, cast_transport
 
@@ -28,18 +29,18 @@ class FakeConnection:
 
     def __init__(self, response_map: dict[str, PanelResponse] | None = None) -> None:
         self.is_connected = True
-        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.calls: list[str] = []
         self.response_map = response_map or {}
         self.host = "h"
         self.port = 0
         self.account = "a"
 
-    async def send_command(self, cmd: str, **kwargs: object) -> PanelResponse:
-        self.calls.append((cmd, kwargs))
-        return self.response_map.get(cmd, "ACK")
+    async def send_command(self, request: Request) -> PanelResponse:
+        self.calls.append(request.body)
+        return self.response_map.get(request.body, "ACK")
 
     async def keep_alive(self) -> None:
-        self.calls.append(("!H", {}))
+        self.calls.append("!H")
 
 
 class _FakePanel:
@@ -49,8 +50,8 @@ class _FakePanel:
         self.reply = reply
         self.updated = False
 
-    async def _send_command(self, command: str, **kwargs: object) -> str:
-        del command, kwargs
+    async def _send_command(self, request: Request) -> str:
+        del request
         return self.reply
 
     async def update_status(self) -> None:

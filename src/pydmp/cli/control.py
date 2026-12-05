@@ -5,8 +5,8 @@ from typing import Final, Literal
 import click
 
 from .. import DMPPanel
-from ..const.commands import DMPCommand
 from ..exceptions import DMPZoneError
+from ..wire import registry
 from ._render import Reporter
 from ._runner import panel_command
 
@@ -62,8 +62,8 @@ async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zon
     Raises:
         DMPZoneError: The panel answered with a NAK.
     """
-    command, letter = (DMPCommand.BYPASS_ZONE, "X") if verb == "bypass" else (DMPCommand.RESTORE_ZONE, "Y")
-    resp = await panel._send_command(command.value, zone=f"{zone:03d}")
+    spec, letter = (registry.BYPASS_ZONE, "X") if verb == "bypass" else (registry.RESTORE_ZONE, "Y")
+    resp = await panel._send_command(spec.build(zone=zone))
     if resp == "NAK":
         protocol = getattr(panel, "_protocol", None)
         detail = (protocol.last_nak_detail if protocol else None) or ""

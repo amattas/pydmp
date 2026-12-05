@@ -7,7 +7,6 @@ from typing import cast
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
 from pydmp.const.events import DMPEventType
 from pydmp.panel import DMPPanel
 from pydmp.profile import UserProfile
@@ -17,13 +16,12 @@ from pydmp.protocol import (
 )
 from pydmp.status_server import S3Message
 from pydmp.user import UserCode as ProtoUserCode
+from pydmp.wire.spec import Request
 from tests.fakes import cast_protocol, cast_transport, make_user_code
 
 
 class _DummyProtocol:
-    def encode_command(self, cmd: str, **kwargs: object) -> bytes:
-        del kwargs
-        return b"KA" if cmd == DMPCommand.KEEP_ALIVE.value else b"X"
+    account_number = "    1"
 
     def decode_response(self, data: bytes) -> None:
         del data
@@ -51,7 +49,7 @@ async def test_keepalive_start_stop() -> None:
     await p.start_keepalive(interval=0.01)
     await p.start_keepalive(interval=0.01)
     await asyncio.sleep(0.05)
-    assert conn.sent == [b"KA"]
+    assert conn.sent == [b"@    1!H\r"]
 
     await p.stop_keepalive()
     assert p._keepalive_task is None
@@ -234,8 +232,8 @@ async def test_get_user_codes_and_profiles_pagination(
         ]
     state = {"i": 0}
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> UserCodesResponse | UserProfilesResponse:
-        del self, command, kwargs
+    async def fake_send(self: DMPPanel, request: Request) -> UserCodesResponse | UserProfilesResponse:
+        del self, request
         i = state["i"]
         state["i"] = min(i + 1, len(pages) - 1)
         return pages[i]

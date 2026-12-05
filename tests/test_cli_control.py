@@ -9,6 +9,7 @@ from click.testing import CliRunner
 import pydmp.cli as cli
 from pydmp.exceptions import DMPOutputError
 from pydmp.protocol import DMPProtocol
+from pydmp.wire.spec import Request
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
 
@@ -46,9 +47,8 @@ class _Panel(MinimalPanel):
         super().__init__(port, timeout)
         self._protocol = DMPProtocol("1")
 
-    async def _send_command(self, command: str, **kwargs: object) -> PanelResponse:
-        del kwargs
-        letter = "X" if "!X" in command else "Y" if "!Y" in command else "C"
+    async def _send_command(self, request: Request) -> PanelResponse:
+        letter = "X" if "!X" in request.body else "Y" if "!Y" in request.body else "C"
         ack_nak = "-" if self.nak else "+"
         line = f"@    1{ack_nak}{letter}U"
         raw = ("\x02" + line + "\r").encode()
@@ -223,8 +223,8 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
             super().__init__(port, timeout)
             self._protocol.last_nak_detail = "YU"  # the !Y (restore) NAK token
 
-        async def _send_command(self, command: str, **kwargs: object) -> str:
-            del command, kwargs
+        async def _send_command(self, request: Request) -> str:
+            del request
             return "NAK"
 
     cli_panel(P2)

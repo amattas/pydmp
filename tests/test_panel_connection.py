@@ -51,12 +51,8 @@ class _FakeTransport:
 
 class _FakeProtocol:
     def __init__(self, account: str, remote_key: str) -> None:
-        self.account = account
+        self.account_number = account.rjust(5)
         self.remote_key = remote_key
-
-    def encode_command(self, command: str, **kwargs: object) -> bytes:
-        del command, kwargs
-        return b"x"
 
 
 def _install(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,10 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from pydmp.wire.spec import CommandSpec
+from pydmp.wire.spec import CommandSpec, Request
 from tests.fakes import cast_transport
 
 if TYPE_CHECKING:
@@ -112,12 +111,11 @@ async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) 
     # test_panel_commands.py::test_arm_areas_builds_and_handles_nak: NAK
     # handling on both arm and disarm, plus the two-digit area concatenation
     # and flag-passthrough assertions.
-    sent: dict[str, object] = {}
+    sent: list[str] = []
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
+    async def fake_send(self: DMPPanel, request: Request) -> str:
         del self
-        sent["cmd"] = command
-        sent.update(kwargs)
+        sent.append(request.body)
         return "NAK"
 
     p = _connected_panel()
@@ -126,13 +124,11 @@ async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) 
     with pytest.raises(DMPConnectionError):
         await p.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
 
-    assert sent["cmd"] == DMPCommand.ARM.value
-    # areas_concat should be two-digit each
-    assert sent["area"] == "0102"
-    assert sent["bypass"] == "Y" and sent["force"] == "N" and sent["instant"] == "Y"
+    # Two-digit areas concatenated, then the three flags.
+    assert sent == ["!C0102,YNY"]
 
-    async def nak_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
+    async def nak_send(self: DMPPanel, request: Request) -> str:
+        del self, request
         return "NAK"
 
     monkeypatch.setattr(DMPPanel, "_send_command", nak_send)
@@ -140,8 +136,8 @@ async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) 
         await p.disarm_areas([1, 2])
 
     # Successful disarm path
-    async def ok_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
+    async def ok_send(self: DMPPanel, request: Request) -> str:
+        del self, request
         return "ACK"
 
     monkeypatch.setattr(DMPPanel, "_send_command", ok_send)

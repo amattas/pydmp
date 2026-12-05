@@ -18,49 +18,39 @@ if TYPE_CHECKING:
 EntityClass = type[Area] | type[Zone] | type[Output]
 
 
-class _FakePanel:
-    """Fake panel exposing the status read ``get_state`` uses."""
-
-    def __init__(self) -> None:
-        self.reads: list[bool] = []
-
-    async def _read(self, *, outputs: bool) -> None:
-        self.reads.append(outputs)
-
-
 # ---------------------------------------------------------------------------
 # Constructor validation / state update / get_state
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "valid_number", "invalid_number", "letter", "state", "initial"),
+    ("entity_cls", "valid_number", "letter", "state"),
     [
-        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet.
-        (Area, 1, 0, "A", AreaState.ARMED, None),
-        (Zone, 5, 0, "X", ZoneState.BYPASSED, None),
-        (Output, 12, 0, "S", OutputState.STEADY, None),
+        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet (None).
+        (Area, 1, "A", AreaState.ARMED),
+        (Zone, 5, "X", ZoneState.BYPASSED),
+        (Output, 12, "S", OutputState.STEADY),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
+    fake_panel: FakePanel,
+    connected_panel: DMPPanel,
     entity_cls: EntityClass,
     valid_number: int,
-    invalid_number: int,
     *,
     letter: str,
     state: str,
-    initial: str | None,
 ) -> None:
-    p = cast_panel(_FakePanel())
+    p = connected_panel
     with pytest.raises(DMPInvalidParameterError):
-        entity_cls(p, invalid_number)
+        entity_cls(p, 0)
     if entity_cls is Area:
         # Panel prerequisites and limits: up to 32 areas (XR550).
         assert Area(p, 32).number == 32
         with pytest.raises(DMPInvalidParameterError):
             Area(p, 33)
 
-    assert entity_cls(p, valid_number).state == initial
+    assert entity_cls(p, valid_number).state is None
     e = entity_cls(p, valid_number, name="Orig")
     e.update_state(letter, name="Updated")
     assert (e.name, e.state) == ("Updated", state)
@@ -73,11 +63,11 @@ async def test_entity_constructor_validation_and_state_updates(
         assert (cast("Output", e).selector, cast("Output", e).number) == ("012", 12)
         return
 
-    # get_state() reads areas and zones once, the 1.x update_status() scope: no ?WQ walk.
-    raw_panel = _FakePanel()
-    e2 = entity_cls(cast_panel(raw_panel), valid_number, name="Orig2")
-    await cast("Area | Zone", e2).get_state()
-    assert raw_panel.reads == [False]
+    # get_state() reads areas and zones, the 1.x update_status() scope: a refused ?WQ cannot fail it.
+    fake_panel.script("?WQ001", "--")
+    handle = connected_panel.area(1) if entity_cls is Area else connected_panel.zone(1)
+    assert await handle.get_state() is not None
+    assert not any(request[6:9] == b"?WQ" for request in fake_panel.requests)
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +150,7 @@ async def test_output_set_mode_mapping(
 
 def test_zone_helpers() -> None:
     # The Zone.bypass()/restore() wire bytes are rows of test_command_outcomes (zone-bypass-ack/restore-ack).
-    z = Zone(cast_panel(_FakePanel()), 5, name="Front", state="N")
+    z = Zone(cast_panel(object()), 5, name="Front", state="N")
     assert z.is_normal
     assert not z.is_open
     assert not z.is_bypassed

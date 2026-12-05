@@ -15,9 +15,10 @@ from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
-_ZONE_PAGES: Final = 200
-"""Page bound of one ``?WB`` scan (pages hold at most 11 records)."""
 _OUTPUT_MAX: Final = 999
+_ZONE_PAGES: Final = 999 + AREA_MAX + 2
+"""Page bound of one ``?WB`` scan: pages hold at most 11 records and about 144 bytes (Zones ?WB), so the bound
+assumes one record per page (each zone and area header), plus the 24-hour phase start and the end page."""
 _DEFAULT_OUTPUTS: Final = range(1, 5)
 # ?WQ letter -> the Output state 1.x reports (Outputs ?WQ<sss>).
 _OUTPUT_STATE: Final = {
@@ -149,7 +150,7 @@ class StatusMixin(_PanelCore):
             DMPSessionExpiredError: If the panel answers ``+V``.
             DMPInvalidResponseError: If a reply cannot be decoded or answers another command, a ``?WA`` page
                 of malformed rows gives no area number to go on from, a ``?WA`` page lists only areas already
-                listed, or a scan does not end within its page bound (33 ``?WA`` pages, 200 ``?WB`` pages).
+                listed, or a scan does not end within its page bound (33 ``?WA`` pages, 1033 ``?WB`` pages).
         """
         session = self._require_session()
         areas = await _collect(iter_resend_last(session, registry.AREA_STATUS, 1, _AREA_WALK), "?WA")

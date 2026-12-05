@@ -163,7 +163,7 @@ the supervisor or your own reconnect loop, not both.
    levels return narrower rows; unverified). Area numbers 1-32 are accepted. `pydmp get-areas` shows
    the alarm and late flags, and its `--json` rows carry all three.
 8. **Complete zone scan.** `refresh()` reads every `?WB` page until the panel's end page, so panels with many
-   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 200 pages raises
+   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 1033 pages raises
    `DMPInvalidResponseError`.
 
 ### Deprecated in 2.0, removed in 3.0

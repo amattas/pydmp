@@ -14,7 +14,7 @@ from pydmp import DMPPanel
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
 from pydmp.model.snapshot import AreaInfo, ZoneInfo
 from pydmp.model.state import AreaState, ZoneState
-from pydmp.panel.status import _AREA_WALK
+from pydmp.panel.status import _AREA_WALK, _ZONE_PAGES
 from pydmp.session.paging import iter_cursor_pages, iter_resend_last
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeZone, Scenario
@@ -142,7 +142,7 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
     wa, wb = _Recorder(decode_wa_page), _Recorder(decode_wb_page)
     [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, replace(_AREA_WALK, decode=wa))]
     seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
-    [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=200, decode=wb)]
+    [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=_ZONE_PAGES, decode=wb)]
     records = [record for payload in wb.payloads for record in payload.split("\x1e")[:-1]]
     headers = {int(record[1:4]) for record in records if record[:1] == "A"}
     numbers = [zone.number for zone in snapshot.zones]

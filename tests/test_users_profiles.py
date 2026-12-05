@@ -1,11 +1,15 @@
+import traceback
 from collections.abc import Callable
 
 import pytest
 
 from pydmp.crypto import key_term, row_seed, xor_secret_block
 from pydmp.exceptions import DMPInvalidResponseError
+from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode
+from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
 from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
+from pydmp.wire.pages.users import decode_user_row
 from tests.pages import page_payload
 
 _TERM = key_term("ABCD1234")
@@ -117,3 +121,86 @@ def test_decode_user_profiles_single_entry() -> None:
     p = resp.profiles[0]
     assert p.number == "001"
     assert p.name.endswith("ADMIN")
+
+
+_KAT_BLANK, _KAT_ABCD = KAT_ROWS
+_ACCOUNT = 1
+
+
+def _user(number: int, code: str, *, flags: tuple[bool | None, ...], start: str | None, name: str) -> UserCode:
+    active, locks, temporary = flags
+    return UserCode(
+        number=number,
+        code=code,
+        pin="",
+        profiles=(7,),
+        expiration_date="010203",
+        start_date=start,
+        active=active,
+        send_code_to_locks=locks,
+        temporary=temporary,
+        name=name,
+    )
+
+
+def _oracle_row(row_id: str, level: int, user: UserCode) -> object:
+    row = render_user_row(user, level=level, account=_ACCOUNT, key="ABCD1234")
+    return pytest.param(row, level, "ABCD1234", user, id=row_id)
+
+
+@pytest.mark.parametrize(
+    ("row", "level", "key", "expected"),
+    [
+        # Hand-derived known answers (provenance in pydmp.testing.obfuscation): seed 0, then the ABCD1234 key.
+        pytest.param(_KAT_BLANK.row, 213, _KAT_BLANK.key, _KAT_BLANK.user, id="kat-blank-seed0-v213"),
+        pytest.param(_KAT_ABCD.row, 213, _KAT_ABCD.key, _KAT_ABCD.user, id="kat-ABCD1234-v213"),
+        # Writes: code and PIN all F, profiles 255 and a blank name is the deleted record.
+        _oracle_row(
+            "deleted-row",
+            213,
+            UserCode(
+                number=42,
+                code="",
+                pin="",
+                profiles=(),
+                expiration_date="000000",
+                start_date="000000",
+                active=False,
+                send_code_to_locks=False,
+                temporary=False,
+                name="",
+            ),
+        ),
+        # Layout table: older levels drop the start date, then the flags one by one; below 103 the code has 10.
+        _oracle_row("v190-two-flags", 190, _user(9, "2468", flags=(True, True, None), start=None, name="V190")),
+        _oracle_row("v181-one-flag", 181, _user(9, "2468", flags=(True, None, None), start=None, name="V181")),
+        _oracle_row("v171-no-flags", 171, _user(9, "2468", flags=(None, None, None), start=None, name="V171")),
+        _oracle_row("v102-code10", 102, _user(9, "1234567890", flags=(None, None, None), start=None, name="V102")),
+    ],
+)
+def test_decode_user_row(row: str, level: int, key: str, expected: UserCode) -> None:
+    decoded = decode_user_row(row, level=FirmwareLevel(level), account=_ACCOUNT, key_term=key_term(key))
+    assert decoded == expected
+    assert render_user_row(expected, level=level, account=_ACCOUNT, key=key) == row  # the oracle agrees
+
+
+def _decode_user(row: str) -> object:
+    return decode_user_row(row, level=FirmwareLevel(213), account=_ACCOUNT, key_term=key_term(_KAT_ABCD.key))
+
+
+@pytest.mark.parametrize(
+    ("decode", "row"),
+    [
+        pytest.param(_decode_user, "0001G" + _KAT_ABCD.row[5:], id="non-hex-code"),
+        pytest.param(_decode_user, _KAT_ABCD.row[:30], id="short-row"),
+        pytest.param(_decode_user, "00A1" + _KAT_ABCD.row[4:], id="non-digit-number"),
+    ],
+)
+def test_malformed_rows_raise(decode: Callable[[str], object], row: str) -> None:
+    with pytest.raises(DMPInvalidResponseError) as caught:
+        decode(row)
+    # Rows carry obfuscated secrets: neither the message nor a chained cause may show any of the row.
+    shown = "".join(traceback.format_exception(caught.value))
+    assert caught.value.__cause__ is None
+    assert row[4:16] not in shown
+    assert row not in str(caught.value)

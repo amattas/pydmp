@@ -148,3 +148,20 @@ class LayoutTable[T]:
             DMPInvalidResponseError: If the row does not fit the layout or a field is malformed.
         """
         return decode_row(text, self.select(level), self.build)
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NumberedPage[T]:
+    """One decoded page of a numbered query (``?P=``, ``?U``), paged by ``<last + 1>``.
+
+    Attributes:
+        records: The well-formed rows, in page order.
+        last_number: The clear number of the page's last row, malformed or not (so a skipped row still
+            advances the pager); ``None`` when the page has no row.
+        skipped: How many malformed rows were dropped.
+    """
+
+    records: tuple[T, ...]
+    last_number: int | None
+    skipped: int = 0

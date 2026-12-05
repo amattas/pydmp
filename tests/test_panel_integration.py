@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.crypto import key_term, row_seed, xor_secret_block
 from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
@@ -17,11 +16,9 @@ from pydmp.session.transport import IntervalPacer
 from pydmp.wire import registry
 from pydmp.wire.pages.system import decode_inventory
 from pydmp.wire.spec import CursorGroup
-from tests.fakes import CONNECT_FRAMES, ManualClock, make_user_code
+from tests.fakes import ManualClock, make_user_code
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from pydmp.testing import FakePanel
     from pydmp.user import UserCode as ProtoUserCode
 
@@ -173,41 +170,3 @@ async def test_check_code_cached_short_circuit_during_concurrent_refresh(
     gate.set()
     await task
     assert p._user_cache_by_code["1234"] is new
-
-
-def _user_row(number: str) -> str:
-    # ?P= row: number, code, PIN, four profiles, expiration date, "----", name (obfuscated per row).
-    plain = number + "1234FFFFFF00" + "1111FF" + "001002003004" + "010122" + "0900" + f"U{number}"
-    seed = row_seed(1, int(number), key_term("ABCD1234"))
-    return plain[:4] + xor_secret_block(plain[4:34], seed, hex_pairs=9) + plain[34:]
-
-
-def _profile_row(number: str) -> str:
-    return number + "C3000000" + "C3000000" + "001" + "MENUOPTS" + " " * 16 + "005" + f"P{number}"
-
-
-@pytest.mark.parametrize(
-    ("panel_method", "page", "numbers", "requests"),
-    [
-        ("get_user_codes", ("*P=", _user_row), ("0001", "0002"), (b"?P=0000", b"?P=0002", b"?P=0003")),
-        ("get_user_profiles", ("*U", _profile_row), ("001", "002"), (b"?U000", b"?U002", b"?U003")),
-    ],
-    ids=["user_codes", "user_profiles"],
-)
-async def test_get_user_codes_and_profiles_pagination(
-    fake_panel: FakePanel,
-    connected_panel: DMPPanel,
-    *,
-    panel_method: str,
-    page: tuple[str, Callable[[str], str]],
-    numbers: tuple[str, str],
-    requests: tuple[bytes, ...],
-) -> None:
-    # Two pages of one row each, then a page without rows ends the loop.
-    root, row = page
-    for request, number in zip(requests, numbers, strict=False):
-        fake_panel.script(request.decode(), root + row(number) + "\x1e----")
-    fake_panel.script(requests[-1].decode(), root + "----")
-    results = await getattr(connected_panel, panel_method)()
-    assert [r.number for r in results] == list(numbers)
-    assert [r[6:-1] for r in fake_panel.requests[CONNECT_FRAMES:]] == list(requests)

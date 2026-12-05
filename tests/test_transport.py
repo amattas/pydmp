@@ -5,6 +5,7 @@ from typing import cast
 import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
+from pydmp.testing import FakePanel
 from pydmp.transport import DMPTransport
 
 
@@ -130,3 +131,34 @@ async def test_receive_timeout_breaks_loop(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(tr, "RATE_LIMIT_SECONDS", 0)
     data = await t._receive()
     assert data == b""
+
+
+LOGIN = b"@    1!V2ABCD1234\r"
+H = b"@    1!H\r"
+
+
+@pytest.mark.bench
+@pytest.mark.parametrize("fake_panel", [pytest.param({"nul": True}, id="nul-on")], indirect=True)
+async def test_exchange_round_trip(fake_panel: FakePanel) -> None:
+    # Framing/Reply: one request, exactly one frame back; the trailing NUL is not part of it.
+    transport = DMPTransport(fake_panel.host, fake_panel.port, timeout=1.0)
+    await transport.connect()
+    try:
+        assert (await transport.send_and_receive(LOGIN)).startswith((b"\x02@     1+V0", b"\x02@     1+V1"))
+        for _ in range(2):
+            assert await transport.send_and_receive(H) == b"\x02@     1*H\r"
+        assert await transport.send_and_receive(b"@    1!V0\r") == b"\x02@     1+V\r"
+    finally:
+        await transport.disconnect()
+
+
+@pytest.mark.parametrize(("control", "expected"), [pytest.param("hold", DMPTimeoutError, id="hold")])
+async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: type[Exception]) -> None:
+    transport = DMPTransport(fake_panel.host, fake_panel.port, timeout=0.2)
+    await transport.connect()
+    await transport.send_and_receive(LOGIN)
+    getattr(fake_panel, control)()
+    with pytest.raises(expected) as exc_info:
+        await transport.send_and_receive(H)
+    assert exc_info.type is expected
+    assert not transport.is_connected

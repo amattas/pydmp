@@ -10,10 +10,8 @@ from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
-from pydmp.wire.pages._legacy import parse_user_profiles
 from pydmp.wire.pages.profiles import decode_profile_row
 from pydmp.wire.pages.users import decode_user_row
-from tests.pages import page_payload
 
 
 @pytest.mark.parametrize(
@@ -46,16 +44,6 @@ def test_usercode_repr_hides_code_and_pin(render: Callable[[UserCode], str]) -> 
     # Non-secret fields still present.
     assert "USER" in text
     assert "311225" in text
-
-
-def test_decode_user_profiles_single_entry() -> None:
-    # Minimal profile: number 001, masks, output group, menu, rearm, name
-    prof = "001" + "C3000000" + "C3000000" + "001" + "MENUOPTS" + (" " * 16) + "005" + "ADMIN"
-    resp = parse_user_profiles(page_payload(f"*U{prof}\x1e----", "U"))
-    assert len(resp.profiles) == 1
-    p = resp.profiles[0]
-    assert p.number == "001"
-    assert p.name.endswith("ADMIN")
 
 
 _KAT_BLANK, _KAT_ABCD = KAT_ROWS

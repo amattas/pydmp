@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
+from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -18,7 +19,6 @@ from pydmp.sync.panel import _LoopHopServer
 from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
-from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
 from pydmp.wire.replies import Ack, Data
 from tests.fakes import wait_until
 

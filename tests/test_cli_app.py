@@ -5,6 +5,7 @@ import logging
 import os
 import runpy
 import sys
+from datetime import date
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -17,7 +18,8 @@ import pydmp.cli as cli
 from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
-from pydmp.model.state import OutputState
+from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
+from pydmp.model.state import OutputState, SystemItemState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
@@ -43,6 +45,9 @@ _PANEL_COMMANDS = [
     ("set-output", ["1", "on"]),
     ("get-areas", []),
     ("get-zones", []),
+    ("system", ["identity"]),
+    ("system", ["status"]),
+    ("system", ["inventory"]),
 ]
 
 
@@ -67,10 +72,13 @@ _EXIT_CODES: Final[dict[type[DMPError], int]] = {
     exceptions.DMPZoneError: 14,
     exceptions.DMPOutputError: 15,
     exceptions.DMPInvalidParameterError: 16,
+    exceptions.DMPUnsupportedFirmwareError: 17,
 }
 
 
 def _instance(cls: type[Exception]) -> Exception:
+    if issubclass(cls, exceptions.DMPUnsupportedFirmwareError):
+        return cls(102)
     if issubclass(cls, exceptions.DMPCommandNAKError):
         return cls("sensor_reset", Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E))
     if issubclass(cls, exceptions.DMPCommandError):
@@ -259,6 +267,17 @@ class _Output:
         return {"number": self.number, "name": self.name, "state": self.state}
 
 
+_IDENTITY = PanelIdentity(
+    mac="000b9402c5a9",
+    serial="00035FE1",
+    model="X150",
+    firmware_level=FirmwareLevel(213),
+    build_date=date(2021, 12, 17),
+)
+_SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
+_INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
+
+
 class _StatusPanel(MinimalPanel):
     async def arm_areas(self, areas: list[int], **kwargs: object) -> None:
         del areas, kwargs
@@ -289,6 +308,16 @@ class _StatusPanel(MinimalPanel):
     async def sensor_reset(self) -> None:
         return None
 
+    @property
+    def identity(self) -> PanelIdentity:
+        return _IDENTITY
+
+    async def get_system_status(self) -> SystemStatus:
+        return _SYSTEM
+
+    async def get_inventory(self) -> Inventory:
+        return _INVENTORY
+
 
 _OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
@@ -316,6 +345,13 @@ _AREAS_JSON = [
         pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
         pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),
         pytest.param(["sensor-reset", "--json"], {"ok": True, "action": "sensor_reset"}, id="sensor-reset-json"),
+        pytest.param(
+            ["system", "identity", "--json"], {"ok": True, "identity": _IDENTITY.to_dict()}, id="identity-json"
+        ),
+        pytest.param(["system", "status", "--json"], {"ok": True, "system": _SYSTEM.to_dict()}, id="status-json"),
+        pytest.param(
+            ["system", "inventory", "--json"], {"ok": True, "inventory": _INVENTORY.to_dict()}, id="inventory-json"
+        ),
     ],
 )
 def test_cli_command_success(

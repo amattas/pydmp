@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -24,12 +25,14 @@ EntityClass = type[Area] | type[Zone] | type[Output]
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "valid_number", "letter", "state"),
+    ("entity_cls", "valid_number", "reads"),
     [
-        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet (None).
-        (Area, 1, "A", AreaState.ARMED),
-        (Zone, 5, "X", ZoneState.BYPASSED),
-        (Output, 12, "S", OutputState.STEADY),
+        # Areas ?WA<aa> / Zones ?WB / Outputs ?WQ: the wire letter becomes the state enum; nothing is read yet
+        # (None). Each row reads its first letter, then changes to the second; an Area or Zone change logs one
+        # INFO line, an Output change only DEBUG. reads: (first letter, second letter, first state, INFO lines).
+        (Area, 1, ("A", "D", AreaState.ARMED, 1)),
+        (Zone, 5, ("X", "N", ZoneState.BYPASSED, 1)),
+        (Output, 12, ("S", "O", OutputState.STEADY, 0)),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
@@ -38,10 +41,11 @@ async def test_entity_constructor_validation_and_state_updates(
     entity_cls: EntityClass,
     valid_number: int,
     *,
-    letter: str,
-    state: str,
+    reads: tuple[str, str, str, int],
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     p = connected_panel
+    letter, changed, state, infos = reads
     with pytest.raises(DMPInvalidParameterError):
         entity_cls(p, 0)
     if entity_cls is Area:
@@ -52,8 +56,14 @@ async def test_entity_constructor_validation_and_state_updates(
 
     assert entity_cls(p, valid_number).state is None
     e = entity_cls(p, valid_number, name="Orig")
-    e.update_state(letter, name="Updated")
-    assert (e.name, e.state) == ("Updated", state)
+    with caplog.at_level(logging.INFO, logger="pydmp"):
+        e.update_state(letter, name="Updated")
+        e.update_state(changed)
+    # The first read is not a change (a first refresh of a 200-zone panel logs no INFO line).
+    logged = [record.getMessage() for record in caplog.records if record.levelno >= logging.INFO]
+    assert (e.name, len(logged)) == ("Updated", infos)
+    e.update_state(letter)
+    assert e.state == state
 
     # All three refuse a letter the panel never sends.
     with pytest.raises(DMPInvalidParameterError):
@@ -104,7 +114,11 @@ async def test_output_toggle(
         return
     await o.toggle()
     assert fake_panel.requests[1:] == (f"@    1!Q001{after.value}\r".encode(),)
-    assert (o.state, o.is_on, o.is_off) == (after, after is OutputState.STEADY, after is OutputState.OFF)
+    assert (o.state, o.is_on, o.is_off) == (
+        after,
+        after is OutputState.STEADY,
+        after is OutputState.OFF,
+    )
 
 
 @pytest.mark.parametrize(

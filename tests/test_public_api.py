@@ -10,6 +10,7 @@ together with a ``docs/guide/migration.md`` entry.
 
 import importlib
 import inspect
+import pickle
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -339,6 +340,11 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
         actual = getattr(subject, attr)
         assert actual == expected, (attr, actual)
         assert isinstance(actual, type(expected)), (attr, type(actual))
+    if isinstance(subject, BaseException):
+        # pickle and copy rebuild an exception from its reduce value (multiprocessing, xdist).
+        clone = pickle.loads(pickle.dumps(subject))  # noqa: S301 - round-trips a locally built exception
+        assert type(clone) is type(subject)
+        assert [(attr, getattr(clone, attr)) for attr, _ in row.values] == list(row.values)
     assert all(issubclass(target, base) for base in row.bases)
     assert set(row.members) <= set(getattr(target, "__members__", {}))
     for member, annotation in row.returns:

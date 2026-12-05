@@ -63,21 +63,20 @@ def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo
             id="header-consumed-armed (Zones ?WB: area header A + area + A)",
         ),
         pytest.param(
-            f"*WBA032DGARAGE{RS}-",
-            ScanPage(records=(), end=False),
-            id="header-consumed-disarmed (Zones ?WB: area header A + area + D, never an end page)",
+            f"*WBA032DGARAGE{RS}L020NDOOR{RS}-",
+            ScanPage(records=(_zone(20, "DOOR", ZoneState.NORMAL),), end=False),
+            id="header-consumed-disarmed (Zones ?WB: area header A + area + D, emitted before its first zone)",
         ),
         pytest.param(
-            f"*WBL501NSMOKE{RS}L502NCO{RS}A001DMAIN{RS}L001NFRONT{RS}-",
+            f"*WBL501NSMOKE{RS}L502NCO{RS}-",
             ScanPage(
                 records=(
                     _zone(501, "SMOKE", ZoneState.NORMAL),
                     _zone(502, "CO", ZoneState.NORMAL),
-                    _zone(1, "FRONT", ZoneState.NORMAL),
                 ),
                 end=False,
             ),
-            id="24h-before-header (Zones ?WB: f=Y lists 24-hour zones outside any area group)",
+            id="24h-phase (Zones ?WB: f=Y lists 24-hour zones outside any area group, with no header)",
         ),
         pytest.param(
             f"*WBL999N{RS}-",
@@ -119,7 +118,7 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
     ("body", "expected"),
     [
         pytest.param(
-            f"*WA01NNNNMAIN{RS}02YYNNUP{RS}03BNYNSHOP{RS}04YNNYYARD{RS}--",
+            f"*WA01N---MAIN{RS}02YY--UP{RS}03B-Y-SHOP{RS}04Y--YYARD{RS}--",
             ScanPage(
                 records=(
                     _area(1, "MAIN", DISARMED),
@@ -128,16 +127,18 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
                     _area(4, "YARD", ARMED, "l"),
                 ),
                 end=False,
+                resume=4,
             ),
-            id="status-and-flags-fake-n-filler-unconfirmed (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
+            id="status-and-flags (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
         ),
         pytest.param(
-            f"*WA05N---OFFICE{RS}06YY--STORE{RS}--",
+            f"*WA05N---OFFICE{RS}06YYN-STORE{RS}--",
             ScanPage(
                 records=(_area(5, "OFFICE", DISARMED), _area(6, "STORE", ARMED, "a")),
                 end=False,
+                resume=6,
             ),
-            id="unset-flags-dash (Reply: unwritten buffer bytes are -; only Y sets a flag)",
+            id="unset-flags (Reply: unwritten buffer bytes are -; only Y sets a flag, other bytes unconfirmed)",
         ),
         pytest.param(
             "*WA--",
@@ -146,13 +147,13 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
         ),
         pytest.param(
             f"*WA07Q---BAD{RS}33N---BAD{RS}0xN---BAD{RS}08N--{RS}09N---GOOD{RS}--",
-            ScanPage(records=(_area(9, "GOOD", DISARMED),), end=False, skipped=4),
+            ScanPage(records=(_area(9, "GOOD", DISARMED),), end=False, skipped=4, resume=9),
             id="skip-malformed (Areas ?WA<aa>: status Q, area 33, non-digit aa, short row)",
         ),
         pytest.param(
             f"*WA07Q---BAD{RS}--",
-            ScanPage(records=(), end=False, skipped=1),
-            id="all-bad-not-end (Areas ?WA<aa>: only exactly *WA-- ends the loop)",
+            ScanPage(records=(), end=False, skipped=1, resume=7),
+            id="all-bad-not-end (Areas ?WA<aa>: only exactly *WA-- ends the loop; the walk resumes after aa 07)",
         ),
         pytest.param(
             f"*WA01N---MAIN{RS}-",
@@ -239,15 +240,15 @@ def _output(selector: str, name: str, state: OutputState) -> OutputInfo:
             id="empty_page (Outputs ?WQ<sss>: 0 rows + --- ends the walk)",
         ),
         pytest.param(
-            f"*WQ001ABOGUS{RS}F05SFAV{RS}000SX{RS}003MMOM{RS}002SGOOD{RS}---",
+            f"*WQ001ABOGUS{RS}F05SFAV{RS}000SX{RS}0\xb22SODD{RS}003MMOM{RS}002SGOOD{RS}---",
             ScanPage(
                 records=(_output("002", "GOOD", OutputState.STEADY),),
                 end=False,
-                skipped=4,
+                skipped=5,
             ),
             id=(
-                "bad_record_skipped (Outputs ?WQ<sss>: A is no output letter, F05 and 000 are no ?WQ selector, "
-                "M is a command-only mode; the rest is kept)"
+                "bad_record_skipped (Outputs ?WQ<sss>: A is no output letter, F05, 000 and "
+                "a non-ASCII digit are no ?WQ selector, M is a command-only mode; the rest is kept)"
             ),
         ),
         pytest.param(

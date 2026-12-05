@@ -32,15 +32,22 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 ### Typed command registry
 
 - **`DMPCommand` and `pydmp.const.commands` removed.** Commands are frozen `CommandSpec`s in
-  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. Hand-written command strings can no
-  longer be sent.
-- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
-  only from `CommandSpec.build`.
+  `pydmp.wire.registry`; build a request with `SPEC.build(**values)`. `DMPPanel`, its entities and
+  `DMPTransportSync.send_command` send only registry requests; hand-written command strings are rejected
+  there. `DMPTransport` itself is removed (see "Typed replies and errors").
+- **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; the panel and
+  sync facade take bodies only from `CommandSpec.build`.
+- **`DMPPanel._send_command` is removed.** Test stubs that replaced it should run the panel against
+  `pydmp.testing.FakePanel` instead (see "Panel Command Shim Removed").
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
   **kwargs)` with `send_command(registry.X.build(**values))`. (`send_command` itself was replaced by
   `request()` later in 2.0, see "Sync facade".)
-- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
-  arm), which is what the panel did before.
+- **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N`. 1.x sent two
+  flags, and the panel then read the CR as the third byte. Whether `N` and a missing flag behave the same
+  is unconfirmed (**[bench]**, protocol open item 3).
+- **Arm flags must be `bool`.** `bypass_faulted`, `force_arm` and `instant` (which may also be `None`)
+  raise `DMPInvalidParameterError` for any other value, before anything is sent; 1.x sent `Y`/`N` by
+  truthiness.
 - **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
   with no duplicates and raise `DMPInvalidParameterError` (a `ValueError`) otherwise; `Area(panel, n)`
   accepts 1-32.
@@ -51,7 +58,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
   stored a longer key must validate it at input and treat this error as an authentication failure.
 - **Unsafe values are rejected client-side.** `!E` selectors other than `001`, output favorites outside
   `F01`-`F20`, door `D00`, user numbers above 9999, profiles above 100 and output modes other than
-  `O S P M T` raise `DMPInvalidParameterError`.
+  `O S P M T` raise `DMPInvalidParameterError`, also from `Output.set_mode`, `Area.arm` and
+  `Area.disarm` (validation runs before their `DMPOutputError`/`DMPAreaError` wrapping).
 
 ### Typed replies and errors
 
@@ -70,7 +78,10 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 4. **Replies the library cannot decode raise `DMPInvalidResponseError`**; `--` raises
    `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`). Previously all
    three counted as success. A reply that answers a different command (for example `+X` to an arm) also
-   raises `DMPInvalidResponseError`.
+   raises `DMPInvalidResponseError`. After an undecodable or foreign reply the connection is closed (the
+   real reply may still be queued); reconnect and log in again. The keep-alive's `on_disconnect` also fires
+   when a desync, timeout or cancellation closed the session, at the next keep-alive. `update_status()` now
+   stops at the `*WB-` end page instead of always sending ten bare `?WB` continuations.
 5. **`DMPPanel.arm_areas` returns `ArmResult`** (`areas`, and `bypassed`/`forced` for `+CB`/`+CF`) instead
    of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
 6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,
@@ -89,7 +100,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 ### Sync facade
 
 1. **`DMPTransportSync.send_command()` is removed.** Build a request from the command registry and call
-   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). The ignored
+   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). A `?WA`, `?WB`
+   or `?WX` request holds the status cursor for that call only, as `send_command` did. The ignored
    `encrypt_user_code` and `user_code` parameters are gone: no command carries a user code on a remote-key
    session.
 2. **The modules `pydmp.panel_sync` and `pydmp.transport_sync` are removed.** Import `DMPPanelSync` and
@@ -97,10 +109,16 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 3. **The sync API runs on its own thread.** Each `DMPPanelSync`/`DMPTransportSync` owns a private event
    loop on a daemon thread, so it now works inside a running event loop and keeps keep-alive running
    between calls. Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync
-   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread;
-   `DMPPanelSync.__init__` takes the same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every
-   `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
-4. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
+   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread:
+   `DMPPanelSync.close()` also detaches status listeners and disconnects (`!V0`), and
+   `DMPTransportSync.close()` closes the connection without logging out. `DMPPanelSync.__init__` takes the
+   same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every `DMPPanel` method (`arm_areas`,
+   `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
+4. **Leaving a `with` block closes the sync object.** A `DMPPanelSync` or `DMPTransportSync` cannot be
+   reused after its `with` block (every call raises `DMPConnectionError`); create a new one. In 1.x the
+   block only disconnected. `DMPTransportSync.disconnect()` no longer hides a malformed logout reply: it
+   raises `DMPInvalidResponseError` after closing the connection.
+5. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
    result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
 
 ### Login, keep-alive and reconnect
@@ -110,15 +128,19 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    `DMPAuthenticationError` with `reason` set to `AuthFailure.WRONG_KEY`, `NOT_ALLOWED`, `BUSY` or
    `ACCOUNT_MISMATCH`. Start a re-authentication only when `exc.requires_reauth` is true (wrong key);
    treat `BUSY` and `NOT_ALLOWED` as "retry later" and `ACCOUNT_MISMATCH` as a configuration error.
-2. **Other login replies are connection errors.** An empty reply, `--` or any unexpected reply raises
+2. **Other login replies are connection errors.** An empty reply, `--`, `+V` or any unexpected reply raises
    `DMPConnectionError`; no reply raises `DMPTimeoutError`. The socket is closed and `connect()` can be
-   called again on the same instance.
+   called again on the same instance (1.x counted such a reply as a successful login).
+   `DMPTransportSync.connect()` follows the same rules and, as in 1.x, does nothing when already connected.
 3. **Session expiry is reported.** When the panel ends an idle session (unsolicited `+V`), the
    keep-alive disconnects and calls `on_disconnect` with `DMPSessionExpiredError` (a
    `DMPConnectionError`); a command sent on an expired session raises it without reaching the panel.
+   `is_connected` is False from the `+V` on, and `connect()` logs in again on a new socket.
 4. **The keep-alive checks the panel's answer.** `start_keepalive()` now requires `*H`; after 3
    consecutive missing or wrong replies it disconnects and calls `on_disconnect` with
-   `DMPTimeoutError`. The interval is measured from send to send.
+   `DMPTimeoutError`. The interval is measured from send to send. `stop_keepalive()` now lets a `!H`
+   already sent finish (up to `timeout`); to tear down at once, call `disconnect()` alone, which stops
+   the keep-alive without that wait.
 5. **Internal:** the private `_ACTIVE_CONNECTIONS` set is gone. Accounts `"1"` and `"00001"` now count
    as the same panel for the one-connection-per-panel rule. The low-level
    `pydmp.session.transport.Transport.exchange()` is replaced by `send()` and `read_frame()`; the session
@@ -136,9 +158,10 @@ the supervisor or your own reconnect loop, not both.
 
 1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or
    `AreaState.DISARMED` (`"D"`); the letter `S` and the "Armed (Away)"/"Armed (Stay)" texts are gone, because
-   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists (for example
-   `01`, `0102`, `010203`); derive them in your application. `pydmp.const.AREA_STATUS` now maps the two states
-   to `"Armed"` and `"Disarmed"`.
+   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists on a panel
+   whose System Arming Type is HSA (Home `01`, Sleep `0102`, Away `010203`); on All/Perimeter panels the area
+   mapping is unconfirmed **[bench]** (protocol open item 8). Derive them in your application.
+   `pydmp.const.AREA_STATUS` now maps the two states to `"Armed"` and `"Disarmed"`.
 2. **Removed constants.** `pydmp.const.responses` is removed with `AREA_STATUS_ARMED_AWAY`,
    `AREA_STATUS_ARMED_STAY`, `AREA_STATUS_DISARMED`, `ZONE_STATUS_*` and `DMPResponse`, and so are their
    `pydmp.const` re-exports. Use `pydmp.AreaState` and `pydmp.ZoneState`; both are `StrEnum`s, so comparisons
@@ -159,14 +182,17 @@ the supervisor or your own reconnect loop, not both.
    back-off); the `?WQ` re-send paging is still **[bench]** (docs/protocol.md open item 4).
 6. **Entity registry.** The private `_areas`/`_zones`/`_outputs` dicts are gone. Use `panel.zone(n)` /
    `panel.area(n)` / `panel.output(n)` (get-or-create, one instance per number, updated in place by every
-   refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. `get_areas()` and
+   refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. Each read of a
+   mapping returns a point-in-time view: a view you keep does not gain numbers added later by `zone(n)` or
+   `refresh()`, so read the property again instead of caching it. `get_areas()` and
    `get_zones()` read the panel only when this connection has not refreshed yet, then return the entities the
    last refresh listed.
 7. **Areas come from `?WA`.** `get_areas()` lists every enabled area, including areas without zones, and
-   areas carry `in_alarm`, `in_schedule` and `late`. Area numbers 1-32 are accepted. `pydmp get-areas` shows
+   areas carry `in_alarm`, `in_schedule` and `late`, read from the XR150 v213 row layout (other firmware
+   levels return narrower rows; unverified). Area numbers 1-32 are accepted. `pydmp get-areas` shows
    the alarm and late flags, and its `--json` rows carry all three.
 8. **Complete zone scan.** `refresh()` reads every `?WB` page until the panel's end page, so panels with many
-   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 200 pages raises
+   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 1033 pages raises
    `DMPInvalidResponseError`.
 
 ### Outputs
@@ -230,6 +256,10 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(selector, mode)` | 3.0 |
 | `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` (also reads outputs); the 1.x scope is `Area.get_state()` | 3.0 |
 | `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` (also reads outputs) | 3.0 |
+
+The `OutputSync` actions still update the output's local state as in 1.x, and so does their replacement:
+once the panel accepts `DMPPanelSync.set_output()`, the output's live handle takes the read-back state
+(`MOMENTARY` reads back `OFF`). Call `get_outputs()` or `refresh()` to read what the panel reports.
 
 `AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
 warning per deprecated call:

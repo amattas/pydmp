@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
+from ..exceptions import DMPConnectionError
 from ..profile import UserProfile
 from ..user import UserCode
 from ..wire import registry
@@ -56,12 +57,13 @@ class UsersMixin(_PanelCore):
             DMPCommandError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply or a row cannot be decoded.
         """
-        session = self._require_session()
+        session, crypto = self._require_session(), self._crypto
+        if crypto is None:
+            raise DMPConnectionError("Not connected to panel")
         users: list[UserCode] = []
         start: int | None = 0
         for _ in range(_MAX_USER_PAGES):
-            crypto = self._crypto
-            if start is None or crypto is None:
+            if start is None:
                 break
             reply = await session.expect_data(registry.USER_CODES.build(user=start))
             page = parse_user_codes(reply.payload, crypto)

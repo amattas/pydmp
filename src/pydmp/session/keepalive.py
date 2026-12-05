@@ -188,5 +188,5 @@ class KeepAlive:
         _LOGGER.warning("Keep-alive lost: %s", error)
         try:
             await call_maybe_async(self._on_lost, error)
-        except Exception:
+        except Exception:  # task boundary (spec §5.4): a failing user callback is logged, never raised
             _LOGGER.exception("Keep-alive on_lost callback failed")

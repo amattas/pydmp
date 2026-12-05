@@ -14,11 +14,12 @@ from pydmp.wire import registry
 from pydmp.wire.framing import encode_request
 
 
-class _Mode(str, Enum):
+# (str, Enum), not StrEnum: its members format as 'Mode.STEADY', the case the fields must normalise.
+class _Mode(str, Enum):  # noqa: UP042
     STEADY = "S"
 
 
-class _Door(str, Enum):
+class _Door(str, Enum):  # noqa: UP042
     D01 = "D01"
 
 

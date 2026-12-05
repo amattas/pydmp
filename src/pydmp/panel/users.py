@@ -21,15 +21,19 @@ _LOGGER = logging.getLogger(__name__)
 _MAX_USER_PAGES: Final = 200
 _LAST_USER: Final = 9999
 _MAX_PROFILE_PAGES: Final = 50
-_LAST_PROFILE: Final = 99
+_LAST_PROFILE: Final = 100
 
 
 def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last_allowed: int) -> int | None:
-    """The next page's start number, or ``None`` when the walk is done (1.x continuation rule)."""
+    """The next page's start number, or ``None`` when the walk is done (1.x continuation rule).
+
+    The walk ends at the top of the range (``last_allowed``), and on a page whose last number is below
+    its start (a corrupt reply), so it never walks backwards.
+    """
     if not (page.has_more and page.last_number and page.last_number.isdigit()):
         return None
     last = int(page.last_number)
-    if last >= last_allowed or last + 1 == start:
+    if not start <= last < last_allowed:
         return None
     return last + 1
 

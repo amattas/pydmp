@@ -64,3 +64,25 @@ await server.start()
 ```python
 await panel.disconnect()
 ```
+
+## Sync API
+
+`DMPPanelSync` has every `DMPPanel` method as a blocking call. It runs the panel on its own event loop in a
+daemon thread, so it also works inside a running event loop, and keep-alive keeps running between calls.
+Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync object. Leaving the
+`with` block disconnects and stops the thread (or call `disconnect()` and then `close()`).
+
+```python
+from pydmp import DMPPanelSync
+
+with DMPPanelSync() as panel:
+    panel.connect("192.168.1.100", "00001", "YOURKEY")
+    panel.start_keepalive()
+    panel.arm_areas([1], instant=True)
+    panel.update_status()
+    print(panel.get_area(1).state)
+```
+
+`get_areas()`, `get_zones()` and `get_outputs()` (and the single getters) still return the 1.x
+`AreaSync`/`ZoneSync`/`OutputSync` wrappers in 2.x; their properties are not deprecated, their `*_sync`
+methods are (see [Deprecated in 2.0, removed in 3.0](migration.md#deprecated-in-20-removed-in-30)).

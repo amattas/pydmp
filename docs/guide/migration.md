@@ -36,7 +36,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 - **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
   only from `CommandSpec.build`.
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
-  **kwargs)` with `send_command(registry.X.build(**values))`.
+  **kwargs)` with `send_command(registry.X.build(**values))`. (`send_command` itself was replaced by
+  `request()` later in 2.0, see "Sync facade".)
 - **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
   arm), which is what the panel did before.
 - **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
@@ -57,7 +58,7 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    dataclasses). Send commands through `DMPPanel`; a refusal raises a `DMPCommandNAKError` subclass whose
    `code` (`NakCode`) and `text` replace `last_nak_detail`.
 2. **`DMPTransport` and `pydmp.transport` are removed.** Use `DMPPanel` (or `DMPTransportSync`, whose
-   `send_command` now returns a typed reply from `pydmp.wire.replies`, e.g. `KeepAlive()` for `!H`).
+   `request()` returns a typed reply from `pydmp.wire.replies`, e.g. `KeepAlive()` for `!H`).
 3. **`DMPAreaError`, `DMPZoneError` and `DMPOutputError` now derive from `DMPCommandNAKError`** and are raised
    only when the panel refuses a command. Connection failures during `Area`/`Zone`/`Output` commands now
    raise `DMPConnectionError` unwrapped. `arm_areas`/`disarm_areas` refusals raise `DMPAreaError`
@@ -86,6 +87,23 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 The panel login is unchanged in this release: a refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not
 detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for it.
 
+### Sync facade
+
+1. **`DMPTransportSync.send_command()` is removed.** Build a request from the command registry and call
+   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). The ignored
+   `encrypt_user_code` and `user_code` parameters are gone: no command carries a user code on a remote-key
+   session.
+2. **The modules `pydmp.panel_sync` and `pydmp.transport_sync` are removed.** Import `DMPPanelSync` and
+   `DMPTransportSync` from `pydmp` (or `pydmp.sync`).
+3. **The sync API runs on its own thread.** Each `DMPPanelSync`/`DMPTransportSync` owns a private event
+   loop on a daemon thread, so it now works inside a running event loop and keeps keep-alive running
+   between calls. Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync
+   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread;
+   `DMPPanelSync.__init__` takes the same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every
+   `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
+4. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
+   result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
@@ -110,6 +128,23 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
 | `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
+
+`AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
+warning per deprecated call:
+
+```python title="1.x"
+areas = panel.get_areas()
+areas[0].arm_sync()
+state = areas[0].get_state_sync()
+```
+
+The same steps without deprecated calls:
+
+```python
+panel.arm_areas([1])
+panel.update_status()
+state = panel.get_area(1).state
+```
 
 ## Removed Aliases
 

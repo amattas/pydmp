@@ -190,8 +190,8 @@ the supervisor or your own reconnect loop, not both.
    `"070"`); it was always `None` for real frames.
 7. `DMPEventType.LOCKDOWN` (`Zn`) is new, and `Zb`, `Zj` and `Zm` events now set `code_enum`. Code that
    warns on unhandled categories should handle or ignore `Zn`.
-8. Names in `ParsedEvent` are decoded: `/` becomes `\` and `'` becomes `"`; 16-character padding is
-   removed. New fields: `area_number`, `zone_number`, `user`, `user_name`, `qualifiers`, `minutes_ago`,
+8. Names in `ParsedEvent` have their 16-character padding removed and are otherwise kept as received. A `\`
+   or `"` in a programmed name arrives as `/` or `'` and cannot be told apart from a real `/` or `'`. New fields: `area_number`, `zone_number`, `user`, `user_name`, `qualifiers`, `minutes_ago`,
    `is_replay`.
 9. Events with `is_replay=True` happened `minutes_ago` minutes earlier and were re-sent by the panel.
    Skip them when updating live state, as `apply_event()` does unless `include_replays=True`.

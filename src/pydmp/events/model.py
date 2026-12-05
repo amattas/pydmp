@@ -44,8 +44,9 @@ class ParsedEvent:
     r"""A Serial 3 event with typed codes; fields that do not apply to its category are ``None``.
 
     The ``str`` fields keep the panel's text (``area`` ``"001"``); the typed siblings are ``int`` only when that
-    text is all digits. Names have their 16-character padding removed and are decoded (``/`` → ``\``,
-    ``'`` → ``"``).
+    text is all digits. Names have their 16-character padding removed and are otherwise kept as
+    received: the panel sends a ``\`` in a name as ``/`` and a ``"`` as ``'``, which cannot be told apart from a
+    real ``/`` or ``'``.
 
     Attributes:
         account: As :attr:`S3Message.account`.

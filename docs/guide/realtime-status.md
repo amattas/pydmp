@@ -103,8 +103,8 @@ replays when you update live state; `apply_event()` does unless you pass `includ
 - For `Zs` (system message) `system_code` is the number from the type field (`"070"`) and `system_text` its
   text when known.
 
-Names lose the 16-character padding some panels add, and are decoded: the panel sends `\` as `/` and `"` as
-`'`.
+Names lose the 16-character padding some panels add and are otherwise kept as received. The panel sends a `\`
+in a name as `/` and a `"` as `'`; that cannot be undone, since a name may hold a real `/` or `'` (`N/E DOOR`).
 
 ## Update a panel's zones and areas
 

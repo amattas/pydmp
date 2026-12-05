@@ -101,12 +101,13 @@ PARSE_CASES: list[ParserCase] = [
         "Za",
         {"zone": "003", "zone_name": "FRONT DOOR", "zone_number": 3, "area_name": "MAIN", "area_number": 1},
     ),
-    # "Inside names \ is sent as / and " as '".
+    # "Inside names \ is sent as / and " as '": one-way, since a name may hold a real / or ' ("N/E DOOR"), so
+    # names are kept as received.
     (
-        "escaped-names",
+        "substituted-names-kept-as-received",
         _msg("Za", "BU", 't "BU', "z 003\"BOB/S 'DEN'", "a 001\"A/B 'C'"),
         "Za",
-        {"zone_name": 'BOB\\S "DEN"', "area_name": 'A\\B "C"'},
+        {"zone_name": "BOB/S 'DEN'", "area_name": "A/B 'C'"},
     ),
 ]
 

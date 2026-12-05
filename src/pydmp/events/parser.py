@@ -2,8 +2,9 @@ r"""``parse_s3_message``: an :class:`S3Message` to a typed :class:`ParsedEvent` 
 
 docs/protocol.md "Realtime events (Serial 3 / PC Log)": fields are ``\``-terminated sub-messages, ``t "XX``
 type, ``z ddd"NAME`` zone, ``a ddd"NAME`` area, ``u ddddd"NAME`` user, ``v ddd"NAME`` device/output and
-``e…`` qualifiers. Inside names ``\`` is sent as ``/`` and ``"`` as ``'``, and names are padded to 16
-characters when a panel option is set. ``Zs`` carries its system-message number in the type field.
+``e…`` qualifiers. Inside names ``\`` is sent as ``/`` and ``"`` as ``'``; that is one-way (a name may hold a
+real ``/`` or ``'``), so names are kept as received, only their padding to 16 characters (a panel option)
+stripped. ``Zs`` carries its system-message number in the type field.
 """
 
 from enum import StrEnum
@@ -40,12 +41,11 @@ _CODE_ENUMS: Final[dict[DMPEventType, type[StrEnum]]] = {
     DMPEventType.SERVICE_CODE: DMPServiceUserEvent,
 }
 """Category -> enum of its type codes ("Realtime events" table); any other category falls back to qualifiers."""
-_DECODE: Final = str.maketrans({"/": "\\", "'": '"'})
 _MAX_DIGITS: Final = 5
 
 
 class _Ref(NamedTuple):
-    """One ``<key> number"NAME`` sub-message: the number text, its ``int`` and the decoded name."""
+    """One ``<key> number"NAME`` sub-message: the number text, its ``int`` and the name without padding."""
 
     text: str | None = None
     number: int | None = None
@@ -68,7 +68,7 @@ def _ref(fields: list[str], key: str) -> _Ref:
         if field.startswith(prefix):
             number, quote, name = field[len(prefix) :].partition('"')
             text = number.strip()
-            return _Ref(text, _as_int(text), name.strip().translate(_DECODE) if quote else None)
+            return _Ref(text, _as_int(text), name.strip() if quote else None)
     return _Ref()
 
 

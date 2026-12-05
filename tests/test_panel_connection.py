@@ -120,17 +120,15 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
     # registration.
-    import pydmp.panel.core as panel_mod
-
     p = DMPPanel(port=fake_panel.port)
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    key = (fake_panel.host, fake_panel.port, "1")
-    assert key in panel_mod._ACTIVE_CONNECTIONS
 
     fake_panel.drop()
     if path == "disconnect-first":
         await p.disconnect()
-        assert key not in panel_mod._ACTIVE_CONNECTIONS
+        other = DMPPanel(port=fake_panel.port)
+        await other.connect(fake_panel.host, "1", "ABCD1234")  # released: another instance may connect
+        await other.disconnect()
     else:
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()
@@ -139,19 +137,26 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     await p.connect(fake_panel.host, "1", "ABCD1234")
     assert p.is_connected
     await p.disconnect()
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
+    other = DMPPanel(port=fake_panel.port)
+    await other.connect(fake_panel.host, "1", "ABCD1234")
+    await other.disconnect()
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel) -> None:
-    # PYDMP-001: a genuinely different live panel with the same (host, port,
-    # account) is still rejected.
+@pytest.mark.parametrize(
+    "second_account",
+    [pytest.param("1", id="same-panel"), pytest.param("00001", id="same-panel-padded-account")],
+)
+async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel, second_account: str) -> None:
+    # PYDMP-001: a genuinely different live panel with the same (host, port, account) is still rejected;
+    # Framing/Request: "1" and "00001" are the same account on the wire.
     p1 = DMPPanel(port=fake_panel.port)
     await p1.connect(fake_panel.host, "1", "ABCD1234")
     try:
         p2 = DMPPanel(port=fake_panel.port)
         with pytest.raises(DMPConnectionError):
-            await p2.connect(fake_panel.host, "1", "ABCD1234")
+            await p2.connect(fake_panel.host, second_account, "ABCD1234")
+        assert fake_panel.requests == (b"@    1!V2ABCD1234\r",)  # refused before any socket opened
     finally:
         await p1.disconnect()
 

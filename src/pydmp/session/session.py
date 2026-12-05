@@ -230,10 +230,7 @@ class Session:
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
-        reply = await self.request(request)
-        if isinstance(reply, Ack):
-            return reply
-        raise _refusal(request.spec, reply, error) from None
+        return await self._expect(request, Ack, error)
 
     async def expect_data(self, request: Request, *, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> Data:
         """Send a query and return its ``*`` data reply.
@@ -254,7 +251,10 @@ class Session:
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
+        return await self._expect(request, Data, error)
+
+    async def _expect[R: (Ack, Data)](self, request: Request, kind: type[R], error: type[DMPCommandNAKError]) -> R:
         reply = await self.request(request)
-        if isinstance(reply, Data):
+        if isinstance(reply, kind):
             return reply
         raise _refusal(request.spec, reply, error) from None

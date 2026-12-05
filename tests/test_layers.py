@@ -128,18 +128,19 @@ def _is_type_checking(test: ast.expr) -> bool:
     )
 
 
-def _import_nodes(node: ast.AST, *, guarded: bool = False) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
-    """Yield every import under ``node`` with whether it sits in an ``if TYPE_CHECKING:`` body."""
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, ast.Import | ast.ImportFrom):
-            yield child, guarded
-        elif isinstance(child, ast.If) and _is_type_checking(child.test):
-            for stmt in child.body:
-                yield from _import_nodes(ast.Module(body=[stmt], type_ignores=[]), guarded=True)
-            for stmt in child.orelse:
-                yield from _import_nodes(ast.Module(body=[stmt], type_ignores=[]), guarded=guarded)
+def _import_nodes(
+    nodes: list[ast.stmt], *, guarded: bool = False
+) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
+    """Yield every import in ``nodes`` with whether it sits in an ``if TYPE_CHECKING:`` body."""
+    for node in nodes:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            yield node, guarded
+        elif isinstance(node, ast.If) and _is_type_checking(node.test):
+            yield from _import_nodes(node.body, guarded=True)
+            yield from _import_nodes(node.orelse, guarded=guarded)
         else:
-            yield from _import_nodes(child, guarded=guarded)
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                yield from _import_nodes(getattr(node, field, []), guarded=guarded)
 
 
 def _imports(module: str, *, runtime_only: bool = False) -> set[str]:
@@ -147,7 +148,7 @@ def _imports(module: str, *, runtime_only: bool = False) -> set[str]:
     path = _sources()[module]
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     targets = set()
-    for node, guarded in _import_nodes(ast.parse(path.read_text(encoding="utf-8"))):
+    for node, guarded in _import_nodes(ast.parse(path.read_text(encoding="utf-8")).body):
         if guarded and runtime_only:
             continue
         if isinstance(node, ast.Import):

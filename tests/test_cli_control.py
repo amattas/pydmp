@@ -189,7 +189,7 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
     class P2(_Panel):
         def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
             super().__init__(port, timeout)
-            self._protocol.last_nak_detail = "XU"
+            self._protocol.last_nak_detail = "YU"  # the !Y (restore) NAK token
 
         async def _send_command(self, command: str, **kwargs: object) -> str:
             del command, kwargs
@@ -198,4 +198,4 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
     cli_panel(P2)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
     assert r2.exit_code == 1
-    assert "Error: Panel NAK (-XU): restore zone 9 (undefined)" in r2.output
+    assert "Error: Panel NAK (-YU): restore zone 9 (undefined)" in r2.output

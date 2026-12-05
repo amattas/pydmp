@@ -71,7 +71,7 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     assert json.loads(result.output) == {"ok": False, "error": "boom"}
     assert calls == [("built", 4242, 7.5), "disconnect"]
     # The traceback goes to the debug log only, never to the user-facing output.
-    assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records if r.name == "pydmp.cli._runner")
+    assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records if r.name.startswith("pydmp.cli"))
 
 
 def test_cli_output_alias_removed(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:

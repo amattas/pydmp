@@ -42,8 +42,10 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
-| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code) |
-| `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
+| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `pages.scans` (`ScanPage`, `decode_wb_page`, `decode_wa_page`, `RECORD_END`) |
+| `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory`; `paging` (`iter_cursor_pages`, `ResendWalk`/`iter_resend_last`) |
+| `model/` | Frozen values: `state` (`AreaState`/`ZoneState`, `parse_state`), `snapshot` (`AreaInfo`/`ZoneInfo`/`PanelSnapshot`) |
+| `entities/registry.py` | `EntityRegistry`: one live `Area`/`Zone`/`Output` per number, copy-on-write read-only mappings |
 | `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
@@ -53,7 +55,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events` |
-| `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |
+| `const/` | `events`, `strings` constants (`AREA_STATUS`/`ZONE_STATUS` keyed by `AreaState`/`ZoneState`) |
 | `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers (`_pages`), own `frames` and `crc`; imports no pydmp framing |
 
 A PR that adds, moves or deletes a module updates this table.

@@ -3,16 +3,29 @@
 import pytest
 
 from pydmp.exceptions import DMPInvalidResponseError
-from pydmp.model.snapshot import ZoneInfo
-from pydmp.model.state import ZoneState
-from pydmp.wire.pages.scans import ScanPage, decode_wb_page
+from pydmp.model.snapshot import AreaInfo, ZoneInfo
+from pydmp.model.state import AreaState, ZoneState
+from pydmp.wire.pages.scans import ScanPage, decode_wa_page, decode_wb_page
 from tests.pages import page_payload
 
 RS = "\x1e"
+ARMED, DISARMED = AreaState.ARMED, AreaState.DISARMED
 
 
 def _zone(number: int, name: str, state: ZoneState) -> ZoneInfo:
     return ZoneInfo(number=number, name=name, state=state)
+
+
+def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo:
+    """An area whose flags are named by letter: ``a`` in alarm, ``s`` in schedule, ``l`` late."""
+    return AreaInfo(
+        number=number,
+        name=name,
+        state=state,
+        in_alarm="a" in flags,
+        in_schedule="s" in flags,
+        late="l" in flags,
+    )
 
 
 @pytest.mark.parametrize(
@@ -94,3 +107,58 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
             decode_wb_page(payload)
         return
     assert decode_wb_page(payload) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            f"*WA01NNNNMAIN{RS}02YYNNUP{RS}03BNYNSHOP{RS}04YNNYYARD{RS}--",
+            ScanPage(
+                records=(
+                    _area(1, "MAIN", DISARMED),
+                    _area(2, "UP", ARMED, "a"),
+                    _area(3, "SHOP", ARMED, "s"),
+                    _area(4, "YARD", ARMED, "l"),
+                ),
+                end=False,
+            ),
+            id="status-and-flags-fake-n-filler-unconfirmed (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
+        ),
+        pytest.param(
+            f"*WA05N---OFFICE{RS}06YY--STORE{RS}--",
+            ScanPage(
+                records=(_area(5, "OFFICE", DISARMED), _area(6, "STORE", ARMED, "a")),
+                end=False,
+            ),
+            id="unset-flags-dash (Reply: unwritten buffer bytes are -; only Y sets a flag)",
+        ),
+        pytest.param(
+            "*WA--",
+            ScanPage(records=(), end=True),
+            id="end-page (Areas ?WA<aa>: loop until the reply is exactly *WA--)",
+        ),
+        pytest.param(
+            f"*WA07Q---BAD{RS}33N---BAD{RS}0xN---BAD{RS}08N--{RS}09N---GOOD{RS}--",
+            ScanPage(records=(_area(9, "GOOD", DISARMED),), end=False, skipped=4),
+            id="skip-malformed (Areas ?WA<aa>: status Q, area 33, non-digit aa, short row)",
+        ),
+        pytest.param(
+            f"*WA07Q---BAD{RS}--",
+            ScanPage(records=(), end=False, skipped=1),
+            id="all-bad-not-end (Areas ?WA<aa>: only exactly *WA-- ends the loop)",
+        ),
+        pytest.param(
+            f"*WA01N---MAIN{RS}-",
+            DMPInvalidResponseError,
+            id="missing-tail-raises (Areas ?WA<aa>: up to 10 rows + --)",
+        ),
+    ],
+)
+def test_decode_wa_page(body: str, expected: ScanPage[AreaInfo] | type[Exception]) -> None:
+    payload = page_payload(body, "WA")
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            decode_wa_page(payload)
+        return
+    assert decode_wa_page(payload) == expected

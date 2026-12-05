@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 import inspect
+import socket
 import threading
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync, parse_s3_message
+from pydmp import (
+    DMPPanel,
+    DMPPanelSync,
+    DMPStatusServer,
+    DMPStatusServerSync,
+    DMPTransportSync,
+    parse_s3_message,
+)
 from pydmp.events.frame import message_from_body
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
@@ -17,6 +25,7 @@ from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
 from pydmp.wire.replies import Ack
+from tests.fake_client import REFERENCE_S3_FRAME
 from tests.fakes import wait_until
 
 if TYPE_CHECKING:
@@ -61,6 +70,13 @@ PAIRS = [
             "wait_closed": "loop-bound: it resolves on the session loop; a sync caller cannot await it",
             "__init__": "1.x constructor binds host, key and port",
         },
+    ),
+    ParityCase(
+        "status-server",
+        DMPStatusServer,
+        DMPStatusServerSync,
+        excluded={"register_callback": "deprecated 1.x shim; the sync facade is new in 2.0"},
+        sync_only=frozenset({"close"}),
     ),
 ]
 
@@ -223,6 +239,21 @@ def _panel_status_server(fake: FakePanel) -> None:
     assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"?P=0000", b"!V0"]
 
 
+def _status_server(fake: FakePanel) -> None:
+    del fake
+    seen: list[tuple[str | None, threading.Thread]] = []
+    with DMPStatusServerSync("127.0.0.1", 0) as server:
+        server.start()
+        server.subscribe(lambda event: seen.append((event.category, threading.current_thread())))
+        with socket.create_connection(("127.0.0.1", server.port), timeout=2) as panel_side:
+            panel_side.sendall(REFERENCE_S3_FRAME)
+            assert panel_side.recv(16) == b"\x02    1\x06\r"
+        wait_until(lambda: seen)
+        # The callback runs on the listener's loop thread, after the ACK.
+        assert seen == [("Za", server._runner._thread)]
+        assert server.last_event_at is not None
+
+
 def _transport_request(fake: FakePanel) -> None:
     fake.script("!E001", "+E")
     idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
@@ -245,6 +276,7 @@ def _transport_request(fake: FakePanel) -> None:
         pytest.param(_panel_control, None, id="panel-control"),
         pytest.param(_panel_keepalive, None, id="panel-keepalive"),
         pytest.param(_panel_status_server, None, id="panel-status-server"),
+        pytest.param(_status_server, None, id="status-server"),
         pytest.param(_legacy_script, None, id="legacy-script"),
         pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),
     ],

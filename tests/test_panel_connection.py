@@ -22,19 +22,37 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
-async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
+@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "reconnect-keepalive"])
+async def test_disconnect_releases_guard_after_socket_drop(
+    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
-    # registration.
+    # registration. "reconnect-keepalive": a keep-alive of the dropped session that ticks while the
+    # reconnect is still opening must neither tear the new session down nor notify.
     import pydmp.panel.core as panel_mod
+    from pydmp.session.session import Session
 
     p = DMPPanel(port=fake_panel.port)
     await p.connect(fake_panel.host, "1", "ABCD1234")
     key = (fake_panel.host, fake_panel.port, "1")
     assert key in panel_mod._ACTIVE_CONNECTIONS
 
+    seen: list[Exception] = []
+    if path == "reconnect-keepalive":
+        await p.start_keepalive(1.0, on_disconnect=seen.append)
+        p._keepalive_interval = 0.2
+        while b"@    1!H\r" not in fake_panel.requests:  # noqa: ASYNC110 - polls the fake's request log
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
+        slow_open = Session.open
+
+        async def open_late(self: Session, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109
+            await asyncio.sleep(0.5)
+            await slow_open(self, host, port, timeout=timeout)
+
+        monkeypatch.setattr(Session, "open", open_late)
     fake_panel.drop()
     if path == "disconnect-first":
         await p.disconnect()
@@ -45,7 +63,8 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     assert not p.is_connected
 
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    assert p.is_connected
+    await asyncio.sleep(0.3)  # past any keep-alive tick of the dropped session
+    assert (p.is_connected, seen) == (True, [])
     await p.disconnect()
     assert key not in panel_mod._ACTIVE_CONNECTIONS
 

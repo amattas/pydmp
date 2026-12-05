@@ -79,7 +79,8 @@ async def test_keepalive_reply_handling(
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
     # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
     assert set(clock.sleeps) == {10.0 - clock.step}
-    assert session.is_connected
+    # The keep-alive never closes the session itself; only the panel's +V ends it (then it is not connected).
+    assert session.is_connected is (lost is not DMPSessionExpiredError)
     await session.close()
 
 

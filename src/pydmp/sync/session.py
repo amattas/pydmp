@@ -48,6 +48,7 @@ class DMPTransportSync:
         weakref.finalize(self, self._runner.close)
 
     is_connected = _sync_property(Session.is_connected)
+    expired = _sync_property(Session.expired)
     request = _sync(Session.request)
     expect_ack = _sync(Session.expect_ack)
     expect_data = _sync(Session.expect_data)

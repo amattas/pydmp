@@ -48,6 +48,7 @@ class Pump:
         self._transport = transport
         self._pending: tuple[CommandSpec, asyncio.Future[Reply]] | None = None
         self._ended: asyncio.Future[DMPConnectionError] = loop.create_future()
+        self._dropped = 0
         self._task = loop.create_task(self._run(), name="pydmp-session-reader")
         self._task.add_done_callback(self._reader_done)
 
@@ -133,7 +134,10 @@ class Pump:
 
     def _drop(self, kind: str, frame: bytes) -> None:
         # No request owns the frame, so its sensitivity is unknown: kind and length only (a late *P= must not leak).
-        _LOGGER.warning("Dropped an unsolicited %s frame (%d bytes)", kind, len(frame))
+        # The peer controls the count, so only the 1st, 2nd, 4th, 8th... drop is a WARNING.
+        self._dropped += 1
+        level = logging.DEBUG if self._dropped & (self._dropped - 1) else logging.WARNING
+        _LOGGER.log(level, "Dropped an unsolicited %s frame (%d bytes, %d so far)", kind, len(frame), self._dropped)
         log_frame("<<< dropped", frame, sensitive=True, nul=self._transport.last_nul)
 
     def _end(self, state: SessionState, error: DMPConnectionError, cause: DMPError | None = None) -> None:

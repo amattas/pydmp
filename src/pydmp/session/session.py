@@ -110,8 +110,14 @@ class Session:
 
     @property
     def is_connected(self) -> bool:
-        """Whether the connection is open."""
-        return self._transport is not None and self._transport.is_connected
+        """Whether the connection is open and the panel has not ended the session."""
+        live = self._pump is not None and self._pump.state in {SessionState.OPEN, SessionState.LOGGED_IN}
+        return live and self._transport is not None and self._transport.is_connected
+
+    @property
+    def expired(self) -> bool:
+        """Whether the panel ended the session (``+V``); its socket may still be open."""
+        return self._pump is not None and self._pump.state is SessionState.EXPIRED
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
         """Open the connection.
@@ -147,7 +153,7 @@ class Session:
             DMPAuthenticationError: If the panel refuses (``-VC``, ``-VA``, ``-VB``, ``-VU``); ``reason`` says why.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPConnectionError: If the session is closed, the connection fails or the reply is not a login
-                reply (empty, ``--``, malformed or another command's).
+                reply (empty, ``--``, ``+V``, malformed or another command's).
         """
         request = registry.LOGIN.build(key=remote_key)
         if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
@@ -156,6 +162,8 @@ class Session:
         _LOGGER.info("Logging in to account %s", self._account.strip())
         try:
             reply = await self.request(request)
+        except DMPSessionExpiredError as exc:  # +V answering !V2 is a failed login, not an idle expiry
+            raise DMPConnectionError("login not acknowledged: SessionClosed") from exc
         except DMPInvalidResponseError as exc:
             raise DMPConnectionError(f"login not acknowledged: {exc}") from exc
         if isinstance(reply, LoginRefused):
@@ -270,6 +278,8 @@ class Session:
                 raise
             finally:
                 pump.forget(future)
+                if future.done() and not future.cancelled():
+                    future.exception()  # the reader failed it while send() raised: mark it retrieved
         _check_reply(spec, reply)
         return reply
 

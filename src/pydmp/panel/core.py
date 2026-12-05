@@ -16,6 +16,7 @@ from ..wire.spec import Request
 
 if TYPE_CHECKING:
     from ..entities import Area, Output, Zone
+    from .events import EventCallback, EventSource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +47,12 @@ class _PanelCore:
         self._outputs: dict[int, Output] = {}
         self._keepalive_task: asyncio.Task[None] | None = None
         self._keepalive_interval: float = 10.0
+        self._user_cache_lock = asyncio.Lock()
+        self._status_callbacks: dict[EventSource, EventCallback] = {}
+
+    async def _refresh_user_cache(self) -> None:
+        """Refresh the user-code cache (``UsersMixin`` implements it)."""
+        raise NotImplementedError
 
     @property
     def is_connected(self) -> bool:

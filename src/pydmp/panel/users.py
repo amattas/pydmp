@@ -1,11 +1,11 @@
 """User codes and profiles (``?P=``, ``?U``) and the user-code cache behind ``check_code``."""
 
-import asyncio
 import logging
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final
 
 from ..profile import UserProfile
-from ..session.transport import DEFAULT_PORT
 from ..user import UserCode
 from ..wire import registry
 from ..wire.pages._legacy import (
@@ -41,17 +41,9 @@ def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last
 class UsersMixin(_PanelCore):
     """User codes, profiles and the code cache."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
-        """Initialize panel.
-
-        Args:
-            port: TCP port (default: 2011)
-            timeout: Connection and reply timeout in seconds
-        """
-        super().__init__(port, timeout)
-        self._user_cache_by_code: dict[str, UserCode] = {}
-        self._user_cache_by_pin: dict[str, UserCode] = {}
-        self._user_cache_lock = asyncio.Lock()
+    # Empty until the first refresh, which replaces both maps (never mutated in place).
+    _user_cache_by_code: Mapping[str, UserCode] = MappingProxyType({})
+    _user_cache_by_pin: Mapping[str, UserCode] = MappingProxyType({})
 
     async def get_user_codes(self) -> list[UserCode]:
         """Retrieve all user codes from the panel (de-obfuscating entries).

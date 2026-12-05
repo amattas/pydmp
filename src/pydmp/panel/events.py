@@ -5,10 +5,9 @@ from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from ..const.events import DMPEventType
-from ..session.transport import DEFAULT_PORT
 from ..status_parser import parse_s3_message
 from ..status_server import S3Message
-from .users import UsersMixin
+from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,18 +24,8 @@ class EventSource(Protocol):
         """Stop calling ``cb``."""
 
 
-class EventsMixin(UsersMixin):
+class EventsMixin(_PanelCore):
     """Status-server attachment."""
-
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
-        """Initialize panel.
-
-        Args:
-            port: TCP port (default: 2011)
-            timeout: Connection and reply timeout in seconds
-        """
-        super().__init__(port, timeout)
-        self._status_callbacks: dict[EventSource, EventCallback] = {}
 
     def attach_status_server(self, server: EventSource) -> None:
         """Attach a DMPStatusServer to auto-refresh user cache on Zu events.

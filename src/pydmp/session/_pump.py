@@ -1,10 +1,7 @@
 """The session's single reader: one task reads every frame and routes it (docs/protocol.md "Framing", "Session").
 
-A frame answers the pending request when one is waiting and the frame can answer it; anything else is
-unsolicited. A ``*H`` answers only a keep-alive (a late ``*H`` to an earlier timed-out ``!H`` is never
-another request's reply). A ``+V`` that the pending request does not expect (everything but ``!V0``), or
-that arrives with nothing pending, means the panel ended the session: the state moves to ``EXPIRED`` and
-:meth:`Pump.wait_ended` resolves at once. Other unsolicited frames are dropped and logged by kind and length.
+A frame answers the pending request if it can (``*H`` only a keep-alive); a ``+V`` nothing pending expects ends
+the session (``EXPIRED``); other unsolicited frames are dropped and logged by kind and length only.
 """
 
 import asyncio
@@ -21,16 +18,12 @@ _LOGGER = logging.getLogger(__name__)
 
 
 class SessionState(Enum):
-    """Where a session stands."""
+    """Where a session stands: ``EXPIRED`` (the panel sent ``+V``) and ``CLOSED`` are final."""
 
     OPEN = auto()
-    """Socket open, not logged in."""
     LOGGED_IN = auto()
-    """The panel accepted ``!V2``."""
     EXPIRED = auto()
-    """The panel answered or sent ``+V``: nothing more is sent on this socket."""
     CLOSED = auto()
-    """The socket is closed."""
 
 
 @final
@@ -38,11 +31,7 @@ class Pump:
     """The reader task of one open connection, its pending-request slot and its end signal."""
 
     def __init__(self, transport: Transport) -> None:
-        """Start reading ``transport`` (call from a running event loop).
-
-        Args:
-            transport: The connected transport; nothing else may read it.
-        """
+        """Start reading ``transport``, which nothing else may read (call from a running event loop)."""
         loop = asyncio.get_running_loop()
         self.state = SessionState.OPEN
         self._transport = transport
@@ -53,14 +42,7 @@ class Pump:
         self._task.add_done_callback(self._reader_done)
 
     def expect(self, spec: CommandSpec) -> asyncio.Future[Reply]:
-        """Open the pending slot for a request built from ``spec``, just before it is sent.
-
-        Args:
-            spec: The request's spec (what may answer it, how to log the reply).
-
-        Returns:
-            The future the reply (or the session's end) is delivered to.
-        """
+        """Open the pending slot for ``spec``'s request just before it is sent; return its reply future."""
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
         self._pending = (spec, future)
         return future
@@ -76,11 +58,7 @@ class Pump:
             self._pending = None
 
     async def wait_ended(self) -> DMPConnectionError:
-        """Wait until the session ends (expiry, EOF, socket error or close).
-
-        Returns:
-            Why it ended: ``DMPSessionExpiredError`` for a ``+V``, another ``DMPConnectionError`` otherwise.
-        """
+        """Wait until the session ends; return ``DMPSessionExpiredError`` for a ``+V``, else a connection error."""
         return await asyncio.shield(self._ended)
 
     async def stop(self) -> None:
@@ -104,37 +82,22 @@ class Pump:
     def _route(self, frame: bytes) -> None:
         pending = self._pending
         try:
-            reply = decode_reply(frame)
+            reply: Reply | DMPError = decode_reply(frame)
         except DMPInvalidResponseError as exc:
-            if pending is None:
-                self._drop("undecodable", frame)
-            else:
-                self._deliver(pending, frame, exc)
-            return
+            reply = exc
         if isinstance(reply, SessionClosed) and (pending is None or SessionClosed not in pending[0].expects):
             log_frame("<<<", frame, sensitive=False, nul=self._transport.last_nul)
             self._end(SessionState.EXPIRED, DMPSessionExpiredError("the panel ended the session (+V)"))
         elif pending is None or (isinstance(reply, KeepAlive) and KeepAlive not in pending[0].expects):
-            self._drop(type(reply).__name__, frame)
+            self._drop("undecodable" if isinstance(reply, DMPError) else type(reply).__name__, frame)
         else:
-            self._deliver(pending, frame, reply)
-
-    def _deliver(
-        self, pending: tuple[CommandSpec, asyncio.Future[Reply]], frame: bytes, outcome: Reply | DMPError
-    ) -> None:
-        spec, future = pending
-        log_frame("<<<", frame, sensitive=spec.sensitive, nul=self._transport.last_nul)
-        self._pending = None
-        if future.done():
-            return
-        if isinstance(outcome, DMPError):
-            future.set_exception(outcome)
-        else:
-            future.set_result(outcome)
+            (spec, future), self._pending = pending, None
+            log_frame("<<<", frame, sensitive=spec.sensitive, nul=self._transport.last_nul)
+            if not future.done():
+                future.set_exception(reply) if isinstance(reply, DMPError) else future.set_result(reply)
 
     def _drop(self, kind: str, frame: bytes) -> None:
-        # No request owns the frame, so its sensitivity is unknown: kind and length only (a late *P= must not leak).
-        # The peer controls the count, so only the 1st, 2nd, 4th, 8th... drop is a WARNING.
+        # Kind and length only (a late *P= must not leak); the peer sets the count: WARNING on drop 1, 2, 4, 8...
         self._dropped += 1
         level = logging.DEBUG if self._dropped & (self._dropped - 1) else logging.WARNING
         _LOGGER.log(level, "Dropped an unsolicited %s frame (%d bytes, %d so far)", kind, len(frame), self._dropped)

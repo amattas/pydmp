@@ -244,7 +244,9 @@ class Session:
         Raises:
             DMPCommandNAKError: ``error`` (or ``DMPArmRefusedError``) when the panel refuses the command.
             DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
+            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
+                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
+                it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
@@ -266,7 +268,9 @@ class Session:
         Raises:
             DMPCommandNAKError: ``error`` when the panel refuses the query.
             DMPCommandRejectedError: When the panel answers ``--``.
-            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
+            DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in: idle
+                expiry, open item 2 **[bench]**, or a request before login on a listener that requires
+                it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).

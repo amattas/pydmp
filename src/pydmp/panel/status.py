@@ -175,7 +175,8 @@ class StatusMixin(_PanelCore):
     async def update_output_status(self) -> None:
         """Fetch output status from panel (``?WQ001``, up to 11 rows) and update known outputs.
 
-        Paging past the first page arrives with the ``?WQ`` resend loop.
+        Paging by re-sending ``?WQ<last selector>`` is **[bench]** (docs/protocol.md open item 4) and
+        arrives later.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.

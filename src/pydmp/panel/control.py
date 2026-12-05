@@ -25,8 +25,8 @@ class ControlMixin(_PanelCore):
             area_numbers: Areas 1-32, each once.
             bypass_faulted: Bypass faulted zones (``B`` = ``Y``).
             force_arm: Force arm bad zones (``F`` = ``Y``).
-            instant: Remove entry/exit delays (``I`` = ``Y``); the panel ignores it unless its Instant Arm
-                option allows it.
+            instant: Remove entry/exit delays (``I`` = ``Y``); what the panel does with it depends on its
+                Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Returns:
             The areas and whether the panel bypassed (``+CB``) or forced (``+CF``) zones.
@@ -34,7 +34,8 @@ class ControlMixin(_PanelCore):
         Raises:
             DMPArmRefusedError: If faulted zones stopped the arm (``-CS``/``-CL``); nothing was armed.
             DMPAreaError: If the panel refuses the command (``-CA``: no valid area).
-            DMPCommandRejectedError: If a panel status gate refuses it (``--``).
+            DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
+                established, **[bench]**, docs/protocol.md open item 3).
             DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
                 (raised before anything is sent).

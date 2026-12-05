@@ -26,7 +26,11 @@ class DMPAuthenticationError(DMPConnectionError):
 
 
 class DMPSessionExpiredError(DMPConnectionError):
-    """The panel answered ``+V``: the session is not (or no longer) logged in."""
+    """The panel answered ``+V``: the session is not (or no longer) logged in.
+
+    The cause is idle expiry (docs/protocol.md open item 2 **[bench]**) or a request sent before login
+    on a listener that requires it (open item 1 **[bench]**).
+    """
 
 
 class DMPTimeoutError(DMPConnectionError):

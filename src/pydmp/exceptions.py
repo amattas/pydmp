@@ -5,7 +5,7 @@ registry name of the refused command (``"bypass_zone"``). Messages carry that na
 its Remote Link text only, never a request or reply body.
 """
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     from .model.results import FaultedZone
@@ -63,6 +63,10 @@ class DMPCommandError(DMPError):
         self.command = command
         self.reply = reply
         super().__init__(self._message())
+
+    def __reduce__(self) -> tuple[type[Self], tuple[str, "Reply"]]:
+        """Rebuild from ``(command, reply)`` for pickle and copy (the message alone cannot rebuild it)."""
+        return type(self), (self.command, self.reply)
 
     def _message(self) -> str:
         return f"{self.command} failed: {type(self.reply).__name__} reply"

@@ -53,6 +53,8 @@ async def test_update_status_merges_areas_and_zones_across_frames(
         ("t", "MO", ""),
         # A selector that is not three ASCII digits (latin-1 superscript two) is skipped.
         pytest.param("S", "ON", "0\xb22SODD\x1e", id="non-ASCII selector skipped"),
+        # Output 000 does not exist: a panel row naming it is skipped, not a caller's parameter error.
+        pytest.param("S", "ON", "000SZERO\x1e", id="selector 000 skipped"),
     ],
 )
 async def test_update_output_status_maps_modes(
@@ -70,20 +72,46 @@ async def test_update_output_status_maps_modes(
     assert set(connected_panel._outputs) == {1}
 
 
-async def test_update_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param("L1x1NBAD", id="non-digit zone"),
+        pytest.param("L\xb2\xb2\xb2NBAD", id="non-ASCII zone"),
+        pytest.param("L000NBAD", id="zone 000"),
+        pytest.param("A000DBAD", id="area 000"),
+        pytest.param("A 33DBAD", id="area 33"),
+    ],
+)
+async def test_update_status_skips_malformed_numbers(
+    fake_panel: FakePanel, connected_panel: DMPPanel, row: str
+) -> None:
+    # A *WB number that is not ASCII digits in range is a bad panel row: it is skipped, never raised
+    # as a bare ValueError or as the caller's DMPInvalidParameterError.
+    fake_panel.script("?WB**Y001", f"*WBA001DHOUSE\x1eL001NFRONT\x1e{row}\x1e-")
+    await connected_panel.update_status()
+    assert (set(connected_panel._areas), set(connected_panel._zones)) == ({1}, {1})
+
+
+async def test_update_status_command_sequence(
+    fake_panel: FakePanel, connected_panel: DMPPanel
+) -> None:
     await connected_panel.update_status()
     # Zones ?WB: the seed, then bare ?WB until the end page *WB- (the scenario's two area pages, then
     # *WB-); nothing is sent after the end page.
     assert _bodies(fake_panel) == [b"?WB**Y001", b"?WB", b"?WB"]
 
 
-async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+async def test_update_output_status_command_sequence(
+    fake_panel: FakePanel, connected_panel: DMPPanel
+) -> None:
     await connected_panel.update_output_status()
     # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
     assert _bodies(fake_panel) == [b"?WQ001"]
 
 
-async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+async def test_sensor_reset_wire_bytes(
+    fake_panel: FakePanel, connected_panel: DMPPanel
+) -> None:
     # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
     fake_panel.script("!E001", "+E")
     await connected_panel.sensor_reset()
@@ -110,18 +138,33 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
 }
-_LOCAL_METHODS = frozenset({"connect", "disconnect", "stop_keepalive", "get_outputs", "get_output", "check_code"})
+_LOCAL_METHODS = frozenset(
+    {
+        "connect",
+        "disconnect",
+        "stop_keepalive",
+        "get_outputs",
+        "get_output",
+        "check_code",
+    }
+)
 
 
 def _io_coroutines() -> list[str]:
     from pydmp import DMPPanel
 
-    public = {name for name, _ in inspect.getmembers(DMPPanel, inspect.iscoroutinefunction) if name[0] != "_"}
+    public = {
+        name
+        for name, _ in inspect.getmembers(DMPPanel, inspect.iscoroutinefunction)
+        if name[0] != "_"
+    }
     return sorted(public - _LOCAL_METHODS)
 
 
 @pytest.mark.parametrize("method", _io_coroutines())
-async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
+async def test_requires_connection(
+    fake_panel: FakePanel, connected_panel: DMPPanel, method: str
+) -> None:
     # The panel was connected and is now down, so only the method's own connection guard can
     # raise; nothing may reach the wire. The rows are every public panel coroutine: the args table
     # must name exactly those.

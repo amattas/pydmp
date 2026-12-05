@@ -10,28 +10,31 @@ panel connection (and every frame still buffered), so any exception here is a fi
 
 import asyncio
 import sys
-from typing import Any
+from typing import cast
 
 from pydmp.status_parser import parse_s3_message
 from pydmp.status_server import DMPStatusServer, S3Message
 
 
 class _Writer:
+    """The two writer methods the listener's ACK path uses; the ACK goes nowhere."""
+
     def write(self, data: bytes) -> None:
-        pass
+        """Discard ``data``."""
 
     async def drain(self) -> None:
-        pass
+        """Nothing to flush."""
 
 
 _LOOP = asyncio.new_event_loop()
 _SERVER = DMPStatusServer()
-_WRITER: Any = _Writer()
+_WRITER = cast("asyncio.StreamWriter", _Writer())
 _MESSAGES: list[S3Message] = []
 _SERVER.register_callback(_MESSAGES.append)
 
 
 def test_one_input(data: bytes) -> None:
+    """Split ``data`` on CR like the listener, process each frame and parse every dispatched message."""
     _MESSAGES.clear()
     buf = data
     while b"\r" in buf:
@@ -43,6 +46,7 @@ def test_one_input(data: bytes) -> None:
 
 
 def main() -> None:
+    """Run the target under atheris."""
     import atheris
 
     atheris.instrument_all()

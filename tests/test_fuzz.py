@@ -17,7 +17,6 @@ from types import ModuleType
 import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
-from pydmp.wire.pages._legacy import parse_status
 
 from pydmp.const.responses import (
     AREA_STATUS_ARMED_AWAY,
@@ -33,6 +32,7 @@ from pydmp.const.responses import (
 from pydmp.status_parser import parse_s3_message
 from pydmp.status_server import DMPStatusServer, S3Message
 from pydmp.testing.frames import RECORD_END
+from pydmp.wire.pages._legacy import parse_status
 
 FUZZ_DIR = Path(__file__).resolve().parents[1] / "fuzz"
 CORPUS_DIR = FUZZ_DIR / "corpus"

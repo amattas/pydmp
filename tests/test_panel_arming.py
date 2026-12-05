@@ -9,8 +9,7 @@ import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from pydmp.wire.spec import CommandSpec, Request
-from tests.fakes import cast_transport
+from pydmp.wire.spec import CommandSpec
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -19,16 +18,6 @@ if TYPE_CHECKING:
 
 _KEY = "ABCD1234"
 _LOGIN = b"@    1!V2ABCD1234\r"
-
-
-def _connected_panel() -> DMPPanel:
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    return p
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -98,39 +87,19 @@ async def test_invalid_values_never_reach_the_wire(
         await panel.disconnect()
 
 
-async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Merge of test_panel_arming_flags.py::test_disarm_nak and
-    # test_panel_commands.py::test_arm_areas_builds_and_handles_nak: NAK
-    # handling on both arm and disarm, plus the two-digit area concatenation
-    # and flag-passthrough assertions.
-    sent: list[str] = []
-
-    async def fake_send(self: DMPPanel, request: Request) -> str:
-        del self
-        sent.append(request.body)
-        return "NAK"
-
-    p = _connected_panel()
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
+async def test_arm_areas_nak_and_concatenation(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    # NAK handling on both arm and disarm, plus the two-digit area concatenation and
+    # flag-passthrough assertions.
+    fake_panel.script("!C", "-CA")
+    fake_panel.script("!O", "-OA")
+    fake_panel.script("!O", "+O")
 
     with pytest.raises(DMPConnectionError):
-        await p.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
+        await connected_panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
+    with pytest.raises(DMPConnectionError):
+        await connected_panel.disarm_areas([1, 2])
+    # Successful disarm path
+    await connected_panel.disarm_areas([3, 4])
 
     # Two-digit areas concatenated, then the three flags.
-    assert sent == ["!C0102,YNY"]
-
-    async def nak_send(self: DMPPanel, request: Request) -> str:
-        del self, request
-        return "NAK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", nak_send)
-    with pytest.raises(DMPConnectionError):
-        await p.disarm_areas([1, 2])
-
-    # Successful disarm path
-    async def ok_send(self: DMPPanel, request: Request) -> str:
-        del self, request
-        return "ACK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", ok_send)
-    await p.disarm_areas([3, 4])
+    assert fake_panel.requests[1:] == (b"@    1!C0102,YNY\r", b"@    1!O0102\r", b"@    1!O0304\r")

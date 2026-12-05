@@ -1,9 +1,9 @@
 """Tests for DMP protocol encoding/decoding."""
 
 import pytest
-from pydmp.wire.pages._legacy import parse_status
 
 from pydmp.protocol import DMPProtocol
+from pydmp.wire.pages._legacy import parse_status
 from tests.pages import page_payload
 
 

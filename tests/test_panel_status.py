@@ -1,56 +1,42 @@
 """Status/zone/area/output-status update paths, plus command-sequence
 and not-connected edge cases from the panel test cluster."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import pytest
 
 from pydmp.exceptions import DMPConnectionError
-from pydmp.panel import DMPPanel
-from pydmp.protocol import (
-    AreaStatus,
-    DMPProtocol,
-    OutputsResponse,
-    OutputStatus,
-    StatusResponse,
-    ZoneStatus,
-)
-from pydmp.wire.spec import Request
 
-from .fakes import cast_transport
+if TYPE_CHECKING:
+    from pydmp import DMPPanel
+    from pydmp.testing import FakePanel
 
 
-async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Merge of test_panel_update_status.py::test_update_status_merges_areas_and_zones
-    # and test_panel_status_outputs.py::test_update_status_merges: exercises the
-    # same merge path across multiple frames, including a trailing None frame.
-    p = DMPPanel()
+def _bodies(fake: FakePanel) -> list[bytes]:
+    """Request bodies after the login, without the ``@AAAAA`` header and CR."""
+    return [request[6:-1] for request in fake.requests[1:]]
 
-    class _Conn:
-        is_connected = True
 
-    p._connection = cast_transport(_Conn())
+async def test_update_status_merges_areas_and_zones_across_frames(
+    connected_panel: DMPPanel,
+) -> None:
+    # The default scenario's ?WB scan spans two data pages (one per area) before *WB-: the
+    # areas and zones of every page are merged.
+    await connected_panel.update_status()
 
-    frames = [
-        StatusResponse(areas={"1": AreaStatus("1", "D", "Main")}, zones={}),
-        StatusResponse(areas={}, zones={"001": ZoneStatus("001", "N", "Front Door")}),
-        None,
+    areas = await connected_panel.get_areas()
+    zones = await connected_panel.get_zones()
+    assert [(a.number, a.name, a.state) for a in areas] == [
+        (1, "PERIMETER", "D"),
+        (2, "INTERIOR", "D"),
     ]
-    state = {"i": 0}
-
-    async def fake_send(self: DMPPanel, request: Request) -> StatusResponse | None:
-        del self, request
-        i = state["i"]
-        state["i"] = min(i + 1, len(frames) - 1)
-        return frames[i]
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    await p.update_status()
-
-    areas = await p.get_areas()
-    zones = await p.get_zones()
-    assert len(areas) == 1
-    assert len(zones) == 1
-    assert areas[0].name == "Main"
-    assert zones[0].name == "Front Door"
+    assert [(z.number, z.name) for z in zones] == [
+        (1, "FRONT DOOR"),
+        (2, "BACK DOOR"),
+        (3, "HALL MOTION"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -67,110 +53,42 @@ async def test_update_status_merges_areas_and_zones_across_frames(monkeypatch: p
     ],
 )
 async def test_update_output_status_maps_modes(
-    monkeypatch: pytest.MonkeyPatch,
+    fake_panel: FakePanel,
+    connected_panel: DMPPanel,
     mode: str,
     expected_state: str,
 ) -> None:
-    # Merge of test_panel_more.py::test_get_output_invalid_number_and_mode_mapping_t_p
-    # and test_panel_status_outputs.py::test_update_output_status_maps_modes.
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-
-    outs = {"001": OutputStatus(number="001", mode=mode, name="O1")}
-
-    async def fake_send(self: DMPPanel, request: Request) -> OutputsResponse:
-        del self, request
-        return OutputsResponse(outputs=outs)
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    await p.update_output_status()
-    o1 = await p.get_output(1)
+    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e---")
+    await connected_panel.update_output_status()
+    o1 = await connected_panel.get_output(1)
     assert o1._state == expected_state
 
 
-async def test_update_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    calls: list[str] = []
-
-    async def fake_send(self: DMPPanel, request: Request) -> None:
-        del self
-        calls.append(request.body)
-        return None
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    await p.update_status()
+async def test_update_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    await connected_panel.update_status()
     # initial + 10 continuations
-    assert calls == ["?WB**Y001"] + ["?WB"] * 10
+    assert _bodies(fake_panel) == [b"?WB**Y001"] + [b"?WB"] * 10
 
 
-async def test_update_output_status_command_sequence(monkeypatch: pytest.MonkeyPatch) -> None:
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    calls: list[str] = []
-
-    async def fake_send(self: DMPPanel, request: Request) -> None:
-        del self
-        calls.append(request.body)
-        return None
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    await p.update_output_status()
+async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    await connected_panel.update_output_status()
     # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
-    assert calls == ["?WQ001"]
+    assert _bodies(fake_panel) == [b"?WQ001"]
 
 
-async def test_sensor_reset_wire_bytes() -> None:
+async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
-    p = DMPPanel()
-    p._protocol = DMPProtocol("1", "KEY")
-
-    class _Recorder:
-        is_connected = True
-
-        def __init__(self) -> None:
-            self.sent: list[bytes] = []
-
-        async def send_and_receive(self, data: bytes) -> bytes:
-            self.sent.append(data)
-            return b""
-
-    conn = _Recorder()
-    p._connection = cast_transport(conn)
-    await p.sensor_reset()
-    assert conn.sent == [b"@    1!E001\r"]
+    fake_panel.script("!E001", "+E")
+    await connected_panel.sensor_reset()
+    assert fake_panel.requests[1:] == (b"@    1!E001\r",)
 
 
 @pytest.mark.parametrize("method", ["start_keepalive", "sensor_reset", "get_user_codes"])
-async def test_requires_connection(method: str) -> None:
-    # A transport and protocol are attached but the link is down, so only the
-    # method's own is_connected guard can raise; nothing may reach the wire.
-    class _Dropped:
-        is_connected = False
-
-        def __init__(self) -> None:
-            self.sent: list[bytes] = []
-
-        async def send_and_receive(self, data: bytes) -> bytes:
-            self.sent.append(data)
-            return b""
-
-    p = DMPPanel()
-    conn = _Dropped()
-    p._connection = cast_transport(conn)
-    p._protocol = DMPProtocol("1")
+async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
+    # The panel was connected and is now down, so only the method's own connection guard can
+    # raise; nothing may reach the wire.
+    await connected_panel.disconnect()
+    sent = fake_panel.requests
     with pytest.raises(DMPConnectionError):
-        await getattr(p, method)()
-    assert conn.sent == []
+        await getattr(connected_panel, method)()
+    assert fake_panel.requests == sent

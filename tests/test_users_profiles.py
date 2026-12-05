@@ -1,9 +1,9 @@
 import pytest
-from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
 
 from pydmp.crypto import DMPCrypto
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.user import UserCode
+from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
 from tests.pages import page_payload
 
 _CRYPTO = DMPCrypto(1, "ABCD1234")

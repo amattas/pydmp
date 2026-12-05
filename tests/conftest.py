@@ -11,9 +11,10 @@ from .bench import PanelTarget, select_bench_target
 from .fakes import FakeReader, FakeWriter, MinimalPanel, frame_with_header, install_fake_transport, make_user_code
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
     from pathlib import Path
 
+    from pydmp import DMPPanel
     from pydmp.testing import FakePanel, Scenario
 
 __all__ = ["FakeReader", "FakeWriter", "MinimalPanel", "frame_with_header", "install_fake_transport", "make_user_code"]
@@ -38,13 +39,13 @@ def cli_cfg(tmp_path: Path) -> Callable[..., Path]:
     config shape used to exercise config normalization.
     """
 
-    def _make(*, top_level: bool = False, port: int = 2011, timeout: float = 1) -> Path:
+    def _make(*, top_level: bool = False, host: str = "h", port: int = 2011, timeout: float = 1) -> Path:
         p = tmp_path / "cfg.yaml"
         if top_level:
-            p.write_text(f"host: h\naccount: '1'\nremote_key: 'K'\nport: {port}\ntimeout: {timeout}\n")
+            p.write_text(f"host: {host}\naccount: '1'\nremote_key: 'K'\nport: {port}\ntimeout: {timeout}\n")
         else:
             p.write_text(
-                f"panel:\n  host: h\n  account: '1'\n  remote_key: 'K'\n  port: {port}\n  timeout: {timeout}\n"
+                f"panel:\n  host: {host}\n  account: '1'\n  remote_key: 'K'\n  port: {port}\n  timeout: {timeout}\n"
             )
         return p
 
@@ -96,6 +97,18 @@ def _fake_from_param(request: pytest.FixtureRequest, make_fake_panel: Callable[.
 def fake_panel(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> FakePanel:
     """One started fake panel; indirect param: a ``Scenario`` or ``{"nul": bool}``."""
     return _fake_from_param(request, make_fake_panel)
+
+
+@pytest.fixture
+async def connected_panel(fake_panel: FakePanel, rate_limit_off: None) -> AsyncIterator[DMPPanel]:
+    """A ``DMPPanel`` logged in to ``fake_panel`` (unpaced); disconnected at teardown."""
+    from pydmp import DMPPanel
+
+    del rate_limit_off
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    yield panel
+    await panel.disconnect()
 
 
 @pytest.fixture

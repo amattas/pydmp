@@ -1,6 +1,9 @@
 """Control verbs: arm, set-output and zone bypass/restore."""
 
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING
 
 import click
 import pytest
@@ -8,11 +11,16 @@ from click.testing import CliRunner
 
 import pydmp.cli as cli
 from pydmp.exceptions import DMPOutputError
-from pydmp.protocol import DMPProtocol
+from pydmp.testing import Scenario
 from pydmp.wire.codes import NakCode
 from pydmp.wire.replies import Nak
-from pydmp.wire.spec import Request
-from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+
+if TYPE_CHECKING:
+    from pydmp.testing import FakePanel
+
+# The CLI config's remote key "K", as the panel compares it (Login !V2: right-padded to 8 bytes).
+_CLI_PANEL = Scenario(key="K".ljust(8))
 
 
 class _Out:
@@ -37,24 +45,7 @@ class _Out:
 
 
 class _Panel(MinimalPanel):
-    """Fake panel that routes bypass/restore NAK responses through the real
-    DMPProtocol.decode_response(), so tests exercise the genuine NAK-detail path
-    (PYDMP-023) rather than a stubbed `last_nak_detail`.
-    """
-
-    #: Set True on a subclass/instance to make `_send_command` return a genuine NAK.
-    nak = False
-
-    def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-        super().__init__(port, timeout)
-        self._protocol = DMPProtocol("1")
-
-    async def _send_command(self, request: Request) -> PanelResponse:
-        letter = "X" if "!X" in request.body else "Y" if "!Y" in request.body else "C"
-        ack_nak = "-" if self.nak else "+"
-        line = f"@    1{ack_nak}{letter}U"
-        raw = ("\x02" + line + "\r").encode()
-        return self._protocol.decode_response(raw)
+    """Fake panel whose outputs record the method run."""
 
     async def get_output(self, n: int) -> _Out:
         return _Out(n)
@@ -177,62 +168,60 @@ def test_cli_set_output(
         assert expected in r.output
 
 
-@pytest.mark.parametrize("as_json", [False, True])
-@pytest.mark.parametrize(("command", "done"), [("set-zone-bypass", "bypassed"), ("set-zone-restore", "restored")])
-def test_cli_zone_bypass_restore_ack(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, done: str, *, as_json: bool
-) -> None:
-    """ACK path (no NAK) succeeds for both bypass and restore, text and JSON."""
-    cfg = cli_cfg()
-    cli_panel(_Panel)  # nak=False by default
-    args = ["-c", str(cfg), command, "5"] + (["--json"] if as_json else [])
-    res = CliRunner().invoke(cli.cli, args)
-    assert res.exit_code == 0
-    if as_json:
-        assert json.loads(res.output) == {"ok": True, "action": command, "zone": 5}
-    else:
-        assert done in res.output
-
-
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
 @pytest.mark.parametrize(
-    ("command", "message"),
+    ("command", "reply", "exit_code", "expected"),
     [
-        ("set-zone-bypass", "Panel NAK (-XU): bypass zone 5 (undefined)"),
-        ("set-zone-restore", "Panel NAK (-YU): restore zone 5 (undefined)"),
+        pytest.param("set-zone-bypass", "+X", 0, {"ok": True, "action": "set-zone-bypass", "zone": 5}, id="bypass-ack"),
+        pytest.param(
+            "set-zone-restore", "+Y", 0, {"ok": True, "action": "set-zone-restore", "zone": 5}, id="restore-ack"
+        ),
+        pytest.param(
+            "set-zone-bypass",
+            "-XU",
+            1,
+            {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone."},
+            id="bypass-nak",
+        ),
+        pytest.param(
+            "set-zone-restore",
+            "-YU",
+            1,
+            {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone."},
+            id="restore-nak",
+        ),
+        pytest.param("set-zone-bypass", "+X", 0, "Zone 5 bypassed", id="bypass-ack-text"),
+        pytest.param("set-zone-restore", "+Y", 0, "Zone 5 restored", id="restore-ack-text"),
     ],
 )
-def test_cli_zone_bypass_restore_nak_json(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, command: str, message: str
+def test_cli_zone_bypass_restore(
+    fake_panel: FakePanel,
+    cli_cfg: ConfigFactory,
+    *,
+    command: str,
+    reply: str,
+    exit_code: int,
+    expected: str | dict[str, object],
 ) -> None:
-    """NAK path is decoded via the real DMPProtocol.decode_response() and the
-    '(-XU)'/'(undefined)' detail rendering in cli/control.py is exercised genuinely
-    (PYDMP-023), not through a stubbed last_nak_detail.
-    """
-    cfg = cli_cfg()
-
-    class NakPanel(_Panel):
-        nak = True
-
-    cli_panel(NakPanel)
-    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5", "--json"])
-    assert res.exit_code == 1
-    assert json.loads(res.output) == {"ok": False, "error": message}
+    """The real panel over the fake: the reply token decides the outcome, decoded on the genuine path."""
+    fake_panel.script("!X005" if "bypass" in command else "!Y005", reply)
+    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
+    as_json = isinstance(expected, dict)
+    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5"] + (["--json"] if as_json else []))
+    assert res.exit_code == exit_code
+    if isinstance(expected, dict):
+        assert json.loads(res.output) == expected
+    else:
+        assert expected in res.output
 
 
-def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """Restore failure with a stubbed NAK detail exercises the text-mode error path."""
-    cfg = cli_cfg()
-
-    class P2(_Panel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
-            self._protocol.last_nak_detail = "YU"  # the !Y (restore) NAK token
-
-        async def _send_command(self, request: Request) -> str:
-            del request
-            return "NAK"
-
-    cli_panel(P2)
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
+def test_cli_zone_restore_text_nak_detail(fake_panel: FakePanel, cli_cfg: ConfigFactory) -> None:
+    """Restore failure in text mode shows the refusal token and its text."""
+    fake_panel.script("!Y009", "-YU")
+    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
     assert r2.exit_code == 1
-    assert "Error: Panel NAK (-YU): restore zone 9 (undefined)" in r2.output
+    assert "Error: restore_zone refused by panel (-YU): Unused zone." in r2.output

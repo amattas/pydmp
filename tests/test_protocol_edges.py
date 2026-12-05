@@ -1,10 +1,10 @@
 import logging
 
 import pytest
-from pydmp.wire.pages._legacy import parse_outputs, parse_status, parse_user_profiles
 
 from pydmp.const.protocol import RESPONSE_DELIMITER
 from pydmp.protocol import DMPProtocol
+from pydmp.wire.pages._legacy import parse_outputs, parse_status, parse_user_profiles
 from tests.pages import page_payload
 
 

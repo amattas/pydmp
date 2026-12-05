@@ -44,6 +44,7 @@ _LOGGER = logging.getLogger(__name__)
 
 _ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
 _ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
+_LOGOUT: Final = registry.LOGOUT.build()
 
 
 def _check_reply(spec: CommandSpec, reply: Reply) -> None:
@@ -100,6 +101,7 @@ class Session:
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
+        self._had_login = False
         self._cursor_locks = {group: asyncio.Lock() for group in CursorGroup}
         self._cursor_owners: dict[CursorGroup, asyncio.Task[object] | None] = dict.fromkeys(CursorGroup)
 
@@ -120,6 +122,7 @@ class Session:
             DMPTimeoutError: If the connection is not established in time.
             DMPConnectionError: If the connection fails.
         """
+        self._had_login = False
         self._transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
         await self._transport.connect()
 
@@ -142,6 +145,9 @@ class Session:
                 reply (empty, ``--``, malformed or another command's).
         """
         request = registry.LOGIN.build(key=remote_key)
+        if self._had_login:
+            # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
+            await self.logout()
         _LOGGER.info("Logging in to account %s", self._account.strip())
         try:
             reply = await self.request(request)
@@ -152,16 +158,21 @@ class Session:
             raise DMPAuthenticationError(reason=reply.reason)
         if not isinstance(reply, LoginAccepted):
             raise DMPConnectionError(f"login not acknowledged: {type(reply).__name__}")
+        self._had_login = True
         return reply
 
     async def logout(self) -> None:
         """Send ``!V0`` (the panel answers ``+V``).
 
         Raises:
-            DMPConnectionError: If the session is closed or the connection fails.
+            DMPConnectionError: If the session is closed, the connection fails or the panel answers
+                anything but ``+V``.
             DMPInvalidResponseError: If the reply answers another command.
         """
-        await self.request(registry.LOGOUT.build())
+        reply = await self.request(_LOGOUT)
+        if not isinstance(reply, SessionClosed):
+            raise DMPConnectionError(f"logout not acknowledged: {type(reply).__name__}")
+        self._had_login = False
 
     async def close(self) -> None:
         """Close the connection; a no-op when closed."""

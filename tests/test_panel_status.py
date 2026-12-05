@@ -129,6 +129,7 @@ class ScanCase:
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
     zone_first: int | None = None  # panel.zone(n), then get_zones() twice instead of refresh()
+    outputs_first: bool = False  # get_outputs() instead of refresh()
 
 
 def _scan(row_id: str, case: ScanCase, *marks: pytest.MarkDecorator) -> object:
@@ -216,11 +217,22 @@ async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, num
     assert panel.zone(number) is created
 
 
+async def _check_get_outputs(panel: DMPPanel, case: ScanCase) -> None:
+    """``get_outputs()`` returns the live handles of exactly the outputs the walk listed, in walk order."""
+    assert case.outputs is not None
+    got = await panel.get_outputs()
+    assert [(o.selector, o.name, o.state) for o in got] == [(i.selector, i.name, i.state) for i in case.outputs]
+    assert all(panel.output(o.selector) is o for o in got)
+
+
 async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
-    """Run ``refresh()`` once (or the case's ``get_zones()`` path) and check what the case names."""
+    """Run ``refresh()`` once (or the case's ``get_zones()``/``get_outputs()`` path) and check what it names."""
     if case.zone_first is not None:
         assert fake is not None
         await _check_get_zones(panel, fake, case, case.zone_first)
+        return
+    if case.outputs_first:
+        await _check_get_outputs(panel, case)
         return
     if case.error is not None:
         with pytest.raises(case.error, match=case.match):
@@ -321,6 +333,19 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         _scan(
             "outputs_none (Outputs ?WQ<sss>: no outputs, one empty page)",
             ScanCase(Scenario(outputs=()), outputs=(), sent={"?WQ": ("?WQ001",)}),
+        ),
+        _scan(
+            "get_outputs-walk-order (Outputs ?WQ<sss>: get_outputs() returns the listed outputs in walk order)",
+            ScanCase(
+                Scenario(outputs=_MANY_OUTPUTS),
+                outputs=_outputs(*_WALK_ORDER),
+                sent={"?WQ": ("?WQ001", "?WQ501", "?WQD18")},
+                outputs_first=True,
+            ),
+        ),
+        _scan(
+            "get_outputs-none (Outputs ?WQ<sss>: no outputs listed, get_outputs() is [], no 1-4 defaults)",
+            ScanCase(Scenario(outputs=()), outputs=(), sent={"?WQ": ("?WQ001",)}, outputs_first=True),
         ),
         _scan(
             "outputs_refused (a refused ?WQ fails refresh(); nothing is kept)",

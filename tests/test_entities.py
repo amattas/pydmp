@@ -19,13 +19,13 @@ EntityClass = type[Area] | type[Zone] | type[Output]
 
 
 class _FakePanel:
-    """Fake panel exposing the status refresh ``get_state`` uses."""
+    """Fake panel exposing the status read ``get_state`` uses."""
 
     def __init__(self) -> None:
-        self.refreshed = False
+        self.reads: list[bool] = []
 
-    async def refresh(self) -> None:
-        self.refreshed = True
+    async def _read(self, *, outputs: bool) -> None:
+        self.reads.append(outputs)
 
 
 # ---------------------------------------------------------------------------
@@ -73,11 +73,11 @@ async def test_entity_constructor_validation_and_state_updates(
         assert (cast("Output", e).selector, cast("Output", e).number) == ("012", 12)
         return
 
-    # get_state() triggers panel.refresh().
+    # get_state() reads areas and zones once, the 1.x update_status() scope: no ?WQ walk.
     raw_panel = _FakePanel()
     e2 = entity_cls(cast_panel(raw_panel), valid_number, name="Orig2")
     await cast("Area | Zone", e2).get_state()
-    assert raw_panel.refreshed is True
+    assert raw_panel.reads == [False]
 
 
 # ---------------------------------------------------------------------------

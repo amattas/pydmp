@@ -151,6 +151,7 @@ def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
     areas[0].arm_sync()
     state = areas[0].get_state_sync()
     zone, output = panel.get_zone(1), panel.get_output(1)
+    zone.get_state_sync()
     zone.bypass_sync()
     output.turn_on_sync()
     same = panel.get_area(1) is areas[0]
@@ -166,6 +167,8 @@ def _legacy_script(fake: FakePanel) -> None:
     fake.script("!C01", "+C")
     fake.script("!X001", "+X")
     fake.script("!Q001S", "+Q")
+    # The 1.x get_state_sync() scope is ?WA + ?WB: a refused ?WQ cannot fail it.
+    fake.script("?WQ001", "--")
     with pytest.warns(DeprecationWarning, match=r"_sync\(\) is deprecated; use DMPPanelSync\.") as record:
         seen = _run_1x_script(fake)
     assert seen == (
@@ -174,13 +177,14 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            # get_state_sync() ran refresh(), which read output 1 as O; turn_on_sync()'s +Q left it S.
+            # Output 1 was never read; turn_on_sync()'s +Q left it S.
             (1, "SIREN", "S", "<OutputSync 1: SIREN (S)>"),
         ],
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [
         "AreaSync.arm_sync()",
         "AreaSync.get_state_sync()",
+        "ZoneSync.get_state_sync()",
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
     ]

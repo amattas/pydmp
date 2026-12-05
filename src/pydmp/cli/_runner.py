@@ -23,8 +23,8 @@ type CommandBody = Callable[Concatenate[DMPPanel, Reporter, ...], Awaitable[None
 class CliState:
     """Group-level state on ``ctx.obj``: the config path and its settings (``None`` when the file is absent)."""
 
-    config_path: Path = Path("config.yaml")
-    settings: PanelSettings | None = None
+    config_path: Path
+    settings: PanelSettings | None
 
 
 def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
@@ -44,7 +44,9 @@ def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
     def decorate(body: CommandBody) -> click.Command:
         @functools.wraps(body)
         def callback(*, as_json: bool, **params: object) -> None:
-            state = click.get_current_context().ensure_object(CliState)
+            state = click.get_current_context().find_object(CliState)
+            if state is None:
+                raise click.UsageError("pydmp commands must run under the pydmp group")
             asyncio.run(_execute(name, body, state=state, out=Reporter(as_json=as_json), params=params))
 
         json_option = click.Option(["--json", "-j", "as_json"], is_flag=True, help="Output JSON instead of text")

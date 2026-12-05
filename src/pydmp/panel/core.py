@@ -7,7 +7,13 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError
+from ..exceptions import (
+    DMPCommandError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPProtocolError,
+)
 from ..session.session import Session, refusal
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
@@ -75,8 +81,8 @@ class _PanelCore:
             DMPConnectionError: If the connection fails, the login reply is not a login reply (the decoded
                 error is the ``__cause__``; ``+V`` raises ``DMPSessionExpiredError``), or another live panel
                 instance holds the same host, port and account.
-            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
-                printable ASCII bytes (before any I/O).
+            DMPInvalidParameterError: If the account is not 1-99999 (1-5 digits) or the remote key is not
+                at most 8 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
         """
         if self.is_connected:
@@ -84,6 +90,10 @@ class _PanelCore:
             return
         session = Session(account=account)
         registry.LOGIN.build(key=remote_key)
+        try:
+            crypto = DMPCrypto(int(account), remote_key)
+        except ValueError:
+            raise DMPInvalidParameterError("account must be 1-99999") from None
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         # An entry left behind by this same instance (e.g. after an unexpected socket drop) must not block
         # its own reconnect; only a registration owned by a different live instance is rejected.
@@ -101,7 +111,7 @@ class _PanelCore:
             self._session = None
             await session.close()
             raise
-        self._crypto = DMPCrypto(int(account), remote_key)
+        self._crypto = crypto
         _ACTIVE_CONNECTIONS.add(key)
         self._active_key = key
         _LOGGER.info("Panel connected")

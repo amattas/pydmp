@@ -67,7 +67,3 @@ for _command in (*control.COMMANDS, *status.COMMANDS, *users.COMMANDS, *events.C
 def main() -> None:
     """Run the ``pydmp`` command line (console-script entry point)."""
     cli()
-
-
-if __name__ == "__main__":
-    main()

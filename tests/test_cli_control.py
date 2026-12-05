@@ -216,6 +216,16 @@ def test_cli_set_output(
             {"ok": True, "action": "disarm", "areas": [1, 2]},
             id="disarm-area-list",
         ),
+        # Outputs !Q: a door selector and the temporal mode; the JSON output field is the selector.
+        pytest.param(
+            ["set-output", "D01", "temporal"],
+            ("!QD01T", "+Q"),
+            0,
+            {"ok": True, "action": "output", "output": "D01", "mode": "temporal"},
+            id="set-output-door-temporal",
+        ),
+        # Outputs !Q: alarm silence is !Q000O.
+        pytest.param(["silence-alarm"], ("!Q000O", "+Q"), 0, {"ok": True, "action": "silence-alarm"}, id="silence"),
     ],
 )
 def test_cli_control_over_fake(

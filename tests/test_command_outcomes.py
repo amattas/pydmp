@@ -61,6 +61,12 @@ async def _door_temporal(panel: DMPPanel) -> object:
     return door.state
 
 
+async def _set_output_read_back(panel: DMPPanel) -> object:
+    handle = panel.output(1)
+    await panel.set_output("001", OutputState.MOMENTARY)
+    return handle.state
+
+
 def _silence(panel: DMPPanel) -> Awaitable[object]:
     return panel.silence_alarm()
 
@@ -155,6 +161,10 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, None, id="Area.disarm +O keeps state"),
         # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode.
         pytest.param(_door_temporal, ("!QD01T", "+Q"), OutputState.TEMPORAL, {}, None, id="d01_temporal"),
+        # DMPPanel.set_output updates the live handle too; momentary reads back O ("Outputs ?WQ<sss>").
+        pytest.param(
+            _set_output_read_back, ("!Q001M", "+Q"), OutputState.OFF, {}, None, id="set_output-updates-handle"
+        ),
         # Status tokens: -Q also refuses an alarm silence; it is not an output command, so the base error.
         pytest.param(_silence, ("!Q000O", "-Q"), DMPCommandNAKError, {"code": NakCode.Q}, None, id="silence_nak"),
         pytest.param(

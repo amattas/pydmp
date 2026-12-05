@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
-from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
+from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -285,17 +285,19 @@ def _transport_request(fake: FakePanel) -> None:
     idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
     idle.disconnect()  # never connected: the failed logout is logged, not raised
     idle.close()
-    # 1.x contract: a reply that is not a login reply is a DMPConnectionError, and the socket is closed.
-    fake.script("!V2", "--")
-    refused = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0)
-    with pytest.raises(DMPConnectionError, match="Panel login failed") as caught:
-        refused.connect()
-    assert isinstance(caught.value.__cause__, DMPInvalidResponseError)
-    assert not refused.is_connected
-    refused.close()
+    # As DMPPanel.connect: a reply that is not a login reply is a DMPConnectionError (the decoded error is
+    # its cause; +V raises DMPSessionExpiredError itself), and the socket is closed.
+    for reply, cause in (("--", DMPCommandRejectedError), ("+V", DMPSessionExpiredError)):
+        fake.script("!V2", reply)
+        refused = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0)
+        with pytest.raises(DMPConnectionError) as caught:
+            refused.connect()
+        assert type(caught.value.__cause__ or caught.value) is cause
+        assert not refused.is_connected
+        refused.close()
     with DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0) as transport:
         # Login !V2: the key goes out as exactly 8 bytes, right-padded with spaces.
-        assert fake.requests == (b"@    1!V2TESTKEY \r",) * 2
+        assert fake.requests == (b"@    1!V2TESTKEY \r",) * 3
         assert transport.is_connected
         transport.connect()  # already connected: a no-op, as in 1.x
         # A ?WA/?WB/?WX request holds the status cursor for that one call, as send_command() did.
@@ -304,7 +306,7 @@ def _transport_request(fake: FakePanel) -> None:
     assert isinstance(areas, Data)
     assert reply == Ack(AckCode.E)
     assert not transport.is_connected
-    assert fake.requests[2:] == (b"@    1?WA01\r", b"@    1!E001\r", b"@    1!V0\r")
+    assert fake.requests[3:] == (b"@    1?WA01\r", b"@    1!E001\r", b"@    1!V0\r")
 
 
 @pytest.mark.usefixtures("rate_limit_off")

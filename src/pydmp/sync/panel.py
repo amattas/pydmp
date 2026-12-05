@@ -176,8 +176,13 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        hop = self._listeners.setdefault(server, _LoopHopServer(server, self._runner))
-        self._runner.run(_on_loop(self._target.attach_status_server, hop))
+        if (hop := self._listeners.get(server)) is None:
+            hop = self._listeners[server] = _LoopHopServer(server, self._runner)
+        try:
+            self._runner.run(_on_loop(self._target.attach_status_server, hop))
+        except DMPConnectionError:  # closed: teardown already ran, so nothing else would remove it
+            self._listeners.pop(server, None)
+            raise
 
     def detach_status_server(self, server: EventSource) -> None:
         """Detach a previously attached listener (unknown listeners are ignored).

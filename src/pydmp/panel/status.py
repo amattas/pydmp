@@ -57,6 +57,22 @@ async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, 
     return tuple(records)
 
 
+async def update_status_body(panel: "StatusMixin") -> None:
+    """The deprecated ``update_status()`` of both facades: one refresh, no result.
+
+    ``DMPPanel.update_status`` and ``DMPPanelSync.update_status`` each warn at their caller, then run this.
+
+    Args:
+        panel: The panel to refresh.
+
+    Raises:
+        DMPConnectionError: If not connected or the connection fails.
+        DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
+        DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
+    """
+    await panel.refresh()
+
+
 class StatusMixin(_PanelCore):
     """Area, zone and output status, and the entity registry's public face.
 
@@ -148,16 +164,6 @@ class StatusMixin(_PanelCore):
         self._last_snapshot = snapshot
         _LOGGER.debug("Refreshed: %d areas, %d zones", len(snapshot.areas), len(snapshot.zones))
         return snapshot
-
-    async def update_status(self) -> None:
-        """Update status of all areas and zones from panel (one :meth:`refresh`).
-
-        Raises:
-            DMPConnectionError: If not connected or the connection fails.
-            DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
-            DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
-        """
-        await self.refresh()
 
     async def _scanned(self) -> PanelSnapshot:
         """The last refresh on this connection; refreshes first when there has been none.

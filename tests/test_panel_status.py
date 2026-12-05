@@ -13,6 +13,7 @@ from pydmp import DMPPanel
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
 from pydmp.model.snapshot import AreaInfo, ZoneInfo
 from pydmp.model.state import AreaState, ZoneState
+from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeZone, Scenario
 
 if TYPE_CHECKING:
@@ -281,7 +282,7 @@ async def test_registry_identity(connected_panel: DMPPanel, check: Callable[[DMP
 
 
 def _entities(panel: DMPPanel) -> tuple[set[tuple[int, str, str | None]], set[tuple[int, str, str | None]]]:
-    areas = {(area.number, area.name, area.state) for area in panel.areas.values()}
+    areas: set[tuple[int, str, str | None]] = {(area.number, area.name, area.state) for area in panel.areas.values()}
     return areas, {(zone.number, zone.name, zone.state) for zone in panel.zones.values()}
 
 
@@ -291,6 +292,8 @@ async def test_deprecated_aliases(connected_panel: DMPPanel, alias: str) -> None
     # update_status() keeps its 1.x contract (a coroutine returning None) and leaves the live handles
     # exactly as refresh() does.
     assert inspect.iscoroutinefunction(getattr(DMPPanel, alias))
+    with pytest.raises(TypeError):  # a _sync copy would warn on the loop thread under the async name
+        _sync(getattr(DMPPanel, alias))
     assert await getattr(connected_panel, alias)() is None
     after_alias = _entities(connected_panel)
     snapshot = await connected_panel.refresh()

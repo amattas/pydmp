@@ -1,12 +1,25 @@
 """``DMPPanel``: the async panel controller, assembled from its mixins."""
 
+from .._compat import deprecated
 from .control import ControlMixin
 from .events import EventsMixin
-from .status import StatusMixin
+from .status import StatusMixin, update_status_body
 
 
 class DMPPanel(StatusMixin, ControlMixin, EventsMixin):
     """High-level async interface to a DMP panel."""
+
+    # Defined here, not in StatusMixin, so the warning names DMPPanel.update_status().
+    @deprecated("DMPPanel.refresh()")
+    async def update_status(self) -> None:
+        """Update status of all areas and zones from panel (one :meth:`refresh`; returns ``None``).
+
+        Raises:
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
+            DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
+        """
+        await update_status_body(self)
 
 
 __all__ = ["DMPPanel"]

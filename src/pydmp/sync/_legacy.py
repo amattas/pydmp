@@ -109,7 +109,7 @@ class AreaSync(_EntityShim):
         """
         self._facade.disarm_areas([self.number])
 
-    @deprecated("DMPPanelSync.update_status(), then read .state")
+    @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> AreaState | None:
         """Refresh the panel status and return this area's state.
 
@@ -119,7 +119,7 @@ class AreaSync(_EntityShim):
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.update_status()
+        self._facade.refresh()
         return self.state
 
 
@@ -167,7 +167,7 @@ class ZoneSync(_EntityShim):
         """
         self._facade.restore_zone(self.number)
 
-    @deprecated("DMPPanelSync.update_status(), then read .state")
+    @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> ZoneState | None:
         """Refresh the panel status and return this zone's state.
 
@@ -177,7 +177,7 @@ class ZoneSync(_EntityShim):
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.update_status()
+        self._facade.refresh()
         return self.state
 
 

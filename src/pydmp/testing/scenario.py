@@ -26,63 +26,111 @@ def _check_unique(what: str, keys: list[object]) -> None:
         raise ValueError(f"duplicate {what} numbers")
 
 
+ZONE_TYPES_24H: Final = frozenset({"FI", "PN", "EM", "SV", "FV", "AR", "CO"})
+"""24-hour-class zone types, listed only in the ``f=Y`` phase of a ``?WB`` scan (Zones ``?WB``)."""
+ZONE_TYPES: Final = ZONE_TYPES_24H | {"NT", "DY", "EX", "A1", "A2", "IN", "DB"}
+"""Zone type codes of a programmed zone (Programming pages ``?ZL``)."""
+ZONE_STATUSES: Final = frozenset("XNLSOM-")
+"""``?WB`` zone status characters; ``-`` is the fourth electrical state, which writes nothing."""
+OUTPUT_STATES: Final = frozenset("OPSTWat")
+"""``?WQ`` output letters (Outputs ``?WQ<sss>``)."""
+_OUTPUT_RANGES: Final = ((1, 6), (450, 474), (480, 499), (500, 999))
+
+
 @dataclass(frozen=True)
 class FakeArea:
-    """One enabled area.
+    """One enabled area and its ``?WA`` flags.
+
+    Attributes:
+        number: Area number, 1-32.
+        name: Up to 32 printable ASCII characters.
+        armed: ``?WA`` status ``Y`` (``?WB`` header ``A``); otherwise ``N`` (``D``).
+        burglary: With ``armed``, status ``B`` (an armed area with a burglary-type zone status bit).
+        alarm: ``?WA`` alarm flag ``Y``.
+        schedule: ``?WA`` schedule flag ``Y``.
+        late: ``?WA`` late flag ``Y``.
 
     Raises:
-        ValueError: If the number is outside 1-32 or the name is not printable ASCII of at most 32
-            characters.
+        ValueError: If the number is outside 1-32, the name is not printable ASCII of at most 32
+            characters, or ``burglary`` is set on a disarmed area.
     """
 
     number: int
     name: str
     armed: bool = False
+    burglary: bool = False
+    alarm: bool = False
+    schedule: bool = False
+    late: bool = False
 
     def __post_init__(self) -> None:
         """Validate the area."""
         _check_range("area", self.number, 1, 32)
         _check_name(self.name)
+        if self.burglary and not self.armed:
+            raise ValueError("status B is an armed status")
 
 
 @dataclass(frozen=True)
 class FakeZone:
     """One programmed zone.
 
+    Attributes:
+        number: Zone number, 1-999.
+        name: Up to 32 printable ASCII characters.
+        area: The zone's area.
+        zone_type: Two-letter type code from :data:`ZONE_TYPES`.
+        status: ``?WB`` status character from :data:`ZONE_STATUSES`.
+
     Raises:
-        ValueError: If the number is outside 1-999, the area is outside 1-32 or the name is invalid.
+        ValueError: If the number is outside 1-999, the area is outside 1-32, the name is invalid or
+            the type or status is unknown.
     """
 
     number: int
     name: str
     area: int = 1
+    zone_type: str = "NT"
+    status: str = "N"
 
     def __post_init__(self) -> None:
         """Validate the zone."""
         _check_range("zone", self.number, 1, 999)
         _check_range("zone area", self.area, 1, 32)
         _check_name(self.name)
+        if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:
+            raise ValueError("unknown zone type or status")
 
 
 @dataclass(frozen=True)
 class FakeOutput:
     """One output (``"001"``) or door (``"D01"``).
 
+    Attributes:
+        selector: Output 001-006, 450-474, 480-499 or 500-999, or door ``D01``-``D96``.
+        name: Up to 32 printable ASCII characters; unnamed outputs give 4-character ``?WQ`` rows.
+        state: ``?WQ`` letter from :data:`OUTPUT_STATES`.
+
     Raises:
-        ValueError: If the selector is not 3 digits 001-999 or ``D01``-``D96``, or the name is invalid.
+        ValueError: If the selector is outside those ranges, or the name or state is invalid.
     """
 
     selector: str
     name: str = ""
+    state: str = "O"
 
     def __post_init__(self) -> None:
         """Validate the output."""
-        digits = self.selector[1:] if self.selector[:1] == "D" else self.selector
-        width, high = (2, 96) if self.selector[:1] == "D" else (3, 999)
-        if len(digits) != width or not (digits.isascii() and digits.isdigit()):
-            raise ValueError("output selector must be 001-999 or D01-D96")
-        _check_range("output", int(digits), 1, high)
+        door = self.selector[:1] == "D"
+        digits = self.selector[1:] if door else self.selector
+        if len(digits) != (2 if door else 3) or not (digits.isascii() and digits.isdigit()):
+            raise ValueError("output selector must be 3 digits or D + 2 digits")
+        ranges = ((1, 96),) if door else _OUTPUT_RANGES
+        if not any(low <= int(digits) <= high for low, high in ranges):
+            raise ValueError("output selector is outside the panel's output ranges")
         _check_name(self.name)
+        if len(self.state) != 1 or self.state not in OUTPUT_STATES:
+            raise ValueError("unknown output state letter")
 
 
 DEFAULT_AREAS: Final = (FakeArea(1, "PERIMETER"), FakeArea(2, "INTERIOR"))

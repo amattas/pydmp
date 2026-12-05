@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from typing import Final, Self, final
 
 from .frames import reply, split_requests
+from .pages import EMPTY_WB, wa_page, wb_pages, wq_page
 from .scenario import Scenario
 
 _HOST: Final = "127.0.0.1"
@@ -26,6 +27,8 @@ class _Session:
 
     writer: asyncio.StreamWriter
     logged_in: bool = False
+    wb_pages: deque[str] | None = None
+    """Pages left in the current ``?WB`` scan; ``None`` once ``*WB-`` was sent."""
 
 
 _Bodies = list[str] | None
@@ -293,5 +296,36 @@ class FakePanel:
         del session, body
         return ["*H"]
 
+    def _zones(self, session: _Session, body: str) -> _Bodies:
+        if len(body) > 3:
+            pages = wb_pages(self.scenario, body[3:])
+            if pages is None:
+                return ["--"]
+            session.wb_pages = deque(pages)
+        if not session.wb_pages:
+            session.wb_pages = None
+            return [EMPTY_WB]
+        return [session.wb_pages.popleft()]
 
-_HANDLERS: Final[dict[str, _Handler]] = {"!V2": FakePanel._login, "!V0": FakePanel._logout, "!H": FakePanel._keep_alive}
+    def _cursor_query(self, session: _Session, body: str) -> _Bodies:
+        if session.wb_pages is not None:
+            # Framing/Session: ?WA, ?WB and ?WX share per-session cursor state.
+            self._violate(f"{body[:3]} sent inside a ?WB scan (before its *WB-)")
+        page = wa_page(self.scenario, body[3:]) if body[:3] == "?WA" else None
+        return [page] if page is not None else ["--"]
+
+    def _outputs(self, session: _Session, body: str) -> _Bodies:
+        del session
+        page = wq_page(self.scenario, body[3:])
+        return [page] if page is not None else ["--"]
+
+
+_HANDLERS: Final[dict[str, _Handler]] = {
+    "!V2": FakePanel._login,
+    "!V0": FakePanel._logout,
+    "!H": FakePanel._keep_alive,
+    "?WB": FakePanel._zones,
+    "?WA": FakePanel._cursor_query,
+    "?WX": FakePanel._cursor_query,
+    "?WQ": FakePanel._outputs,
+}

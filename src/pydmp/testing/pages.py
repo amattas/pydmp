@@ -1,0 +1,116 @@
+"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+
+Interpretations where the reference is approximate or unconfirmed:
+
+- ``?WB`` pages split at 11 records and at group boundaries (the 24-hour phase, then each area); the
+  "about 144 bytes" page budget is not modelled. An area header is not repeated on the area's next
+  page. 24-hour-class zones are listed only in the ``f=Y`` phase.
+- ``?WA`` flags that are not set are ``-`` (unwritten reply-buffer bytes), not ``N``.
+- ``?WQ`` re-sent with the last selector restarts at that selector, so its first row repeats (open
+  item 4 **[bench]**), as are the ``?WB`` end page and ``?WA`` listing a zone-less area.
+"""
+
+from typing import Final
+
+from .frames import page
+from .scenario import ZONE_TYPES_24H, FakeArea, FakeOutput, FakeZone, Scenario
+
+EMPTY_WB: Final = page("WB", (), "-")
+"""``*WB-``: the only end-of-list signal of a ``?WB`` scan."""
+
+_WB_RECORDS: Final = 11
+_WA_ROWS: Final = 10
+_WQ_ROWS: Final = 11
+
+
+def _digits(text: str, width: int) -> int | None:
+    return int(text) if len(text) == width and text.isascii() and text.isdigit() else None
+
+
+def _zone_record(zone: FakeZone) -> str:
+    return f"L{zone.number:03d}{zone.status}{zone.name}"
+
+
+def _area_header(area: FakeArea) -> str:
+    return f"A{area.number:03d}{'A' if area.armed else 'D'}{area.name}"
+
+
+def wb_pages(scenario: Scenario, args: str) -> list[str] | None:
+    """Render the whole ``?WB<aa|**><f><zzz>`` scan as page bodies, end page excluded.
+
+    Args:
+        scenario: Panel state.
+        args: The seed arguments after ``?WB``.
+
+    Returns:
+        The data pages in order (empty for ``zzz`` = ``000`` or a non-numeric zone), or ``None`` when
+        the area selector is malformed.
+    """
+    area_filter = None if args[:2] == "**" else _digits(args[:2], 2)
+    start = _digits(args[3:], 3)
+    if args[:2] != "**" and area_filter is None:
+        return None
+    if not start:
+        return []
+    zones = sorted((zone for zone in scenario.zones if zone.number >= start), key=lambda zone: zone.number)
+    groups = [[_zone_record(zone) for zone in zones if zone.zone_type in ZONE_TYPES_24H]] if args[2:3] == "Y" else []
+    for area in sorted(scenario.areas, key=lambda area: area.number):
+        listed = [zone for zone in zones if zone.area == area.number and zone.zone_type not in ZONE_TYPES_24H]
+        if listed and area_filter in {None, area.number}:
+            groups.append([_area_header(area), *(_zone_record(zone) for zone in listed)])
+    return [page("WB", group[i : i + _WB_RECORDS], "-") for group in groups for i in range(0, len(group), _WB_RECORDS)]
+
+
+def wa_page(scenario: Scenario, args: str) -> str | None:
+    """Render ``?WA<aa>``: up to 10 areas from ``aa`` + ``--``.
+
+    Args:
+        scenario: Panel state.
+        args: The arguments after ``?WA``.
+
+    Returns:
+        The page body, or ``None`` when ``aa`` is not 2 digits (there is no bare ``?WA``).
+    """
+    start = _digits(args, 2)
+    if start is None:
+        return None
+    areas = sorted((area for area in scenario.areas if area.number >= start), key=lambda area: area.number)
+    return page("WA", (_area_row(area) for area in areas[:_WA_ROWS]), "--")
+
+
+def _area_row(area: FakeArea) -> str:
+    status = ("B" if area.burglary else "Y") if area.armed else "N"
+    flags = "".join("Y" if flag else "-" for flag in (area.alarm, area.schedule, area.late))
+    return f"{area.number:02d}{status}{flags}{area.name}"
+
+
+def _walk_key(selector: str) -> tuple[int, int]:
+    return (1, int(selector[1:])) if selector[:1] == "D" else (0, int(selector))
+
+
+def wq_page(scenario: Scenario, args: str) -> str | None:
+    """Render ``?WQ<sss|Dnn>``: up to 11 outputs from the selector inclusive, in walk order + ``---``.
+
+    Args:
+        scenario: Panel state.
+        args: The arguments after ``?WQ``.
+
+    Returns:
+        The page body (``*WQ---`` for bare ``?WQ`` and ``?WQ000``), or ``None`` for a malformed
+        selector.
+    """
+    if args in {"", "000"}:
+        return page("WQ", (), "---")
+    door = args[:1] == "D"
+    if _digits(args[1:] if door else args, 2 if door else 3) is None:
+        return None
+    start = _walk_key(args)
+    outputs = sorted(
+        (output for output in scenario.outputs if _walk_key(output.selector) >= start),
+        key=lambda output: _walk_key(output.selector),
+    )
+    return page("WQ", (_output_row(output) for output in outputs[:_WQ_ROWS]), "---")
+
+
+def _output_row(output: FakeOutput) -> str:
+    return f"{output.selector}{output.state}{output.name}"

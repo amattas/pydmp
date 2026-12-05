@@ -1,16 +1,27 @@
 """Control verbs: arm, set-output and zone bypass/restore."""
 
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING
 
 import click
 import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.exceptions import DMPConnectionError, DMPOutputError
-from pydmp.protocol import DMPProtocol
-from pydmp.wire.spec import Request
-from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
+from pydmp.cli._runner import EXIT_CODES
+from pydmp.exceptions import DMPOutputError, DMPZoneError
+from pydmp.testing import Scenario
+from pydmp.wire.codes import NakCode
+from pydmp.wire.replies import Nak
+from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+
+if TYPE_CHECKING:
+    from pydmp.testing import FakePanel
+
+# The CLI config's remote key "K", as the panel compares it (Login !V2: right-padded to 8 bytes).
+_CLI_PANEL = Scenario(key="K".ljust(8))
 
 
 class _Out:
@@ -35,26 +46,7 @@ class _Out:
 
 
 class _Panel(MinimalPanel):
-    """Fake panel that routes bypass/restore NAK responses through the real
-    DMPProtocol.decode_response(), so tests exercise the genuine NAK-detail path
-    (PYDMP-023) rather than a stubbed `last_nak_detail`.
-    """
-
-    #: Set True on a subclass/instance to make `_send_command` return a genuine NAK.
-    nak = False
-
-    def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-        super().__init__(port, timeout)
-        self._protocol = DMPProtocol("1")
-
-    async def _send_command(self, request: Request) -> PanelResponse:
-        # Zone bypass / reset !X !Y: success is bare +X/+Y, failure -XU/-YU; a reply carries
-        # STX @ SP AAAAA (five characters after the space).
-        letter = request.body[1]
-        assert letter in "XY"
-        token = f"-{letter}U" if self.nak else f"+{letter}"
-        raw = ("\x02@     1" + token + "\r").encode()
-        return self._protocol.decode_response(raw)
+    """Fake panel whose outputs record the method run."""
 
     async def get_output(self, n: int) -> _Out:
         return _Out(n)
@@ -62,7 +54,7 @@ class _Panel(MinimalPanel):
 
 class _FailingOut(_Out):
     async def turn_on(self) -> None:
-        raise DMPOutputError("fail")
+        raise DMPOutputError("set_output", Nak(NakCode.Q))
 
 
 class _FailingOutputPanel(_Panel):
@@ -70,6 +62,7 @@ class _FailingOutputPanel(_Panel):
         return _FailingOut(n)
 
 
+_OUTPUT_REFUSED = "set_output refused by panel (-Q): Unable to send output command."
 _OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
 
 
@@ -144,7 +137,13 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
             {"ok": True, "action": "output", "output": 2, "mode": "off"},
             id="json-off",
         ),
-        pytest.param(_FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": "fail"}, id="json-error"),
+        pytest.param(
+            _FailingOutputPanel,
+            ["1", "on", "--json"],
+            EXIT_CODES[DMPOutputError],
+            {"ok": False, "error": _OUTPUT_REFUSED, "code": "Q"},
+            id="json-error",
+        ),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
         # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
         pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 1", id="bad-parameter"),
@@ -174,70 +173,49 @@ def test_cli_set_output(
         assert expected in r.output
 
 
-@pytest.mark.parametrize("as_json", [False, True])
-@pytest.mark.parametrize(("command", "done"), [("set-zone-bypass", "bypassed"), ("set-zone-restore", "restored")])
-def test_cli_zone_bypass_restore_ack(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, done: str, *, as_json: bool
-) -> None:
-    """ACK path (no NAK) succeeds for both bypass and restore, text and JSON."""
-    cfg = cli_cfg()
-    cli_panel(_Panel)  # nak=False by default
-    args = ["-c", str(cfg), command, "5"] + (["--json"] if as_json else [])
-    res = CliRunner().invoke(cli.cli, args)
-    assert res.exit_code == 0
-    if as_json:
-        assert json.loads(res.output) == {"ok": True, "action": command, "zone": 5}
-    else:
-        assert done in res.output
-
-
-class _NakPanel(_Panel):
-    nak = True
-
-
-class _SendFailsPanel(_Panel):
-    async def _send_command(self, request: Request) -> PanelResponse:
-        del request
-        raise DMPConnectionError("boom")
-
-
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
 @pytest.mark.parametrize(
-    ("panel", "command", "message"),
+    ("command", "reply", "exit_code", "expected"),
     [
-        (_NakPanel, "set-zone-bypass", "Panel NAK (-XU): bypass zone 5 (undefined)"),
-        (_NakPanel, "set-zone-restore", "Panel NAK (-YU): restore zone 5 (undefined)"),
-        # A send failure is not a NAK: it keeps Zone's own message.
-        (_SendFailsPanel, "set-zone-bypass", "Failed to bypass zone 5: boom"),
+        pytest.param("set-zone-bypass", "+X", 0, {"ok": True, "action": "set-zone-bypass", "zone": 5}, id="bypass-ack"),
+        pytest.param(
+            "set-zone-restore", "+Y", 0, {"ok": True, "action": "set-zone-restore", "zone": 5}, id="restore-ack"
+        ),
+        pytest.param(
+            "set-zone-bypass",
+            "-XU",
+            EXIT_CODES[DMPZoneError],
+            {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"},
+            id="bypass-nak",
+        ),
+        pytest.param(
+            "set-zone-restore",
+            "-YU",
+            EXIT_CODES[DMPZoneError],
+            {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone.", "code": "YU"},
+            id="restore-nak",
+        ),
+        pytest.param("set-zone-bypass", "+X", 0, "Zone 5 bypassed", id="bypass-ack-text"),
+        pytest.param("set-zone-restore", "+Y", 0, "Zone 5 restored", id="restore-ack-text"),
     ],
 )
-def test_cli_zone_bypass_restore_nak_json(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, panel: type[_Panel], command: str, message: str
+def test_cli_zone_bypass_restore(
+    fake_panel: FakePanel,
+    cli_cfg: ConfigFactory,
+    *,
+    command: str,
+    reply: str,
+    exit_code: int,
+    expected: str | dict[str, object],
 ) -> None:
-    """NAK path is decoded via the real DMPProtocol.decode_response() and the
-    '(-XU)'/'(undefined)' detail rendering in cli/control.py is exercised genuinely
-    (PYDMP-023), not through a stubbed last_nak_detail.
-    """
-    cfg = cli_cfg()
-    cli_panel(panel)
-    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5", "--json"])
-    assert res.exit_code == 1
-    assert json.loads(res.output) == {"ok": False, "error": message}
-
-
-def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """Restore failure with a stubbed NAK detail exercises the text-mode error path."""
-    cfg = cli_cfg()
-
-    class P2(_Panel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
-            self._protocol.last_nak_detail = "YU"  # the !Y (restore) NAK token
-
-        async def _send_command(self, request: Request) -> str:
-            del request
-            return "NAK"
-
-    cli_panel(P2)
-    r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
-    assert r2.exit_code == 1
-    assert "Error: Panel NAK (-YU): restore zone 9 (undefined)" in r2.output
+    """The real panel over the fake: the reply token decides the outcome, decoded on the genuine path."""
+    fake_panel.script("!X005" if "bypass" in command else "!Y005", reply)
+    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
+    as_json = isinstance(expected, dict)
+    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5"] + (["--json"] if as_json else []))
+    assert res.exit_code == exit_code
+    if isinstance(expected, dict):
+        assert json.loads(res.output) == expected
+    else:
+        assert expected in res.output

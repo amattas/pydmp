@@ -11,7 +11,7 @@ from typing import Final
 
 import yaml
 
-from ..const.protocol import DEFAULT_PORT
+from .. import DEFAULT_PORT
 
 DEFAULT_TIMEOUT: Final = 10.0
 _INVALID_SHAPE: Final = (

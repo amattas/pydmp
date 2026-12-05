@@ -7,25 +7,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-import pytest
-
-from pydmp.panel import DMPPanel
-from pydmp.protocol import (
-    DMPProtocol,
-    OutputsResponse,
-    StatusResponse,
-    UserCodesResponse,
-    UserProfilesResponse,
-)
-from pydmp.transport import DMPTransport
 from pydmp.user import UserCode
 
 if TYPE_CHECKING:
-    from pydmp.wire.spec import Request
+    from pydmp.panel import DMPPanel
 
 ConfigFactory = Callable[..., Path]
 CliPanel = Callable[[type[object]], None]
-PanelResponse = str | StatusResponse | OutputsResponse | UserCodesResponse | UserProfilesResponse | None
 
 
 class FakeReader:
@@ -67,12 +55,12 @@ class FakeWriter:
 
 def as_stream_reader(fake: FakeReader) -> asyncio.StreamReader:
     """Cast a structurally compatible fake at a stream-reader boundary."""
-    return cast(asyncio.StreamReader, fake)
+    return cast("asyncio.StreamReader", fake)
 
 
 def as_stream_writer(fake: FakeWriter) -> asyncio.StreamWriter:
     """Cast a structurally compatible fake at a stream-writer boundary."""
-    return cast(asyncio.StreamWriter, fake)
+    return cast("asyncio.StreamWriter", fake)
 
 
 def frame_with_header(account: bytes, z_body: bytes) -> bytes:
@@ -81,31 +69,9 @@ def frame_with_header(account: bytes, z_body: bytes) -> bytes:
     return header + account + z_body + b"\r"
 
 
-def cast_transport(fake: object) -> DMPTransport:
-    """Cast a structurally compatible test transport at an injection boundary."""
-    return cast(DMPTransport, fake)
-
-
-def cast_protocol(fake: object) -> DMPProtocol:
-    """Cast a structurally compatible test protocol at an injection boundary."""
-    return cast(DMPProtocol, fake)
-
-
 def cast_panel(fake: object) -> DMPPanel:
     """Cast a structurally compatible test panel at an injection boundary."""
-    return cast(DMPPanel, fake)
-
-
-def install_fake_transport(
-    monkeypatch: pytest.MonkeyPatch,
-    fake_transport_cls: type[object],
-    fake_protocol_cls: type[object],
-) -> None:
-    """Patch pydmp.panel transport/protocol classes with test doubles."""
-    import pydmp.panel as panel_mod
-
-    monkeypatch.setattr(panel_mod, "DMPTransport", fake_transport_cls)
-    monkeypatch.setattr(panel_mod, "DMPProtocol", fake_protocol_cls)
+    return cast("DMPPanel", fake)
 
 
 def make_user_code(
@@ -138,7 +104,3 @@ class MinimalPanel:
 
     async def disconnect(self) -> None:
         return None
-
-    async def _send_command(self, request: Request) -> PanelResponse:
-        del request
-        return "ACK"

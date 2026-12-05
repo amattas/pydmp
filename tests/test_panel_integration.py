@@ -1,57 +1,37 @@
 """Integration-flavored panel behaviors: keepalive lifecycle, status-server
 attach/detach, check_code caching paths, and paginated fetch loops."""
 
+from __future__ import annotations
+
 import asyncio
-from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp.const.events import DMPEventType
+from pydmp.crypto import DMPCrypto
+from pydmp.exceptions import DMPConnectionError
 from pydmp.panel import DMPPanel
-from pydmp.profile import UserProfile
-from pydmp.protocol import (
-    UserCodesResponse,
-    UserProfilesResponse,
-)
 from pydmp.status_server import S3Message
-from pydmp.user import UserCode as ProtoUserCode
-from pydmp.wire.spec import Request
-from tests.fakes import cast_protocol, cast_transport, make_user_code
+from tests.fakes import make_user_code
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from pydmp.testing import FakePanel
+    from pydmp.user import UserCode as ProtoUserCode
 
 
-class _DummyProtocol:
-    account_number = "    1"
-
-    def decode_response(self, data: bytes) -> None:
-        del data
-        return None
-
-
-class _DummyTransport:
-    def __init__(self) -> None:
-        self.is_connected = True
-        self.sent: list[bytes] = []
-
-    async def send_and_receive(self, data: bytes) -> bytes:
-        self.sent.append(bytes(data))
-        return b""  # no response expected
-
-
-async def test_keepalive_start_stop() -> None:
+async def test_keepalive_start_stop(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     # Starting twice leaves one live loop, so exactly one keep-alive goes out
     # inside the first (clamped 1 s) interval; stop clears the task.
-    p = DMPPanel()
-    p._protocol = cast_protocol(_DummyProtocol())
-    conn = _DummyTransport()
-    p._connection = cast_transport(conn)
-
-    await p.start_keepalive(interval=0.01)
-    await p.start_keepalive(interval=0.01)
+    await connected_panel.start_keepalive(interval=0.01)
+    await connected_panel.start_keepalive(interval=0.01)
     await asyncio.sleep(0.05)
-    assert conn.sent == [b"@    1!H\r"]
+    assert fake_panel.requests[1:] == (b"@    1!H\r",)
 
-    await p.stop_keepalive()
-    assert p._keepalive_task is None
+    await connected_panel.stop_keepalive()
+    assert connected_panel._keepalive_task is None
 
 
 async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -81,7 +61,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     class _Evt:
         category = DMPEventType.USER_CODES
 
-    monkeypatch.setattr("pydmp.panel.parse_s3_message", lambda msg: _Evt())
+    monkeypatch.setattr("pydmp.panel.events.parse_s3_message", lambda msg: _Evt())
 
     s = Srv()
     p.attach_status_server(s)
@@ -93,7 +73,7 @@ async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> N
     assert refreshed["count"] == 1
 
     # Detach unknown does nothing
-    p.detach_status_server(object())
+    p.detach_status_server(Srv())
     # Detach registered
     p.detach_status_server(s)
     assert s._cbs == []
@@ -169,72 +149,79 @@ async def test_check_code_cached_short_circuit_during_concurrent_refresh(
     assert p._user_cache_by_code["1234"] is new
 
 
-def _uc(num: str) -> ProtoUserCode:
-    return ProtoUserCode(
-        number=num,
-        code="1234",
-        pin="",
-        profiles=("001", "002", "003", "004"),
-        temp_date="010125",
-        exp_date="0900",
-        name=f"U{num}",
-    )
+def _user_row(number: str) -> str:
+    # ?P= row, v191+ layout: number, code and PIN (unused digits F), four profiles, expiration date,
+    # "----", active/flags, start date, name (obfuscated per row).
+    plain = number + "1234FFFFFFFF" + "1111FF" + "001002003004" + "010122" + "----" + "YNN" + "000000" + f"U{number}"
+    return DMPCrypto(1, "ABCD1234").encrypt_string(plain)
 
 
-def _prof(num: str) -> UserProfile:
-    return UserProfile(
-        number=num,
-        areas_mask="C3000000",
-        access_areas_mask="C3000000",
-        output_group="001",
-        menu_options="MENUOPTS",
-        rearm_delay="005",
-        name=f"P{num}",
-    )
+def _profile_row(number: str) -> str:
+    return number + "C3000000" + "C3000000" + "001" + "MENUOPTS" + " " * 16 + "005" + f"P{number}"
 
 
-def _page(panel_method: str, number: str | None) -> UserCodesResponse | UserProfilesResponse:
-    """One reply page: a single row ``number``, or no row when ``None``; ``----`` fills every reply."""
-    if panel_method == "get_user_codes":
-        return UserCodesResponse(users=[_uc(number)] if number else [], has_more=True, last_number=number)
-    return UserProfilesResponse(profiles=[_prof(number)] if number else [], has_more=True, last_number=number)
+_USERS: Final = ("get_user_codes", "*P=", _user_row)
+_PROFILES: Final = ("get_user_profiles", "*U", _profile_row)
 
 
 @pytest.mark.parametrize(
-    ("panel_method", "pages", "sent"),
+    ("method", "pages"),
     [
-        # "?P=<NNNN>" / "?U<NNN>": loop ?P=<last+1> / ?U<last+1> until a reply has no row.
-        pytest.param("get_user_codes", ["001", "002", None], ["?P=0000", "?P=0002", "?P=0003"], id="user_codes"),
-        pytest.param("get_user_profiles", ["001", "002", None], ["?U000", "?U002", "?U003"], id="user_profiles"),
-        # ... or last = 9999 (users) / last >= 100 (profiles), so a page ending at 99 still asks for 100.
-        pytest.param("get_user_codes", ["9998", "9999"], ["?P=0000", "?P=9999"], id="codes-last-9999"),
-        pytest.param("get_user_profiles", ["099", "100"], ["?U000", "?U100"], id="profiles-last-99"),
-        # A page number below the page start (corrupt or hostile reply) ends the scan cleanly.
-        pytest.param("get_user_codes", ["-05"], ["?P=0000"], id="codes-negative-last"),
-        pytest.param("get_user_profiles", ["-05"], ["?U000"], id="profiles-negative-last"),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("0001",)), ("?P=0002", ("0002",)), ("?P=0003", ())),
+            id="user_codes: empty page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("001",)), ("?U002", ("002",)), ("?U003", ())),
+            id="user_profiles: empty page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("099",)), ("?U100", ("100",))),
+            id="user_profiles: 100 is the last",
+        ),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("9998",)), ("?P=9999", ("9999",))),
+            id="user_codes: 9999 is the last",
+        ),
+        pytest.param(
+            _USERS,
+            (("?P=0000", ("0050",)), ("?P=0051", ("0010",))),
+            id="user_codes: backwards page ends",
+        ),
+        pytest.param(
+            _PROFILES,
+            (("?U000", ("0\xb21",)),),
+            id="user_profiles: non-ASCII digit ends",
+        ),
     ],
 )
 async def test_get_user_codes_and_profiles_pagination(
-    monkeypatch: pytest.MonkeyPatch, panel_method: str, pages: list[str | None], sent: list[str]
+    fake_panel: FakePanel,
+    connected_panel: DMPPanel,
+    *,
+    method: tuple[str, str, Callable[[str], str]],
+    pages: tuple[tuple[str, tuple[str, ...]], ...],
 ) -> None:
-    # Merge of test_panel_commands.py::test_get_user_codes_pagination and
-    # test_panel_send_sequences.py::test_get_user_profiles_pagination:
-    # the paging loop, parameterized over entity type and page numbers.
-    p = DMPPanel()
+    # ?P=<NNNN> / ?U<NNN>: re-send ?P=<last+1> / ?U<last+1> until a page has no rows, the last number is
+    # at the top of the range (profiles 000-100), or (a corrupt reply) the page ends below its start.
+    panel_method, root, row = method
+    for request, numbers in pages:
+        fake_panel.script(request, root + "".join(row(number) + "\x1e" for number in numbers) + "----")
+    results = await getattr(connected_panel, panel_method)()
+    assert [r.number for r in results] == [number for _, numbers in pages for number in numbers]
+    assert [r[6:-1].decode() for r in fake_panel.requests[1:]] == [request for request, _ in pages]
 
-    class _Conn:
-        is_connected = True
 
-    p._connection = cast_transport(_Conn())
-    replies = [_page(panel_method, number) for number in pages]
-    bodies: list[str] = []
-
-    async def fake_send(self: DMPPanel, request: Request) -> UserCodesResponse | UserProfilesResponse:
-        del self
-        bodies.append(request.body)
-        return replies[min(len(bodies), len(replies)) - 1]
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-    results = await getattr(p, panel_method)()
-    assert bodies == sent
-    assert [r.number for r in results] == [number for number in pages if number]
+async def test_get_user_codes_disconnect_mid_walk_raises(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    # ?P=<NNNN>: a disconnect() while a page is in flight fails the walk; the pages read so far never pass
+    # for the whole user set (check_code would cache it).
+    fake_panel.script("?P=0000", "*P=" + _user_row("0001") + "\x1e----")
+    walk = asyncio.create_task(connected_panel.get_user_codes())
+    await asyncio.sleep(0)  # the walk sends ?P=0000 and waits for its reply
+    await connected_panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await walk

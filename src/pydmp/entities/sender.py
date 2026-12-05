@@ -1,0 +1,37 @@
+"""What a handle needs from its panel."""
+
+from typing import Protocol
+
+from ..model.results import ArmResult
+
+
+class CommandSender(Protocol):
+    """The panel commands an entity handle delegates to (``DMPPanel`` implements them)."""
+
+    async def arm_areas(
+        self,
+        area_numbers: list[int] | tuple[int, ...],
+        bypass_faulted: bool = False,  # noqa: FBT001, FBT002 - DMPPanel's 1.x call shape
+        force_arm: bool = False,  # noqa: FBT001, FBT002 - DMPPanel's 1.x call shape
+        instant: bool | None = None,  # noqa: FBT001 - DMPPanel's 1.x call shape
+    ) -> ArmResult:
+        """Arm areas (``!C``)."""
+        ...
+
+    async def disarm_areas(self, area_numbers: list[int] | tuple[int, ...]) -> None:
+        """Disarm areas (``!O``)."""
+
+    async def bypass_zone(self, zone: int) -> None:
+        """Bypass a zone (``!X``)."""
+
+    async def restore_zone(self, zone: int) -> None:
+        """Restore a zone (``!Y``)."""
+
+    async def set_output(self, output: int, mode: str) -> None:
+        """Set an output (``!Q``)."""
+
+    async def update_status(self) -> None:
+        """Refresh area and zone state from the panel."""
+
+    async def update_output_status(self) -> None:
+        """Refresh output state from the panel."""

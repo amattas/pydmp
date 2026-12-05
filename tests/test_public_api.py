@@ -10,6 +10,8 @@ together with a ``docs/guide/migration.md`` entry.
 
 import importlib
 import inspect
+import pickle
+import typing
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -18,7 +20,18 @@ import pytest
 
 from pydmp import Area, DMPPanel, S3Message, Zone, parse_s3_message
 from pydmp.const.events import DMPEventType
-from pydmp.exceptions import DMPConnectionError, DMPError
+from pydmp.exceptions import (
+    DMPAreaError,
+    DMPArmRefusedError,
+    DMPCommandError,
+    DMPCommandNAKError,
+    DMPConnectionError,
+    DMPError,
+    DMPZoneError,
+)
+from pydmp.model.results import ArmResult, FaultedZone
+from pydmp.wire.codes import NakCode
+from pydmp.wire.replies import Nak
 
 type Call = tuple[str, tuple[object, ...], dict[str, object]]
 
@@ -40,6 +53,7 @@ class ApiRow:
     values: tuple[tuple[str, object], ...] = ()
     bases: tuple[type, ...] = ()
     members: tuple[str, ...] = ()
+    returns: tuple[tuple[str, object], ...] = ()
 
 
 async def _callback(*_: object) -> None:
@@ -73,6 +87,9 @@ _PANEL_AWAITED: Final = frozenset(
         "get_areas",
         "arm_areas",
         "disarm_areas",
+        "bypass_zone",
+        "restore_zone",
+        "set_output",
     }
 )
 
@@ -90,8 +107,12 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_areas"),
             _call("arm_areas", [1, 2, 3], instant=True),
             _call("disarm_areas", [1, 2, 3]),
+            _call("bypass_zone", 5),
+            _call("restore_zone", 5),
+            _call("set_output", 1, "S"),
         ),
         awaited=_PANEL_AWAITED,
+        returns=(("arm_areas", ArmResult),),
         attrs=("is_connected",),
         values=(("_zones", {}),),
     ),
@@ -156,7 +177,48 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
     ApiRow("pydmp:DMPAuthenticationError", bases=(DMPConnectionError,)),
     ApiRow("pydmp.exceptions:DMPConnectionError", bases=(DMPError,)),
     ApiRow("pydmp.exceptions:DMPError", bases=(Exception,)),
-    ApiRow("pydmp.exceptions:DMPZoneError", bases=(DMPError,)),
+    ApiRow(
+        "pydmp.exceptions:DMPZoneError",
+        make=lambda: DMPZoneError("bypass_zone", Nak(NakCode.XU)),
+        attrs=("command", "reply", "code", "text"),
+        values=(("command", "bypass_zone"), ("code", NakCode.XU), ("text", "Unused zone.")),
+        bases=(DMPCommandNAKError,),
+    ),
+    ApiRow("pydmp.exceptions:DMPCommandNAKError", bases=(DMPCommandError,)),
+    ApiRow("pydmp.exceptions:DMPCommandError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPCommandRejectedError", bases=(DMPCommandError,)),
+    ApiRow("pydmp.exceptions:DMPAreaError", bases=(DMPCommandNAKError,)),
+    ApiRow("pydmp.exceptions:DMPOutputError", bases=(DMPCommandNAKError,)),
+    ApiRow(
+        "pydmp.exceptions:DMPArmRefusedError",
+        make=lambda: DMPArmRefusedError("arm", Nak(NakCode.CS, (FaultedZone(zone=3, name="HALL"),))),
+        values=(("faulted_zones", (FaultedZone(zone=3, name="HALL"),)), ("code", NakCode.CS)),
+        bases=(DMPAreaError,),
+    ),
+    ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
+    # 2.0 top-level names (migration: reply model): DEFAULT_PORT moved from pydmp.const.protocol.
+    ApiRow("pydmp:DEFAULT_PORT", make=lambda: importlib.import_module("pydmp").DEFAULT_PORT, values=(("real", 2011),)),
+    *(
+        ApiRow(f"pydmp:{name}")
+        for name in (
+            "ArmResult",
+            "FaultedZone",
+            "AuthFailure",
+            "NakCode",
+            "DMPError",
+            "DMPCommandError",
+            "DMPCommandNAKError",
+            "DMPCommandRejectedError",
+            "DMPSessionExpiredError",
+            "DMPArmRefusedError",
+            "DMPAreaError",
+            "DMPZoneError",
+            "DMPOutputError",
+            "DMPInvalidResponseError",
+            "DMPInvalidParameterError",
+            "DMPTimeoutError",
+        )
+    ),
     ApiRow(
         "pydmp:DMPPanelSync",
         calls=(
@@ -221,5 +283,12 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
         actual = getattr(subject, attr)
         assert actual == expected, (attr, actual)
         assert isinstance(actual, type(expected)), (attr, type(actual))
+    if isinstance(subject, BaseException):
+        # pickle and copy rebuild an exception from its reduce value (multiprocessing, xdist).
+        clone = pickle.loads(pickle.dumps(subject))  # noqa: S301 - round-trips a locally built exception
+        assert type(clone) is type(subject)
+        assert [(attr, getattr(clone, attr)) for attr, _ in row.values] == list(row.values)
     assert all(issubclass(target, base) for base in row.bases)
     assert set(row.members) <= set(getattr(target, "__members__", {}))
+    for member, annotation in row.returns:
+        assert typing.get_type_hints(getattr(target, member))["return"] is annotation, member

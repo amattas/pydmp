@@ -102,7 +102,32 @@ pydmp listen --json --duration 10 | jq
 ```
 
 ## Notes
-- Once the config file has loaded, every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits 1; the panel is always disconnected, and `Ctrl+C` stops `listen` cleanly. A config file that exists but cannot be read, parsed or understood prints `Error: …` as text (even with `--json`) and exits 1; usage errors exit 2.
+- Once the config file has loaded, every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits with the code for the failure (see [Exit codes](#exit-codes)); a panel refusal also carries its status token as `code`, e.g. `{"ok": false, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"}`. The panel is always disconnected, and `Ctrl+C` stops `listen` cleanly. A config file that exists but cannot be read, parsed or understood prints `Error: …` as text (even with `--json`) and exits 1; usage errors exit 2.
 - The CLI uses the same async APIs. Commands serialize on a single connection with built-in rate limiting.
 - Some panels accept a blank/placeholder key for `!V2` auth; otherwise configure a valid `remote_key`.
 - Only user-code replies (`*P=`) are obfuscated; normal commands/status are plain ASCII.
+
+## Exit codes
+
+| Code | Meaning |
+|-----:|---------|
+| 0 | Success |
+| 1 | Any other failure: a config error, an unexpected error, or a `DMPError` subclass without its own code |
+| 2 | Usage error (click), never a library error |
+| 3 | `DMPConnectionError` |
+| 4 | `DMPAuthenticationError` |
+| 5 | `DMPSessionExpiredError` (the panel answered `+V`: session not logged in) |
+| 6 | `DMPTimeoutError` |
+| 7 | `DMPProtocolError` |
+| 8 | `DMPInvalidResponseError` |
+| 9 | `DMPCommandError` |
+| 10 | `DMPCommandRejectedError` (the panel answered `--`) |
+| 11 | `DMPCommandNAKError` |
+| 12 | `DMPAreaError` |
+| 13 | `DMPArmRefusedError` (faulted zones stopped the arm) |
+| 14 | `DMPZoneError` |
+| 15 | `DMPOutputError` |
+| 16 | `DMPInvalidParameterError` |
+
+The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
+renumbered; new exception classes get new codes.

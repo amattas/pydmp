@@ -1,58 +1,34 @@
+from __future__ import annotations
+
 import asyncio
-from collections.abc import Coroutine
-from typing import TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast
 
 import pytest
 
-from pydmp.area import Area, AreaSync
+from pydmp import Area, AreaSync, Output, OutputSync, Zone, ZoneSync
 from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
-    DMPAreaError,
     DMPInvalidParameterError,
-    DMPOutputError,
-    DMPZoneError,
 )
-from pydmp.output import Output, OutputSync
 from pydmp.panel import DMPPanel
-from pydmp.panel_sync import DMPPanelSync
-from pydmp.wire.spec import Request
-from pydmp.zone import Zone, ZoneSync
-from tests.fakes import PanelResponse, cast_panel, cast_transport
+from tests.fakes import cast_panel
+
+if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
+    from pydmp.panel_sync import DMPPanelSync
+    from pydmp.testing import FakePanel
 
 T = TypeVar("T")
 EntityClass = type[Area] | type[Zone] | type[Output]
 SyncEntityClass = type[AreaSync] | type[ZoneSync] | type[OutputSync]
 
 
-class FakeConnection:
-    """Fake panel connection used by the integration-style tests."""
-
-    def __init__(self, response_map: dict[str, PanelResponse] | None = None) -> None:
-        self.is_connected = True
-        self.calls: list[str] = []
-        self.response_map = response_map or {}
-        self.host = "h"
-        self.port = 0
-        self.account = "a"
-
-    async def send_command(self, request: Request) -> PanelResponse:
-        self.calls.append(request.body)
-        return self.response_map.get(request.body, "ACK")
-
-    async def keep_alive(self) -> None:
-        self.calls.append("!H")
-
-
 class _FakePanel:
-    """Fake panel exposing the minimal surface used by Area/Zone/Output."""
+    """Fake panel exposing the status refresh ``get_state`` uses."""
 
-    def __init__(self, reply: str = "ACK") -> None:
-        self.reply = reply
+    def __init__(self) -> None:
         self.updated = False
-
-    async def _send_command(self, request: Request) -> str:
-        del request
-        return self.reply
 
     async def update_status(self) -> None:
         self.updated = True
@@ -71,7 +47,7 @@ class _SyncPanel:
 
 
 @pytest.mark.parametrize(
-    "entity_cls,valid_number,invalid_number",
+    ("entity_cls", "valid_number", "invalid_number"),
     [
         (Area, 1, 0),
         (Zone, 5, 0),
@@ -94,18 +70,19 @@ async def test_entity_constructor_validation_and_state_updates(
 
     e = entity_cls(p, valid_number, name="Orig", state="D")
     e.update_state("X", name="Updated")
-    assert e.name == "Updated" and e.state == "X"
+    assert e.name == "Updated"
+    assert e.state == "X"
 
     if entity_cls is Output:
         # Output has no get_state()/update_status hook; verify its own extra instead.
-        assert cast(Output, e).formatted_number == "012"
+        assert cast("Output", e).formatted_number == "012"
         return
 
     # Area and Zone expose get_state(), which triggers panel.update_status().
     raw_panel = _FakePanel()
     p2 = cast_panel(raw_panel)
     e2 = entity_cls(p2, valid_number, name="Orig2")
-    await cast(Area | Zone, e2).get_state()
+    await cast("Area | Zone", e2).get_state()
     assert raw_panel.updated is True
 
 
@@ -115,7 +92,7 @@ async def test_entity_constructor_validation_and_state_updates(
 
 
 @pytest.mark.parametrize(
-    "entity_cls,sync_cls,class_name",
+    ("entity_cls", "sync_cls", "class_name"),
     [
         (Area, AreaSync, "AreaSync"),
         (Zone, ZoneSync, "ZoneSync"),
@@ -129,55 +106,18 @@ def test_entity_sync_accessors_and_repr(
 ) -> None:
     p = cast_panel(_FakePanel())
     e = entity_cls(p, 2, name="Two", state="D")
-    sync_panel = cast(DMPPanelSync, _SyncPanel())
+    sync_panel = cast("DMPPanelSync", _SyncPanel())
     if sync_cls is AreaSync:
-        s: AreaSync | ZoneSync | OutputSync = AreaSync(cast(Area, e), sync_panel)
+        s: AreaSync | ZoneSync | OutputSync = AreaSync(cast("Area", e), sync_panel)
     elif sync_cls is ZoneSync:
-        s = ZoneSync(cast(Zone, e), sync_panel)
+        s = ZoneSync(cast("Zone", e), sync_panel)
     else:
-        s = OutputSync(cast(Output, e), sync_panel)
-    assert s.number == 2 and s.name == "Two" and s.state == "D"
-    assert isinstance(repr(s), str) and class_name in repr(s)
-
-
-# ---------------------------------------------------------------------------
-# Area-specific behavior
-# ---------------------------------------------------------------------------
-
-
-async def test_area_arm_disarm_error_paths() -> None:
-    p = cast_panel(_FakePanel(reply="NAK"))
-    a = Area(p, 1, name="A1", state="D")
-
-    with pytest.raises(DMPAreaError):
-        await a.arm(bypass_faulted=True, force_arm=False, instant=True)
-
-    with pytest.raises(DMPAreaError):
-        await a.disarm()
-
-
-# ---------------------------------------------------------------------------
-# Zone-specific behavior: bypass/restore success + NAK cases
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "action,reply,expect_error",
-    [
-        ("bypass", "ACK", False),
-        ("restore", "ACK", False),
-        ("bypass", "NAK", True),
-        ("restore", "NAK", True),
-    ],
-)
-async def test_zone_bypass_restore(action: str, reply: str, expect_error: bool) -> None:
-    z = Zone(cast_panel(_FakePanel(reply=reply)), 1, name="Front", state="N")
-    method = getattr(z, action)
-    if expect_error:
-        with pytest.raises(DMPZoneError):
-            await method()
-    else:
-        await method()
+        s = OutputSync(cast("Output", e), sync_panel)
+    assert s.number == 2
+    assert s.name == "Two"
+    assert s.state == "D"
+    assert isinstance(repr(s), str)
+    assert class_name in repr(s)
 
 
 # ---------------------------------------------------------------------------
@@ -197,24 +137,21 @@ _PULSE = DMPRealTimeStatusEvent.OUTPUT_PULSE.value
         pytest.param("pulse", _PULSE, _ON, id="pulse-on"),
     ],
 )
-async def test_output_toggle(action: str, before: str, after: str) -> None:
+async def test_output_toggle(
+    fake_panel: FakePanel, connected_panel: DMPPanel, *, action: str, before: str, after: str
+) -> None:
     # toggle() turns an ON output off and anything else (here PULSE) on; each
     # step's state letter and is_on/is_off agree.
-    o = Output(cast_panel(_FakePanel()), 2, name="Relay")
+    fake_panel.script("!Q002", "+Q")
+    fake_panel.script("!Q002", "+Q")
+    o = Output(connected_panel, 2, name="Relay")
     for step, state in ((action, before), ("toggle", after)):
         await getattr(o, step)()
         assert (o.state, o.is_on, o.is_off) == (state, state == _ON, state == _OFF)
 
 
-async def test_output_nak_error() -> None:
-    p = cast_panel(_FakePanel(reply="NAK"))
-    o = Output(p, 1, "R1")
-    with pytest.raises(DMPOutputError):
-        await o.pulse()
-
-
 @pytest.mark.parametrize(
-    "mode,expected_state",
+    ("mode", "expected_state"),
     [
         ("M", DMPRealTimeStatusEvent.OUTPUT_MOMENTARY.value),
         ("O", DMPRealTimeStatusEvent.OUTPUT_OFF.value),
@@ -222,8 +159,11 @@ async def test_output_nak_error() -> None:
         ("S", DMPRealTimeStatusEvent.OUTPUT_ON.value),
     ],
 )
-async def test_output_set_mode_mapping(mode: str, expected_state: str) -> None:
-    o = Output(cast_panel(_FakePanel()), 1, "R1")
+async def test_output_set_mode_mapping(
+    fake_panel: FakePanel, connected_panel: DMPPanel, mode: str, expected_state: str
+) -> None:
+    fake_panel.script(f"!Q001{mode}", "+Q")
+    o = Output(connected_panel, 1, "R1")
     await o.set_mode(mode)
     assert o.state == expected_state
 
@@ -233,15 +173,12 @@ async def test_output_set_mode_mapping(mode: str, expected_state: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def test_area_basic_states_and_commands(monkeypatch: pytest.MonkeyPatch) -> None:
-    panel = DMPPanel()
-    connection = FakeConnection()
-    panel._connection = cast_transport(connection)
-    monkeypatch.setattr(panel, "_send_command", connection.send_command)
-    # Fake connected flag
-    assert connection.is_connected
+async def test_area_basic_states_and_commands(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    for _ in range(2):
+        fake_panel.script("!C01", "+C")
+    fake_panel.script("!O01", "+O")
 
-    a = Area(panel, 1, name="Main", state="D")
+    a = Area(connected_panel, 1, name="Main", state="D")
     assert a.is_disarmed
     assert not a.is_armed
 
@@ -254,15 +191,14 @@ async def test_area_basic_states_and_commands(monkeypatch: pytest.MonkeyPatch) -
 
     await a.disarm()
     assert a.state == "disarming"
+    assert [r[6:-1] for r in fake_panel.requests[1:]] == [b"!C01,NNN", b"!C01,YNY", b"!O01"]
 
 
-async def test_zone_bypass_restore_and_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    panel = DMPPanel()
-    connection = FakeConnection()
-    panel._connection = cast_transport(connection)
-    monkeypatch.setattr(panel, "_send_command", connection.send_command)
+async def test_zone_bypass_restore_and_helpers(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    fake_panel.script("!X005", "+X")
+    fake_panel.script("!Y005", "+Y")
 
-    z = Zone(panel, 5, name="Front", state="N")
+    z = Zone(connected_panel, 5, name="Front", state="N")
     assert z.is_normal
     assert not z.is_open
     assert not z.is_bypassed
@@ -277,6 +213,7 @@ async def test_zone_bypass_restore_and_helpers(monkeypatch: pytest.MonkeyPatch) 
     assert z.has_fault is True
 
     await z.restore()
+    assert [r[6:-1] for r in fake_panel.requests[1:]] == [b"!X005", b"!Y005"]
 
 
 # ---------------------------------------------------------------------------

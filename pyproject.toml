@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydmp"
-version = "2.0.0-alpha4"
+version = "2.0.0-alpha5"
 description = "Python library for controlling DMP alarm systems"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -84,8 +84,13 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
 [tool.mypy]
 # Pinned to the project Python floor so results don't drift with the runner's interpreter.
 python_version = "3.12"
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "fuzz"]
 strict = true
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+# The atheris engine runs only in the ClusterFuzzLite image; the fuzz targets import it lazily.
+[[tool.mypy.overrides]]
+module = "atheris"
+ignore_missing_imports = true

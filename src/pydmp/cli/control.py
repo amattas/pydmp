@@ -1,11 +1,10 @@
 """Panel control commands of the PyDMP CLI: arming, zones, outputs and sensor reset."""
 
-from typing import Final, Literal
+from typing import Final
 
 import click
 
-from .. import DMPPanel, Zone
-from ..exceptions import DMPZoneError
+from .. import DMPPanel
 from ._render import Reporter
 from ._runner import panel_command
 
@@ -53,34 +52,12 @@ async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
     out.done(f"Area {area} disarmed", {"action": "disarm", "area": area})
 
 
-async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zone: int) -> None:
-    """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) through ``Zone``, without a status fetch.
-
-    The NAK detail is the CLI's only reach into private panel members; PR 5 replaces it with public
-    panel calls.
-
-    Raises:
-        DMPZoneError: The panel answered with a NAK, or the send failed.
-    """
-    target = Zone(panel, zone)
-    try:
-        await (target.bypass() if verb == "bypass" else target.restore())
-    except DMPZoneError as exc:
-        if not isinstance(exc.__cause__, DMPZoneError):  # a send failure, not a panel NAK
-            raise
-        protocol = getattr(panel, "_protocol", None)
-        detail = (protocol.last_nak_detail if protocol else None) or ""
-        reason = " (undefined)" if len(detail) == 2 and detail[1] == "U" else ""
-        letter = "X" if verb == "bypass" else "Y"
-        raise DMPZoneError(f"Panel NAK (-{detail or letter}): {verb} zone {zone}{reason}") from exc
-
-
 @panel_command("set-zone-bypass")
 @click.argument("zone", type=int)
 async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Bypass a zone."""
     out.progress(f"Bypassing zone {zone}")
-    await _zone_command(panel, "bypass", zone)
+    await panel.bypass_zone(zone)
     out.done(f"Zone {zone} bypassed", {"action": "set-zone-bypass", "zone": zone})
 
 
@@ -89,7 +66,7 @@ async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
 async def set_zone_restore(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Restore (un-bypass) a zone."""
     out.progress(f"Restoring zone {zone}")
-    await _zone_command(panel, "restore", zone)
+    await panel.restore_zone(zone)
     out.done(f"Zone {zone} restored", {"action": "set-zone-restore", "zone": zone})
 
 

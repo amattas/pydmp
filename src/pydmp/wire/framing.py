@@ -20,6 +20,24 @@ _NUL: Final = 0x00
 _ACCOUNT_WIDTH: Final = 5
 
 
+def account_field(account: str) -> str:
+    """Return the 5-character request account field.
+
+    Args:
+        account: Panel account, 1-5 digits; surrounding spaces are stripped.
+
+    Returns:
+        The digits right-justified to 5 characters with spaces (``"    1"``).
+
+    Raises:
+        DMPInvalidParameterError: If the account is not 1-5 ASCII digits.
+    """
+    digits = account.strip(" ")
+    if not (1 <= len(digits) <= _ACCOUNT_WIDTH and digits.isascii() and digits.isdigit()):
+        raise DMPInvalidParameterError("account must be 1-5 digits")
+    return digits.rjust(_ACCOUNT_WIDTH)
+
+
 def encode_request(account: str, body: str) -> bytes:
     """Encode one request frame.
 
@@ -36,12 +54,36 @@ def encode_request(account: str, body: str) -> bytes:
         DMPInvalidParameterError: If the account or the body is invalid. The message never echoes
             the body, which may carry the remote key.
     """
-    digits = account.strip(" ")
-    if not (1 <= len(digits) <= _ACCOUNT_WIDTH and digits.isascii() and digits.isdigit()):
-        raise DMPInvalidParameterError("account must be 1-5 digits")
+    field = account_field(account)
     if not body or not all(" " <= char <= "~" for char in body):
         raise DMPInvalidParameterError("request body must be non-empty printable ASCII")
-    return b"@" + digits.rjust(_ACCOUNT_WIDTH).encode("ascii") + body.encode("ascii") + b"\r"
+    return b"@" + field.encode("ascii") + body.encode("ascii") + b"\r"
+
+
+_REPLY_PREFIX: Final = b"@ "
+_REPLY_HEADER_LEN: Final = len(_REPLY_PREFIX) + _ACCOUNT_WIDTH
+_ACCOUNT_CHARS: Final = frozenset(b"0123456789 ")
+
+
+def strip_account(frame: bytes) -> tuple[str, str]:
+    """Split one reply frame into its header account and its body.
+
+    Only the header's shape is checked (``@``, one space, 5 characters of digits and spaces); the
+    account is never compared with the session's.
+
+    Args:
+        frame: One :class:`FrameReader` frame, ``@ SP AAAAA <body>`` (no STX, CR or NUL).
+
+    Returns:
+        ``(account, body)``; the account with spaces read as ``0`` (``"00001"``), the body as text.
+
+    Raises:
+        DMPInvalidResponseError: If the header is malformed (the message gives only the length).
+    """
+    account = frame[len(_REPLY_PREFIX) : _REPLY_HEADER_LEN]
+    if not frame.startswith(_REPLY_PREFIX) or len(account) != _ACCOUNT_WIDTH or not set(account) <= _ACCOUNT_CHARS:
+        raise DMPInvalidResponseError(f"reply frame without an '@ AAAAA' header ({len(frame)} bytes)")
+    return account.decode("ascii").replace(" ", "0"), frame[_REPLY_HEADER_LEN:].decode("latin-1")
 
 
 @final

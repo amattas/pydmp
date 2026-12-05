@@ -1,8 +1,12 @@
 import pytest
 
+from pydmp.crypto import DMPCrypto
 from pydmp.exceptions import DMPInvalidResponseError
-from pydmp.protocol import DMPProtocol, UserCodesResponse, UserProfilesResponse
 from pydmp.user import UserCode
+from pydmp.wire.pages._legacy import parse_user_codes, parse_user_profiles
+from tests.pages import page_payload
+
+_CRYPTO = DMPCrypto(1, "ABCD1234")
 
 
 @pytest.mark.parametrize(
@@ -13,10 +17,12 @@ from pydmp.user import UserCode
     ],
 )
 def test_decode_user_codes_malformed_raises_invalid_response(bad_item: str) -> None:
-    proto = DMPProtocol("1", "ABCD1234")
-    payload = f"@    1+*P={bad_item}\x1e\r".encode()
-    with pytest.raises(DMPInvalidResponseError):
-        proto.decode_response(payload)
+    payload = page_payload(f"*P={bad_item}\x1e----", "P=")
+    with pytest.raises(DMPInvalidResponseError) as caught:
+        parse_user_codes(payload, _CRYPTO)
+    # The obfuscated row must not reach the message (it is logged and shown to users): a fixed text.
+    assert str(caught.value) == "malformed *P= row at offset 0"
+    assert caught.value.__cause__ is None
 
 
 def test_usercode_repr_hides_code_and_pin() -> None:
@@ -40,16 +46,13 @@ def test_usercode_repr_hides_code_and_pin() -> None:
 
 def test_decode_user_codes_single_entry() -> None:
     # Build a plaintext user record and encrypt it, then wrap as *P=
-    proto = DMPProtocol("1", "ABCD1234")
 
     # number(4)=0001, code(12)=1234FFFF0000, pin(6)=1111FF, P1..P4=001,002,003,004,
     # temp(6)=010122, exp(4)=0900, name='USER'
     plain = "0001" + "1234FFFFFF00"[:12] + "1111FF" + "001" + "002" + "003" + "004" + "010122" + "0900" + "USER"
-    enc = proto.crypto.encrypt_string(plain)
+    enc = _CRYPTO.encrypt_string(plain)
 
-    payload = f"@    1+*P={enc}\x1e\r".encode()
-    resp = proto.decode_response(payload)
-    assert isinstance(resp, UserCodesResponse)
+    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), _CRYPTO)
     assert len(resp.users) == 1
     u = resp.users[0]
     assert u.number == "0001"
@@ -64,7 +67,6 @@ def test_decode_user_codes_single_entry() -> None:
 
 
 def test_decode_user_codes_with_flags_and_dates() -> None:
-    proto = DMPProtocol("1", "ABCD1234")
     # Build record with flags (Y/N/Y), start_date and name in tail
     num = "0002"
     code = "5678FFFFFF00"[:12]
@@ -76,10 +78,8 @@ def test_decode_user_codes_with_flags_and_dates() -> None:
     start_date = "010125"
     name = "JDOE"
     plain = num + code + pin + p1 + p2 + p3 + p4 + end_date + legacy_exp + flags + start_date + name
-    enc = proto.crypto.encrypt_string(plain)
-    payload = f"@    1+*P={enc}\x1e\r".encode()
-    resp = proto.decode_response(payload)
-    assert isinstance(resp, UserCodesResponse)
+    enc = _CRYPTO.encrypt_string(plain)
+    resp = parse_user_codes(page_payload(f"*P={enc}\x1e----", "P="), _CRYPTO)
     assert len(resp.users) == 1
     u = resp.users[0]
     assert u.number == num
@@ -91,12 +91,9 @@ def test_decode_user_codes_with_flags_and_dates() -> None:
 
 
 def test_decode_user_profiles_single_entry() -> None:
-    proto = DMPProtocol("1", "")
     # Minimal profile: number 001, masks, output group, menu, rearm, name
     prof = "001" + "C3000000" + "C3000000" + "001" + "MENUOPTS" + (" " * 16) + "005" + "ADMIN"
-    payload = f"@    1+*U{prof}\x1e\r".encode()
-    resp = proto.decode_response(payload)
-    assert isinstance(resp, UserProfilesResponse)
+    resp = parse_user_profiles(page_payload(f"*U{prof}\x1e----", "U"))
     assert len(resp.profiles) == 1
     p = resp.profiles[0]
     assert p.number == "001"

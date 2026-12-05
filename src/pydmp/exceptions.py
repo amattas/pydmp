@@ -1,4 +1,16 @@
-"""Exceptions for PyDMP."""
+"""Exceptions for PyDMP.
+
+Command refusals carry the decoded reply: ``DMPCommandError(command, reply)``, where ``command`` is the
+registry name of the refused command (``"bypass_zone"``). Messages carry that name, the status token and
+its Remote Link text only, never a request or reply body.
+"""
+
+from typing import TYPE_CHECKING, Self
+
+if TYPE_CHECKING:
+    from .model.results import FaultedZone
+    from .wire.codes import NakCode
+    from .wire.replies import Nak, Reply
 
 
 class DMPError(Exception):
@@ -11,6 +23,14 @@ class DMPConnectionError(DMPError):
 
 class DMPAuthenticationError(DMPConnectionError):
     """Authentication failed."""
+
+
+class DMPSessionExpiredError(DMPConnectionError):
+    """The panel answered ``+V``: the session is not (or no longer) logged in.
+
+    The cause is idle expiry (docs/protocol.md open item 2 **[bench]**) or a request sent before login
+    on a listener that requires it (open item 1 **[bench]**).
+    """
 
 
 class DMPTimeoutError(DMPConnectionError):
@@ -26,24 +46,95 @@ class DMPInvalidResponseError(DMPProtocolError):
 
 
 class DMPCommandError(DMPError):
-    """Command execution errors."""
+    """The panel did not carry out a command.
+
+    Attributes:
+        command: Registry name of the command, e.g. ``"arm"``.
+        reply: The decoded reply.
+    """
+
+    def __init__(self, command: str, reply: "Reply") -> None:
+        """Create the error.
+
+        Args:
+            command: Registry name of the command.
+            reply: The decoded reply.
+        """
+        self.command = command
+        self.reply = reply
+        super().__init__(self._message())
+
+    def __reduce__(self) -> tuple[type[Self], tuple[str, "Reply"]]:
+        """Rebuild from ``(command, reply)`` for pickle and copy (the message alone cannot rebuild it)."""
+        return type(self), (self.command, self.reply)
+
+    def _message(self) -> str:
+        return f"{self.command} failed: {type(self.reply).__name__} reply"
+
+
+class DMPCommandRejectedError(DMPCommandError):
+    """The panel answered the generic reject ``--`` (unknown command, or a status gate refused it)."""
+
+    def _message(self) -> str:
+        return f"{self.command} rejected by panel (--)"
 
 
 class DMPCommandNAKError(DMPCommandError):
-    """Command was rejected by panel (NAK response)."""
+    """The panel refused a command with a ``-`` status token.
+
+    Attributes:
+        code: The token.
+        text: Its human-readable reason (Remote Link's text where the reference gives one).
+    """
+
+    def __init__(self, command: str, reply: "Nak") -> None:
+        """Create the error.
+
+        Args:
+            command: Registry name of the command.
+            reply: The refusal.
+        """
+        self.code: NakCode = reply.code
+        self.text: str = reply.code.text
+        super().__init__(command, reply)
+
+    def _message(self) -> str:
+        return f"{self.command} refused by panel (-{self.code}): {self.text}"
 
 
 class DMPInvalidParameterError(DMPError, ValueError):
     """Invalid parameter provided; also a ``ValueError``."""
 
 
-class DMPAreaError(DMPError):
-    """Area-related errors."""
+class DMPAreaError(DMPCommandNAKError):
+    """The panel refused an area command (arm or disarm)."""
 
 
-class DMPZoneError(DMPError):
-    """Zone-related errors."""
+class DMPArmRefusedError(DMPAreaError):
+    """The panel refused to arm because of faulted zones (``-CS``: nothing was armed; ``-CL``: unconfirmed).
+
+    Attributes:
+        faulted_zones: The zones the panel listed (up to 5).
+    """
+
+    def __init__(self, command: str, reply: "Nak") -> None:
+        """Create the error.
+
+        Args:
+            command: Registry name of the command.
+            reply: The refusal with its faulted zones.
+        """
+        self.faulted_zones: tuple[FaultedZone, ...] = reply.faulted
+        super().__init__(command, reply)
+
+    def _message(self) -> str:
+        zones = ", ".join(str(zone.zone) for zone in self.faulted_zones)
+        return super()._message() + (f" Faulted zones: {zones}." if zones else "")
 
 
-class DMPOutputError(DMPError):
-    """Output-related errors."""
+class DMPZoneError(DMPCommandNAKError):
+    """The panel refused a zone command (bypass or restore)."""
+
+
+class DMPOutputError(DMPCommandNAKError):
+    """The panel refused an output command."""

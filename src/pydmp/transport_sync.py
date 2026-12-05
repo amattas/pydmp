@@ -1,24 +1,21 @@
-"""Synchronous wrapper for DMP transport + protocol (bytes + codec)."""
+"""Synchronous wrapper for one panel session: login, typed requests, logout."""
 
 import asyncio
+import logging
 from typing import Any
 
-from .const.protocol import DEFAULT_PORT
-from .protocol import (
-    DMPProtocol,
-    OutputsResponse,
-    StatusResponse,
-    UserCodesResponse,
-    UserProfilesResponse,
-)
-from .transport import DMPTransport
+from .exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError
+from .session.session import Session
+from .session.transport import DEFAULT_PORT
 from .wire import registry
-from .wire.framing import encode_request
+from .wire.replies import Reply
 from .wire.spec import Request
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class DMPTransportSync:
-    """Synchronous wrapper combining DMPTransport and DMPProtocol."""
+    """Synchronous session: connect (and log in), send registry requests, disconnect."""
 
     def __init__(
         self,
@@ -31,13 +28,13 @@ class DMPTransportSync:
         """Initialize sync transport.
 
         Raises:
-            DMPInvalidParameterError: If the remote key is not 8 printable ASCII bytes or the account is
-                not 1-5 digits (no socket opens).
+            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not 8 printable
+                ASCII bytes (no socket opens).
         """
-        self._login = registry.LOGIN.build(key=remote_key)
-        encode_request(account, self._login.body)  # an unframeable account fails here, before any I/O
-        self._transport = DMPTransport(host, port, timeout)
-        self._protocol = DMPProtocol(account, remote_key)
+        registry.LOGIN.build(key=remote_key)  # validates the key before any socket opens
+        self._key = remote_key
+        self._session = Session(account=account)
+        self._host, self._port, self._timeout = host, port, timeout
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _get_loop(self) -> asyncio.AbstractEventLoop:
@@ -55,42 +52,62 @@ class DMPTransportSync:
 
     @property
     def is_connected(self) -> bool:
-        return self._transport.is_connected
+        return self._session.is_connected
 
     def connect(self) -> None:
-        """Establish connection and authenticate."""
-        self._run(self._transport.connect())
-        self._send(self._login)
+        """Open the connection and log in; a no-op when already connected.
+
+        A login refusal (``-VC``, ``-VA``, ``-VB``, ``-VU``) is not detected yet; a reply that is not a
+        login reply (``--``, ``+V``, an undecodable banner) fails the connect and closes the connection.
+
+        Raises:
+            DMPConnectionError: If the connection fails or the login reply is not a login reply (the
+                decoded error is the ``__cause__``).
+            DMPTimeoutError: If the connection attempt or the login reply times out.
+        """
+        if self.is_connected:
+            return
+        self._run(self._session.open(self._host, self._port, timeout=self._timeout))
+        try:
+            self._run(self._session.login(self._key))
+        except (DMPCommandError, DMPProtocolError) as exc:
+            self._run(self._session.close())
+            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
 
     def disconnect(self) -> None:
-        """Disconnect gracefully."""
+        """Log out (best effort) and close the connection."""
         try:
-            self._send(registry.LOGOUT.build())
-        except Exception as e:
+            self._run(self._session.logout())
+        except DMPError as e:
             # Non-fatal if the connection is already closed
-            import logging
-
-            logging.getLogger(__name__).debug("Transport disconnect send failed: %s", e)
-        self._run(self._transport.disconnect())
+            _LOGGER.debug("Transport disconnect send failed: %s", e)
+        self._run(self._session.close())
 
     def send_command(
         self,
         request: Request,
         encrypt_user_code: bool = False,
         user_code: str | None = None,
-    ) -> str | StatusResponse | UserCodesResponse | UserProfilesResponse | OutputsResponse | None:
-        """Send a registry request and return the decoded response.
+    ) -> Reply:
+        """Send a registry request and return its decoded reply.
+
+        A ``?WA``/``?WB``/``?WX`` request holds its cursor group for this one request only.
 
         Raises:
             DMPInvalidParameterError: If the request's spec is not in the registry or its body does not
                 match its values, before any I/O.
+            DMPConnectionError: If not connected or the connection fails.
+            DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """
-        return self._protocol.decode_response(self._send(request))
-
-    def _send(self, request: Request) -> bytes:
-        frame = encode_request(self._protocol.account_number, registry.require_registered(request))
-        reply: bytes = self._run(self._transport.send_and_receive(frame))
+        reply: Reply = self._run(self._send(request))
         return reply
+
+    async def _send(self, request: Request) -> Reply:
+        group = request.spec.cursor
+        if group is None:
+            return await self._session.request(request)
+        async with self._session.cursor(group):
+            return await self._session.request(request)
 
     def __enter__(self) -> "DMPTransportSync":
         self.connect()

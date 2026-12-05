@@ -18,7 +18,6 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
-from pydmp.const.protocol import ZONE_DELIMITER
 from pydmp.const.responses import (
     AREA_STATUS_ARMED_AWAY,
     AREA_STATUS_ARMED_STAY,
@@ -30,9 +29,10 @@ from pydmp.const.responses import (
     ZONE_STATUS_OPEN,
     ZONE_STATUS_SHORT,
 )
-from pydmp.protocol import DMPProtocol, StatusResponse
 from pydmp.status_parser import parse_s3_message
 from pydmp.status_server import DMPStatusServer, S3Message
+from pydmp.testing.frames import RECORD_END
+from pydmp.wire.pages._legacy import parse_status
 
 FUZZ_DIR = Path(__file__).resolve().parents[1] / "fuzz"
 CORPUS_DIR = FUZZ_DIR / "corpus"
@@ -81,7 +81,7 @@ ZONE_STATES = {
 # Bias generated text toward the characters these parsers branch on.
 _protocol_text = st.text(
     alphabet=st.one_of(
-        st.sampled_from(["A", "L", "Z", "t", " ", '"', "\\", ZONE_DELIMITER, "\r", "-"]),
+        st.sampled_from(["A", "L", "Z", "t", " ", '"', "\\", RECORD_END, "\r", "-"]),
         st.characters(),
     ),
     max_size=200,
@@ -122,7 +122,6 @@ def test_parse_s3_message_properties(definition: str, type_code: str | None, fie
 
 @given(status_data=_protocol_text)
 def test_parse_status_line_properties(status_data: str) -> None:
-    response = StatusResponse(areas={}, zones={})
-    DMPProtocol("1", "")._parse_status_line(status_data, response)
+    response = parse_status(status_data)
     assert all(a.state in AREA_STATES and a.number == key for key, a in response.areas.items())
     assert all(z.state in ZONE_STATES and z.number == key for key, z in response.zones.items())

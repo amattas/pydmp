@@ -11,18 +11,51 @@ import logging
 from collections.abc import Awaitable
 from typing import Final, Protocol, Self, final
 
-from ..const.protocol import DEFAULT_PORT, RATE_LIMIT_SECONDS
-from ..exceptions import DMPConnectionError, DMPTimeoutError
-from ..wire.framing import FrameReader
+from ..exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
+from ..wire.framing import FrameReader, strip_account
 from ..wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
-_READ_SIZE: Final = 4096
-# Header lengths: reply "@ SP AAAAA", request "@AAAAA". PR 5's wire.framing.strip_account replaces these.
-_REPLY_HEADER_LEN: Final = 7
-_REQUEST_HEADER_LEN: Final = 6
 
-__all__ = ["DEFAULT_PORT", "RATE_LIMIT_SECONDS", "ConnectionFactory", "IntervalPacer", "Pacer", "Transport"]
+DEFAULT_PORT: Final = 2011
+"""The panel's integrator listener port."""
+RATE_LIMIT_SECONDS: Final = 0.3
+"""Default send-to-send spacing (``IntervalPacer``)."""
+
+_READ_SIZE: Final = 4096
+_REQUEST_HEADER_LEN: Final = 6  # "@AAAAA"
+
+__all__ = [
+    "DEFAULT_PORT",
+    "RATE_LIMIT_SECONDS",
+    "ConnectionFactory",
+    "IntervalPacer",
+    "Pacer",
+    "Transport",
+    "log_frame",
+]
+
+
+def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
+    """Log one whole frame at DEBUG, redacted: the only frame logger in pydmp.
+
+    Args:
+        direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
+        frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
+        sensitive: The command's request or reply may carry a secret; a frame without a redaction marker is
+            then logged by length only.
+        nul: Whether a NUL (the optional trailing NUL after CR, open item 1 **[bench]**) was skipped in
+            the read that completed this reply; ``None`` for requests.
+    """
+    if not _LOGGER.isEnabledFor(logging.DEBUG):
+        return
+    text = redact(frame)
+    if sensitive and "<redacted>" not in text:
+        text = f"<{len(frame)} bytes>"
+    if nul is None:
+        _LOGGER.debug("%s %r", direction, text)
+    else:
+        _LOGGER.debug("%s %r (nul=%s)", direction, text, nul)
 
 
 class Pacer(Protocol):
@@ -62,8 +95,11 @@ def _is_session_closed(request: bytes, frame: bytes) -> bool:
     item 2 [bench]) or because the request preceded login on a listener that requires it (open item 1
     [bench]).
     """
-    root = request[_REQUEST_HEADER_LEN : _REQUEST_HEADER_LEN + 3]
-    return frame[_REPLY_HEADER_LEN:] == b"+V" and root != b"!V0"
+    try:
+        _, body = strip_account(frame)
+    except DMPInvalidResponseError:
+        return False
+    return body == "+V" and request[_REQUEST_HEADER_LEN : _REQUEST_HEADER_LEN + 3] != b"!V0"
 
 
 class ConnectionFactory(Protocol):
@@ -82,6 +118,8 @@ class Transport:
         host: Panel host.
         port: Panel port.
         timeout: Default seconds to wait for a connection or a reply.
+        last_nul: Whether a NUL was skipped in the read that completed the last reply (logged by the
+            session with that reply).
     """
 
     def __init__(
@@ -112,6 +150,7 @@ class Transport:
         self._writer: asyncio.StreamWriter | None = None
         self._frames = FrameReader()
         self._wire_lock = asyncio.Lock()
+        self.last_nul = False
 
     @property
     def is_connected(self) -> bool:
@@ -177,8 +216,6 @@ class Transport:
             if reader is None or writer is None:
                 raise DMPConnectionError("Not connected to panel")
             await self._pacer.wait_turn()
-            if _LOGGER.isEnabledFor(logging.DEBUG):
-                _LOGGER.debug(">>> %r", redact(request))
             try:
                 return await asyncio.wait_for(
                     self._round_trip(reader, writer, request), self.timeout if timeout is None else timeout
@@ -192,27 +229,6 @@ class Transport:
             except BaseException:
                 self._close(writer)
                 raise
-
-    async def send_and_receive(self, data: bytes) -> bytes:
-        """Return ``STX + exchange(data) + CR`` for the 1.x decoder (removed later in 2.0).
-
-        Args:
-            data: One encoded request.
-
-        Returns:
-            The reply frame with its STX and CR restored (the optional NUL is dropped).
-
-        Raises:
-            DMPConnectionError: As for :meth:`exchange` (not connected, socket closed or failed), or
-                when a request other than ``!V0`` is answered by a bare ``+V`` (session not logged in:
-                idle expiry or pre-login; the transport has closed itself).
-            DMPTimeoutError: If no reply frame arrives within the timeout.
-            DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
-        """
-        frame = await self.exchange(data)
-        if _is_session_closed(data, frame):
-            raise DMPConnectionError("Panel session not logged in (bare +V: idle expiry or pre-login)")
-        return b"\x02" + frame + b"\r"
 
     async def __aenter__(self) -> Self:
         """Connect.
@@ -240,10 +256,9 @@ class Transport:
                 raise DMPConnectionError("Panel closed the connection")
             nuls = self._frames.nuls_skipped
             frames = self._frames.feed(chunk)
-        if _LOGGER.isEnabledFor(logging.DEBUG):
-            _LOGGER.debug("<<< %r (nul=%s)", redact(frames[0]), self._frames.nuls_skipped > nuls)
-            for stale in frames[1:]:
-                _LOGGER.debug("<<< dropped %r: not a reply to this request", redact(stale))
+        self.last_nul = self._frames.nuls_skipped > nuls
+        for stale in frames[1:]:
+            log_frame("<<< dropped", stale, sensitive=False)
         if _is_session_closed(request, frames[0]):
             # The real reply may still be queued behind the +V: close so it can never answer the next request.
             self._close(writer)

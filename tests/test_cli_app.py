@@ -14,9 +14,11 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import __version__
-from pydmp.cli import _config, _render
-from pydmp.const.protocol import DEFAULT_PORT
+from pydmp import DEFAULT_PORT, __version__, exceptions
+from pydmp.cli import _config, _render, _runner
+from pydmp.exceptions import DMPError
+from pydmp.wire.codes import NakCode
+from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 _DIRECTORY: Final = "<a directory>"
@@ -39,18 +41,60 @@ _PANEL_COMMANDS = [
 ]
 
 
-@pytest.mark.parametrize(("command", "extra_args"), _PANEL_COMMANDS)
+class _UnmappedError(DMPError):
+    """A DMPError subclass the CLI has no exit code for."""
+
+
+# The CLI exit-code contract (docs/guide/cli.md): 0 success, 1 fallback, 2 click usage errors, one code
+# >= 3 per DMPError subclass. Codes are never renumbered; later classes append.
+_EXIT_CODES: Final[dict[type[DMPError], int]] = {
+    exceptions.DMPConnectionError: 3,
+    exceptions.DMPAuthenticationError: 4,
+    exceptions.DMPSessionExpiredError: 5,
+    exceptions.DMPTimeoutError: 6,
+    exceptions.DMPProtocolError: 7,
+    exceptions.DMPInvalidResponseError: 8,
+    exceptions.DMPCommandError: 9,
+    exceptions.DMPCommandRejectedError: 10,
+    exceptions.DMPCommandNAKError: 11,
+    exceptions.DMPAreaError: 12,
+    exceptions.DMPArmRefusedError: 13,
+    exceptions.DMPZoneError: 14,
+    exceptions.DMPOutputError: 15,
+    exceptions.DMPInvalidParameterError: 16,
+}
+
+
+def _instance(cls: type[Exception]) -> Exception:
+    if issubclass(cls, exceptions.DMPCommandNAKError):
+        return cls("sensor_reset", Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E))
+    if issubclass(cls, exceptions.DMPCommandError):
+        return cls("sensor_reset", Rejected())
+    return cls("boom")
+
+
+_ERROR_ROWS = [
+    *(pytest.param([command, *extra_args], RuntimeError, 1, id=command) for command, extra_args in _PANEL_COMMANDS),
+    *(pytest.param(["sensor-reset"], cls, code, id=cls.__name__) for cls, code in _EXIT_CODES.items()),
+    pytest.param(["sensor-reset"], _UnmappedError, 1, id="unmapped-fallback"),
+]
+
+
+@pytest.mark.parametrize(("argv", "error", "exit_code"), _ERROR_ROWS)
 def test_cli_commands_emit_json_error_contract_on_failure(
     cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
     caplog: pytest.LogCaptureFixture,
     *,
-    command: str,
-    extra_args: list[str],
+    argv: list[str],
+    error: type[Exception],
+    exit_code: int,
 ) -> None:
     registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
+    assert dict(_runner.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []
+    raised = _instance(error)
 
     class FailingPanel(MinimalPanel):
         def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
@@ -59,7 +103,7 @@ def test_cli_commands_emit_json_error_contract_on_failure(
 
         async def connect(self, host: str, account_number: str, remote_key: str) -> None:
             del host, account_number, remote_key
-            raise RuntimeError("boom")
+            raise raised
 
         async def disconnect(self) -> None:
             calls.append("disconnect")
@@ -67,14 +111,15 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     cli_panel(FailingPanel)
     caplog.set_level(logging.DEBUG, logger="pydmp.cli")
     cfg = cli_cfg(port=4242, timeout=7.5)
-    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args, "--json"])
+    result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv, "--json"])
 
-    assert result.exit_code == 1
-    assert json.loads(result.output) == {"ok": False, "error": "boom"}
+    assert result.exit_code == exit_code
+    code = {"code": str(raised.code)} if isinstance(raised, exceptions.DMPCommandNAKError) else {}
+    assert json.loads(result.output) == {"ok": False, "error": str(raised), **code}
     assert calls == [("built", 4242, 7.5), "disconnect"]
     # The traceback goes to the debug log only, never to the user-facing output.
     assert any(
-        r.name == "pydmp.cli._runner" and r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is RuntimeError
+        r.name == "pydmp.cli._runner" and r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is error
         for r in caplog.records
     )
 

@@ -23,6 +23,9 @@ if TYPE_CHECKING:
 
 # The CLI config's remote key "K", as the panel compares it (Login !V2: right-padded to 8 bytes).
 _CLI_PANEL = Scenario(key="K".ljust(8))
+# Outputs ?WQ<sss>: the default scenario's one re-send walk (001, 002, D01; then D01 repeats; re-send-last
+# paging is docs/protocol.md open item 4 [bench]).
+_DEFAULT_WQ_WALK = (b"?WQ001", b"?WQD01")
 
 
 class _Out:
@@ -225,7 +228,7 @@ def test_cli_set_output(
         ),
         # Outputs !Q: alarm silence is !Q000O.
         pytest.param(["silence-alarm"], ("!Q000O", "+Q"), 0, {"ok": True, "action": "silence-alarm"}, id="silence"),
-        # toggle reads the outputs first (?WQ, skipped below): output 001 reads back O, so it turns on.
+        # toggle reads the outputs once first: output 001 reads back O, so it turns on.
         pytest.param(
             ["set-output", "1", "toggle"],
             ("!Q001S", "+Q"),
@@ -250,8 +253,9 @@ def test_cli_control_over_fake(
     as_json = isinstance(expected, dict)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
     assert res.exit_code == exit_code, res.output
-    bodies = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] != b"?WQ"]
-    assert bodies[0] == script[0].encode()
+    # The command is the first request after the login; only toggle walks ?WQ before it, and once.
+    reads = _DEFAULT_WQ_WALK if argv[-1] == "toggle" else ()
+    assert tuple(r[6:-1] for r in fake_panel.requests[1 : 2 + len(reads)]) == (*reads, script[0].encode())
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:

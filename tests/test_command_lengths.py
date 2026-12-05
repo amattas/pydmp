@@ -35,7 +35,10 @@ from pydmp.wire.framing import encode_request
         pytest.param("OUTPUT_STATUS", {"output": "D01"}, b"@    1?WQD01\r", id="outputs-door (Outputs ?WQ<sss>)"),
         pytest.param("OUTPUT_STATUS", {"output": "D05"}, b"@    1?WQD05\r", id="outputs-door-05 (Outputs ?WQ<sss>)"),
         pytest.param(
-            "OUTPUT_STATUS", {"output": "005"}, b"@    1?WQ005\r", id="outputs-resend-last (Outputs ?WQ<sss>)"
+            "OUTPUT_STATUS",
+            {"output": "005"},
+            b"@    1?WQ005\r",
+            id="outputs-resend-last (Outputs ?WQ<sss>; open item 4 [bench])",
         ),
         # Control commands
         pytest.param(

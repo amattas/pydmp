@@ -57,7 +57,8 @@ _PAGED_ZONES = (FakeZone(1, "FRONT", area=1), FakeZone(2, "BACK", area=11))
 _TOP_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(22, 33))
 # Outputs ?WQ<sss>: 14 outputs in walk order (1-6, 450-474, 480-499, 500+, then doors), listed out of order
 # so the order comes from the panel; 11 rows a page, so ?WQ001, ?WQ501 (its first row repeats 501) and
-# ?WQD18 (only the repeated row: nothing new) end the walk.
+# ?WQD18 (only the repeated row: nothing new) end the walk (re-send-last paging is docs/protocol.md open
+# item 4 **[bench]**; the fake encodes the same assumption, so this row does not close it).
 _MANY_OUTPUTS = (
     FakeOutput("D17", "GATE", "S"),
     FakeOutput("001", "SIREN", "S"),

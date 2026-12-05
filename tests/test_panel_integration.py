@@ -13,7 +13,7 @@ from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
-from tests.fakes import ManualClock, make_user_code
+from tests.fakes import CONNECT_FRAMES, ManualClock, make_user_code
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -183,4 +183,4 @@ async def test_get_user_codes_and_profiles_pagination(
     fake_panel.script(requests[-1].decode(), root + "----")
     results = await getattr(connected_panel, panel_method)()
     assert [r.number for r in results] == list(numbers)
-    assert [r[6:-1] for r in fake_panel.requests[1:]] == list(requests)
+    assert [r[6:-1] for r in fake_panel.requests[CONNECT_FRAMES:]] == list(requests)

@@ -7,11 +7,14 @@ from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 from ..crypto import DMPCrypto
 from ..entities import CommandSender, EntityRegistry
-from ..exceptions import DMPConnectionError, DMPError
+from ..exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError, DMPTimeoutError
+from ..model.snapshot import PanelIdentity
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
+from ..wire.layouts import NEWEST_VERIFIED_LEVEL
+from ..wire.pages.system import build_identity
 
 if TYPE_CHECKING:
     from ..model.snapshot import PanelSnapshot
@@ -20,6 +23,31 @@ _LOGGER = logging.getLogger(__name__)
 
 type DisconnectCallback = Callable[[Exception], Awaitable[None] | None]
 """Called with the keep-alive error after the panel has been disconnected."""
+
+
+async def _load_identity(session: Session) -> PanelIdentity:
+    """Read Version ``? `` and Identity ``?ZX1`` (one round trip each) into the panel's identity.
+
+    Logs one WARNING when the firmware is newer than :data:`~pydmp.wire.layouts.NEWEST_VERIFIED_LEVEL` (pages
+    then use their newest row layouts).
+
+    Raises:
+        DMPConnectionError: If either query is refused, its reply is malformed or it times out; the typed reply
+            error is the ``__cause__`` (``connect()`` keeps raising only connection and login errors).
+    """
+    try:
+        version = await session.expect_data(registry.VERSION.build())
+        zx1 = await session.expect_data(registry.IDENTITY.build())
+        identity = build_identity(version, zx1)
+    except (DMPCommandError, DMPProtocolError, DMPTimeoutError) as exc:
+        raise DMPConnectionError("panel identity read failed") from exc
+    if identity.firmware_level > NEWEST_VERIFIED_LEVEL:
+        _LOGGER.warning(
+            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts",
+            identity.firmware_level,
+            NEWEST_VERIFIED_LEVEL,
+        )
+    return identity
 
 
 class _PanelCore:
@@ -49,14 +77,29 @@ class _PanelCore:
         self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
+        self._identity: PanelIdentity | None = None
 
     @property
     def is_connected(self) -> bool:
         """Check if connected to panel."""
         return self._session is not None and self._session.is_connected
 
+    @property
+    def identity(self) -> PanelIdentity:
+        """MAC, serial, model, firmware level and build date, read once by each successful ``connect()``.
+
+        Reading it sends nothing. It stays readable after ``disconnect()`` (for diagnostics) and is read again on
+        every new connection, so a reconnect refreshes it.
+
+        Raises:
+            DMPConnectionError: If the panel has never connected.
+        """
+        if self._identity is None:
+            raise DMPConnectionError("not connected")
+        return self._identity
+
     async def connect(self, host: str, account: str, remote_key: str) -> None:
-        """Connect to panel and log in.
+        """Connect to panel, log in and read its identity (``? `` and ``?ZX1``, see :attr:`identity`).
 
         Only the panel's ``+V0``/``+V1`` banner logs in; on any failure the socket is closed before the
         error is raised, so ``connect()`` can be called again.
@@ -69,8 +112,9 @@ class _PanelCore:
         Raises:
             DMPAuthenticationError: If the panel refuses the login; ``reason`` says why and
                 ``requires_reauth`` is true only for a wrong key.
-            DMPConnectionError: If the connection fails, the login reply is not a login reply, or another
-                live panel instance holds the same host, port and account.
+            DMPConnectionError: If the connection fails, the login reply is not a login reply, another
+                live panel instance holds the same host, port and account, or the identity read is refused, malformed
+                or times out (the typed reply error is the ``__cause__``).
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
                 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -87,6 +131,7 @@ class _PanelCore:
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
+            self._identity = await _load_identity(session)
         except BaseException:
             # Any failed login closes the socket and releases the guard, so connect() can be retried.
             self._session = None

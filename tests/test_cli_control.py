@@ -15,7 +15,7 @@ from pydmp.exceptions import DMPOutputError, DMPZoneError
 from pydmp.testing import Scenario
 from pydmp.wire.codes import NakCode
 from pydmp.wire.replies import Nak
-from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+from tests.fakes import CONNECT_FRAMES, CliPanel, ConfigFactory, MinimalPanel
 
 if TYPE_CHECKING:
     from pydmp.model.state import OutputState
@@ -242,7 +242,7 @@ def test_cli_control_over_fake(
     as_json = isinstance(expected, dict)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
     assert res.exit_code == exit_code, res.output
-    assert fake_panel.requests[1][6:-1] == script[0].encode()
+    assert fake_panel.requests[CONNECT_FRAMES][6:-1] == script[0].encode()
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:

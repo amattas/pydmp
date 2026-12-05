@@ -24,6 +24,7 @@ from pydmp.exceptions import (
 from pydmp.model.snapshot import FirmwareLevel, PanelIdentity
 from pydmp.panel import DMPPanel
 from pydmp.testing import Scenario
+from tests.fakes import IDENTITY_READ
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -221,7 +222,8 @@ async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel, sec
         p2 = DMPPanel(port=fake_panel.port)
         with pytest.raises(DMPConnectionError):
             await p2.connect(fake_panel.host, second_account, "ABCD1234")
-        assert fake_panel.requests == (b"@    1!V2ABCD1234\r",)  # refused before any socket opened
+        # p1 logged in and read the identity; p2 was refused before any socket opened.
+        assert fake_panel.requests == (b"@    1!V2ABCD1234\r", *IDENTITY_READ)
     finally:
         await p1.disconnect()
 

@@ -10,6 +10,7 @@ import pytest
 from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.wire.spec import CommandSpec
+from tests.fakes import CONNECT_FRAMES, IDENTITY_READ
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -40,7 +41,7 @@ async def test_arm_areas_flag_variants(
         await panel.arm_areas(areas, bypass_faulted=bypass, force_arm=force, instant=instant)
     finally:
         await panel.disconnect()
-    assert fake_panel.requests[1] == b"@    1" + body + b"\r"
+    assert fake_panel.requests[CONNECT_FRAMES] == b"@    1" + body + b"\r"
 
 
 async def _arm_33(panel: DMPPanel) -> None:
@@ -79,7 +80,7 @@ async def test_invalid_values_never_reach_the_wire(
         await panel.connect(fake_panel.host, "1", key)
         with pytest.raises(DMPInvalidParameterError):
             await action(panel)
-        expected = (_LOGIN,)
+        expected = (_LOGIN, *IDENTITY_READ)
     await asyncio.sleep(0.05)
     try:
         assert fake_panel.requests == expected

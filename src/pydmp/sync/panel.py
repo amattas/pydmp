@@ -47,6 +47,7 @@ class DMPPanelSync:
     connect = _sync(DMPPanel.connect)
     disconnect = _sync(DMPPanel.disconnect)
     is_connected = _sync_property(DMPPanel.is_connected)
+    identity = _sync_property(DMPPanel.identity)
     start_keepalive = _sync(DMPPanel.start_keepalive)
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     refresh = _sync(DMPPanel.refresh)

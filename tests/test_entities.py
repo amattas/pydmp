@@ -10,7 +10,7 @@ from pydmp.exceptions import (
 )
 from pydmp.model.state import AreaState, OutputState, ZoneState
 from pydmp.panel import DMPPanel
-from tests.fakes import cast_panel
+from tests.fakes import CONNECT_FRAMES, cast_panel
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
@@ -108,10 +108,10 @@ async def test_output_toggle(
     if not isinstance(after, OutputState):
         with pytest.raises(after):
             await o.toggle()
-        assert (fake_panel.requests[1:], o.state) == ((), before)
+        assert (fake_panel.requests[CONNECT_FRAMES:], o.state) == ((), before)
         return
     await o.toggle()
-    assert fake_panel.requests[1:] == (f"@    1!Q001{after.value}\r".encode(),)
+    assert fake_panel.requests[CONNECT_FRAMES:] == (f"@    1!Q001{after.value}\r".encode(),)
     assert (o.state, o.is_on, o.is_off) == (after, after is OutputState.STEADY, after is OutputState.OFF)
 
 
@@ -132,7 +132,7 @@ async def test_output_set_mode_mapping(
     fake_panel.script(f"!Q001{mode.value}", "+Q")
     o = Output(connected_panel, 1, "R1")
     await o.set_mode(mode)
-    assert fake_panel.requests[1:] == (f"@    1!Q001{mode.value}\r".encode(),)
+    assert fake_panel.requests[CONNECT_FRAMES:] == (f"@    1!Q001{mode.value}\r".encode(),)
     assert o.state is expected_state
 
 

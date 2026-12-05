@@ -141,7 +141,7 @@ def _panel_control(fake: FakePanel) -> None:
         assert panel.arm_areas([1], instant=True) == ArmResult(areas=(1,), bypassed=False, forced=False)
         panel.bypass_zone(1)
     assert not panel.is_connected
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNY", b"!X001", b"!V0"]
 
 
 def _panel_keepalive(fake: FakePanel) -> None:
@@ -200,7 +200,7 @@ def _legacy_script(fake: FakePanel) -> None:
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
 
 
 class _ListenerDouble:
@@ -236,7 +236,7 @@ def _panel_status_server(fake: FakePanel) -> None:
         assert panel.zones[1].state == "X"
         panel.detach_status_server(listener)
         assert listener.callbacks == []
-    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"?P=0000", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"?P=0000", b"?P=0000", b"!V0"]
 
 
 def _status_server(fake: FakePanel) -> None:

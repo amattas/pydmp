@@ -15,6 +15,7 @@ from pydmp.model.snapshot import AreaInfo, OutputInfo, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, ZoneState
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
+from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -26,8 +27,8 @@ if TYPE_CHECKING:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after the login, without the ``@AAAAA`` header and CR."""
-    return [request[6:-1] for request in fake.requests[1:]]
+    """Request bodies after ``connect()`` (login and identity read), without the ``@AAAAA`` header and CR."""
+    return [request[6:-1] for request in fake.requests[CONNECT_FRAMES:]]
 
 
 # 13 areas of 2 zones each plus two 24-hour zones: every area starts a new ?WB page (Zones ?WB), so a
@@ -415,7 +416,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
     # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
     fake_panel.script("!E001", "+E")
     await connected_panel.sensor_reset()
-    assert fake_panel.requests[1:] == (b"@    1!E001\r",)
+    assert fake_panel.requests[CONNECT_FRAMES:] == (b"@    1!E001\r",)
 
 
 # Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no

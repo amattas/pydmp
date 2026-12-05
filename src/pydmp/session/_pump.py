@@ -64,6 +64,11 @@ class Pump:
         self._pending = (spec, future)
         return future
 
+    def mark(self, state: SessionState) -> None:
+        """Record a login (``LOGGED_IN``) or logout (``OPEN``); an ended session stays ended."""
+        if self.state in {SessionState.OPEN, SessionState.LOGGED_IN}:
+            self.state = state
+
     def forget(self, future: asyncio.Future[Reply]) -> None:
         """Close the pending slot if it still holds ``future`` (a later frame is then unsolicited)."""
         if self._pending is not None and self._pending[1] is future:
@@ -87,8 +92,11 @@ class Pump:
         while True:
             try:
                 frame = await self._transport.read_frame()
-            except DMPError as exc:
-                self._end(SessionState.CLOSED, _as_connection_error(exc), exc)
+            except DMPConnectionError as exc:
+                self._end(SessionState.CLOSED, exc)
+                return
+            except DMPInvalidResponseError as exc:  # an oversize frame: the transport closed the socket
+                self._end(SessionState.CLOSED, DMPConnectionError(f"Connection to panel failed: {exc}"), exc)
                 return
             self._route(frame)
 
@@ -140,14 +148,4 @@ class Pump:
 
     def _reader_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:
-            error = DMPConnectionError("Session reader failed")
-            error.__cause__ = exc
-            self._end(SessionState.CLOSED, error)
-
-
-def _as_connection_error(exc: DMPError) -> DMPConnectionError:
-    if isinstance(exc, DMPConnectionError):
-        return exc
-    error = DMPConnectionError(f"Connection to panel failed: {exc}")
-    error.__cause__ = exc
-    return error
+            self._end(SessionState.CLOSED, DMPConnectionError(f"Session reader failed: {exc!r}"))

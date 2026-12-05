@@ -150,7 +150,7 @@ class Session:
                 reply (empty, ``--``, malformed or another command's).
         """
         request = registry.LOGIN.build(key=remote_key)
-        if self._state is SessionState.LOGGED_IN:
+        if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
             # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
             await self.logout()
         _LOGGER.info("Logging in to account %s", self._account.strip())
@@ -163,7 +163,7 @@ class Session:
             raise DMPAuthenticationError(reason=reply.reason)
         if not isinstance(reply, LoginAccepted):
             raise DMPConnectionError(f"login not acknowledged: {type(reply).__name__}")
-        self._set_state(SessionState.LOGGED_IN)
+        self._pump_mark(SessionState.LOGGED_IN)
         return reply
 
     async def logout(self) -> None:
@@ -177,7 +177,7 @@ class Session:
         reply = await self.request(_LOGOUT)
         if not isinstance(reply, SessionClosed):
             raise DMPConnectionError(f"logout not acknowledged: {type(reply).__name__}")
-        self._set_state(SessionState.OPEN)
+        self._pump_mark(SessionState.OPEN)
 
     async def close(self) -> None:
         """Close the connection; a no-op when closed."""
@@ -202,13 +202,9 @@ class Session:
             return DMPConnectionError("Not connected to panel")
         return await pump.wait_ended()
 
-    @property
-    def _state(self) -> SessionState:
-        return self._pump.state if self._pump is not None else SessionState.CLOSED
-
-    def _set_state(self, state: SessionState) -> None:
-        if self._pump is not None and self._pump.state in {SessionState.OPEN, SessionState.LOGGED_IN}:
-            self._pump.state = state
+    def _pump_mark(self, state: SessionState) -> None:
+        if self._pump is not None:
+            self._pump.mark(state)
 
     def cursor(self, group: CursorGroup) -> AbstractAsyncContextManager[None]:
         """Hold a cursor group for a whole scan (docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share it).

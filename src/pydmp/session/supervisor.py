@@ -230,7 +230,7 @@ class PanelSupervisor:
     async def _reconnect(self, error: Exception) -> None:
         if isinstance(error, DMPSessionExpiredError):
             _LOGGER.info("Panel session expired (+V); logging in again")
-            if await self._attempt(keep_available=True) is not None:
+            if await self._attempt() is not None:
                 return
         else:
             await self._set(Availability.UNAVAILABLE, error if isinstance(error, DMPError) else None)
@@ -239,7 +239,7 @@ class PanelSupervisor:
             if await self._attempt() is not None:
                 return
 
-    async def _attempt(self, *, keep_available: bool = False) -> Availability | None:
+    async def _attempt(self) -> Availability | None:
         """One reconnect attempt; the final availability, or ``None`` to try again."""
         try:
             await self._connect()
@@ -250,8 +250,7 @@ class PanelSupervisor:
             state = _failed(exc)
             await self._set(state, exc)
             return state if state is Availability.AUTH_FAILED else None
-        if not keep_available:
-            _LOGGER.info("Panel reconnected")
+        _LOGGER.info("Panel reconnected")
         await self._set(Availability.AVAILABLE, None)
         return Availability.AVAILABLE
 

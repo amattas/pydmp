@@ -21,15 +21,15 @@ consumer.
 ## 3. Quick start
 
 ```python
-from pydmp import DMPPanel
+from pydmp import AreaState, DMPPanel
 
 panel = DMPPanel(port=2011)
 await panel.connect(host, "1", "ABCD1234")
-await panel.update_status()
+snapshot = await panel.refresh()
 areas = await panel.get_areas()
 await panel.arm_areas([1], instant=False)
 await panel.disarm_areas([1])
-if areas[0].state == "A":
+if areas[0].state is AreaState.ARMED:
     ...
 await panel.disconnect()
 ```

@@ -155,7 +155,9 @@ the supervisor or your own reconnect loop, not both.
    resync to use.
 6. **Entity registry.** The private `_areas`/`_zones`/`_outputs` dicts are gone. Use `panel.zone(n)` /
    `panel.area(n)` / `panel.output(n)` (get-or-create, one instance per number, updated in place by every
-   refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. `get_areas()` and
+   refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. Each read of a
+   mapping returns a point-in-time view: a view you keep does not gain numbers added later by `zone(n)` or
+   `refresh()`, so read the property again instead of caching it. `get_areas()` and
    `get_zones()` read the panel only when this connection has not refreshed yet, then return the entities the
    last refresh listed.
 7. **Areas come from `?WA`.** `get_areas()` lists every enabled area, including areas without zones, and

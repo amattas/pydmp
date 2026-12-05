@@ -6,10 +6,42 @@ registry constant as a string and resolve it in the test body, so a row for a sp
 one failed row, not a collection error.
 """
 
+from enum import Enum
+
 import pytest
 
 from pydmp.wire import registry
 from pydmp.wire.framing import encode_request
+
+
+class _Mode(str, Enum):
+    STEADY = "S"
+
+
+class _Door(str, Enum):
+    D01 = "D01"
+
+
+class _ForgedInt(int):
+    """An int whose own formatting would render a value the field never checked."""
+
+    def __format__(self, spec: str) -> str:
+        return "999"
+
+
+class _ForgedKey(str):
+    """A str whose own methods would render bytes the field never checked."""
+
+    def __format__(self, spec: str) -> str:
+        return "!E004"
+
+    def rstrip(self, chars: str | None = None) -> "_ForgedKey":
+        del chars
+        return self
+
+    def ljust(self, width: object, fillchar: object = " ") -> "_ForgedKey":
+        del width, fillchar
+        return self
 
 
 @pytest.mark.parametrize(
@@ -28,6 +60,8 @@ from pydmp.wire.framing import encode_request
         pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
         pytest.param("AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"),
         pytest.param("AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"),
+        # "Loop ?WA<last+1> until *WA--": after area 32 the terminating request is ?WA33.
+        pytest.param("AREA_STATUS", {"area": 33}, b"@    1?WA33\r", id="areas-33-terminator (Areas ?WA<aa>)"),
         pytest.param("ZONE_SCAN_START", {"start": 1}, b"@    1?WB**Y001\r", id="zones-seed (Zones ?WB)"),
         pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
         pytest.param("OUTPUT_STATUS", {"output": 1}, b"@    1?WQ001\r", id="outputs-001 (Outputs ?WQ<sss>)"),
@@ -77,6 +111,11 @@ from pydmp.wire.framing import encode_request
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
         pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),
+        # str/int subclasses (enums included) render as the plain value each field validated.
+        pytest.param("LOGIN", {"key": _ForgedKey("TESTKEY")}, b"@    1!V2TESTKEY \r", id="key-str-subclass"),
+        pytest.param("DISARM", {"areas": [_ForgedInt(1)]}, b"@    1!O01\r", id="digits-int-subclass"),
+        pytest.param("SET_OUTPUT", {"output": 1, "mode": _Mode.STEADY}, b"@    1!Q001S\r", id="choice-str-enum"),
+        pytest.param("OUTPUT_STATUS", {"output": _Door.D01}, b"@    1?WQD01\r", id="selector-str-enum"),
     ],
 )
 def test_command_payloads_and_lengths(spec_name: str, values: dict[str, object], expected: bytes) -> None:

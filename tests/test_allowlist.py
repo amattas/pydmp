@@ -65,6 +65,16 @@ def _build(spec_name: str, **values: object) -> Callable[[], object]:
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 
 
+class _SpoofedSelector(str):
+    """A str that compares and hashes as the allowed ``001`` whatever its text."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __hash__(self) -> int:
+        return hash("001")
+
+
 @pytest.mark.parametrize(
     ("attempt", "raises", "probe"),
     [
@@ -76,6 +86,12 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         pytest.param(_build("SENSOR_RESET", selector="257"), DMPInvalidParameterError, "257", id="e257-aliases-e001"),
         pytest.param(_build("SENSOR_RESET", selector="260"), DMPInvalidParameterError, "260", id="e260-aliases-e004"),
         pytest.param(_build("SENSOR_RESET", selector="1"), DMPInvalidParameterError, None, id="e1-not-zero-padded"),
+        pytest.param(
+            _build("SENSOR_RESET", selector=_SpoofedSelector("004")),
+            DMPInvalidParameterError,
+            "004",
+            id="e004-str-subclass-spoofs-choice",
+        ),
         # "?P=<NNNN>" / "Panel prerequisites and limits": users are 4 digits, max 9999; "?U<NNN>": never
         # send a profile above 100.
         pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),

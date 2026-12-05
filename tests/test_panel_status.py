@@ -411,37 +411,6 @@ async def test_deprecated_aliases(
     assert after_alias == expected == _entities(connected_panel)
 
 
-@pytest.mark.parametrize(
-    ("mode", "expected_state"),
-    [
-        ("T", "TP"),
-        ("P", "PL"),
-        ("O", "OF"),
-        ("S", "ON"),
-        ("W", "MO"),
-        ("A", "MO"),
-        ("a", "MO"),
-        ("t", "MO"),
-    ],
-)
-async def test_update_output_status_maps_modes(
-    fake_panel: FakePanel,
-    connected_panel: DMPPanel,
-    mode: str,
-    expected_state: str,
-) -> None:
-    fake_panel.script("?WQ001", f"*WQ001{mode}O1\x1e---")
-    await connected_panel.update_output_status()
-    o1 = await connected_panel.get_output(1)
-    assert o1._state == expected_state
-
-
-async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    await connected_panel.update_output_status()
-    # Outputs ?WQ<sss>: stateless, there is no bare ?WQ continuation (resend paging arrives later).
-    assert _bodies(fake_panel) == [b"?WQ001"]
-
-
 async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
     fake_panel.script("!E001", "+E")

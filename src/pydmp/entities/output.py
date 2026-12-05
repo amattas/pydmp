@@ -4,13 +4,15 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from ..const.events import DMPRealTimeStatusEvent
-from ..exceptions import DMPInvalidParameterError
+from ..wire.fields import OutputSelector
 
 if TYPE_CHECKING:
+    from ..model.snapshot import OutputInfo
     from .sender import CommandSender
 
 _LOGGER = logging.getLogger(__name__)
-_OUTPUT_MAX: Final = 999
+SELECTOR: Final = OutputSelector(favorites=True)
+"""Selector rules of an output handle: the ``!Q`` selectors (3 digits, ``Dnn``, ``Fnn`` 01-20)."""
 # The local state an accepted !Q mode leaves (Outputs !Q).
 _MODE_STATE: Final = {
     "O": DMPRealTimeStatusEvent.OUTPUT_OFF.value,
@@ -23,32 +25,44 @@ _MODE_STATE: Final = {
 class Output:
     """Represents a DMP output."""
 
-    def __init__(self, panel: "CommandSender", number: int, name: str = "", state: str = "unknown") -> None:
+    def __init__(self, panel: "CommandSender", selector: int | str, name: str = "", state: str = "unknown") -> None:
         """Initialize output.
 
         Args:
             panel: Parent panel instance
-            number: Output number (1-999)
+            selector: Output number 1-999, or a selector string (``"001"``, door ``"D01"``, favorite ``"F05"``)
             name: Output name
             state: Current output state
 
         Raises:
-            DMPInvalidParameterError: If the number is outside 1-999.
+            DMPInvalidParameterError: If the selector is invalid.
         """
-        if not 1 <= number <= _OUTPUT_MAX:
-            raise DMPInvalidParameterError("Output number must be between 1 and 999")
-
         self.panel = panel
-        self.number = number
+        self._selector = SELECTOR.normalise(selector)
+        self.number = int(self._selector) if self._selector.isdigit() else None
         self.name = name
         self._state = state
 
-        _LOGGER.debug("Output %s initialized: %s", number, name)
+        _LOGGER.debug("Output %s initialized: %s", self._selector, name)
+
+    @property
+    def selector(self) -> str:
+        """The canonical selector: 3 digits (``"001"``), a door (``"D01"``) or a favorite (``"F05"``)."""
+        return self._selector
 
     @property
     def state(self) -> str:
         """Get current state."""
         return self._state
+
+    def update_from(self, info: "OutputInfo") -> None:
+        """Take the state and name of one ``?WQ`` row (an unnamed output's name is empty).
+
+        Args:
+            info: The output as the panel reported it.
+        """
+        self.update_state(info.state)
+        self.name = info.name
 
     def update_state(self, state: str, name: str | None = None) -> None:
         """Update output state.
@@ -93,7 +107,7 @@ class Output:
             DMPConnectionError: If not connected, or the connection fails.
         """
         _LOGGER.info("Setting output %s to mode %s", self.number, mode)
-        await self.panel.set_output(self.number, mode)
+        await self.panel.set_output(self._selector, mode)
         if mode in _MODE_STATE:
             self._state = _MODE_STATE[mode]
         _LOGGER.info("Output %s set to mode %s", self.number, mode)

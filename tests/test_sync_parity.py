@@ -107,8 +107,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB`` status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB"}]
+    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB``/``?WQ`` status-scan pages."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:
@@ -174,7 +174,8 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            (1, "Output 1", "unknown", "<OutputSync 1: Output 1 (unknown)>"),
+            # get_areas() ran the first refresh, which reads outputs too (Outputs ?WQ<sss>).
+            (1, "SIREN", "O", "<OutputSync 1: SIREN (O)>"),
         ],
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [

@@ -22,8 +22,8 @@ if TYPE_CHECKING:
 type _Handle = Area | Zone | Output
 
 
-def _number(handle: _Handle) -> int:
-    """Entity number."""
+def _number(handle: _Handle) -> int | None:
+    """Entity number (``None`` for a door or favorite output)."""
     return handle.number
 
 
@@ -97,7 +97,8 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.arm_areas([self.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+        area = self._target.number
+        self._facade.arm_areas([area], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
 
     @deprecated("DMPPanelSync.disarm_areas([n])")
     def disarm_sync(self) -> None:
@@ -107,7 +108,7 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.disarm_areas([self.number])
+        self._facade.disarm_areas([self._target.number])
 
     @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> AreaState | None:
@@ -155,7 +156,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.bypass_zone(self.number)
+        self._facade.bypass_zone(self._target.number)
 
     @deprecated("DMPPanelSync.restore_zone(n)")
     def restore_sync(self) -> None:
@@ -165,7 +166,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.restore_zone(self.number)
+        self._facade.restore_zone(self._target.number)
 
     @deprecated("DMPPanelSync.refresh(), then read .state")
     def get_state_sync(self) -> ZoneState | None:
@@ -210,7 +211,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "S")
+        self._facade.set_output(self._target.selector, "S")
 
     @deprecated('DMPPanelSync.set_output(n, "O")')
     def turn_off_sync(self) -> None:
@@ -220,7 +221,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "O")
+        self._facade.set_output(self._target.selector, "O")
 
     @deprecated('DMPPanelSync.set_output(n, "P")')
     def pulse_sync(self) -> None:
@@ -230,7 +231,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "P")
+        self._facade.set_output(self._target.selector, "P")
 
     @deprecated("DMPPanelSync.set_output(n, mode)")
     def set_mode_sync(self, mode: str) -> None:
@@ -244,7 +245,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, mode)
+        self._facade.set_output(self._target.selector, mode)
 
     @deprecated("DMPPanelSync.set_output(n, …) with the mode chosen from output.is_on")
     def toggle_sync(self) -> None:

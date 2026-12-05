@@ -108,7 +108,6 @@ class DMPPanelSync:
     areas = _sync_property(DMPPanel.areas)
     zones = _sync_property(DMPPanel.zones)
     outputs = _sync_property(DMPPanel.outputs)
-    update_output_status = _sync(DMPPanel.update_output_status)
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
     get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
     get_area = _shim_one(DMPPanel.get_area, AreaSync)

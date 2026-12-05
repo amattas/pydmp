@@ -60,8 +60,7 @@ async def get_zones(panel: DMPPanel, out: Reporter) -> None:
 
 @panel_command("get-outputs")
 async def get_outputs(panel: DMPPanel, out: Reporter) -> None:
-    """List outputs (1-4) and last-known state."""
-    await panel.update_output_status()
+    """List every output the panel lists and its state."""
     outputs = await panel.get_outputs()
     table = listing("Outputs", "Code", "State")
     for output in outputs:

@@ -30,12 +30,9 @@ class CommandSender(Protocol):
     async def restore_zone(self, zone: int) -> None:
         """Restore a zone (``!Y``)."""
 
-    async def set_output(self, output: int, mode: str) -> None:
+    async def set_output(self, selector: int | str, mode: str) -> None:
         """Set an output (``!Q``)."""
 
     async def refresh(self) -> "PanelSnapshot":
-        """Read area and zone state from the panel."""
+        """Read area, zone and output state from the panel."""
         ...
-
-    async def update_output_status(self) -> None:
-        """Refresh output state from the panel."""

@@ -1,12 +1,5 @@
-from pydmp.wire.pages._legacy import parse_outputs, parse_user_profiles
+from pydmp.wire.pages._legacy import parse_user_profiles
 from tests.pages import page_payload
-
-
-def test_output_status_decode() -> None:
-    # Output status single item
-    orsp = parse_outputs(page_payload("*WQ001SRelay1\x1e---", "WQ"))
-    assert orsp.outputs["001"].mode == "S"
-    assert orsp.outputs["001"].name == "Relay1"
 
 
 def test_user_profiles_short_record_name_fallback() -> None:

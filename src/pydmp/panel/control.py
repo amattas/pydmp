@@ -87,11 +87,11 @@ class ControlMixin(_PanelCore):
         """
         await self._require_session().expect_ack(registry.RESTORE_ZONE.build(zone=zone), error=DMPZoneError)
 
-    async def set_output(self, output: int, mode: str) -> None:
+    async def set_output(self, selector: int | str, mode: str) -> None:
         """Set an output: ``!Q<SSS><M>``.
 
         Args:
-            output: Output number, 1-999.
+            selector: Output number 1-999, or a selector string ``"001"``, ``"D01"`` or ``"F05"``.
             mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal (the panel never
                 rejects a mode, so it is validated here).
 
@@ -101,7 +101,7 @@ class ControlMixin(_PanelCore):
             DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidParameterError: If the output or the mode is invalid (nothing is sent).
         """
-        request = registry.SET_OUTPUT.build(output=output, mode=mode)
+        request = registry.SET_OUTPUT.build(output=selector, mode=mode)
         await self._require_session().expect_ack(request, error=DMPOutputError)
 
     async def sensor_reset(self) -> None:

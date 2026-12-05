@@ -189,6 +189,9 @@ class PanelSupervisor:
     async def start(self) -> None:
         """Connect once and start the keep-alive; a failure is raised, never retried.
 
+        A reconnect still running is cancelled first; a failed start, or a :meth:`stop` while connecting,
+        leaves the panel disconnected.
+
         Raises:
             DMPAuthenticationError: If the panel refuses the login (availability ``AUTH_FAILED`` for a wrong
                 key or account, ``UNAVAILABLE`` otherwise).
@@ -196,20 +199,23 @@ class PanelSupervisor:
             DMPError: Any other panel error from ``connect`` (availability ``UNAVAILABLE``).
         """
         self._stopping = False
+        await self._cancel_reconnect()
+        self._lost_again = None
         try:
             await self._connect()
         except DMPError as exc:
+            await self._panel.disconnect()
             await self._set(_failed(exc), exc)
             raise
+        if self._stopping:  # stop() ran while connecting
+            await self._panel.disconnect()
+            return
         await self._set(Availability.AVAILABLE, None)
 
     async def stop(self) -> None:
         """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent; safe from a callback)."""
         self._stopping = True
-        task, self._task = self._task, None
-        if task is not None and task is not asyncio.current_task():
-            task.cancel()
-            await asyncio.wait([task])
+        await self._cancel_reconnect()
         await self._panel.disconnect()
         await self._set(Availability.STOPPED, None)
 
@@ -237,6 +243,12 @@ class PanelSupervisor:
         """
         creds = self._credentials
         return f"<PanelSupervisor {creds.host} account {creds.account} {self._availability}>"
+
+    async def _cancel_reconnect(self) -> None:
+        task, self._task = self._task, None
+        if task is not None and task is not asyncio.current_task():
+            task.cancel()
+            await asyncio.wait([task])
 
     async def _connect(self) -> None:
         creds = self._credentials

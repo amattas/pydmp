@@ -122,6 +122,7 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
                     _area(4, "YARD", ARMED, "l"),
                 ),
                 end=False,
+                resume=4,
             ),
             id="status-and-flags (Areas ?WA<aa>: N disarmed, Y/B armed, f2-f4 Y)",
         ),
@@ -130,6 +131,7 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
             ScanPage(
                 records=(_area(5, "OFFICE", DISARMED), _area(6, "STORE", ARMED, "a")),
                 end=False,
+                resume=6,
             ),
             id="unset-flags (Reply: unwritten buffer bytes are -; only Y sets a flag, other bytes unconfirmed)",
         ),
@@ -140,13 +142,13 @@ def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception
         ),
         pytest.param(
             f"*WA07Q---BAD{RS}33N---BAD{RS}0xN---BAD{RS}08N--{RS}09N---GOOD{RS}--",
-            ScanPage(records=(_area(9, "GOOD", DISARMED),), end=False, skipped=4),
+            ScanPage(records=(_area(9, "GOOD", DISARMED),), end=False, skipped=4, resume=9),
             id="skip-malformed (Areas ?WA<aa>: status Q, area 33, non-digit aa, short row)",
         ),
         pytest.param(
             f"*WA07Q---BAD{RS}--",
-            ScanPage(records=(), end=False, skipped=1),
-            id="all-bad-not-end (Areas ?WA<aa>: only exactly *WA-- ends the loop)",
+            ScanPage(records=(), end=False, skipped=1, resume=7),
+            id="all-bad-not-end (Areas ?WA<aa>: only exactly *WA-- ends the loop; the walk resumes after aa 07)",
         ),
         pytest.param(
             f"*WA01N---MAIN{RS}-",

@@ -4,7 +4,7 @@ not-connected guard of every panel coroutine."""
 from __future__ import annotations
 
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,13 +13,18 @@ from pydmp import DMPPanel
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
 from pydmp.model.snapshot import AreaInfo, ZoneInfo
 from pydmp.model.state import AreaState, ZoneState
+from pydmp.panel.status import _AREA_WALK
+from pydmp.session.paging import iter_cursor_pages, iter_resend_last
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeZone, Scenario
+from pydmp.wire import registry
+from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from pydmp.model.snapshot import PanelSnapshot
+    from pydmp.session.session import Session
     from pydmp.testing import FakePanel
     from pydmp.wire.pages.scans import ScanPage
     from tests.bench import PanelTarget
@@ -57,6 +62,24 @@ _PAGED_ZONES = (FakeZone(1, "FRONT", area=1), FakeZone(2, "BACK", area=11))
 _TOP_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(22, 33))
 
 
+def _as_dict(areas: tuple[FakeArea, ...], zones: tuple[FakeZone, ...]) -> dict[str, object]:
+    """``PanelSnapshot.to_dict()`` of the fake's areas and zones: states as wire letters."""
+    return {
+        "areas": [
+            {
+                "number": area.number,
+                "name": area.name,
+                "state": "A" if area.armed else "D",
+                "in_alarm": area.alarm,
+                "in_schedule": area.schedule,
+                "late": area.late,
+            }
+            for area in areas
+        ],
+        "zones": [{"number": zone.number, "name": zone.name, "state": zone.status} for zone in zones],
+    }
+
+
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
     return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
 
@@ -83,6 +106,8 @@ class ScanCase:
     zones: tuple[ZoneInfo, ...] | None = None
     areas: tuple[AreaInfo, ...] | None = None
     error: type[Exception] | None = None
+    match: str = ""  # the error message
+    as_dict: dict[str, object] | None = None  # snapshot.to_dict()
     sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
@@ -108,24 +133,18 @@ class _Recorder[T]:
 
 async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
     """Panel-agnostic facts of "Zones ?WB" and "Areas ?WA<aa>" (bench item 4), re-reading both scans raw."""
-    from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
-    from pydmp.wire import registry
-    from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
-
     session = panel._session
     assert session is not None
     wa, wb = _Recorder(decode_wa_page), _Recorder(decode_wb_page)
-    walk = ResendWalk(
-        key=lambda area: area.number, step=lambda last: last + 1 if last < 32 else None, decode=wa, max_pages=4
-    )
-    [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, walk)]
+    [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, replace(_AREA_WALK, decode=wa))]
     seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
     [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=200, decode=wb)]
     records = [record for payload in wb.payloads for record in payload.split("\x1e")[:-1]]
     headers = {int(record[1:4]) for record in records if record[:1] == "A"}
     numbers = [zone.number for zone in snapshot.zones]
     listed = {area.number for area in snapshot.areas}
-    assert (wa.payloads[-1], wb.payloads[-1]) == ("--", "-")  # *WA-- ends ?WA, *WB- ends ?WB
+    assert wb.payloads[-1] == "-"  # *WB- ends ?WB
+    assert wa.payloads[-1] == "--" or max(listed) == 32  # *WA-- ends ?WA; area 32 ends it without ?WA33
     assert len(numbers) == len(set(numbers))  # no zone number repeats
     assert headers <= listed  # every ?WB header area is a ?WA area
     assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
@@ -152,7 +171,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         await _check_get_zones(panel, fake, case, case.zone_first)
         return
     if case.error is not None:
-        with pytest.raises(case.error, match="did not end within 200 pages"):
+        with pytest.raises(case.error, match=case.match):
             await panel.refresh()
         assert (panel._last_snapshot, dict(panel.areas), dict(panel.zones)) == (None, {}, {})
         return
@@ -162,6 +181,8 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         assert snapshot.areas == case.areas
     if case.zones is not None:
         assert snapshot.zones == case.zones
+    if case.as_dict is not None:
+        assert snapshot.to_dict() == case.as_dict
     if case.invariants:
         await _assert_scan_invariants(panel, snapshot)
 
@@ -190,6 +211,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ScanCase(
                 Scenario(),
                 error=DMPInvalidResponseError,
+                match="did not end within 200 pages",
                 sent={"?WB": ("?WB**Y001", *("?WB",) * 199)},
                 scripts=(("?WB", _PAGE),) * 201,
             ),
@@ -200,7 +222,46 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
                 areas=_areas(*_PAGED_AREAS),
                 zones=_zones(*_PAGED_ZONES),
+                as_dict=_as_dict(_PAGED_AREAS, _PAGED_ZONES),
                 sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+            ),
+        ),
+        _scan(
+            "areas-malformed-page (Areas ?WA<aa>: a page of bad rows is not *WA--; ?WA<last aa+1> goes on)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=_areas(*_PAGED_AREAS[10:]),
+                sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+                scripts=(("?WA01", "*WA" + "".join(f"{n:02d}Q---BAD\x1e" for n in range(1, 11)) + "--"),),
+            ),
+        ),
+        _scan(
+            "areas-unreadable-page (Areas ?WA<aa>: no row gives an aa to resume from, so the walk raises)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="no readable row",
+                sent={"?WA": ("?WA01",)},
+                scripts=(("?WA01", "*WA0xN---BAD\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-repeated-row (a row repeated on one page is listed once)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=(*_areas(FakeArea(5, "A")), *_areas(*_PAGED_AREAS[5:])),
+                sent={"?WA": ("?WA01", "?WA06", "?WA13")},
+                scripts=(("?WA01", "*WA05N---A\x1e05N---A\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-bound (33 ?WA pages without *WA-- raise; nothing is kept)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="did not end within 33 pages",
+                sent={"?WA": ("?WA01", *("?WA02",) * 32)},
+                scripts=(("?WA", "*WA01N---A\x1e--"),) * 33,
             ),
         ),
         _scan(
@@ -243,6 +304,32 @@ async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
     if fake is not None:
         sent = [body.decode() for body in _bodies(fake)]
         assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
+
+
+def _mixed_cursor_scan(session: Session) -> AsyncIterator[object]:
+    seed, cont = registry.OUTPUT_STATUS.build(output=1), registry.ZONE_SCAN_NEXT.build()
+    return iter_cursor_pages(session, seed, cont, max_pages=2, decode=decode_wb_page)
+
+
+def _fieldless_walk(session: Session) -> AsyncIterator[object]:
+    return iter_resend_last(session, registry.ZONE_SCAN_NEXT, 1, _AREA_WALK)
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_mixed_cursor_scan, id="cursor-scan-needs-one-cursor-group"),
+        pytest.param(_fieldless_walk, id="resend-walk-needs-one-field"),
+    ],
+)
+async def test_paging_rejects_misbuilt_scan(
+    fake_panel: FakePanel, connected_panel: DMPPanel, scan: Callable[[Session], AsyncIterator[object]]
+) -> None:
+    sent = fake_panel.requests
+    assert connected_panel._session is not None
+    with pytest.raises(ValueError, match="needs"):
+        [_ async for _ in scan(connected_panel._session)]
+    assert fake_panel.requests == sent
 
 
 async def _identity(panel: DMPPanel) -> None:

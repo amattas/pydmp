@@ -50,7 +50,8 @@ class RowLayout:
             false the row is exactly ``length`` characters.
 
     Raises:
-        ValueError: If a field does not lie inside ``length`` (a declaration slip, caught at import).
+        ValueError: If a field does not lie inside ``length``, two fields share a name, or a named layout has a
+            field called ``"name"`` (declaration slips that would drop a field, caught at import).
     """
 
     name: str
@@ -59,9 +60,12 @@ class RowLayout:
     named: bool = False
 
     def __post_init__(self) -> None:
-        """Check that every field lies inside the fixed part."""
+        """Check that every field lies inside the fixed part and has its own key in the decoded row."""
         if any(spec.start < 0 or spec.width < 1 or spec.start + spec.width > self.length for spec in self.fields):
             raise ValueError(f"{self.name}: a layout field outside its {self.length} characters")
+        keys = [spec.name for spec in self.fields] + (["name"] if self.named else [])
+        if len(set(keys)) != len(keys):
+            raise ValueError(f"{self.name}: duplicate or reserved layout field name")
 
 
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:

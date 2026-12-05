@@ -122,6 +122,22 @@ def _close_releases_first(runner: LoopThread) -> None:
     assert runner.closed
 
 
+def _close_waits_for_cut_release(runner: LoopThread) -> None:
+    # A release cut by the bound still finishes its cleanup (the panel frees its guard) before close() returns.
+    cleaned = threading.Event()
+
+    async def release() -> None:
+        try:
+            await asyncio.sleep(3600)
+        finally:
+            await asyncio.sleep(0.2)
+            cleaned.set()
+
+    runner.close(timeout=0.2, release=release)
+    assert cleaned.is_set()
+    assert not runner._thread.is_alive()
+
+
 def _close_releases_from_loop_thread(runner: LoopThread) -> None:
     # A finalizer or callback on the loop thread cannot wait, yet the release still runs before the loop stops.
     released: list[threading.Thread] = []
@@ -172,6 +188,7 @@ def runner() -> Iterator[LoopThread]:
         pytest.param(_after_close, id="after-close"),
         pytest.param(_close_during_run, id="close-during-run"),
         pytest.param(_close_releases_first, id="close-releases-first"),
+        pytest.param(_close_waits_for_cut_release, id="close-waits-for-cut-release"),
         pytest.param(_close_releases_from_loop_thread, id="close-releases-from-loop-thread"),
         pytest.param(_close_cancels_background, id="close-cancels-background"),
         pytest.param(_interpreter_exit, id="interpreter-exit"),

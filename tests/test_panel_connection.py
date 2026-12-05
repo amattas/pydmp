@@ -16,12 +16,13 @@ if TYPE_CHECKING:
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
+@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "logout-cancelled"])
 async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
-    # registration.
+    # registration. A disconnect cancelled while !V0 waits for its reply (a sync close() bound)
+    # still releases the registration and closes the socket.
     import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
@@ -29,11 +30,21 @@ async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel
     key = (fake_panel.host, fake_panel.port, "1")
     assert key in panel_mod._ACTIVE_CONNECTIONS
 
-    fake_panel.drop()
-    if path == "disconnect-first":
+    if path == "logout-cancelled":
+        fake_panel.script("!V0")  # no answer
+        task = asyncio.create_task(p.disconnect())
+        while b"@    1!V0\r" not in fake_panel.requests:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert key not in panel_mod._ACTIVE_CONNECTIONS
+    elif path == "disconnect-first":
+        fake_panel.drop()
         await p.disconnect()
         assert key not in panel_mod._ACTIVE_CONNECTIONS
     else:
+        fake_panel.drop()
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()
     assert not p.is_connected

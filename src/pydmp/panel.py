@@ -10,7 +10,7 @@ from typing import Any
 from .area import Area
 from .const.events import DMPEventType
 from .const.protocol import DEFAULT_PORT
-from .exceptions import DMPAuthenticationError, DMPConnectionError
+from .exceptions import DMPAuthenticationError, DMPConnectionError, DMPInvalidResponseError
 from .output import Output
 from .profile import UserProfile
 from .protocol import (
@@ -24,7 +24,9 @@ from .status_parser import parse_s3_message
 from .transport import DMPTransport
 from .user import UserCode
 from .wire import registry
+from .wire.codes import NakCode
 from .wire.framing import encode_request
+from .wire.replies import Nak
 from .wire.spec import Request
 from .zone import Zone
 
@@ -653,6 +655,17 @@ class DMPPanel:
         if not self._protocol:
             raise DMPConnectionError("Not connected to panel")
         return self._protocol.decode_response(response)
+
+    def _last_nak(self) -> Nak:
+        """The refusal behind the last ``"NAK"`` from ``_send_command``, typed (until the Session rework).
+
+        Raises:
+            DMPInvalidResponseError: If the refusal token is not a known ``NakCode``.
+        """
+        detail = (self._protocol.last_nak_detail or "").rstrip("\r") if self._protocol else ""
+        if detail not in set(NakCode):
+            raise DMPInvalidResponseError("undecodable refusal")
+        return Nak(NakCode(detail))
 
     async def _send_request(self, request: Request) -> bytes:
         """Frame and send one registry request; return the raw reply bytes.

@@ -94,29 +94,21 @@ class Area:
             instant: Remove entry/exit delays; None sends N, like False.
 
         Raises:
-            DMPAreaError: If arm fails
+            DMPAreaError: If the panel refuses the command.
         """
-        try:
-            _LOGGER.info(
-                "Arming area %s (bypass=%s, force=%s, instant=%s)",
-                self.number,
-                bypass_faulted,
-                force_arm,
-                instant,
-            )
-            request = registry.ARM.build(
-                areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=bool(instant)
-            )
-            response = await self.panel._send_command(request)
-
-            if response == "NAK":
-                raise DMPAreaError(f"Panel rejected arm command for area {self.number}")
-
-            self._state = "arming"
-            _LOGGER.info("Area %s arm command sent", self.number)
-
-        except Exception as e:
-            raise DMPAreaError(f"Failed to arm area {self.number}: {e}") from e
+        _LOGGER.info(
+            "Arming area %s (bypass=%s, force=%s, instant=%s)",
+            self.number,
+            bypass_faulted,
+            force_arm,
+            instant,
+        )
+        request = registry.ARM.build(areas=[self.number], bypass=bypass_faulted, force=force_arm, instant=bool(instant))
+        response = await self.panel._send_command(request)
+        if response == "NAK":
+            raise DMPAreaError(registry.ARM.name, self.panel._last_nak())
+        self._state = "arming"
+        _LOGGER.info("Area %s arm command sent", self.number)
 
     async def disarm(self) -> None:
         """Disarm area.
@@ -125,21 +117,14 @@ class Area:
         not sent to the panel in the protocol.
 
         Raises:
-            DMPAreaError: If disarm fails
+            DMPAreaError: If the panel refuses the command.
         """
-        try:
-            _LOGGER.info("Disarming area %s", self.number)
-
-            response = await self.panel._send_command(registry.DISARM.build(areas=[self.number]))
-
-            if response == "NAK":
-                raise DMPAreaError(f"Panel rejected disarm command for area {self.number}")
-
-            self._state = "disarming"
-            _LOGGER.info("Area %s disarm command sent", self.number)
-
-        except Exception as e:
-            raise DMPAreaError(f"Failed to disarm area {self.number}: {e}") from e
+        _LOGGER.info("Disarming area %s", self.number)
+        response = await self.panel._send_command(registry.DISARM.build(areas=[self.number]))
+        if response == "NAK":
+            raise DMPAreaError(registry.DISARM.name, self.panel._last_nak())
+        self._state = "disarming"
+        _LOGGER.info("Area %s disarm command sent", self.number)
 
     async def get_state(self) -> str:
         """Get current state from panel.

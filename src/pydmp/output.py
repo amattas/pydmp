@@ -84,30 +84,22 @@ class Output:
             mode: Output mode ('O'=Off, 'P'=Pulse, 'S'=Steady, 'M'=Momentary, 'T'=Temporal)
 
         Raises:
-            DMPOutputError: If command fails
+            DMPOutputError: If the panel refuses the command.
         """
-        try:
-            _LOGGER.info("Setting output %s to mode %s", self.number, mode)
-
-            response = await self.panel._send_command(registry.SET_OUTPUT.build(output=self.number, mode=mode))
-
-            if response == "NAK":
-                raise DMPOutputError(f"Panel rejected mode {mode} for output {self.number}")
-
-            # Update state based on mode
-            if mode == "O":
-                self._state = DMPRealTimeStatusEvent.OUTPUT_OFF.value
-            elif mode == "P":
-                self._state = DMPRealTimeStatusEvent.OUTPUT_PULSE.value
-            elif mode == "S":
-                self._state = DMPRealTimeStatusEvent.OUTPUT_ON.value
-            elif mode == "M":
-                self._state = DMPRealTimeStatusEvent.OUTPUT_MOMENTARY.value
-
-            _LOGGER.info("Output %s set to mode %s", self.number, mode)
-
-        except Exception as e:
-            raise DMPOutputError(f"Failed to set output {self.number} mode: {e}") from e
+        _LOGGER.info("Setting output %s to mode %s", self.number, mode)
+        response = await self.panel._send_command(registry.SET_OUTPUT.build(output=self.number, mode=mode))
+        if response == "NAK":
+            raise DMPOutputError(registry.SET_OUTPUT.name, self.panel._last_nak())
+        # Update state based on mode
+        if mode == "O":
+            self._state = DMPRealTimeStatusEvent.OUTPUT_OFF.value
+        elif mode == "P":
+            self._state = DMPRealTimeStatusEvent.OUTPUT_PULSE.value
+        elif mode == "S":
+            self._state = DMPRealTimeStatusEvent.OUTPUT_ON.value
+        elif mode == "M":
+            self._state = DMPRealTimeStatusEvent.OUTPUT_MOMENTARY.value
+        _LOGGER.info("Output %s set to mode %s", self.number, mode)
 
     async def turn_on(self) -> None:
         """Turn output on (steady mode).

@@ -102,39 +102,25 @@ class Zone:
         """Bypass this zone.
 
         Raises:
-            DMPZoneError: If bypass fails
+            DMPZoneError: If the panel refuses the command.
         """
-        try:
-            _LOGGER.info("Bypassing zone %s", self.number)
-
-            response = await self.panel._send_command(registry.BYPASS_ZONE.build(zone=self.number))
-
-            if response == "NAK":
-                raise DMPZoneError(f"Panel rejected bypass command for zone {self.number}")
-
-            _LOGGER.info("Zone %s bypassed", self.number)
-
-        except Exception as e:
-            raise DMPZoneError(f"Failed to bypass zone {self.number}: {e}") from e
+        _LOGGER.info("Bypassing zone %s", self.number)
+        response = await self.panel._send_command(registry.BYPASS_ZONE.build(zone=self.number))
+        if response == "NAK":
+            raise DMPZoneError(registry.BYPASS_ZONE.name, self.panel._last_nak())
+        _LOGGER.info("Zone %s bypassed", self.number)
 
     async def restore(self) -> None:
         """Restore (un-bypass) this zone.
 
         Raises:
-            DMPZoneError: If restore fails
+            DMPZoneError: If the panel refuses the command.
         """
-        try:
-            _LOGGER.info("Restoring zone %s", self.number)
-
-            response = await self.panel._send_command(registry.RESTORE_ZONE.build(zone=self.number))
-
-            if response == "NAK":
-                raise DMPZoneError(f"Panel rejected restore command for zone {self.number}")
-
-            _LOGGER.info("Zone %s restored", self.number)
-
-        except Exception as e:
-            raise DMPZoneError(f"Failed to restore zone {self.number}: {e}") from e
+        _LOGGER.info("Restoring zone %s", self.number)
+        response = await self.panel._send_command(registry.RESTORE_ZONE.build(zone=self.number))
+        if response == "NAK":
+            raise DMPZoneError(registry.RESTORE_ZONE.name, self.panel._last_nak())
+        _LOGGER.info("Zone %s restored", self.number)
 
     async def get_state(self) -> str:
         """Get current state from panel.

@@ -62,13 +62,10 @@ async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zon
     Raises:
         DMPZoneError: The panel answered with a NAK.
     """
-    spec, letter = (registry.BYPASS_ZONE, "X") if verb == "bypass" else (registry.RESTORE_ZONE, "Y")
+    spec = registry.BYPASS_ZONE if verb == "bypass" else registry.RESTORE_ZONE
     resp = await panel._send_command(spec.build(zone=zone))
     if resp == "NAK":
-        protocol = getattr(panel, "_protocol", None)
-        detail = (protocol.last_nak_detail if protocol else None) or ""
-        reason = " (undefined)" if len(detail) == 2 and detail[1] == "U" else ""
-        raise DMPZoneError(f"Panel NAK (-{detail or letter}): {verb} zone {zone}{reason}")
+        raise DMPZoneError(spec.name, panel._last_nak())
 
 
 @panel_command("set-zone-bypass")

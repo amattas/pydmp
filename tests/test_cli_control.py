@@ -9,6 +9,8 @@ from click.testing import CliRunner
 import pydmp.cli as cli
 from pydmp.exceptions import DMPOutputError
 from pydmp.protocol import DMPProtocol
+from pydmp.wire.codes import NakCode
+from pydmp.wire.replies import Nak
 from pydmp.wire.spec import Request
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
@@ -60,7 +62,7 @@ class _Panel(MinimalPanel):
 
 class _FailingOut(_Out):
     async def turn_on(self) -> None:
-        raise DMPOutputError("fail")
+        raise DMPOutputError("set_output", Nak(NakCode.Q))
 
 
 class _FailingOutputPanel(_Panel):
@@ -68,6 +70,7 @@ class _FailingOutputPanel(_Panel):
         return _FailingOut(n)
 
 
+_OUTPUT_REFUSED = "set_output refused by panel (-Q): Unable to send output command."
 _OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
 
 
@@ -142,7 +145,9 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
             {"ok": True, "action": "output", "output": 2, "mode": "off"},
             id="json-off",
         ),
-        pytest.param(_FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": "fail"}, id="json-error"),
+        pytest.param(
+            _FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": _OUTPUT_REFUSED}, id="json-error"
+        ),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
         # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
         pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 1", id="bad-parameter"),

@@ -13,7 +13,7 @@ from typing import Final, final
 
 from ..exceptions import DMPInvalidResponseError
 from ..model.results import FaultedZone
-from .codes import AckCode, AuthFailure, NakCode
+from .codes import ARM_REFUSALS, AckCode, AuthFailure, NakCode
 from .framing import strip_account
 
 _LOGGER = logging.getLogger(__name__)
@@ -27,7 +27,6 @@ _MAX_FAULTED: Final = 5
 _ACCOUNT_DIGITS: Final = 5
 _LOGIN_FORMAT: Final = "2"
 _LOGIN_FLAGS: Final = frozenset("01")
-_ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
 
 
 @final
@@ -161,7 +160,7 @@ def _refusal(body: str) -> Reply:
     token = body[1:]
     if body == "--":
         return Rejected()
-    if token[:2] in _ARM_REFUSALS:
+    if token[:2] in ARM_REFUSALS:
         return Nak(NakCode(token[:2]), _faulted(token[2:]))
     if token in AuthFailure:
         return LoginRefused(AuthFailure(token))

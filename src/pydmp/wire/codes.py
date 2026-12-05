@@ -107,6 +107,9 @@ class AuthFailure(StrEnum):
     """Wrong account information."""
 
 
+ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
+"""Arm refusals that list faulted zones (docs/protocol.md "Arm !C": ``-CS``/``-CL`` + rows)."""
+
 _GENERIC_TEXT: Final = "Refused by panel."
 _RIGHTS_TEXT: Final = "Not permitted for this session."
 _RIGHTS_FAILURES: Final = frozenset(

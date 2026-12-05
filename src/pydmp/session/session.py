@@ -22,7 +22,7 @@ from ..exceptions import (
     DMPSessionExpiredError,
 )
 from ..wire import registry
-from ..wire.codes import NakCode
+from ..wire.codes import ARM_REFUSALS
 from ..wire.framing import account_field, encode_request
 from ..wire.replies import (
     Ack,
@@ -39,7 +39,6 @@ from ..wire.spec import CommandSpec, CursorGroup, Request
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
 
 _ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
-_ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
 
 
 def _check_reply(spec: CommandSpec, reply: Reply) -> None:
@@ -67,7 +66,7 @@ def refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError] = D
         The exception to raise.
     """
     if isinstance(reply, Nak):
-        return (DMPArmRefusedError if reply.code in _ARM_REFUSALS else error)(spec.name, reply)
+        return (DMPArmRefusedError if reply.code in ARM_REFUSALS else error)(spec.name, reply)
     if isinstance(reply, Rejected):
         return DMPCommandRejectedError(spec.name, reply)
     if isinstance(reply, SessionClosed):

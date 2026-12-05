@@ -42,13 +42,7 @@ def _connected_panel() -> DMPPanel:
     ],
 )
 async def test_arm_areas_flag_variants(
-    fake_panel: FakePanel,
-    areas: list[int],
-    *,
-    bypass: bool,
-    force: bool,
-    instant: bool | None,
-    body: bytes,
+    fake_panel: FakePanel, areas: list[int], *, bypass: bool, force: bool, instant: bool | None, body: bytes
 ) -> None:
     fake_panel.script("!C", "+C")
     panel = DMPPanel(port=fake_panel.port)
@@ -84,9 +78,7 @@ async def _send_unregistered(panel: DMPPanel) -> None:
     ],
 )
 async def test_invalid_values_never_reach_the_wire(
-    fake_panel: FakePanel,
-    key: str,
-    action: Callable[[DMPPanel], Awaitable[None]] | None,
+    fake_panel: FakePanel, key: str, action: Callable[[DMPPanel], Awaitable[None]] | None
 ) -> None:
     panel = DMPPanel(port=fake_panel.port)
     if action is None:

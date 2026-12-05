@@ -68,108 +68,32 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
     [
         # "Do not send": initialise, lockdown and any !E selector off the allow-list (8-bit truncation).
         pytest.param(
-            _build("SENSOR_RESET", selector="004"),
-            DMPInvalidParameterError,
-            "004",
-            id="e004-initialise-users",
+            _build("SENSOR_RESET", selector="004"), DMPInvalidParameterError, "004", id="e004-initialise-users"
         ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="014"),
-            DMPInvalidParameterError,
-            "014",
-            id="e014-lockdown",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="257"),
-            DMPInvalidParameterError,
-            "257",
-            id="e257-aliases-e001",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="260"),
-            DMPInvalidParameterError,
-            "260",
-            id="e260-aliases-e004",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="1"),
-            DMPInvalidParameterError,
-            None,
-            id="e1-not-zero-padded",
-        ),
+        pytest.param(_build("SENSOR_RESET", selector="014"), DMPInvalidParameterError, "014", id="e014-lockdown"),
+        pytest.param(_build("SENSOR_RESET", selector="257"), DMPInvalidParameterError, "257", id="e257-aliases-e001"),
+        pytest.param(_build("SENSOR_RESET", selector="260"), DMPInvalidParameterError, "260", id="e260-aliases-e004"),
+        pytest.param(_build("SENSOR_RESET", selector="1"), DMPInvalidParameterError, None, id="e1-not-zero-padded"),
         # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
-        pytest.param(
-            _build("USER_CODES", user=10000),
-            DMPInvalidParameterError,
-            "10000",
-            id="user-10000",
-        ),
-        pytest.param(
-            _build("USER_PROFILES", profile=101),
-            DMPInvalidParameterError,
-            "101",
-            id="profile-101",
-        ),
+        pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
+        pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
-        pytest.param(
-            _build("SET_OUTPUT", output="F21", mode="S"),
-            DMPInvalidParameterError,
-            "F21",
-            id="favorite-F21",
-        ),
-        pytest.param(
-            _build("SET_OUTPUT", output="D00", mode="S"),
-            DMPInvalidParameterError,
-            "D00",
-            id="door-D00",
-        ),
+        pytest.param(_build("SET_OUTPUT", output="F21", mode="S"), DMPInvalidParameterError, "F21", id="favorite-F21"),
+        pytest.param(_build("SET_OUTPUT", output="D00", mode="S"), DMPInvalidParameterError, "D00", id="door-D00"),
         # "Arm !C" / "Disarm !O": 2-digit areas, 00 matches nothing, capacity 32.
+        pytest.param(_build("DISARM", areas=[1, 0]), DMPInvalidParameterError, "[1, 0]", id="area-00"),
         pytest.param(
-            _build("DISARM", areas=[1, 0]),
-            DMPInvalidParameterError,
-            "[1, 0]",
-            id="area-00",
-        ),
-        pytest.param(
-            _build("ARM", areas=[1, 33], instant=False, **_NO_FLAGS),
-            DMPInvalidParameterError,
-            "33",
-            id="area-33",
+            _build("ARM", areas=[1, 33], instant=False, **_NO_FLAGS), DMPInvalidParameterError, "33", id="area-33"
         ),
         pytest.param(_build("DISARM", areas=[]), DMPInvalidParameterError, None, id="area-empty"),
-        pytest.param(
-            _build("DISARM", areas=[2, 2]),
-            DMPInvalidParameterError,
-            "[2, 2]",
-            id="area-duplicate",
-        ),
+        pytest.param(_build("DISARM", areas=[2, 2]), DMPInvalidParameterError, "[2, 2]", id="area-duplicate"),
         # "Login !V2": the key is exactly 8 bytes; a trailing CR would end the frame ("Framing").
-        pytest.param(
-            _build("LOGIN", key="ABCDEFGHI"),
-            DMPInvalidParameterError,
-            "ABCDEFGHI",
-            id="key-9-chars",
-        ),
-        pytest.param(
-            _build("LOGIN", key="ABCD123\r"),
-            DMPInvalidParameterError,
-            "ABCD123",
-            id="key-control-char",
-        ),
+        pytest.param(_build("LOGIN", key="ABCDEFGHI"), DMPInvalidParameterError, "ABCDEFGHI", id="key-9-chars"),
+        pytest.param(_build("LOGIN", key="ABCD123\r"), DMPInvalidParameterError, "ABCD123", id="key-control-char"),
         # "Outputs !Q": the panel never rejects on M, so the client validates it.
-        pytest.param(
-            _build("SET_OUTPUT", output=1, mode="X"),
-            DMPInvalidParameterError,
-            "X",
-            id="output-mode-X",
-        ),
+        pytest.param(_build("SET_OUTPUT", output=1, mode="X"), DMPInvalidParameterError, "X", id="output-mode-X"),
         # "Arm !C": always send three flags; no other field exists.
-        pytest.param(
-            _build("ARM", areas=[1], **_NO_FLAGS),
-            DMPInvalidParameterError,
-            None,
-            id="arm-missing-instant",
-        ),
+        pytest.param(_build("ARM", areas=[1], **_NO_FLAGS), DMPInvalidParameterError, None, id="arm-missing-instant"),
         pytest.param(
             _build("ARM", areas=[1], instant=False, delay=True, **_NO_FLAGS),
             DMPInvalidParameterError,
@@ -177,12 +101,7 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
             id="arm-unknown-field",
         ),
         # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
-        pytest.param(
-            lambda: Request(registry.LOGOUT, (), object()),
-            TypeError,
-            None,
-            id="request-direct-construction",
-        ),
+        pytest.param(lambda: Request(registry.LOGOUT, (), object()), TypeError, None, id="request-direct-construction"),
         pytest.param(
             lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
             ValueError,
@@ -190,10 +109,7 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
             id="request-replace-body",
         ),
         pytest.param(
-            lambda: dataclasses.replace(
-                registry.SENSOR_RESET.build(selector="001"),
-                values=(("selector", "260"),),
-            ),
+            lambda: dataclasses.replace(registry.SENSOR_RESET.build(selector="001"), values=(("selector", "260"),)),
             DMPInvalidParameterError,
             "260",
             id="request-replace-values",
@@ -218,10 +134,7 @@ def _digits_fields(draw: st.DrawFn) -> Digits:
     return Digits("n", width, lo, hi)
 
 
-@given(
-    field=_digits_fields(),
-    value=st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6)),
-)
+@given(field=_digits_fields(), value=st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6)))
 def test_numeric_fields_are_exact_width(field: Digits, value: object) -> None:
     # Framing/Request: panel parsers read a space as 0 and do not reject non-digits, so only an exact
     # run of ASCII digits for an in-range int may ever be rendered.

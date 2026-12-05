@@ -32,25 +32,17 @@ SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS")
 INVENTORY: Final = CommandSpec(name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0)
 """Inventory ``?WX``: slow, needs a long timeout; shares the ``?WA``/``?WB`` cursor ("Session")."""
 AREA_STATUS: Final = CommandSpec(
-    name="area_status",
-    template="?WA{area}",
-    fields=(Digits("area", 2, 1, AREA_MAX),),
-    cursor=CursorGroup.STATUS,
+    name="area_status", template="?WA{area}", fields=(Digits("area", 2, 1, AREA_MAX),), cursor=CursorGroup.STATUS
 )
 """Areas ``?WA<aa>``: 2-digit start area; there is no bare continuation."""
 ZONE_SCAN_START: Final = CommandSpec(
-    name="zone_scan_start",
-    template="?WB**Y{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    cursor=CursorGroup.STATUS,
+    name="zone_scan_start", template="?WB**Y{start}", fields=(Digits("start", 3, 1, 999),), cursor=CursorGroup.STATUS
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS)
 """Zones ``?WB`` bare continuation."""
 OUTPUT_STATUS: Final = CommandSpec(
-    name="output_status",
-    template="?WQ{output}",
-    fields=(OutputSelector(favorites=False),),
+    name="output_status", template="?WQ{output}", fields=(OutputSelector(favorites=False),)
 )
 """Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door."""
 
@@ -74,18 +66,13 @@ SET_OUTPUT: Final = CommandSpec(
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
 SENSOR_RESET: Final = CommandSpec(
-    name="sensor_reset",
-    template="!E{selector}",
-    fields=(Choice("selector", frozenset({"001"})),),
+    name="sensor_reset", template="!E{selector}", fields=(Choice("selector", frozenset({"001"})),)
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
 
 # User codes and profiles
 USER_CODES: Final = CommandSpec(
-    name="user_codes",
-    template="?P={user}",
-    fields=(Digits("user", 4, 0, 9999),),
-    sensitive=True,
+    name="user_codes", template="?P={user}", fields=(Digits("user", 4, 0, 9999),), sensitive=True
 )
 """``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
 USER_PROFILES: Final = CommandSpec(name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),))

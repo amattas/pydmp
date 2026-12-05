@@ -16,24 +16,9 @@ from pydmp.wire.framing import encode_request
     ("spec_name", "values", "expected"),
     [
         # Session commands
-        pytest.param(
-            "LOGIN",
-            {"key": "TESTKEY"},
-            b"@    1!V2TESTKEY \r",
-            id="login-pads-to-8 (Login !V2)",
-        ),
-        pytest.param(
-            "LOGIN",
-            {"key": "ABCD1234"},
-            b"@    1!V2ABCD1234\r",
-            id="login-exact-8 (Login !V2)",
-        ),
-        pytest.param(
-            "LOGIN",
-            {"key": " " * 16},
-            b"@    1!V2        \r",
-            id="login-blank-16-spaces (Login !V2)",
-        ),
+        pytest.param("LOGIN", {"key": "TESTKEY"}, b"@    1!V2TESTKEY \r", id="login-pads-to-8 (Login !V2)"),
+        pytest.param("LOGIN", {"key": "ABCD1234"}, b"@    1!V2ABCD1234\r", id="login-exact-8 (Login !V2)"),
+        pytest.param("LOGIN", {"key": " " * 16}, b"@    1!V2        \r", id="login-blank-16-spaces (Login !V2)"),
         pytest.param("LOGOUT", {}, b"@    1!V0\r", id="logout (Logout !V0)"),
         pytest.param("KEEP_ALIVE", {}, b"@    1!H\r", id="keep-alive (Keep-alive !H)"),
         # Status queries
@@ -43,25 +28,10 @@ from pydmp.wire.framing import encode_request
         pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
         pytest.param("AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"),
         pytest.param("AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"),
-        pytest.param(
-            "ZONE_SCAN_START",
-            {"start": 1},
-            b"@    1?WB**Y001\r",
-            id="zones-seed (Zones ?WB)",
-        ),
+        pytest.param("ZONE_SCAN_START", {"start": 1}, b"@    1?WB**Y001\r", id="zones-seed (Zones ?WB)"),
         pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
-        pytest.param(
-            "OUTPUT_STATUS",
-            {"output": 1},
-            b"@    1?WQ001\r",
-            id="outputs-001 (Outputs ?WQ<sss>)",
-        ),
-        pytest.param(
-            "OUTPUT_STATUS",
-            {"output": "D01"},
-            b"@    1?WQD01\r",
-            id="outputs-door (Outputs ?WQ<sss>)",
-        ),
+        pytest.param("OUTPUT_STATUS", {"output": 1}, b"@    1?WQ001\r", id="outputs-001 (Outputs ?WQ<sss>)"),
+        pytest.param("OUTPUT_STATUS", {"output": "D01"}, b"@    1?WQD01\r", id="outputs-door (Outputs ?WQ<sss>)"),
         # Control commands
         pytest.param(
             "ARM",
@@ -88,57 +58,19 @@ from pydmp.wire.framing import encode_request
             id="arm-area-32-force (Arm !C)",
         ),
         pytest.param("DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"),
-        pytest.param(
-            "DISARM",
-            {"areas": [1, 2]},
-            b"@    1!O0102\r",
-            id="disarm-two-areas (Disarm !O)",
-        ),
+        pytest.param("DISARM", {"areas": [1, 2]}, b"@    1!O0102\r", id="disarm-two-areas (Disarm !O)"),
         pytest.param("BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"),
         pytest.param("RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"),
+        pytest.param("SET_OUTPUT", {"output": 1, "mode": "S"}, b"@    1!Q001S\r", id="output-steady (Outputs !Q)"),
+        pytest.param("SET_OUTPUT", {"output": "D01", "mode": "S"}, b"@    1!QD01S\r", id="output-door (Outputs !Q)"),
         pytest.param(
-            "SET_OUTPUT",
-            {"output": 1, "mode": "S"},
-            b"@    1!Q001S\r",
-            id="output-steady (Outputs !Q)",
+            "SET_OUTPUT", {"output": "F20", "mode": "P"}, b"@    1!QF20P\r", id="output-favorite-20 (Outputs !Q)"
         ),
-        pytest.param(
-            "SET_OUTPUT",
-            {"output": "D01", "mode": "S"},
-            b"@    1!QD01S\r",
-            id="output-door (Outputs !Q)",
-        ),
-        pytest.param(
-            "SET_OUTPUT",
-            {"output": "F20", "mode": "P"},
-            b"@    1!QF20P\r",
-            id="output-favorite-20 (Outputs !Q)",
-        ),
-        pytest.param(
-            "SET_OUTPUT",
-            {"output": 450, "mode": "T"},
-            b"@    1!Q450T\r",
-            id="output-wireless (Outputs !Q)",
-        ),
-        pytest.param(
-            "SENSOR_RESET",
-            {"selector": "001"},
-            b"@    1!E001\r",
-            id="sensor-reset (Sensor reset !E001)",
-        ),
+        pytest.param("SET_OUTPUT", {"output": 450, "mode": "T"}, b"@    1!Q450T\r", id="output-wireless (Outputs !Q)"),
+        pytest.param("SENSOR_RESET", {"selector": "001"}, b"@    1!E001\r", id="sensor-reset (Sensor reset !E001)"),
         # User codes and profiles
-        pytest.param(
-            "USER_CODES",
-            {"user": 9999},
-            b"@    1?P=9999\r",
-            id="user-codes-9999 (?P=<NNNN>)",
-        ),
-        pytest.param(
-            "USER_PROFILES",
-            {"profile": 100},
-            b"@    1?U100\r",
-            id="profiles-100 (?U<NNN>)",
-        ),
+        pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
+        pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),
     ],
 )
 def test_command_payloads_and_lengths(spec_name: str, values: dict[str, object], expected: bytes) -> None:

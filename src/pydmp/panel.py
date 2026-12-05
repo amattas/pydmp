@@ -340,10 +340,8 @@ class DMPPanel:
         if not self.is_connected or not self._connection:
             raise DMPConnectionError("Not connected to panel")
 
-        outputs: dict[str, Any] = {}
         resp = await self._send_command(registry.OUTPUT_STATUS.build(output=1))
-        if isinstance(resp, OutputsResponse):
-            outputs.update(resp.outputs)
+        outputs = resp.outputs if isinstance(resp, OutputsResponse) else {}
 
         # Update/create Output objects
         for num_str, out in outputs.items():

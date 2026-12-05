@@ -143,17 +143,19 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
 | `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
 | `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
-| `AreaSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
 | `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
 | `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
 | `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
-| `ZoneSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
 | `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
 | `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(n, "S")` | 3.0 |
 | `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(n, "O")` | 3.0 |
 | `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
 | `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
+| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` | 3.0 |
+| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` | 3.0 |
 
 `AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
 warning per deprecated call:

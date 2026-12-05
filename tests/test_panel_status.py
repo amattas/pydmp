@@ -280,6 +280,27 @@ async def test_registry_identity(connected_panel: DMPPanel, check: Callable[[DMP
     await check(connected_panel)
 
 
+def _entities(panel: DMPPanel) -> tuple[set[tuple[int, str, str | None]], set[tuple[int, str, str | None]]]:
+    areas = {(area.number, area.name, area.state) for area in panel.areas.values()}
+    return areas, {(zone.number, zone.name, zone.state) for zone in panel.zones.values()}
+
+
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
+@pytest.mark.parametrize("alias", ["update_status"])
+async def test_deprecated_aliases(connected_panel: DMPPanel, alias: str) -> None:
+    # update_status() keeps its 1.x contract (a coroutine returning None) and leaves the live handles
+    # exactly as refresh() does.
+    assert inspect.iscoroutinefunction(getattr(DMPPanel, alias))
+    assert await getattr(connected_panel, alias)() is None
+    after_alias = _entities(connected_panel)
+    snapshot = await connected_panel.refresh()
+    expected = (
+        {(area.number, area.name, area.state) for area in snapshot.areas},
+        {(zone.number, zone.name, zone.state) for zone in snapshot.zones},
+    )
+    assert after_alias == expected == _entities(connected_panel)
+
+
 @pytest.mark.parametrize(
     ("mode", "expected_state"),
     [

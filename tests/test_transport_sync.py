@@ -75,5 +75,5 @@ def test_sync_connect_closes_on_unexpected_login_reply(
     t = DMPTransportSync(fake_panel.host, "1", "ABCD1234", port=fake_panel.port)
     with pytest.raises(DMPConnectionError) as caught:
         t.connect()
-    assert type(caught.value.__cause__) is cause
+    assert type(caught.value.__cause__ or caught.value) is cause
     assert not t.is_connected

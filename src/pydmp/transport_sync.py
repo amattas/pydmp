@@ -4,7 +4,7 @@ import asyncio
 import logging
 from typing import Any
 
-from .exceptions import DMPError
+from .exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError
 from .session.session import Session
 from .session.transport import DEFAULT_PORT
 from .wire import registry
@@ -31,7 +31,8 @@ class DMPTransportSync:
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not 8 printable
                 ASCII bytes (no socket opens).
         """
-        self._login = registry.LOGIN.build(key=remote_key)
+        registry.LOGIN.build(key=remote_key)  # validates the key before any socket opens
+        self._key = remote_key
         self._session = Session(account=account)
         self._host, self._port, self._timeout = host, port, timeout
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -54,9 +55,24 @@ class DMPTransportSync:
         return self._session.is_connected
 
     def connect(self) -> None:
-        """Establish connection and log in (the login reply is not checked yet)."""
+        """Open the connection and log in; a no-op when already connected.
+
+        A login refusal (``-VC``, ``-VA``, ``-VB``, ``-VU``) is not detected yet; a reply that is not a
+        login reply (``--``, ``+V``, an undecodable banner) fails the connect and closes the connection.
+
+        Raises:
+            DMPConnectionError: If the connection fails or the login reply is not a login reply (the
+                decoded error is the ``__cause__``).
+            DMPTimeoutError: If the connection attempt or the login reply times out.
+        """
+        if self.is_connected:
+            return
         self._run(self._session.open(self._host, self._port, timeout=self._timeout))
-        self._run(self._session.request(self._login))
+        try:
+            self._run(self._session.login(self._key))
+        except (DMPCommandError, DMPProtocolError) as exc:
+            self._run(self._session.close())
+            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
 
     def disconnect(self) -> None:
         """Log out (best effort) and close the connection."""

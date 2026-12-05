@@ -114,7 +114,7 @@ class Session:
         return self._transport is not None and self._transport.is_connected
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
-        """Open the connection.
+        """Open the connection, closing any connection this session still holds (never orphaned).
 
         Args:
             host: Panel host.
@@ -125,6 +125,7 @@ class Session:
             DMPTimeoutError: If the connection is not established in time.
             DMPConnectionError: If the connection fails.
         """
+        await self.close()
         self._transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
         await self._transport.connect()
 

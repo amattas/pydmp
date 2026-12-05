@@ -41,8 +41,15 @@ def _next_area(last: int) -> int | None:
     return last + 1 if last < AREA_MAX else None
 
 
-_AREA_WALK: Final = ResendWalk(key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
-"""Areas ``?WA<aa>``: every page that continues the walk adds an area, so 32 areas end it in 33 pages."""
+def _resume_area(page: ScanPage[AreaInfo]) -> int | None:
+    return page.resume
+
+
+_AREA_WALK: Final = ResendWalk(
+    key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1, resume=_resume_area
+)
+"""Areas ``?WA<aa>``: every page that continues the walk moves past an area, so 32 areas end it in 33 pages;
+a page of malformed rows is stepped past from its last readable ``aa``."""
 
 
 async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:
@@ -134,8 +141,9 @@ class StatusMixin(_PanelCore):
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
-            DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
-                scan does not end within 200 pages.
+            DMPInvalidResponseError: If a reply cannot be decoded or answers another command, a ``?WA`` page
+                of malformed rows gives no area number to go on from, or a scan does not end within its page
+                bound (33 ``?WA`` pages, 200 ``?WB`` pages).
         """
         session = self._require_session()
         areas = await _collect(iter_resend_last(session, registry.AREA_STATUS, 1, _AREA_WALK), "?WA")

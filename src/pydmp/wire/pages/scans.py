@@ -36,11 +36,14 @@ class ScanPage[T]:
         records: The well-formed records, in page order.
         end: The page is the scan's end signal (``*WB-``, ``*WA--``).
         skipped: How many malformed records were dropped.
+        resume: ``*WA`` only: the area number of the page's last row whose ``aa`` is readable (1-32),
+            malformed rows included, so a walk can go on past a page of bad rows; ``None`` when no row has one.
     """
 
     records: tuple[T, ...]
     end: bool
     skipped: int = 0
+    resume: int | None = None
 
 
 def _split_records(payload: str, tail: str) -> tuple[list[str], int]:
@@ -110,7 +113,7 @@ def decode_wb_page(payload: str) -> ScanPage[ZoneInfo]:
 
 
 def _area_row(row: str) -> AreaInfo | None:
-    """``<aa><s><f2><f3><f4><name>`` as an :class:`AreaInfo`, or ``None`` when malformed."""
+    """``<aa><s><f2><f3><f4><name>`` (the XR150 v213 layout) as an :class:`AreaInfo`, or ``None`` when malformed."""
     number = _number(row[:2], AREA_MAX)
     state = _WA_STATES.get(row[2:3])
     if len(row) < _WA_FIXED or number is None or state is None:
@@ -131,16 +134,24 @@ def decode_wa_page(payload: str) -> ScanPage[AreaInfo]:
 
     Status ``N`` reads as disarmed, ``Y`` and ``B`` as armed; a flag is set only by ``Y`` (any other byte,
     such as the reply-buffer filler ``-``, is false). The page ends the loop only when it is exactly ``--``.
+    Row layout and flag positions: XR150 v213 **[F]** (docs/protocol.md "Scope": other firmware levels
+    return narrower rows; unverified).
 
     Args:
         payload: The ``*WA`` reply after its root.
 
     Returns:
-        The areas, the end flag and the malformed-row count.
+        The areas, the end flag, the malformed-row count and the last readable area number.
 
     Raises:
         DMPInvalidResponseError: If the page does not end in ``--``.
     """
     rows, skipped = _split_records(payload, _WA_TAIL)
     areas = [area for row in rows if (area := _area_row(row)) is not None]
-    return ScanPage(tuple(areas), end=payload == _WA_TAIL, skipped=skipped + len(rows) - len(areas))
+    numbers = [number for row in rows if (number := _number(row[:2], AREA_MAX)) is not None]
+    return ScanPage(
+        tuple(areas),
+        end=payload == _WA_TAIL,
+        skipped=skipped + len(rows) - len(areas),
+        resume=numbers[-1] if numbers else None,
+    )

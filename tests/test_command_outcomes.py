@@ -1,7 +1,8 @@
 """Every reply to a control command decides exactly one outcome (docs/protocol.md "Control commands").
 
 Each row scripts the reply token the fake panel sends to one command and checks the return value or
-the one typed exception, and that exactly that one request reached the panel.
+the one typed exception, and that exactly that one request reached the panel. A row without a script is
+answered by the fake itself (or, under ``--bench``, by the bench panel) and names every request it sends.
 """
 
 from __future__ import annotations
@@ -10,10 +11,11 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import Area, Zone
+from pydmp import Area, DMPPanel, Zone
 from pydmp.exceptions import (
     DMPAreaError,
     DMPArmRefusedError,
+    DMPCommandNAKError,
     DMPCommandRejectedError,
     DMPConnectionError,
     DMPInvalidResponseError,
@@ -22,13 +24,13 @@ from pydmp.exceptions import (
     DMPZoneError,
 )
 from pydmp.model.results import ArmResult, FaultedZone
+from pydmp.model.state import OutputState
 from pydmp.wire.codes import NakCode
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from pydmp import DMPPanel
-    from pydmp.testing import FakePanel
+    from tests.bench import PanelTarget
 
 type Action = Callable[[DMPPanel], Awaitable[object]]
 
@@ -50,7 +52,27 @@ def _restore(panel: DMPPanel) -> Awaitable[object]:
 
 
 def _output(panel: DMPPanel) -> Awaitable[object]:
-    return panel.set_output(1, "S")
+    return panel.set_output(1, OutputState.STEADY)
+
+
+async def _door_temporal(panel: DMPPanel) -> object:
+    door = panel.output("D01")
+    await door.temporal()
+    return door.state
+
+
+def _silence(panel: DMPPanel) -> Awaitable[object]:
+    return panel.silence_alarm()
+
+
+async def _silence_and_door(panel: DMPPanel) -> object:
+    """Bench item 6: alarm silence, then the bench strike on D01 on and always off again."""
+    await panel.silence_alarm()
+    try:
+        await panel.set_output("D01", OutputState.STEADY)
+    finally:
+        await panel.set_output("D01", OutputState.OFF)
+    return None
 
 
 def _sensor_reset(panel: DMPPanel) -> Awaitable[object]:
@@ -85,11 +107,17 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
 
 
 @pytest.mark.parametrize(
-    ("action", "script", "expected", "fields"),
+    ("action", "script", "expected", "fields", "sent"),
     [
-        pytest.param(_arm, ("!C01,NNN", "+C"), ArmResult(areas=(1,), bypassed=False, forced=False), {}, id="arm +C"),
-        pytest.param(_arm, ("!C01,NNN", "+CB"), ArmResult(areas=(1,), bypassed=True, forced=False), {}, id="arm +CB"),
-        pytest.param(_arm, ("!C01,NNN", "+CF"), ArmResult(areas=(1,), bypassed=False, forced=True), {}, id="arm +CF"),
+        pytest.param(
+            _arm, ("!C01,NNN", "+C"), ArmResult(areas=(1,), bypassed=False, forced=False), {}, None, id="arm +C"
+        ),
+        pytest.param(
+            _arm, ("!C01,NNN", "+CB"), ArmResult(areas=(1,), bypassed=True, forced=False), {}, None, id="arm +CB"
+        ),
+        pytest.param(
+            _arm, ("!C01,NNN", "+CF"), ArmResult(areas=(1,), bypassed=False, forced=True), {}, None, id="arm +CF"
+        ),
         pytest.param(
             _arm,
             ("!C01,NNN", "-CS" + _FAULTED),
@@ -98,52 +126,78 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
                 "faulted_zones": (FaultedZone(zone=3, name="HALL MOTION"), FaultedZone(zone=5, name="GARAGE")),
                 "code": NakCode.CS,
             },
+            None,
             id="arm -CS+rows",
         ),
-        pytest.param(_arm, ("!C01,NNN", "-CA"), DMPAreaError, {"code": NakCode.CA}, id="arm -CA"),
+        pytest.param(_arm, ("!C01,NNN", "-CA"), DMPAreaError, {"code": NakCode.CA}, None, id="arm -CA"),
         pytest.param(
             _disarm,
             ("!O01", "-OO"),
             DMPAreaError,
             {"text": "Command disabled in panel.", "command": "disarm"},
+            None,
             id="-OO",
         ),
-        pytest.param(_bypass, ("!X001", "-XP"), DMPZoneError, {"code": NakCode.XP}, id="bypass -XP"),
-        pytest.param(_restore, ("!Y001", "-YU"), DMPZoneError, {"code": NakCode.YU}, id="restore -YU"),
-        pytest.param(_output, ("!Q001S", "-Q"), DMPOutputError, {"code": NakCode.Q}, id="set_output -Q"),
-        pytest.param(_sensor_reset, ("!E001", "+E"), None, {}, id="sensor_reset +E"),
-        pytest.param(_bypass, ("!X001", "--"), DMPCommandRejectedError, {"command": "bypass_zone"}, id="--"),
-        pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, id="+V"),
-        pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, id="arm answered +X (desync)"),
-        pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, id="Zone.bypass after drop"),
-        pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, id="zone-bypass-ack (Zone.bypass sends !X005)"),
-        pytest.param(_zone_5_restore, ("!Y005", "+Y"), None, {}, id="zone-restore-ack (Zone.restore sends !Y005)"),
+        pytest.param(_bypass, ("!X001", "-XP"), DMPZoneError, {"code": NakCode.XP}, None, id="bypass -XP"),
+        pytest.param(_restore, ("!Y001", "-YU"), DMPZoneError, {"code": NakCode.YU}, None, id="restore -YU"),
+        pytest.param(_output, ("!Q001S", "-Q"), DMPOutputError, {"code": NakCode.Q}, None, id="set_output -Q"),
+        pytest.param(_sensor_reset, ("!E001", "+E"), None, {}, None, id="sensor_reset +E"),
+        pytest.param(_bypass, ("!X001", "--"), DMPCommandRejectedError, {"command": "bypass_zone"}, None, id="--"),
+        pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, None, id="+V"),
+        pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, None, id="arm answered +X (desync)"),
+        pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, None, id="Zone.bypass after drop"),
+        pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, None, id="zone-bypass-ack (Zone.bypass sends !X005)"),
+        pytest.param(
+            _zone_5_restore, ("!Y005", "+Y"), None, {}, None, id="zone-restore-ack (Zone.restore sends !Y005)"
+        ),
         # An accepted arm or disarm invents no state: Area.state changes only on the next read (unread: None).
-        pytest.param(_area_arm_state, ("!C01,YNY", "+C"), None, {}, id="Area.arm +C keeps state"),
-        pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, id="Area.disarm +O keeps state"),
+        pytest.param(_area_arm_state, ("!C01,YNY", "+C"), None, {}, None, id="Area.arm +C keeps state"),
+        pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, None, id="Area.disarm +O keeps state"),
+        # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode.
+        pytest.param(_door_temporal, ("!QD01T", "+Q"), OutputState.TEMPORAL, {}, None, id="d01_temporal"),
+        # Status tokens: -Q also refuses an alarm silence; it is not an output command, so the base error.
+        pytest.param(_silence, ("!Q000O", "-Q"), DMPCommandNAKError, {"code": NakCode.Q}, None, id="silence_nak"),
+        pytest.param(
+            _silence_and_door,
+            None,
+            None,
+            {},
+            ("!Q000O", "!QD01S", "!QD01O"),
+            id="silence-and-door (bench item 6: !Q000O and !QD01S answered +Q)",
+            marks=pytest.mark.bench,
+        ),
     ],
 )
 async def test_command_outcomes(
-    fake_panel: FakePanel,
-    connected_panel: DMPPanel,
+    panel_target: PanelTarget,
     *,
     action: Action,
-    script: tuple[str, str | None],
+    script: tuple[str, str | None] | None,
     expected: object,
     fields: dict[str, object],
+    sent: tuple[str, ...] | None,
 ) -> None:
-    request_body, reply = script
-    if reply is None:
-        fake_panel.drop()
-    else:
-        fake_panel.script(request_body, reply)
-    if isinstance(expected, type) and issubclass(expected, Exception):
-        with pytest.raises(expected) as caught:
-            await action(connected_panel)
-        assert type(caught.value) is expected
-        assert {name: getattr(caught.value, name) for name in fields} == fields
-    else:
-        assert await action(connected_panel) == expected
-    # One request per command, never a retry; a dropped connection never receives it.
-    sent = [] if reply is None else [f"@    1{request_body}\r".encode()]
-    assert list(fake_panel.requests[1:]) == sent
+    fake = panel_target.fake
+    panel = DMPPanel(port=panel_target.port, timeout=2.0)
+    await panel.connect(panel_target.host, panel_target.account, panel_target.key)
+    try:
+        if fake is not None and script is not None:
+            request_body, reply = script
+            if reply is None:
+                fake.drop()
+            else:
+                fake.script(request_body, reply)
+        if isinstance(expected, type) and issubclass(expected, Exception):
+            with pytest.raises(expected) as caught:
+                await action(panel)
+            assert type(caught.value) is expected
+            assert {name: getattr(caught.value, name) for name in fields} == fields
+        else:
+            assert await action(panel) == expected
+        requests = () if fake is None else fake.requests[1:]
+    finally:
+        await panel.disconnect()
+    if fake is not None:
+        # One request per command, never a retry; a dropped connection never receives it.
+        bodies = sent or (() if script is None or script[1] is None else (script[0],))
+        assert list(requests) == [f"@    1{body}\r".encode() for body in bodies]

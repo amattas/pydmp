@@ -435,6 +435,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "bypass_zone": (1,),
     "restore_zone": (1,),
     "set_output": (1, "S"),
+    "silence_alarm": (),
     "sensor_reset": (),
     "get_user_codes": (),
     "get_user_profiles": (),

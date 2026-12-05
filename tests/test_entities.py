@@ -5,11 +5,10 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from pydmp import Area, Output, Zone
-from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
     DMPInvalidParameterError,
 )
-from pydmp.model.state import AreaState, ZoneState
+from pydmp.model.state import AreaState, OutputState, ZoneState
 from pydmp.panel import DMPPanel
 from tests.fakes import cast_panel
 
@@ -40,7 +39,7 @@ class _FakePanel:
         # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet.
         (Area, 1, 0, "A", AreaState.ARMED, None),
         (Zone, 5, 0, "X", ZoneState.BYPASSED, None),
-        (Output, 12, 0, "X", "X", "unknown"),
+        (Output, 12, 0, "S", OutputState.STEADY, None),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
@@ -67,8 +66,8 @@ async def test_entity_constructor_validation_and_state_updates(
     assert (e.name, e.state) == ("Updated", state)
 
     if entity_cls is Output:
-        # Output has no get_state()/refresh hook; verify its own extra instead.
-        assert cast("Output", e).formatted_number == "012"
+        # Output has no get_state()/refresh hook; verify its selector instead (Outputs !Q: 3 digits).
+        assert (cast("Output", e).selector, cast("Output", e).number) == ("012", 12)
         return
 
     # Area and Zone refuse a letter the panel never sends, and get_state() triggers panel.refresh().
@@ -85,47 +84,56 @@ async def test_entity_constructor_validation_and_state_updates(
 # ---------------------------------------------------------------------------
 
 
-_ON = DMPRealTimeStatusEvent.OUTPUT_ON.value
-_OFF = DMPRealTimeStatusEvent.OUTPUT_OFF.value
-_PULSE = DMPRealTimeStatusEvent.OUTPUT_PULSE.value
-
-
 @pytest.mark.parametrize(
-    ("action", "before", "after"),
+    ("before", "after"),
     [
-        pytest.param("turn_on", _ON, _OFF, id="on-off"),
-        pytest.param("pulse", _PULSE, _ON, id="pulse-on"),
+        # toggle(): OFF turns on (steady); an active state (S, P, T, W) turns off; is_on/is_off agree.
+        pytest.param(OutputState.STEADY, OutputState.OFF, id="steady-off"),
+        pytest.param(OutputState.PULSE, OutputState.OFF, id="pulse-off"),
+        pytest.param(OutputState.OFF, OutputState.STEADY, id="off-steady"),
+        # Unknown (never read) or a panic state: refused before anything is sent.
+        pytest.param(None, DMPInvalidParameterError, id="none-raises"),
+        pytest.param(OutputState.PANIC_ALARM, DMPInvalidParameterError, id="panic_alarm-raises"),
     ],
 )
 async def test_output_toggle(
-    fake_panel: FakePanel, connected_panel: DMPPanel, *, action: str, before: str, after: str
+    fake_panel: FakePanel,
+    connected_panel: DMPPanel,
+    *,
+    before: OutputState | None,
+    after: OutputState | type[Exception],
 ) -> None:
-    # toggle() turns an ON output off and anything else (here PULSE) on; each
-    # step's state letter and is_on/is_off agree.
-    fake_panel.script("!Q002", "+Q")
-    fake_panel.script("!Q002", "+Q")
-    o = Output(connected_panel, 2, name="Relay")
-    for step, state in ((action, before), ("toggle", after)):
-        await getattr(o, step)()
-        assert (o.state, o.is_on, o.is_off) == (state, state == _ON, state == _OFF)
+    fake_panel.script("!Q001", "+Q")
+    o = Output(connected_panel, 1, name="Relay", state=before)
+    if not isinstance(after, OutputState):
+        with pytest.raises(after):
+            await o.toggle()
+        assert (fake_panel.requests[1:], o.state) == ((), before)
+        return
+    await o.toggle()
+    assert fake_panel.requests[1:] == (f"@    1!Q001{after.value}\r".encode(),)
+    assert (o.state, o.is_on, o.is_off) == (after, after is OutputState.STEADY, after is OutputState.OFF)
 
 
 @pytest.mark.parametrize(
     ("mode", "expected_state"),
     [
-        ("M", DMPRealTimeStatusEvent.OUTPUT_MOMENTARY.value),
-        ("O", DMPRealTimeStatusEvent.OUTPUT_OFF.value),
-        ("P", DMPRealTimeStatusEvent.OUTPUT_PULSE.value),
-        ("S", DMPRealTimeStatusEvent.OUTPUT_ON.value),
+        # Outputs !Q modes; the state is the ?WQ read-back letter, so momentary reads back O.
+        (OutputState.MOMENTARY, OutputState.OFF),
+        (OutputState.OFF, OutputState.OFF),
+        (OutputState.PULSE, OutputState.PULSE),
+        (OutputState.STEADY, OutputState.STEADY),
+        (OutputState.TEMPORAL, OutputState.TEMPORAL),
     ],
 )
 async def test_output_set_mode_mapping(
-    fake_panel: FakePanel, connected_panel: DMPPanel, mode: str, expected_state: str
+    fake_panel: FakePanel, connected_panel: DMPPanel, mode: OutputState, expected_state: OutputState
 ) -> None:
-    fake_panel.script(f"!Q001{mode}", "+Q")
+    fake_panel.script(f"!Q001{mode.value}", "+Q")
     o = Output(connected_panel, 1, "R1")
     await o.set_mode(mode)
-    assert o.state == expected_state
+    assert fake_panel.requests[1:] == (f"@    1!Q001{mode.value}\r".encode(),)
+    assert o.state is expected_state
 
 
 # ---------------------------------------------------------------------------

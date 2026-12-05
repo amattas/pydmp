@@ -224,6 +224,28 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "DMPTimeoutError",
         )
     ),
+    # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.
+    ApiRow(
+        "pydmp:PanelSupervisor",
+        calls=(
+            _call("", "panel", "credentials", backoff=None, resync=_callback, clock=None),
+            _call("start"),
+            _call("stop"),
+            _call("on_availability_change", _callback),
+        ),
+        awaited=frozenset({"start", "stop"}),
+        attrs=("availability", "last_error"),
+    ),
+    ApiRow("pydmp:PanelCredentials", calls=(_call("", host="h", account="1", remote_key="k"),)),
+    ApiRow(
+        "pydmp:Backoff",
+        make=lambda: importlib.import_module("pydmp").Backoff(),
+        calls=(_call("delays"),),
+        values=(("initial", 10.0), ("maximum", 300.0), ("factor", 2.0)),
+    ),
+    ApiRow("pydmp:Availability", members=("STOPPED", "AVAILABLE", "UNAVAILABLE", "AUTH_FAILED")),
+    ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
+    ApiRow("pydmp:Clock"),
     ApiRow(
         "pydmp:DMPPanelSync",
         calls=(

@@ -8,26 +8,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .fakes import (
-    FakeReader,
-    FakeWriter,
-    MinimalPanel,
-    frame_with_header,
-    install_fake_transport,
-    make_user_code,
-)
+from .fakes import FakeReader, FakeWriter, MinimalPanel, frame_with_header, install_fake_transport, make_user_code
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel, Scenario
 
-__all__ = [
-    "FakeReader",
-    "FakeWriter",
-    "MinimalPanel",
-    "frame_with_header",
-    "install_fake_transport",
-    "make_user_code",
-]
+__all__ = ["FakeReader", "FakeWriter", "MinimalPanel", "frame_with_header", "install_fake_transport", "make_user_code"]
 
 
 @pytest.fixture

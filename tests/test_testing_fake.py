@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 
 import pytest
 
@@ -60,7 +61,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
     [
         pytest.param(ONE_AREA, True, [H], [PLUS_V], 0, id="Framing/Session: pre-login non-V frame -> +V"),
         pytest.param(
-            Scenario(areas=(FakeArea(1, "MAIN"),), login_required=False),
+            replace(ONE_AREA, login_required=False),
             True,
             [H, LOGIN],
             [STAR_H, BANNER],
@@ -77,7 +78,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
             id="Login !V2: wrong or 7-byte key -VC, session reset",
         ),
         pytest.param(
-            Scenario(areas=(FakeArea(1, "MAIN"),), login_allowed=False),
+            replace(ONE_AREA, login_allowed=False),
             True,
             [LOGIN, H],
             [b"\x02@     1-VA\r\x00", PLUS_V],
@@ -93,12 +94,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
             id="Login !V2: second !V2 on a logged-in session -VB",
         ),
         pytest.param(
-            Scenario(areas=(FakeArea(1, "MAIN"),), busy=True),
-            True,
-            [LOGIN],
-            [b"\x02@     1-VB\r\x00"],
-            0,
-            id="Login !V2: busy -VB",
+            replace(ONE_AREA, busy=True), True, [LOGIN], [b"\x02@     1-VB\r\x00"], 0, id="Login !V2: busy -VB"
         ),
         pytest.param(
             ONE_AREA,
@@ -116,14 +112,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
             0,
             id="Framing/Request: account mismatch or missing @, other root dropped",
         ),
-        pytest.param(
-            ONE_AREA,
-            True,
-            [b"@00001!V2ABCD1234\r"],
-            [BANNER],
-            0,
-            id="Framing/Request: a space reads as 0",
-        ),
+        pytest.param(ONE_AREA, True, [b"@00001!V2ABCD1234\r"], [BANNER], 0, id="Framing/Request: a space reads as 0"),
         pytest.param(
             ONE_AREA,
             False,

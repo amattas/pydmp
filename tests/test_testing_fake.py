@@ -230,6 +230,11 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             id="Realtime events: reference example body, LLL 042 counts Z through CR",
         ),
         pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', pad_names=True).encode("ascii"),
+            b'Za\\060\\t "BU\\z 003"FRONT DOOR      \\a 001"MAIN            \\',
+            id="Realtime events: names padded to 16, the type code not; LLL 060 = 042 + 6 + 12",
+        ),
+        pytest.param(
             s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
             REFERENCE_S3_FRAME,
             id="Realtime events: STX CRC4 SP SP acct5 SP &min5 body CR, CRC over the rest of the line",

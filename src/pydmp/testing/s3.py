@@ -15,6 +15,7 @@ from .crc import crc16_arc
 _STX: Final = b"\x02"
 _CR: Final = b"\r"
 _NAME_WIDTH: Final = 16
+_NAMED: Final = ("z ", "a ", "u ", "v ")
 _LENGTH_FIELD: Final = "\\000\\"
 _CRC_FLIP: Final = 0xFFFF
 _CHUNK_GAP: Final = 0.01
@@ -23,7 +24,13 @@ QUIET: Final = 0.1
 
 
 def _padded(sub: str) -> str:
-    """Pad the name after the first ``"`` to 16 characters (the panel option "Names padded")."""
+    """Pad a zone, area, user or device name to 16 characters (the panel option "Names padded").
+
+    Only ``z``/``a``/``u``/``v`` sub-messages carry a name; the type code (``t "BU``) and qualifiers are not
+    padded.
+    """
+    if not sub.startswith(_NAMED):
+        return sub
     number, quote, name = sub.partition('"')
     return f"{number}{quote}{name.ljust(_NAME_WIDTH)}" if quote else sub
 
@@ -37,7 +44,8 @@ def s3_body(event: str, *subs: str, pad_names: bool = False) -> str:
     Args:
         event: The event definition, e.g. ``"Za"``.
         *subs: Sub-messages without their terminator, e.g. ``'t "BU'``, ``'z 003"FRONT DOOR'``.
-        pad_names: Pad every name to 16 characters, as a panel with name padding on sends it.
+        pad_names: Pad every zone, area, user and device name to 16 characters, as a panel with name
+            padding on sends it.
 
     Returns:
         The body, as the panel writes it after ``&<min5>``.
@@ -107,7 +115,7 @@ class S3Client:
 
     @property
     def closed(self) -> bool:
-        """Whether the listener has closed the connection (end of stream seen)."""
+        """Whether the listener has closed the connection (end of stream or a reset seen)."""
         return self._eof
 
     async def _open(self) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
@@ -124,21 +132,26 @@ class S3Client:
                 the listener reads them separately.
 
         Returns:
-            Each complete reply, STX through CR, in arrival order (``[]`` when none came).
+            Each complete reply, STX through CR, in arrival order (``[]`` when none came). A listener that closes
+            the connection, with a clean FIN or a reset (it closed with bytes unread), ends the stream:
+            :attr:`closed` is then true.
         """
         reader, writer = await self._open()
-        for index, piece in enumerate(_pieces(data, chunks)):
-            if index:
-                await asyncio.sleep(_CHUNK_GAP)
-            writer.write(piece)
-            await writer.drain()
-        while not self._eof:
-            try:
-                chunk = await asyncio.wait_for(reader.read(1024), self._quiet)
-            except TimeoutError:
-                break
-            self._eof = not chunk
-            self._buffer += chunk
+        try:
+            for index, piece in enumerate(_pieces(data, chunks)):
+                if index:
+                    await asyncio.sleep(_CHUNK_GAP)
+                writer.write(piece)
+                await writer.drain()
+            while not self._eof:
+                try:
+                    chunk = await asyncio.wait_for(reader.read(1024), self._quiet)
+                except TimeoutError:
+                    break
+                self._eof = not chunk
+                self._buffer += chunk
+        except ConnectionError:
+            self._eof = True
         *replies, self._buffer = self._buffer.split(_CR)
         return [reply + _CR for reply in replies]
 
@@ -149,7 +162,7 @@ class S3Client:
             seconds: How long to wait.
 
         Returns:
-            Whether the connection was closed within ``seconds``.
+            Whether the connection was closed (end of stream or a reset) within ``seconds``.
         """
         reader, _ = await self._open()
         try:
@@ -158,6 +171,8 @@ class S3Client:
                     self._eof = not await reader.read(1024)
         except TimeoutError:
             return False
+        except ConnectionError:
+            self._eof = True
         return True
 
     async def close(self) -> None:

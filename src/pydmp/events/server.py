@@ -6,7 +6,9 @@ dropped; a valid frame is answered ACK ``STX <acct5> 0x06 CR`` (the 5 account by
 if it is a ``Z`` event, queued. One worker task parses each queued message once and calls the subscribers in
 subscription order, so a slow callback never delays an ACK. The queue is bounded (oldest dropped, one WARNING
 per overflow), and so are the line length, the number of connections and the time a connection may go
-without a valid frame.
+without a valid frame. Junk (a line that is not a frame, a bad CRC, an over-long line) is a WARNING once per
+kind until the next valid frame, across connections, so a host reconnecting for every junk line cannot flood
+the log.
 
 Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing
 the panel, or restrict it with firewall rules.
@@ -15,7 +17,6 @@ the panel, or restrict it with firewall rules.
 import asyncio
 import logging
 import threading
-from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum, auto
 from typing import Final, final
@@ -57,19 +58,6 @@ class _Outcome(Enum):
     CLOSE = auto()
     IGNORED = auto()  # not a frame, or a bad CRC
     VALID = auto()  # a frame with a valid CRC, ACKed
-
-
-@dataclass(slots=True)
-class _Peer:
-    """One panel connection: its writer and the once-per-connection WARNINGs already logged."""
-
-    writer: asyncio.StreamWriter
-    warned: set[str] = field(default_factory=set)
-
-    def warn(self, kind: str, message: str, *args: object) -> None:
-        """Log ``message`` at WARNING the first time ``kind`` occurs on this connection, at DEBUG after that."""
-        _LOGGER.log(logging.DEBUG if kind in self.warned else logging.WARNING, message, *args)
-        self.warned.add(kind)
 
 
 @final
@@ -114,6 +102,7 @@ class DMPStatusServer:
         self._subscribe_lock = threading.Lock()
         self._last_event_at: datetime | None = None
         self._cap_warned = self._overflow_warned = False
+        self._warned: set[str] = set()  # junk kinds already logged at WARNING since the last valid frame
 
     @property
     def last_event_at(self) -> datetime | None:
@@ -146,14 +135,15 @@ class DMPStatusServer:
 
         Events still queued are dropped: they were already acknowledged, so the panel does not resend them. A
         connection accepted just before the stop is closed unanswered when its handler first runs, so nothing is
-        acknowledged once the worker is gone.
+        acknowledged once the worker is gone. Connections are aborted, not flushed: a peer that does not read
+        its ACKs cannot hold the stop up.
         """
         server, self._server = self._server, None
         if server is None:
             return
         server.close()
         for writer in list(self._writers):
-            writer.close()
+            writer.transport.abort()
         worker, self._worker = self._worker, None
         if worker is not None:
             worker.cancel()
@@ -220,7 +210,7 @@ class DMPStatusServer:
             return
         self._writers.add(writer)
         try:
-            await self._serve(reader, _Peer(writer))
+            await self._serve(reader, writer)
         except OSError as exc:
             _LOGGER.debug("Serial 3 connection lost: %s", type(exc).__name__)
         finally:
@@ -228,7 +218,12 @@ class DMPStatusServer:
             self._cap_warned = self._cap_warned and len(self._writers) >= self._max_connections
             writer.close()
 
-    async def _serve(self, reader: asyncio.StreamReader, peer: _Peer) -> None:
+    def _warn(self, kind: str, message: str, *args: object) -> None:
+        """Log ``message`` at WARNING the first time ``kind`` occurs since the last valid frame, at DEBUG after."""
+        _LOGGER.log(logging.DEBUG if kind in self._warned else logging.WARNING, message, *args)
+        self._warned.add(kind)
+
+    async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Read CR-terminated lines until the panel closes, a line runs too long or no valid frame comes in time.
 
         Only a frame with a valid CRC pushes the idle deadline back: empty lines, lines that are not frames and
@@ -240,11 +235,11 @@ class DMPStatusServer:
             async with idle:
                 while chunk := await reader.read(_READ_SIZE):
                     *lines, buffer = (buffer + chunk).split(_CR)
-                    if len(buffer) > MAX_FRAME:
-                        _LOGGER.warning("Serial 3 line over %d bytes without CR: closing the connection", MAX_FRAME)
+                    if max(map(len, (*lines, buffer))) > MAX_FRAME:  # a complete line too: one read is 4096
+                        self._warn("over-long", "Serial 3 line over %d bytes: closing the connection", MAX_FRAME)
                         return
                     for line in lines:
-                        outcome = await self._answer(line, peer) if line else _Outcome.IGNORED
+                        outcome = await self._answer(line, writer) if line else _Outcome.IGNORED
                         if outcome is _Outcome.CLOSE:
                             return
                         if outcome is _Outcome.VALID:
@@ -252,29 +247,30 @@ class DMPStatusServer:
         except TimeoutError:
             _LOGGER.debug("Serial 3 connection without a valid frame for %s s: closing it", self._idle_timeout)
 
-    async def _answer(self, line: bytes, peer: _Peer) -> _Outcome:
+    async def _answer(self, line: bytes, writer: asyncio.StreamWriter) -> _Outcome:
         """Reply to one line and queue its event.
 
-        A connection's first line that is not a frame and its first bad CRC are WARNINGs; repeats are DEBUG, so
-        a peer cannot flood the log.
+        A line that is not a frame and a bad CRC are WARNINGs once each until the next valid frame (see
+        :meth:`_warn`); a valid frame re-arms them.
         """
         log_frame("<<< s3", line, sensitive=False)
         try:
             frame = parse_frame(line)
         except DMPInvalidResponseError:
-            peer.warn("not-a-frame", "Serial 3: ignoring a line that is not a frame (%d bytes)", len(line))
+            self._warn("not-a-frame", "Serial 3: ignoring a line that is not a frame (%d bytes)", len(line))
             return _Outcome.IGNORED
         reply = ack_bytes(frame) if frame.crc_valid else nak_bytes(frame)
         try:
-            peer.writer.write(reply)
-            await peer.writer.drain()
+            writer.write(reply)
+            await writer.drain()
         except OSError as exc:
             _LOGGER.debug("Serial 3 reply failed (%s): closing the connection", type(exc).__name__)
             return _Outcome.CLOSE
         log_frame(">>> s3", reply, sensitive=False)
         if not frame.crc_valid:
-            peer.warn("bad-crc", "Serial 3: CRC mismatch, frame NAKed and not dispatched (%d bytes)", len(line))
+            self._warn("bad-crc", "Serial 3: CRC mismatch, frame NAKed and not dispatched (%d bytes)", len(line))
             return _Outcome.IGNORED
+        self._warned.clear()
         if frame.minutes_ago is None or not frame.body.startswith("Z"):
             _LOGGER.debug("Serial 3: not a Z event, not dispatched")
             return _Outcome.VALID
@@ -299,14 +295,16 @@ class DMPStatusServer:
 
     async def _dispatch(self, event: ParsedEvent) -> None:
         self._last_event_at = datetime.now(UTC)
+        task = asyncio.current_task()
         for callback in self._subscribers.values():  # a snapshot: subscribe() rebinds, never mutates
             try:
                 await call_maybe_async(callback, event)
             except asyncio.CancelledError:
-                if (task := asyncio.current_task()) is not None and task.cancelling():
-                    raise  # stop() cancelled the worker
                 # The callback's own CancelledError (it awaited something another task cancelled) is its failure:
                 # the worker must survive it, or every later, already-ACKed event would be lost.
-                _LOGGER.exception("Serial 3 subscriber failed")
+                if task is None or not task.cancelling():
+                    _LOGGER.exception("Serial 3 subscriber failed")
             except Exception:  # task boundary (spec §5.4): a failing subscriber is logged, the others still run
                 _LOGGER.exception("Serial 3 subscriber failed")
+            if task is not None and task.cancelling():
+                raise asyncio.CancelledError  # stop() cancelled the worker, even if a callback swallowed it

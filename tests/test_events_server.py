@@ -8,6 +8,7 @@ the independent oracle ``testing.s3`` (its own CRC-16/ARC) or are byte literals.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import socket
 from dataclasses import dataclass
@@ -53,6 +54,7 @@ class FrameCase:
     max_connections: int = 8
     idle_timeout: float = 300.0
     other_connections: int = 0
+    connections: int = 1  # the sends repeat on this many connections, one after the other
 
 
 FRAME_CASES = {
@@ -63,11 +65,16 @@ FRAME_CASES = {
         (b"\x0200001\x06\r",),
         (("Zq", "00001", 0, False),),
     ),
-    # Each NAK is sent, but only a connection's first CRC mismatch is a WARNING (the rest DEBUG).
-    "bad-crc-nak": FrameCase(((s3_frame(ARMED, corrupt_crc=True) * 2, ()),), (NAK_1, NAK_1), warnings=1),
+    # Each NAK is sent, but only the first CRC mismatch is a WARNING (the rest DEBUG), across connections too:
+    # a host reconnecting for every bad frame cannot flood the log.
+    "bad-crc-nak": FrameCase(((s3_frame(ARMED, corrupt_crc=True) * 2, ()),), (NAK_1,) * 4, warnings=1, connections=2),
     "crc-lowercase-hex": FrameCase(((s3_frame(ARMED, lower_hex=True), ()),), (ACK_1,), (("Zq", "1", 0, False),)),
-    # Only a connection's first line that is not a frame is a WARNING (the rest DEBUG).
-    "no-stx": FrameCase(((s3_frame(ARMED)[1:] * 2, ()),), warnings=1),
+    # Only the first line that is not a frame is a WARNING (the rest DEBUG), across connections too.
+    "no-stx": FrameCase(((s3_frame(ARMED)[1:] * 2, ()),), warnings=1, connections=2),
+    # A valid frame re-arms the WARNINGs: junk after it is reported again.
+    "warning-rearmed-by-valid-frame": FrameCase(
+        ((b"x\r" + REFERENCE_S3_FRAME + b"x\r", ()),), (ACK_1,), (("Za", "1", 0, False),), warnings=2
+    ),
     "too-short": FrameCase(((b"\x02F14D  1\r", ()),), warnings=1),
     # "Other event dialects": a little-z line (only its leading z is from the reference) is ACKed, not dispatched.
     "valid-non-event-line": FrameCase(((s3_frame("za\\"), ()),), (ACK_1,)),
@@ -80,7 +87,12 @@ FRAME_CASES = {
     # "&<min5> (or /<min5>): minutes since the event occurred": a retried event arrives late.
     "minutes-ago-replay-&": FrameCase(((s3_frame(ARMED, minutes_ago=125), ()),), (ACK_1,), (("Zq", "1", 125, True),)),
     "minutes-ago-live-/": FrameCase(((s3_frame(ARMED, sign="/"), ()),), (ACK_1,), (("Zq", "1", 0, False),)),
-    "over-long-line-closes": FrameCase(((b"\x02" + b"7" * 1100, ()),), closed=True, warnings=1),
+    # More than one read of junk: the listener closes with bytes unread (a reset, not a clean FIN).
+    "over-long-line-closes": FrameCase(((b"\x02" + b"7" * 1_000_000, ()),), closed=True, warnings=1, connections=2),
+    # A complete line over MAX_FRAME (its CR in a later read) is refused too, valid CRC or not: no ACK, no dispatch.
+    "over-long-complete-line-closes": FrameCase(
+        ((s3_frame(s3_body("Za", "z " + "1" * 4400)), (1000,)),), closed=True, warnings=1
+    ),
     "connection-cap": FrameCase(((b"", ()),), closed=True, warnings=1, max_connections=8, other_connections=8),
     "idle-timeout-closes": FrameCase(((REFERENCE_S3_FRAME[:20], ()),), closed=True, idle_timeout=0.2),
     # Lines that are not valid frames do not extend the idle deadline: the frame sent after it is not answered.
@@ -126,11 +138,13 @@ async def test_frame_handling(
     others = [await asyncio.open_connection("127.0.0.1", server.port) for _ in range(case.other_connections)]
     await asyncio.sleep(0.05)
     caplog.set_level(logging.WARNING, logger=_LOGGER)
+    replies: list[bytes] = []
     try:
-        async with S3Client("127.0.0.1", server.port) as client:
-            replies = [reply for data, chunks in case.sends for reply in await client.send(data, chunks=chunks)]
-            await _settle(seen, len(case.dispatched))
-            closed = (await client.wait_closed(2.0)) if case.closed else client.closed
+        for _ in range(case.connections):
+            async with S3Client("127.0.0.1", server.port) as client:
+                replies += [reply for data, chunks in case.sends for reply in await client.send(data, chunks=chunks)]
+                await _settle(seen, len(case.dispatched))
+                closed = (await client.wait_closed(2.0)) if case.closed else client.closed
     finally:
         for _, writer in others:
             writer.close()
@@ -229,6 +243,20 @@ async def _overflow(server: DMPStatusServer, client: S3Client, caplog: pytest.Lo
     assert len([r for r in caplog.records if r.name == _LOGGER and r.levelno == logging.WARNING]) == 1
 
 
+async def _swallowed_cancel(server: DMPStatusServer, client: S3Client, _: pytest.LogCaptureFixture) -> None:
+    entered = asyncio.Event()
+
+    async def stubborn(_: ParsedEvent) -> None:
+        entered.set()
+        with contextlib.suppress(asyncio.CancelledError):  # treats cancellation as "give up this event"
+            await asyncio.sleep(10)
+
+    server.subscribe(stubborn)
+    await client.send(REFERENCE_S3_FRAME)
+    await asyncio.wait_for(entered.wait(), 2)
+    await asyncio.wait_for(server.stop(), 2)
+
+
 @pytest.mark.parametrize(
     ("scenario", "queue_size"),
     [
@@ -237,6 +265,7 @@ async def _overflow(server: DMPStatusServer, client: S3Client, caplog: pytest.Lo
         pytest.param(_legacy_register_callback, 256, id="legacy-register-callback-gets-s3message"),
         pytest.param(_slow_callback, 256, id="slow-callback-does-not-delay-ack"),
         pytest.param(_overflow, 2, id="overflow-drops-oldest-one-warning"),
+        pytest.param(_swallowed_cancel, 256, id="callback-swallowing-cancel-does-not-hang-stop"),
     ],
 )
 async def test_dispatch_policy(
@@ -278,6 +307,25 @@ async def test_connection_after_stop_is_closed_unanswered() -> None:
         await writer.wait_closed()
         panel.settimeout(1)
         assert panel.recv(64) == b""
+
+
+async def test_stop_does_not_wait_for_a_peer_that_never_reads() -> None:
+    server = DMPStatusServer("127.0.0.1", 0, idle_timeout=30)
+    await server.start()
+    sock = socket.socket()
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
+    sock.setblocking(False)  # noqa: FBT003 - socket API
+    await asyncio.get_running_loop().sock_connect(sock, ("127.0.0.1", server.port))
+    _, writer = await asyncio.open_connection(sock=sock)
+    writer.write(s3_frame("za\\") * 150_000)  # valid non-event frames: one 8-byte ACK each, never read
+    try:
+        async with asyncio.timeout(10):  # until the listener's reply buffer backs up (its handler waits in drain)
+            while not any(w.transport.get_write_buffer_size() for w in server._writers):  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(server.stop(), 2)
+    finally:
+        writer.transport.abort()
+        await server.stop()
 
 
 async def test_start_stop_idempotence() -> None:

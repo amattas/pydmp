@@ -41,6 +41,7 @@ _CODE_ENUMS: Final[dict[DMPEventType, type[StrEnum]]] = {
 }
 """Category -> enum of its type codes ("Realtime events" table); any other category falls back to qualifiers."""
 _DECODE: Final = str.maketrans({"/": "\\", "'": '"'})
+_MAX_DIGITS: Final = 5
 
 
 class _Ref(NamedTuple):
@@ -52,8 +53,12 @@ class _Ref(NamedTuple):
 
 
 def _as_int(text: str) -> int | None:
-    """``int(text)`` when ``text`` is ASCII digits only, else ``None``."""
-    return int(text) if text.isascii() and text.isdecimal() else None
+    """``int(text)`` when ``text`` is 1-5 ASCII digits (``u ddddd`` is the widest number), else ``None``.
+
+    The bound also keeps ``int()`` from refusing a long digit run (CPython's 4300-digit limit), so the parse
+    never raises.
+    """
+    return int(text) if len(text) <= _MAX_DIGITS and text.isascii() and text.isdecimal() else None
 
 
 def _ref(fields: list[str], key: str) -> _Ref:

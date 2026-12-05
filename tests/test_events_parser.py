@@ -78,8 +78,16 @@ PARSE_CASES: list[ParserCase] = [
         "Zq",
         {"code_enum": DMPArmingEvent.DISARMED, "user": 123, "user_name": "JOHN", "area": "002", "area_number": 2},
     ),
+    # Numbers are at most 5 digits (u ddddd): a longer run is no number, and int() is never asked to read it
+    # (CPython refuses over 4300 digits, which would break "never raises").
+    (
+        "over-long-number",
+        _msg("Za", "BU", 't "BU', "z " + "1" * 4400, "u 123456"),
+        "Za",
+        {"zone_number": None, "user": None},
+    ),
     # The reference names "e… qualifiers" but gives no layout after the e: `e "AC` (all areas armed, from
-    # the LT-1959 constant) is an assumption **[bench]** until a Zq capture confirms it (bench item 8).
+    # the LT-1959 constant) is an assumption **[bench]** until a Zq capture confirms it.
     (
         "qualifier-e",
         _msg("Zq", "CL", 't "CL', 'u 00001"ADMIN', 'a 001"MAIN', 'e "AC'),

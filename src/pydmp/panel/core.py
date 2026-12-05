@@ -146,7 +146,7 @@ class _PanelCore:
         _LOGGER.debug("Keep-alive loop started (%.1fs)", self._keepalive_interval)
         keep_alive = registry.KEEP_ALIVE.build()
         try:
-            while self.is_connected:
+            while True:
                 try:
                     await self._send_keep_alive(keep_alive)
                 except DMPError as e:

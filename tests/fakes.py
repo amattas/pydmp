@@ -50,6 +50,9 @@ class FakeWriter:
     def close(self) -> None:
         self.closed = True
 
+    def is_closing(self) -> bool:
+        return self.closed
+
     async def wait_closed(self) -> None:
         await asyncio.sleep(0)
 

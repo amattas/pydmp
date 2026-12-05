@@ -120,6 +120,7 @@ _SENSOR_RESET = registry.SENSOR_RESET.build(selector="001")
 
 async def _stray_after_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
     fake.script("!H", "*H", _STRAY_P)
+    fake.script("!E001", "+E")
     with caplog.at_level(logging.WARNING, logger="pydmp"):
         assert await session.request(registry.KEEP_ALIVE.build()) == KeepAlive()
         assert await session.request(_SENSOR_RESET) == Ack(AckCode.E)

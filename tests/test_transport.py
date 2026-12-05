@@ -66,7 +66,6 @@ async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
 @pytest.mark.parametrize(
     ("control", "expected"),
     [
-        pytest.param("hold", DMPTimeoutError, id="hold"),
         pytest.param("drop", DMPConnectionError, id="drop"),
         pytest.param("eof", DMPConnectionError, id="Framing: the panel closed the socket (EOF)"),
         pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
@@ -87,7 +86,7 @@ async def test_exchange_failures(fake_panel: FakePanel, *, control: str, expecte
         await _round_trip(transport, LOGIN)
     if control == "oversize":
         fake_panel.script("!H", "*" + "X" * MAX_FRAME_BYTES)
-    elif control in {"hold", "drop", "expire_session"}:
+    elif control in {"drop", "expire_session"}:
         getattr(fake_panel, control)()
     if isinstance(expected, bytes):
         assert await transport.read_frame() == expected

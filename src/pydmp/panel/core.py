@@ -1,5 +1,6 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
+import contextlib
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -33,13 +34,17 @@ async def _load_identity(session: Session) -> PanelIdentity:
 
     Raises:
         DMPConnectionError: If either query is refused, its reply is malformed or it times out; the typed reply
-            error is the ``__cause__`` (``connect()`` keeps raising only connection and login errors).
+            error is the ``__cause__`` (``connect()`` keeps raising only connection and login errors). The
+            session is logged out (best effort) first, like ``disconnect()``: whether closing the socket frees
+            a logged-in session is unconfirmed (double login **[bench]**, open item 2).
     """
     try:
         version = await session.expect_data(registry.VERSION.build())
         zx1 = await session.expect_data(registry.IDENTITY.build())
         identity = build_identity(version, zx1)
     except (DMPCommandError, DMPProtocolError, DMPTimeoutError) as exc:
+        with contextlib.suppress(DMPError):
+            await session.logout()
         raise DMPConnectionError("panel identity read failed") from exc
     if identity.firmware_level > NEWEST_VERIFIED_LEVEL:
         _LOGGER.warning(

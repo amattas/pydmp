@@ -1,0 +1,135 @@
+"""``LoopThread``: a private event loop on a daemon thread, the engine of every sync facade."""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import subprocess
+import sys
+import threading
+import warnings
+from typing import TYPE_CHECKING
+
+import pytest
+from pydmp.sync._runner import LoopThread
+
+from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+_WAIT = 5.0
+
+# An unclosed runner with a pending background task must not keep the interpreter alive.
+_EXIT_SCRIPT = """
+import asyncio
+from pydmp.sync._runner import LoopThread
+runner = LoopThread()
+runner.submit(asyncio.sleep(3600))
+"""
+
+
+async def _raise(exc: BaseException) -> None:
+    raise exc
+
+
+async def _answer() -> int:
+    return 42
+
+
+async def _wait_cancelled(started: threading.Event, cancelled: threading.Event) -> None:
+    started.set()
+    try:
+        await asyncio.sleep(3600)
+    except asyncio.CancelledError:
+        cancelled.set()
+        raise
+
+
+def _exception_propagates(runner: LoopThread) -> None:
+    error = ValueError("boom")
+    with pytest.raises(ValueError, match="boom") as caught:
+        runner.run(_raise(error))
+    assert caught.value is error
+
+
+def _inside_running_loop(runner: LoopThread) -> None:
+    async def main() -> int:
+        return runner.run(_answer())
+
+    assert asyncio.run(main()) == 42
+
+
+def _from_loop_thread(runner: LoopThread) -> None:
+    async def reenter() -> int:
+        return runner.run(_answer())
+
+    with pytest.raises(RuntimeError, match="deadlock"):
+        runner.run(reenter(), timeout=_WAIT)
+
+
+def _timeout_cancels(runner: LoopThread) -> None:
+    started, cancelled = threading.Event(), threading.Event()
+    with pytest.raises(DMPTimeoutError):
+        runner.run(_wait_cancelled(started, cancelled), timeout=0.05)
+    assert started.is_set()
+    assert cancelled.wait(_WAIT)
+
+
+def _after_close(runner: LoopThread) -> None:
+    runner.close()
+    runner.close()
+    assert runner.closed
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(DMPConnectionError, match="closed"):
+            runner.run(_answer())
+        gc.collect()
+    assert [
+        str(w.message) for w in caught if issubclass(w.category, RuntimeWarning)
+    ] == []
+
+
+def _close_cancels_background(runner: LoopThread) -> None:
+    started, cancelled = threading.Event(), threading.Event()
+    runner.submit(_wait_cancelled(started, cancelled))
+    assert started.wait(_WAIT)
+    runner.close()
+    assert cancelled.is_set()
+    assert not runner._thread.is_alive()
+
+
+def _interpreter_exit(runner: LoopThread) -> None:
+    del runner
+    done = subprocess.run(
+        [sys.executable, "-c", _EXIT_SCRIPT],
+        timeout=10,
+        check=False,
+        capture_output=True,
+    )  # noqa: S603
+    assert (done.returncode, done.stderr) == (0, b"")
+
+
+@pytest.fixture
+def runner() -> Iterator[LoopThread]:
+    loop_thread = LoopThread()
+    yield loop_thread
+    loop_thread.close()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(_exception_propagates, id="exception-propagates"),
+        pytest.param(_inside_running_loop, id="inside-running-loop"),
+        pytest.param(_from_loop_thread, id="from-loop-thread"),
+        pytest.param(_timeout_cancels, id="timeout-cancels"),
+        pytest.param(_after_close, id="after-close"),
+        pytest.param(_close_cancels_background, id="close-cancels-background"),
+        pytest.param(_interpreter_exit, id="interpreter-exit"),
+    ],
+)
+def test_loop_thread_contract(
+    runner: LoopThread, scenario: Callable[[LoopThread], None]
+) -> None:
+    scenario(runner)

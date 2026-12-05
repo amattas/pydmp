@@ -16,6 +16,8 @@ reference or here):
 - The idle-expiry unsolicited ``+V`` and ``-VB`` on a second ``!V2`` are unconfirmed (open item 2):
   ``FakePanel.expire_session()``; after an implicit login (``login_required=False``) a second ``!V2``
   answers ``+V0…`` instead of ``-VB``.
+- Two requests in one read: the reference gives no reply; the fake records a violation and answers one
+  ``--``.
 
 Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``?WA``, ``?WB`` and ``?WQ`` answers
 the generic reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those).

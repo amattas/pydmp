@@ -81,13 +81,19 @@ class FakePanel:
             loop.run_forever()
             loop.close()
 
-        self._thread = threading.Thread(target=run, name="pydmp-fake-panel", daemon=True)
-        self._thread.start()
-        if not ready.wait(_CONTROL_TIMEOUT) or errors:
-            self._thread = None
+        thread = threading.Thread(target=run, name="pydmp-fake-panel", daemon=True)
+        thread.start()
+        if not ready.wait(_CONTROL_TIMEOUT):
+            # The loop still runs in the server thread: stop it there, never close it from here.
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(_CONTROL_TIMEOUT)
+            if not loop.is_running():
+                loop.close()
+            raise RuntimeError("fake panel did not start")
+        if errors:
             loop.close()
-            raise errors[0] if errors else RuntimeError("fake panel did not start")
-        self._loop = loop
+            raise errors[0]
+        self._thread, self._loop = thread, loop
 
     def stop(self) -> None:
         """Close every connection and the server, stop the loop and join the thread (idempotent).
@@ -127,7 +133,7 @@ class FakePanel:
 
         Scripts are FIFO per prefix across calls and take precedence over every session rule except
         the account check. All ``replies`` answer one request, in order (e.g.
-        ``script("!X001", "*H", "+X001")``); no replies means that request gets no answer.
+        ``script("!X001", "*H", "+X")``); no replies means that request gets no answer.
 
         Args:
             prefix: Start of the request body after ``@AAAAA``, e.g. ``"!X001"``.
@@ -251,7 +257,7 @@ class FakePanel:
             with self._lock:
                 self._requests.extend(frames)
             if len(frames) > 1:
-                # Framing/Request: two requests in one read are parsed as a single frame.
+                # Framing/Request: two requests in one read can parse as one frame; the reply is ours.
                 self._violate(f"{len(frames)} requests in one read: send one and wait for its reply")
                 await self._send(writer, ["--"])
             else:

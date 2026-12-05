@@ -14,7 +14,8 @@ from ..exceptions import (
     DMPInvalidParameterError,
     DMPProtocolError,
 )
-from ..session.session import Session, refusal
+from ..session._outcome import error_for
+from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 from ..wire.replies import SessionClosed
@@ -252,7 +253,7 @@ async def _send_keep_alive(session: Session, request: Request) -> None:
     """
     reply = await session.request(request)
     if isinstance(reply, SessionClosed):
-        raise refusal(request.spec, reply) from None
+        raise error_for(request.spec, reply) from None
 
 
 async def _notify(callback: DisconnectCallback | None, error: Exception) -> None:

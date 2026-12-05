@@ -10,74 +10,15 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
-from typing import Final, final
+from typing import final
 
-from ..exceptions import (
-    DMPArmRefusedError,
-    DMPCommandNAKError,
-    DMPCommandRejectedError,
-    DMPConnectionError,
-    DMPError,
-    DMPInvalidResponseError,
-    DMPSessionExpiredError,
-)
+from ..exceptions import DMPCommandNAKError, DMPConnectionError, DMPInvalidResponseError
 from ..wire import registry
-from ..wire.codes import ARM_REFUSALS
 from ..wire.framing import account_field, encode_request
-from ..wire.replies import (
-    Ack,
-    Data,
-    LoginAccepted,
-    LoginRefused,
-    Nak,
-    Rejected,
-    Reply,
-    SessionClosed,
-    decode_reply,
-)
-from ..wire.spec import CommandSpec, CursorGroup, Request
+from ..wire.replies import Ack, Data, LoginAccepted, LoginRefused, Reply, decode_reply
+from ..wire.spec import CursorGroup, Request
+from ._outcome import check_reply, error_for
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
-
-_ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
-
-
-def _check_reply(spec: CommandSpec, reply: Reply) -> None:
-    """Raise unless ``reply`` can answer a request built from ``spec``.
-
-    A ``-`` refusal may answer any command, except the faulted-zone arm refusals (``-CS``/``-CL``), which
-    answer only ``!C``.
-
-    Raises:
-        DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command,
-            or an arm refusal answers anything but an arm.
-    """
-    if isinstance(reply, Nak) and reply.code in ARM_REFUSALS and spec is not registry.ARM:
-        raise DMPInvalidResponseError(f"{spec.name}: an arm refusal (-{reply.code}) that answers another command")
-    if isinstance(reply, _ANY_COMMAND):
-        return
-    code = reply.code if isinstance(reply, Ack) else reply.root if isinstance(reply, Data) else None
-    if type(reply) not in spec.expects or (code is not None and code not in spec.reply_codes):
-        raise DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply that answers another command")
-
-
-def refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> DMPError:
-    """The one exception for a reply that is not the success ``spec`` expects (the single raise site).
-
-    Args:
-        spec: The command the reply answers.
-        reply: The reply.
-        error: The exception a ``-`` refusal maps to (``-CS``/``-CL`` always map to ``DMPArmRefusedError``).
-
-    Returns:
-        The exception to raise.
-    """
-    if isinstance(reply, Nak):
-        return (DMPArmRefusedError if reply.code in ARM_REFUSALS else error)(spec.name, reply)
-    if isinstance(reply, Rejected):
-        return DMPCommandRejectedError(spec.name, reply)
-    if isinstance(reply, SessionClosed):
-        return DMPSessionExpiredError(f"{spec.name}: the panel session is not logged in (+V)")
-    return DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply")
 
 
 @final
@@ -158,7 +99,7 @@ class Session:
         reply = await self.request(registry.LOGIN.build(key=remote_key))
         if isinstance(reply, LoginAccepted | LoginRefused):
             return reply
-        raise refusal(registry.LOGIN, reply) from None
+        raise error_for(registry.LOGIN, reply) from None
 
     async def logout(self) -> None:
         """Send ``!V0`` (the panel answers ``+V``).
@@ -229,7 +170,7 @@ class Session:
         log_frame("<<<", raw, sensitive=spec.sensitive, nul=transport.last_nul)
         try:
             reply = decode_reply(raw)
-            _check_reply(spec, reply)
+            check_reply(spec, reply)
         except DMPInvalidResponseError:
             # Out of step with the panel: the real reply may still be queued and must never answer the
             # next request.
@@ -290,4 +231,4 @@ class Session:
         reply = await self.request(request)
         if isinstance(reply, kind):
             return reply
-        raise refusal(request.spec, reply, error) from None
+        raise error_for(request.spec, reply, error) from None

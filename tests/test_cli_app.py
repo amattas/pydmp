@@ -1,8 +1,12 @@
 """The ``pydmp`` group, config handling, the shared runner contract and the read/arm/disarm verbs."""
 
 import json
+import logging
+import runpy
+import sys
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
+from typing import Final
 
 import pytest
 from click.testing import CliRunner
@@ -11,7 +15,10 @@ import pydmp
 import pydmp.cli as cli
 from pydmp import __version__
 from pydmp.cli import _config, _render
+from pydmp.const.protocol import DEFAULT_PORT
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+
+_DIRECTORY: Final = "<a directory>"
 
 # Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
 _PANEL_COMMANDS = [
@@ -32,7 +39,12 @@ _PANEL_COMMANDS = [
 
 @pytest.mark.parametrize(("command", "extra_args"), _PANEL_COMMANDS)
 def test_cli_commands_emit_json_error_contract_on_failure(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, command: str, extra_args: list[str]
+    cli_panel: CliPanel,
+    cli_cfg: ConfigFactory,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    command: str,
+    extra_args: list[str],
 ) -> None:
     registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
@@ -51,12 +63,15 @@ def test_cli_commands_emit_json_error_contract_on_failure(
             calls.append("disconnect")
 
     cli_panel(FailingPanel)
+    caplog.set_level(logging.DEBUG, logger="pydmp.cli")
     cfg = cli_cfg(port=4242, timeout=7.5)
     result = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, *extra_args, "--json"])
 
     assert result.exit_code == 1
     assert json.loads(result.output) == {"ok": False, "error": "boom"}
     assert calls == [("built", 4242, 7.5), "disconnect"]
+    # The traceback goes to the debug log only, never to the user-facing output.
+    assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records if r.name == "pydmp.cli._runner")
 
 
 def test_cli_output_alias_removed(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -84,17 +99,33 @@ def test_cli_help_sections() -> None:
         pytest.param("[1, 2, 3]", "Invalid config", id="invalid-shape"),
         pytest.param(None, "Config file not found", id="missing-file"),
         # A tab-indented key line is a YAML error whose source snippet would echo the remote key.
-        pytest.param("panel:\n  host: h\n\tremote_key: SECRET12\n", "Error parsing config", id="bad-yaml"),
+        pytest.param(
+            "panel:\n  host: h\n\tremote_key: SECRET12\n", "Error parsing config: line 3, column 1", id="bad-yaml"
+        ),
+        pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
+        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
+        pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
+        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
     ],
 )
-def test_cli_config_errors(tmp_path: Path, content: str | None, expected: str) -> None:
+def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected: str) -> None:
     cfg = tmp_path / "cfg.yaml"
-    if content is not None:
+    if content == _DIRECTORY:
+        cfg.mkdir()
+    elif isinstance(content, bytes):
+        cfg.write_bytes(content)
+    elif content is not None:
         cfg.write_text(content)
     out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
     assert out.exit_code == 1
     assert expected in out.output
     assert "SECRET12" not in out.output
+
+
+def test_cli_command_outside_the_group_is_a_usage_error() -> None:
+    out = CliRunner().invoke(cli.cli.commands["get-areas"], [])
+    assert out.exit_code == 2
+    assert "pydmp group" in out.output
 
 
 class _Area:
@@ -206,32 +237,34 @@ def test_fmt_ddmmyy_valid_and_invalid() -> None:
 
 
 def test_normalize_config_shapes() -> None:
+    def settings(*, remote_key: str = "SECRETKEY", timeout: float = _config.DEFAULT_TIMEOUT) -> _config.PanelSettings:
+        return _config.PanelSettings(host="h", account="1", remote_key=remote_key, port=DEFAULT_PORT, timeout=timeout)
+
     # panel mapping
     raw = {"panel": {"host": "h", "account": "1", "remote_key": "SECRETKEY", "port": "", "timeout": 5}}
     cfg = _config._normalize_config(raw)
-    assert cfg is not None
-    assert cfg.port > 0
+    assert cfg == settings(timeout=5.0)
     assert "SECRETKEY" not in repr(cfg)
 
-    # top-level mapping
+    # top-level mapping, and the one-element list of it
     raw2 = {"host": "h", "account": "1", "remote_key": "SECRETKEY"}
-    cfg2 = _config._normalize_config(raw2)
-    assert cfg2 is not None
-    assert cfg2.host == "h"
-    assert "SECRETKEY" not in repr(cfg2)
+    assert _config._normalize_config(raw2) == _config._normalize_config([raw2]) == settings()
 
-    # list shape
-    raw3 = [raw2]
-    cfg3 = _config._normalize_config(raw3)
-    assert cfg3 is not None
-    assert cfg3.account == "1"
-    assert "SECRETKEY" not in repr(cfg3)
+    # 'remote_key:' with no value is a blank key, not the text 'None'
+    assert _config._normalize_config({"host": "h", "account": "1", "remote_key": None}) == settings(remote_key="")
 
 
-def test_cli_version_short_flag() -> None:
+def test_cli_version_short_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     r = CliRunner().invoke(cli.cli, ["-v"])  # short version flag
     assert r.exit_code == 0
     assert __version__ in r.output
+
+    # 'python -m pydmp.cli' runs the same group
+    monkeypatch.setattr(sys, "argv", ["pydmp", "-v"])
+    with pytest.raises(SystemExit) as exited:
+        runpy.run_module("pydmp.cli", run_name="__main__")
+    assert exited.value.code == 0
+    assert __version__ in capsys.readouterr().out
 
 
 def test_runtime_version_unreadable_pyproject_raises_runtime_error(

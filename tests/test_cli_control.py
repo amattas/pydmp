@@ -158,19 +158,14 @@ def test_cli_zone_bypass_restore_ack(
 
 
 @pytest.mark.parametrize(
-    ("command", "expect_phrase", "expect_detail"),
+    ("command", "message"),
     [
-        ("set-zone-bypass", "bypass zone", "(-XU)"),
-        ("set-zone-restore", "restore zone", "(-YU)"),
+        ("set-zone-bypass", "Panel NAK (-XU): bypass zone 5 (undefined)"),
+        ("set-zone-restore", "Panel NAK (-YU): restore zone 5 (undefined)"),
     ],
 )
 def test_cli_zone_bypass_restore_nak_json(
-    cli_panel: CliPanel,
-    cli_cfg: ConfigFactory,
-    *,
-    command: str,
-    expect_phrase: str,
-    expect_detail: str,
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, command: str, message: str
 ) -> None:
     """NAK path is decoded via the real DMPProtocol.decode_response() and the
     '(-XU)'/'(undefined)' detail rendering in cli/control.py is exercised genuinely
@@ -183,12 +178,8 @@ def test_cli_zone_bypass_restore_nak_json(
 
     cli_panel(NakPanel)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5", "--json"])
-    assert res.exit_code != 0
-    data = json.loads(res.output)
-    assert not data["ok"]
-    assert expect_phrase in data["error"]
-    assert expect_detail in data["error"]
-    assert "(undefined)" in data["error"]
+    assert res.exit_code == 1
+    assert json.loads(res.output) == {"ok": False, "error": message}
 
 
 def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -206,5 +197,5 @@ def test_cli_zone_restore_text_nak_detail(cli_panel: CliPanel, cli_cfg: ConfigFa
 
     cli_panel(P2)
     r2 = CliRunner().invoke(cli.cli, ["-c", str(cfg), "set-zone-restore", "9"])  # text error
-    assert r2.exit_code != 0
-    assert "restore zone" in r2.output
+    assert r2.exit_code == 1
+    assert "Error: Panel NAK (-XU): restore zone 9 (undefined)" in r2.output

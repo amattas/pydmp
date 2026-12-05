@@ -53,10 +53,10 @@ await o.pulse()
 Use the realtime S3 server to receive events as they happen. See the [Realtime Status (S3)](realtime-status.md) guide for details.
 
 ```python
-from pydmp import DMPStatusServer, parse_s3_message
+from pydmp import DMPStatusServer
 
 server = DMPStatusServer(host="127.0.0.1", port=5001)
-server.register_callback(lambda msg: print(parse_s3_message(msg)))
+server.subscribe(print)  # each acknowledged event, as a ParsedEvent
 await server.start()
 ```
 

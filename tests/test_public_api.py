@@ -123,6 +123,10 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("bypass_zone", 5),
             _call("restore_zone", 5),
             _call("set_output", 1, "S"),
+            # Migration "Serial 3 events": attach applies events; apply_event is the same mapping, by hand.
+            _call("attach_status_server", "server"),
+            _call("detach_status_server", "server"),
+            _call("apply_event", "event", include_replays=True),
         ),
         awaited=_PANEL_AWAITED,
         returns=(("arm_areas", ArmResult), ("refresh", PanelSnapshot), ("zone", Zone)),
@@ -151,12 +155,18 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         calls=(
             _call("", "0.0.0.0", 5001),  # noqa: S104 - hass-dmp's bind address, only bound here
             _call("register_callback", _callback),
+            # Migration "Serial 3 events": subscribe() replaces register_callback() and returns the unsubscribe.
+            _call("subscribe", _callback),
             _call("start"),
             _call("stop"),
         ),
         awaited=frozenset({"start", "stop"}),
     ),
-    ApiRow("pydmp:S3Message", make=_realtime_example, attrs=("raw",)),
+    ApiRow(
+        "pydmp:DMPStatusServerSync",
+        calls=(_call("", "0.0.0.0", 5001), _call("subscribe", _callback), _call("start"), _call("stop")),  # noqa: S104
+    ),
+    ApiRow("pydmp:S3Message", make=_realtime_example, attrs=("raw", "minutes_ago")),
     ApiRow(
         "pydmp:parse_s3_message",
         make=lambda: parse_s3_message(_realtime_example()),
@@ -167,8 +177,14 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             ("area_name", "MAIN"),
             ("zone", "003"),
             ("category", DMPEventType.ZONE_ALARM),
+            # Migration "Serial 3 events": typed siblings and the replay flag.
+            ("area_number", 1),
+            ("zone_number", 3),
+            ("minutes_ago", 0),
+            ("is_replay", False),
         ),
     ),
+    ApiRow("pydmp:account_matches", calls=(_call("", "    1", "00001"),)),
     ApiRow(
         "pydmp.const.events:DMPEventType",
         members=(
@@ -237,6 +253,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "DMPInvalidResponseError",
             "DMPInvalidParameterError",
             "DMPTimeoutError",
+            "ParsedEvent",
             # 2.0 areas and zones (migration: areas and zones).
             "AreaState",
             "ZoneState",

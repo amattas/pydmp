@@ -7,9 +7,10 @@ This page highlights recent breaking changes that removed temporary compatibilit
 ### CLI: the hidden `output` command is removed
 
 `pydmp output <OUTPUT> on|off|pulse|toggle`, hidden and deprecated since 1.x, no longer exists. Use
-`pydmp set-output <OUTPUT> on|off|pulse|toggle` with the same arguments and `--json/-j`; its JSON result is
-unchanged (`{"ok": true, "action": "output", "output": 3, "mode": "pulse"}`). Scripts that still call
-`pydmp output` now exit with status 2 and `No such command 'output'`.
+`pydmp set-output <SELECTOR> <ACTION>` with `--json/-j`; it takes a selector and more actions, and its JSON
+`output` field is the selector string (`{"ok": true, "action": "output", "output": "003", "mode": "pulse"}`):
+see [Outputs](#outputs), entry 7. Scripts that still call `pydmp output` now exit with status 2 and
+`No such command 'output'`.
 
 ### Transport reads one frame per request
 
@@ -163,6 +164,37 @@ the supervisor or your own reconnect loop, not both.
 8. **Complete zone scan.** `refresh()` reads every `?WB` page until the panel's end page, so panels with many
    zones report all of them (1.x stopped after 11 pages). A scan that does not end within 200 pages raises
    `DMPInvalidResponseError`.
+
+### Outputs
+
+1. **Outputs are read from the panel.** `get_outputs()` no longer returns outputs 1-4 unconditionally.
+   It pages `?WQ` and returns every output the panel lists, in panel order: on-board 001-006, wireless
+   450-474 and 480-499, LX-Bus 500+, doors `D01`-`D96`. A panel with no outputs returns `[]`. Only
+   `get_outputs()` and `refresh()` send `?WQ`; `get_areas()`/`get_zones()` on a new connection and the
+   deprecated `update_status()` keep the 1.x `?WA` + `?WB` scope. The `?WQ` re-send-last paging is still
+   **[bench]** (docs/protocol.md open item 4).
+2. **`update_output_status()` is removed.** Call `get_outputs()`, or `refresh()` and read
+   `snapshot.outputs`. `DMPPanelSync.update_output_status` is removed too.
+3. **One output state vocabulary.** `Output.state` is an `OutputState` (or `None` before the first read)
+   whose values are the panel letters: `O` off, `S` steady, `P` pulse, `T` temporal, `W` wink, `a`/`t`
+   panic alarm/test. `M` (momentary) is a command mode only; the panel reads it back as `O`. The values
+   `ON`, `OF`, `PL`, `TP`, `MO` and `"unknown"` are gone; `const.strings.OUTPUT_STATUS` is keyed by `OutputState`.
+   After an accepted `set_output()` or `set_mode()` the live handle takes the read-back letter.
+4. **Selectors.** `panel.output()` and `set_output()` take an `int` 1-999 or a selector string `"001"`,
+   `"D01"` (door) or `"F05"` (favorite, 01-20). `Output.selector` is the canonical string and
+   `Output.number` is `None` for doors and favorites. An invalid selector raises
+   `DMPInvalidParameterError` (previously `KeyError`). `Output.formatted_number` is removed (use
+   `Output.selector`), and `panel.outputs` is keyed by the selector string, not an `int`.
+5. **Modes are validated before sending.** `set_output()`/`set_mode()` accept `OFF`, `STEADY`, `PULSE`,
+   `MOMENTARY` and `TEMPORAL`; anything else raises `DMPInvalidParameterError`. The panel itself accepts
+   any letter. `mode` is typed `OutputState`: a letter string such as `"S"` still works at run time
+   (`OutputState` is a `StrEnum`), but a strictly type-checked caller passes `OutputState.STEADY`.
+6. **`toggle()` needs a known state.** It raises `DMPInvalidParameterError` when the state is `None` or a
+   panic state instead of turning the output on. Call `get_outputs()` first.
+7. **CLI.** `pydmp set-output` takes a selector (`1`, `001`, `D01`, `F05`) and `on`, `off`, `pulse`,
+   `momentary`, `temporal` or `toggle`. Its JSON `output` field is the selector string. `get-outputs
+   --json` rows carry `selector`, `number`, `name`, `state` (a letter), `is_on`, `is_off`. New:
+   `pydmp silence-alarm` (`!Q000O`; **[bench]**, docs/protocol.md open item 6).
 
 ### Deprecated in 2.0, removed in 3.0
 

@@ -22,7 +22,7 @@ snapshot = await panel.refresh()  # connect() is side-effect free; refresh() rea
 areas = await panel.get_areas()  # List[Area]: every enabled area, state AreaState.ARMED or DISARMED
 zones = await panel.get_zones()  # List[Zone]: every zone the panel lists
 front = panel.zone(1)  # the one live Zone for number 1, updated in place by every refresh()
-outs = await panel.get_outputs()  # List[Output] (1..4 are created on demand)
+outs = await panel.get_outputs()  # List[Output]: every output the panel lists (?WQ walk), [] when none
 ```
 
 ## Arm/Disarm
@@ -44,7 +44,7 @@ z = await panel.get_zone(1)
 await z.bypass()
 await z.restore()
 
-o = await panel.get_output(1)
+o = panel.output(1)  # or "D01" / "F05"
 await o.pulse()
 ```
 

@@ -42,7 +42,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
-| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code) |
+| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX` decoders) |
 | `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
 | `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
@@ -52,7 +52,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `events/` | Serial 3 (PC Log): `frame` (`parse_frame`, CRC-16/ARC, ACK/NAK bytes, `message_from_body`), `model` (`S3Message`, `ParsedEvent`, `account_matches`), `parser` (`parse_s3_message`), `server` (`DMPStatusServer`: ACK/NAK before a bounded dispatch, `subscribe`), `apply` (`apply_event`); `sync/events.py` is `DMPStatusServerSync`, `testing/s3.py` the frame oracle and `S3Client` |
-| `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events` |
+| `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events`, `system` |
 | `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |
 | `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers (`_pages`), own `frames` and `crc`; imports no pydmp framing |
 

@@ -126,10 +126,21 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    `DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)` (for example in tests that simulate a
    refused login); `DMPAuthenticationError("rejected")` raises `TypeError`. `requires_reauth` is true
    only for `AuthFailure.WRONG_KEY`.
+7. **`connect()` also reads the panel's identity.** After login it reads the version (`? `) and identity
+   (`?ZX1`) and exposes them as `panel.identity` (`PanelIdentity`). A panel that refuses either query, returns a
+   malformed reply or times out fails `connect()` with `DMPConnectionError` (the typed cause,
+   `DMPCommandRejectedError`, `DMPInvalidResponseError` or `DMPTimeoutError`, is its `__cause__`); the connection
+   is closed and can be retried, and existing `except DMPConnectionError` handlers keep working.
+   `PanelSnapshot` gains `system: SystemStatus | None` (filled by `refresh()`, `None` for `update_status()`), and
+   `refresh()` sends one more query (`?WS`).
 
 New in 2.0: `PanelSupervisor`, `PanelCredentials`, `Backoff`, `Availability`, `Clock` and `MonotonicClock`
 keep a panel connected for you (see [Staying connected](getting-started.md#staying-connected)). Adopt either
 the supervisor or your own reconnect loop, not both.
+
+New in 2.0: `panel.identity`, `get_system_status()`, `get_inventory()` (and their `DMPPanelSync` mirrors),
+`PanelIdentity`, `SystemStatus`, `SystemItemState`, `Inventory`, and the CLI group `pydmp system
+identity|status|inventory`. See [Panel identity and system status](getting-started.md#panel-identity-and-system-status).
 
 New in 2.0: `DMPUnsupportedFirmwareError` (a `DMPProtocolError`; its `level` is the panel's firmware level)
 is raised when a reply's row layout depends on the firmware and the panel's level is older than every

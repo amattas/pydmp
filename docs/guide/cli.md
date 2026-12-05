@@ -71,6 +71,17 @@ pydmp get-profiles [--json|-j]
 ```
 Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process.
 
+### System
+```bash
+pydmp system identity [--json|-j]
+pydmp system status [--json|-j]
+pydmp system inventory [--json|-j]
+```
+`identity` shows the MAC, serial, model, firmware level and build date the panel reported at connect (`? ` and
+`?ZX1`); `status` shows the `?WS` items (telephone lines, AC power, battery, tamper, printer, wireless) as
+Normal, Trouble or Not used; `inventory` shows the counts of programmed areas, zones and users (`?WX`, slow).
+With `--json` each prints `{"ok": true, "identity"|"system"|"inventory": {...}}`.
+
 ### Realtime Status Listener
 ```bash
 pydmp listen [--host|-H 127.0.0.1] [--port|-p 5001] [--duration|-t 0] [--json|-j]
@@ -130,6 +141,7 @@ pydmp listen --json --duration 10 | jq
 | 14 | `DMPZoneError` |
 | 15 | `DMPOutputError` |
 | 16 | `DMPInvalidParameterError` |
+| 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
 
 The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
 renumbered; new exception classes get new codes.

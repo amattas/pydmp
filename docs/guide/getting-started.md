@@ -48,6 +48,50 @@ o = await panel.get_output(1)
 await o.pulse()
 ```
 
+## Panel identity and system status
+
+`connect()` reads the panel's version (`? `) and identity (`?ZX1`) once and keeps them as `panel.identity`;
+reading it sends nothing, it is read again on every new connection, and it stays readable after `disconnect()`.
+
+```python
+identity = panel.identity
+print(identity.mac, identity.serial, identity.model, identity.firmware_level, identity.build_date)
+# 000b9402c5a9 00035FE1 X150 213 2021-12-17
+```
+
+`mac` is 12 lowercase hex digits (as SDDP discovery reports it), `serial` 8 uppercase hex digits, and `model` the
+version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`. A panel newer than
+firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
+newest row layouts.
+
+`refresh()` also reads the system status (`?WS`) into `snapshot.system`; `get_system_status()` reads it alone:
+
+```python
+from pydmp import SystemItemState
+
+status = await panel.get_system_status()
+if status.ac_power is SystemItemState.TROUBLE:
+    ...
+```
+
+| `SystemStatus` field | `?WS` position | Notes |
+|---|---|---|
+| `telephone_line_1` | 3 | `None` when no dialer path is programmed |
+| `ac_power` | 5 | |
+| `battery` | 6 | |
+| `tamper` | 8 | |
+| `printer` | 9 | |
+| `wireless` | 11 | `None` when wireless is not enabled |
+| `telephone_line_2` | 13 | `None` when no dialer path is programmed |
+
+Each item is `SystemItemState.NORMAL` (the panel's `N` or `R`), `SystemItemState.TROUBLE` (`T`) or `None` (not
+used, `-`).
+
+`get_inventory()` returns the counts of programmed areas, zones and users (`Inventory`; `unlabelled` holds the
+reply's last two counts, whose meaning the reference does not name). It is slow (the panel scans every user
+slot, so it waits up to 60 s) and holds the status cursor it shares with the area and zone scans, so a
+concurrent `refresh()` waits for it: read it on demand, not on every poll.
+
 ## Realtime Status
 
 Use the realtime S3 server to receive events as they happen. See the [Realtime Status (S3)](realtime-status.md) guide for details.

@@ -13,7 +13,7 @@ import contextlib
 import functools
 import importlib.util
 from pathlib import Path
-from types import ModuleType
+from typing import TYPE_CHECKING
 
 import pytest
 from hypothesis import example, given
@@ -27,6 +27,9 @@ from pydmp.testing.frames import RECORD_END
 from pydmp.testing.s3 import s3_frame
 from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
 
+if TYPE_CHECKING:
+    from types import ModuleType
+
 FUZZ_DIR = Path(__file__).resolve().parents[1] / "fuzz"
 CORPUS_DIR = FUZZ_DIR / "corpus"
 
@@ -34,7 +37,8 @@ CORPUS_DIR = FUZZ_DIR / "corpus"
 @functools.cache
 def _load_target(name: str) -> ModuleType:
     spec = importlib.util.spec_from_file_location(name, FUZZ_DIR / f"{name}.py")
-    assert spec is not None and spec.loader is not None
+    assert spec is not None
+    assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module

@@ -1,14 +1,17 @@
+import functools
 import traceback
 from collections.abc import Callable
+from dataclasses import replace
 
 import pytest
 
 from pydmp.crypto import key_term
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
-from pydmp.model.users import UserCode
+from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
 from pydmp.wire.pages._legacy import parse_user_profiles
+from pydmp.wire.pages.profiles import decode_profile_row
 from pydmp.wire.pages.users import decode_user_row
 from tests.pages import page_payload
 
@@ -59,7 +62,14 @@ _KAT_BLANK, _KAT_ABCD = KAT_ROWS
 _ACCOUNT = 1
 
 
-def _user(number: int, code: str, *, flags: tuple[bool | None, ...], start: str | None, name: str) -> UserCode:
+def _user(
+    number: int,
+    code: str,
+    *,
+    flags: tuple[bool | None, ...],
+    start: str | None,
+    name: str,
+) -> UserCode:
     active, locks, temporary = flags
     return UserCode(
         number=number,
@@ -84,7 +94,13 @@ def _oracle_row(row_id: str, level: int, user: UserCode) -> object:
     ("row", "level", "key", "expected"),
     [
         # Hand-derived known answers (provenance in pydmp.testing.obfuscation): seed 0, then the ABCD1234 key.
-        pytest.param(_KAT_BLANK.row, 213, _KAT_BLANK.key, _KAT_BLANK.user, id="kat-blank-seed0-v213"),
+        pytest.param(
+            _KAT_BLANK.row,
+            213,
+            _KAT_BLANK.key,
+            _KAT_BLANK.user,
+            id="kat-blank-seed0-v213",
+        ),
         pytest.param(_KAT_ABCD.row, 213, _KAT_ABCD.key, _KAT_ABCD.user, id="kat-ABCD1234-v213"),
         # Writes: code and PIN all F, profiles 255 and a blank name is the deleted record.
         _oracle_row(
@@ -104,10 +120,26 @@ def _oracle_row(row_id: str, level: int, user: UserCode) -> object:
             ),
         ),
         # Layout table: older levels drop the start date, then the flags one by one; below 103 the code has 10.
-        _oracle_row("v190-two-flags", 190, _user(9, "2468", flags=(True, True, None), start=None, name="V190")),
-        _oracle_row("v181-one-flag", 181, _user(9, "2468", flags=(True, None, None), start=None, name="V181")),
-        _oracle_row("v171-no-flags", 171, _user(9, "2468", flags=(None, None, None), start=None, name="V171")),
-        _oracle_row("v102-code10", 102, _user(9, "1234567890", flags=(None, None, None), start=None, name="V102")),
+        _oracle_row(
+            "v190-two-flags",
+            190,
+            _user(9, "2468", flags=(True, True, None), start=None, name="V190"),
+        ),
+        _oracle_row(
+            "v181-one-flag",
+            181,
+            _user(9, "2468", flags=(True, None, None), start=None, name="V181"),
+        ),
+        _oracle_row(
+            "v171-no-flags",
+            171,
+            _user(9, "2468", flags=(None, None, None), start=None, name="V171"),
+        ),
+        _oracle_row(
+            "v102-code10",
+            102,
+            _user(9, "1234567890", flags=(None, None, None), start=None, name="V102"),
+        ),
     ],
 )
 def test_decode_user_row(row: str, level: int, key: str, expected: UserCode) -> None:
@@ -117,7 +149,16 @@ def test_decode_user_row(row: str, level: int, key: str, expected: UserCode) -> 
 
 
 def _decode_user(row: str) -> object:
-    return decode_user_row(row, level=FirmwareLevel(213), account=_ACCOUNT, key_term=key_term(_KAT_ABCD.key))
+    return decode_user_row(
+        row,
+        level=FirmwareLevel(213),
+        account=_ACCOUNT,
+        key_term=key_term(_KAT_ABCD.key),
+    )
+
+
+def _decode_profile(row: str) -> object:
+    return decode_profile_row(row, level=FirmwareLevel(213))
 
 
 @pytest.mark.parametrize(
@@ -126,6 +167,11 @@ def _decode_user(row: str) -> object:
         pytest.param(_decode_user, "0001G" + _KAT_ABCD.row[5:], id="non-hex-code"),
         pytest.param(_decode_user, _KAT_ABCD.row[:30], id="short-row"),
         pytest.param(_decode_user, "00A1" + _KAT_ABCD.row[4:], id="non-digit-number"),
+        pytest.param(
+            _decode_profile,
+            "005G8000001" + "0" * 22 + "-" * 16 + "0" * 18 + "BAD",
+            id="non-hex-mask",
+        ),
     ],
 )
 def test_malformed_rows_raise(decode: Callable[[str], object], row: str) -> None:
@@ -136,3 +182,72 @@ def test_malformed_rows_raise(decode: Callable[[str], object], row: str) -> None
     assert caught.value.__cause__ is None
     assert row[4:16] not in shown
     assert row not in str(caught.value)
+
+
+_PROFILE = UserProfile(
+    number=0,
+    arm_disarm_areas=(1,),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=None,
+    private_doors=None,
+    name="",
+)
+_profile = functools.partial(replace, _PROFILE)
+
+
+# docs/protocol.md "?U<NNN> profiles": number(3), arm/disarm mask(8), access mask(8), output group(3), menu
+# options(8), schedules(16), re-arm delay(3), audit days(3, > 171), private doors(12, > 201), name.
+@pytest.mark.parametrize(
+    ("row", "level", "expected"),
+    [
+        pytest.param(
+            "001" + "80000000" + "00000000" + "003" + "0A1B2C3D" + "01--02--------08" + "005" + "030" + "001002000004"
+            "ADMIN",
+            213,
+            _profile(
+                number=1,
+                name="ADMIN",
+                output_group=3,
+                menu_options=(0x0A, 0x1B, 0x2C, 0x3D),
+                schedules=(1, 2, 8),
+                rearm_delay=5,
+                inactive_audit_days=30,
+                private_doors=(1, 2, 4),
+            ),
+            id="v213-name64",
+        ),
+        pytest.param(
+            "002" + "80000000" + "00000000" + "000" + "00000000" + "-" * 16 + "000" + "014" + "NIGHT",
+            190,
+            _profile(number=2, name="NIGHT", inactive_audit_days=14),
+            id="v190-name52",
+        ),
+        pytest.param(
+            "003" + "80000000" + "00000000" + "000" + "00000000" + "-" * 16 + "010" + "GUEST",
+            171,
+            _profile(number=3, name="GUEST", rearm_delay=10),
+            id="v171-name49",
+        ),
+        # Masks: least-significant nibble first, bits reversed in each nibble: C8000001 = areas 1, 2, 5, 32;
+        # 0F000000 = areas 5-8.
+        pytest.param(
+            "004" + "C8000001" + "0F000000" + "000" + "00000000" + "-" * 16 + "000" + "000" + "000000000000" + "MASKS",
+            213,
+            _profile(
+                number=4,
+                name="MASKS",
+                arm_disarm_areas=(1, 2, 5, 32),
+                access_areas=(5, 6, 7, 8),
+                inactive_audit_days=0,
+                private_doors=(),
+            ),
+            id="masks-1-2-5-32",
+        ),
+    ],
+)
+def test_decode_profile_row(row: str, level: int, expected: UserProfile) -> None:
+    assert decode_profile_row(row, level=FirmwareLevel(level)) == expected

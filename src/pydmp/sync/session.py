@@ -1,0 +1,124 @@
+"""``DMPTransportSync``: one blocking panel session over :class:`~pydmp.session.session.Session`."""
+
+import logging
+import weakref
+from typing import Self, final
+
+from ..exceptions import DMPConnectionError
+from ..session.session import Session
+from ..session.transport import DEFAULT_PORT
+from ..wire import registry
+from ._adapter import _sync, _sync_property
+from ._runner import LoopThread
+
+_LOGGER = logging.getLogger(__name__)
+
+
+@final
+class DMPTransportSync:
+    """A synchronous panel session: connect (and log in), send registry requests, disconnect.
+
+    The session runs on a private event loop hosted by a daemon thread; call :meth:`close` (or use
+    ``with``) to stop it.
+    """
+
+    _runner: LoopThread
+    _target: Session
+
+    def __init__(  # noqa: PLR0917 - the 1.x positional call shape
+        self,
+        host: str,
+        account: str,
+        remote_key: str,
+        port: int = DEFAULT_PORT,
+        timeout: float = 10.0,
+    ) -> None:
+        """Create a closed session (no socket opens).
+
+        Args:
+            host: Panel IP address or hostname.
+            account: Panel account, 1-5 digits.
+            remote_key: Remote key, at most 8 printable ASCII bytes.
+            port: TCP port (default: 2011).
+            timeout: Connection and reply timeout in seconds.
+
+        Raises:
+            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
+                printable ASCII bytes.
+        """
+        registry.LOGIN.build(key=remote_key)
+        self._target = Session(account=account)
+        self._host, self._port, self._timeout, self._remote_key = (
+            host,
+            port,
+            timeout,
+            remote_key,
+        )
+        self._runner = LoopThread(name="pydmp-sync-transport")
+        weakref.finalize(self, self._runner.close)
+
+    is_connected = _sync_property(Session.is_connected)
+    request = _sync(Session.request)
+    expect_ack = _sync(Session.expect_ack)
+    expect_data = _sync(Session.expect_data)
+
+    def connect(self) -> None:
+        """Open the connection and log in (``!V2``; the login reply is not checked yet).
+
+        Raises:
+            DMPConnectionError: If the connection fails or the facade is closed.
+            DMPTimeoutError: If the connection or the login reply times out.
+            DMPInvalidResponseError: If the login reply is not a login reply.
+        """
+        self._runner.run(self._open())
+
+    def disconnect(self) -> None:
+        """Log out (``!V0``) when possible, then close the connection.
+
+        Raises:
+            DMPConnectionError: If the facade is closed.
+            DMPInvalidResponseError: If the logout reply answers another command (the connection is
+                closed anyway).
+        """
+        self._runner.run(self._close())
+
+    def close(self) -> None:
+        """Close the connection (without logging out) and stop the loop thread (idempotent)."""
+        if not self._runner.closed:
+            self._runner.run(self._target.close())
+        self._runner.close()
+
+    def __enter__(self) -> Self:
+        """Connect.
+
+        Returns:
+            This session.
+
+        Raises:
+            DMPConnectionError: If the connection fails.
+            DMPTimeoutError: If the connection or the login reply times out.
+        """
+        self.connect()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Disconnect, then stop the loop thread."""
+        if self._runner.closed:
+            return
+        try:
+            self.disconnect()
+        finally:
+            self.close()
+
+    async def _open(self) -> None:
+        await self._target.open(self._host, self._port, timeout=self._timeout)
+        await self._target.login(self._remote_key)
+
+    async def _close(self) -> None:
+        try:
+            await self._target.logout()
+        except DMPConnectionError as exc:
+            # Already closed or never opened: nothing to log out of.
+            _LOGGER.debug("Logout skipped (%s); closing", type(exc).__name__)
+        finally:
+            await self._target.close()

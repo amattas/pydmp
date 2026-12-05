@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pydmp import DMPTransportSync
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from pydmp.transport_sync import DMPTransportSync
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel

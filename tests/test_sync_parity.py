@@ -94,7 +94,7 @@ def test_sync_parity(case: ParityCase) -> None:
     problems = [problem for name in sorted(wanted) for problem in _mismatches(case, name)]
     assert not problems, problems
     mapped = {case.aliases.get(name, name) for name in wanted}
-    unexplained = sorted(_public(case.sync_cls) - mapped - case.sync_only)
+    unexplained = sorted(_public(case.sync_cls) - mapped - set(case.excluded) - case.sync_only)
     assert not unexplained, f"sync-only members without a reason: {unexplained}"
 
 

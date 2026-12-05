@@ -6,7 +6,7 @@ import asyncio
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Final, cast
 
 from pydmp.user import UserCode
 
@@ -15,6 +15,11 @@ if TYPE_CHECKING:
 
 ConfigFactory = Callable[..., Path]
 CliPanel = Callable[[type[object]], None]
+
+IDENTITY_READ: Final = (b"@    1? \r", b"@    1?ZX1\r")
+"""What ``DMPPanel.connect()`` sends to account 1 after the ``!V2`` login: Version ``? ``, then Identity ``?ZX1``."""
+CONNECT_FRAMES: Final = 1 + len(IDENTITY_READ)
+"""Requests ``DMPPanel.connect()`` sends: the login and the identity read; a command's frames follow them."""
 
 
 class FakeWriter:

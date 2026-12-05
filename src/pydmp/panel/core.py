@@ -1,6 +1,7 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
 import asyncio
+import contextlib
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -8,11 +9,21 @@ from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 from ..crypto import DMPCrypto
 from ..entities import CommandSender, EntityRegistry
-from ..exceptions import DMPConnectionError, DMPError, DMPInvalidParameterError
+from ..exceptions import (
+    DMPCommandError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPProtocolError,
+    DMPTimeoutError,
+)
+from ..model.snapshot import PanelIdentity
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
+from ..wire.layouts import NEWEST_VERIFIED_LEVEL
+from ..wire.pages.system import build_identity
 
 if TYPE_CHECKING:
     from ..model.snapshot import PanelSnapshot
@@ -21,6 +32,35 @@ _LOGGER = logging.getLogger(__name__)
 
 type DisconnectCallback = Callable[[Exception], Awaitable[None] | None]
 """Called with the keep-alive error after the panel has been disconnected."""
+
+
+async def _load_identity(session: Session) -> PanelIdentity:
+    """Read Version ``? `` and Identity ``?ZX1`` (one round trip each) into the panel's identity.
+
+    Logs one WARNING when the firmware is newer than :data:`~pydmp.wire.layouts.NEWEST_VERIFIED_LEVEL` (pages
+    then use their newest row layouts).
+
+    Raises:
+        DMPConnectionError: If either query is refused, its reply is malformed or it times out; the typed reply
+            error is the ``__cause__`` (``connect()`` keeps raising only connection and login errors). The
+            session is logged out (best effort) first, like ``disconnect()``: whether closing the socket frees
+            a logged-in session is unconfirmed (double login **[bench]**, open item 2).
+    """
+    try:
+        version = await session.expect_data(registry.VERSION.build())
+        zx1 = await session.expect_data(registry.IDENTITY.build())
+        identity = build_identity(version, zx1)
+    except (DMPCommandError, DMPProtocolError, DMPTimeoutError) as exc:
+        with contextlib.suppress(DMPError):
+            await session.logout()
+        raise DMPConnectionError("panel identity read failed") from exc
+    if identity.firmware_level > NEWEST_VERIFIED_LEVEL:
+        _LOGGER.warning(
+            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts",
+            identity.firmware_level,
+            NEWEST_VERIFIED_LEVEL,
+        )
+    return identity
 
 
 class _PanelCore:
@@ -51,6 +91,7 @@ class _PanelCore:
         self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
+        self._identity: PanelIdentity | None = None
         self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
@@ -65,8 +106,23 @@ class _PanelCore:
         """Check if connected to panel (False once the panel ended the session with ``+V``)."""
         return self._session is not None and self._session.is_connected
 
+    @property
+    def identity(self) -> PanelIdentity:
+        """MAC, serial, model, firmware level and build date, read once by each successful ``connect()``.
+
+        Reading it sends nothing. It stays readable after ``disconnect()`` (for diagnostics) and is read again on
+        every new connection, so a reconnect refreshes it. Every ``connect()`` call clears it first, so after a
+        failed one it never describes an earlier panel.
+
+        Raises:
+            DMPConnectionError: If no ``connect()`` has succeeded, or the latest one failed.
+        """
+        if self._identity is None:
+            raise DMPConnectionError("not connected")
+        return self._identity
+
     async def connect(self, host: str, account: str, remote_key: str) -> None:
-        """Connect to panel and log in.
+        """Connect to panel, log in and read its identity (``? `` and ``?ZX1``, see :attr:`identity`).
 
         Only the panel's ``+V0``/``+V1`` banner logs in; on any failure the socket is closed before the
         error is raised, so ``connect()`` can be called again. A session that is no longer connected (dropped,
@@ -82,7 +138,8 @@ class _PanelCore:
             DMPAuthenticationError: If the panel refuses the login; ``reason`` says why and
                 ``requires_reauth`` is true only for a wrong key.
             DMPConnectionError: If the connection fails, the login reply is not a login reply, another
-                live panel instance holds the same host, port and account, or ``disconnect()`` ran meanwhile.
+                live panel instance holds the same host, port and account, ``disconnect()`` ran meanwhile, or
+                the identity read is refused, malformed or times out (the typed reply error is the ``__cause__``).
             DMPInvalidParameterError: If the account is not 1-99999 (1-5 digits) or the remote key is not
                 at most 8 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -93,12 +150,13 @@ class _PanelCore:
         session, crypto = Session(account=account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
-        self._last_snapshot = None
+        self._last_snapshot = self._identity = None
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
+            identity = await _load_identity(session)
         except BaseException:
             # Any failed login closes the socket and releases the guard (unless a newer connection holds
             # them), so connect() can be retried.
@@ -110,7 +168,7 @@ class _PanelCore:
         if self._session is not session:  # disconnect() (or a newer connect()) ran meanwhile
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
-        self._crypto = crypto
+        self._identity, self._crypto = identity, crypto
         self._login_account = account
         _LOGGER.info("Panel connected")
 

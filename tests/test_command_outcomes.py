@@ -27,6 +27,7 @@ from pydmp.exceptions import (
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
 from pydmp.wire.codes import NakCode
+from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -234,7 +235,7 @@ async def test_command_outcomes(
             assert {name: getattr(caught.value, name) for name in fields} == fields
         else:
             assert await action(panel) == expected
-        requests = () if fake is None else fake.requests[1:]
+        requests = () if fake is None else fake.requests[CONNECT_FRAMES:]
     finally:
         await panel.disconnect()
     if fake is not None:

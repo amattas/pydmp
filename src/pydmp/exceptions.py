@@ -72,6 +72,31 @@ class DMPInvalidResponseError(DMPProtocolError):
     """Invalid or unexpected response from panel."""
 
 
+class DMPUnsupportedFirmwareError(DMPProtocolError):
+    """No row layout pydmp knows covers the panel's firmware level for a page (older than every layout).
+
+    Attributes:
+        level: The panel's firmware level; the message names it and nothing else.
+    """
+
+    def __init__(self, level: int) -> None:
+        """Create the error.
+
+        Args:
+            level: The panel's firmware level.
+        """
+        self.level = level
+        super().__init__(f"unsupported panel firmware level {level}")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the level, not the message.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return type(self), (self.level,)
+
+
 class DMPCommandError(DMPError):
     """The panel did not carry out a command.
 

@@ -211,8 +211,9 @@ class Session(ExpectReplies, CursorLocks):
             DMPSessionExpiredError: If the panel answers ``+V``, or already ended the session (then nothing
                 is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
-            DMPTimeoutError: If no reply arrives in time (the session is then closed, except after a
-                keep-alive), or a timed-out keep-alive's late reply never came (closed; nothing sent).
+            DMPTimeoutError: If no reply arrives in time: the session's timeout, or the spec's when it is
+                longer (the session is then closed, except after a keep-alive), or a timed-out keep-alive's
+                late reply never came (closed; nothing sent).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
                 is then closed).
         """
@@ -234,7 +235,9 @@ class Session(ExpectReplies, CursorLocks):
         future = pump.expect(spec)
         try:
             await transport.send(frame)
-            reply = await asyncio.wait_for(future, transport.timeout)
+            # A slow command (spec.timeout) never waits less than the session default.
+            timeout = transport.timeout if spec.timeout is None else max(spec.timeout, transport.timeout)
+            reply = await asyncio.wait_for(future, timeout)
             check_reply(spec, reply)
         except TimeoutError as exc:
             if KeepAlive not in spec.expects:

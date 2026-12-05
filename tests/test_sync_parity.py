@@ -138,8 +138,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB``/``?WQ`` status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ"}]
+    """Request bodies after ``@AAAAA``, without what ``refresh()`` reads (``?WA``/``?WB``/``?WQ`` and ``?WS``)."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ", b"?WS"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:
@@ -158,7 +158,7 @@ def _panel_control(fake: FakePanel) -> None:
     assert not panel.is_connected
     with pytest.raises(AttributeError, match="read-only"):  # a mirror, as the 1.x property was
         panel.is_connected = True
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNY", b"!X001", b"!V0"]
 
 
 def _panel_keepalive(fake: FakePanel) -> None:
@@ -253,7 +253,7 @@ def _legacy_script(fake: FakePanel) -> None:
         "OutputSync.set_mode_sync()",
         "OutputSync.toggle_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
     # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
     advertised = {
         name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation
@@ -308,7 +308,7 @@ def _panel_status_server(fake: FakePanel) -> None:
         panel.attach_status_server(listener)
     assert panel._listeners == set()  # the refused attach leaves nothing for a teardown that already ran
     assert listener.callbacks == []
-    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"?P=0000", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"?P=0000", b"?P=0000", b"!V0"]
 
 
 def _status_server(fake: FakePanel) -> None:

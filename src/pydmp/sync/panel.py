@@ -63,12 +63,18 @@ class DMPPanelSync:
     """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
     """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
+    identity = _sync_property(DMPPanel.identity)
+    """`DMPPanel.identity` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)
     """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
     refresh = _sync(DMPPanel.refresh)
     """Blocking `DMPPanel.refresh` (same arguments, result and errors)."""
+    get_system_status = _sync(DMPPanel.get_system_status)
+    """Blocking `DMPPanel.get_system_status` (same arguments, result and errors)."""
+    get_inventory = _sync(DMPPanel.get_inventory)
+    """Blocking `DMPPanel.get_inventory` (same arguments, result and errors)."""
     # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
     areas = _sync_property(DMPPanel.areas)
     """`DMPPanel.areas` (a plain read on the calling thread)."""

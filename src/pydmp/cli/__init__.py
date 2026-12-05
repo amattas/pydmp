@@ -12,7 +12,7 @@ _CLI_DEPENDENCIES: Final = frozenset({"click", "rich", "yaml"})
 try:
     import click
 
-    from . import control, events, status, users
+    from . import control, events, status, system, users
     from ._config import ConfigError, ConfigNotFoundError, load_settings
     from ._render import SectionedGroup
     from ._runner import CliState
@@ -32,6 +32,7 @@ class _PydmpGroup(SectionedGroup):
         ("Zones", ("set-zone-bypass", "set-zone-restore")),
         ("Outputs", ("set-output", "silence-alarm")),
         ("Realtime", ("listen",)),
+        ("System", ("system",)),
     )
 
 
@@ -63,7 +64,7 @@ def cli(ctx: click.Context, *, config: Path, quiet: bool, debug: bool) -> None:
     ctx.obj = CliState(config_path=config, settings=settings)
 
 
-for _command in (*control.COMMANDS, *status.COMMANDS, *users.COMMANDS, *events.COMMANDS):
+for _command in (*control.COMMANDS, *status.COMMANDS, *users.COMMANDS, *events.COMMANDS, *system.COMMANDS):
     cli.add_command(_command)
 
 

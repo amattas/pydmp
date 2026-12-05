@@ -12,14 +12,15 @@ import pytest
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
-from pydmp.model.snapshot import AreaInfo, OutputInfo, ZoneInfo
-from pydmp.model.state import AreaState, OutputState, ZoneState
+from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
+from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
 from pydmp.panel.status import _AREA_WALK, _ZONE_PAGES
 from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.wire import registry
 from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page, decode_wq_page
+from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
@@ -32,8 +33,8 @@ if TYPE_CHECKING:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after the login, without the ``@AAAAA`` header and CR."""
-    return [request[6:-1] for request in fake.requests[1:]]
+    """Request bodies after ``connect()`` (login and identity read), without the ``@AAAAA`` header and CR."""
+    return [request[6:-1] for request in fake.requests[CONNECT_FRAMES:]]
 
 
 # 13 areas of 2 zones each plus two 24-hour zones: every area starts a new ?WB page (Zones ?WB), so a
@@ -95,7 +96,7 @@ _WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "5
 def _as_dict(
     areas: tuple[FakeArea, ...], zones: tuple[FakeZone, ...], outputs: tuple[FakeOutput, ...]
 ) -> dict[str, object]:
-    """``PanelSnapshot.to_dict()`` of the fake's areas, zones and outputs: states as wire letters."""
+    """``PanelSnapshot.to_dict()`` of the fake's areas, zones and outputs and its default ``?WS`` (all normal)."""
     return {
         "areas": [
             {
@@ -118,6 +119,9 @@ def _as_dict(
             }
             for output in outputs
         ],
+        "system": dict.fromkeys(
+            ("telephone_line_1", "ac_power", "battery", "tamper", "printer", "wireless", "telephone_line_2"), "N"
+        ),
     }
 
 
@@ -168,6 +172,10 @@ class ScanCase:
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
     zone_first: int | None = None  # panel.zone(n), then get_zones() twice instead of refresh()
+    system: SystemStatus | None = None
+    inventory: Inventory | None = None  # refresh() and get_inventory() run concurrently
+    delay: tuple[str, float] | None = None  # the fake answers requests with this prefix late
+    timeout: float = 2.0  # the panel's (session default) reply timeout
     outputs_first: bool = False  # get_outputs() instead of refresh()
 
 
@@ -259,6 +267,15 @@ async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, num
     assert panel.zone(number) is created
 
 
+async def _refreshed(panel: DMPPanel, case: ScanCase) -> PanelSnapshot:
+    """``refresh()``, alongside ``get_inventory()`` when the case expects an inventory."""
+    if case.inventory is None:
+        return await panel.refresh()
+    snapshot, inventory = await asyncio.gather(panel.refresh(), panel.get_inventory())
+    assert inventory == case.inventory
+    return snapshot
+
+
 async def _check_get_outputs(panel: DMPPanel, case: ScanCase) -> None:
     """``get_outputs()`` returns the live handles of exactly the outputs the walk listed, in walk order."""
     assert case.outputs is not None
@@ -281,8 +298,10 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             await panel.refresh()
         assert (panel._last_snapshot, dict(panel.areas), dict(panel.zones), dict(panel.outputs)) == (None, {}, {}, {})
         return
-    snapshot = await panel.refresh()
+    snapshot = await _refreshed(panel, case)
     assert panel._last_snapshot is snapshot
+    if case.system is not None:
+        assert snapshot.system == case.system
     if case.areas is not None:
         assert snapshot.areas == case.areas
     if case.zones is not None:
@@ -473,6 +492,31 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "system (System status ?WS: refresh() sends one ?WS after the scans; R is normal, - not used)",
+            ScanCase(
+                Scenario(system="-----TR-TN-T--"),
+                system=SystemStatus(
+                    ac_power=SystemItemState.TROUBLE,
+                    battery=SystemItemState.NORMAL,
+                    tamper=SystemItemState.TROUBLE,
+                    printer=SystemItemState.NORMAL,
+                    wireless=SystemItemState.TROUBLE,
+                ),
+                sent={"?WS": ("?WS",)},
+            ),
+        ),
+        _scan(
+            "inventory (Inventory ?WX: slow; its 60 s spec timeout beats the 0.1 s session default; status cursor)",
+            ScanCase(
+                # The areas and zones counts are the scenario's programmed areas and zones ("not capacity").
+                Scenario(areas=_MANY_AREAS, zones=(), inventory=(25, 4, 7)),
+                inventory=Inventory(areas=13, zones=0, users=25, unlabelled=(4, 7)),
+                delay=("?WX", 0.2),
+                timeout=0.1,
+                sent={"?WX": ("?WX",), "?WS": ("?WS",)},
+            ),
+        ),
+        _scan(
             "bench-invariants (Zones ?WB: *WB- end page; Areas ?WA<aa>: zoneless area listed; Outputs ?WQ<sss>: "
             "re-send restart row, open item 4; needs one zoneless area)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
@@ -486,7 +530,10 @@ async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
     for prefix, reply in case.scripts:
         assert fake is not None
         fake.script(prefix, reply)
-    panel = DMPPanel(port=panel_target.port, timeout=2.0)
+    if case.delay is not None:
+        assert fake is not None
+        fake.delay(*case.delay)
+    panel = DMPPanel(port=panel_target.port, timeout=case.timeout)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
         await _check_refresh(panel, fake, case)
@@ -578,27 +625,29 @@ def _entities(panel: DMPPanel) -> tuple[set[tuple[int, str, str | None]], set[tu
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
 @pytest.mark.parametrize(
-    ("alias", "wq_reply"),
+    ("alias", "refused"),
     [
         pytest.param("update_status", None, id="update_status"),
         # hass-dmp reads no outputs: a failing ?WQ walk must not fail its area/zone update.
-        pytest.param("update_status", "--", id="update_status-no-wq"),
+        pytest.param("update_status", "?WQ001", id="update_status-no-wq"),
+        # Nor the system status refresh() adds (System status ?WS).
+        pytest.param("update_status", "?WS", id="update_status-no-ws"),
     ],
 )
 async def test_deprecated_aliases(
-    fake_panel: FakePanel, connected_panel: DMPPanel, alias: str, wq_reply: str | None
+    fake_panel: FakePanel, connected_panel: DMPPanel, alias: str, refused: str | None
 ) -> None:
     # update_status() keeps its 1.x contract (a coroutine returning None) and its 1.x scope (?WA + ?WB, no
-    # ?WQ), and leaves the area and zone handles exactly as refresh() does.
-    if wq_reply is not None:
-        fake_panel.script("?WQ001", wq_reply)
+    # ?WQ or ?WS), and leaves the area and zone handles exactly as refresh() does.
+    if refused is not None:
+        fake_panel.script(refused, "--")
     assert inspect.iscoroutinefunction(getattr(DMPPanel, alias))
     with pytest.raises(TypeError):  # a _sync copy would warn on the loop thread under the async name
         _sync(getattr(DMPPanel, alias))
     assert await getattr(connected_panel, alias)() is None
     after_alias = _entities(connected_panel)
-    if wq_reply is not None:
-        assert [body for body in _bodies(fake_panel) if body.startswith(b"?WQ")] == []
+    if refused is not None:
+        assert [body for body in _bodies(fake_panel) if body[:3] in {b"?WQ", b"?WS"}] == []
         assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
         return
     snapshot = await connected_panel.refresh()
@@ -633,7 +682,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
     # docs/protocol.md "Sensor reset !E001": the only E selector the panel may send.
     fake_panel.script("!E001", "+E")
     await connected_panel.sensor_reset()
-    assert fake_panel.requests[1:] == (b"@    1!E001\r",)
+    assert fake_panel.requests[CONNECT_FRAMES:] == (b"@    1!E001\r",)
 
 
 # Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no
@@ -647,6 +696,8 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_zones": (),
     "get_zone": (1,),
     "get_outputs": (),
+    "get_system_status": (),
+    "get_inventory": (),
     "start_keepalive": (),
     "arm_areas": ([1],),
     "disarm_areas": ([1],),

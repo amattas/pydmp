@@ -71,6 +71,27 @@ class Reporter:
         else:
             console.print(table)
 
+    def details(
+        self, title: str, key: str, values: Mapping[str, object], *, text: Mapping[str, str] | None = None
+    ) -> None:
+        """Report one record: a two-column table in text mode, ``{"ok": true, key: values}`` in JSON mode.
+
+        Args:
+            title: The table title.
+            key: The JSON key of the record.
+            values: The record (a value type's ``to_dict()``).
+            text: Display rows for text mode; default ``values`` with each value as ``str``.
+        """
+        if self.as_json:
+            click.echo(json.dumps({"ok": True, key: dict(values)}))
+            return
+        table = Table(title=title)
+        table.add_column("Field", style="cyan")
+        table.add_column("Value", style="yellow")
+        for field, value in (text or {name: str(value) for name, value in values.items()}).items():
+            table.add_row(field, value)
+        console.print(table)
+
     def fail(self, exc: Exception, *, exit_code: int = 1) -> NoReturn:
         """Report ``exc`` as the command's failure and exit with ``exit_code``.
 

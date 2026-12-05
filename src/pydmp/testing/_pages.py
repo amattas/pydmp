@@ -118,3 +118,44 @@ def _walk_key(output: FakeOutput) -> tuple[int, int]:
 
 def _output_row(output: FakeOutput) -> str:
     return f"{output.selector}{output.state}{output.name}"
+
+
+def version_reply(scenario: Scenario) -> str:
+    """Render ``? ``: version, a space suffix, model, ``MM/DD/YY`` build date, data version and a space.
+
+    The data version is its own field (213 in the v213 sample ``* 213 X15012/17/21213 ``).
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    built = f"{scenario.build_date:%m/%d/%y}"
+    return page(" ", (), f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ")
+
+
+def identity_reply(scenario: Scenario) -> str:
+    """Render ``?ZX1``: ``*ZX1`` + 12 uppercase hex MAC + 8 uppercase hex serial.
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    return page("ZX1", (), scenario.mac + scenario.serial)
+
+
+def inventory_reply(scenario: Scenario) -> str:
+    """Render ``?WX``: ``*WX1`` + areas(2) + zones(3) + users(4) + count(3) + ``000`` + count(3).
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    users, first, second = scenario.inventory
+    areas, zones = len(scenario.areas), len(scenario.zones)
+    return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")

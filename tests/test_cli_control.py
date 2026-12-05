@@ -15,7 +15,7 @@ from pydmp.exceptions import DMPOutputError, DMPZoneError
 from pydmp.testing import Scenario
 from pydmp.wire.codes import NakCode
 from pydmp.wire.replies import Nak
-from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
+from tests.fakes import CONNECT_FRAMES, CliPanel, ConfigFactory, MinimalPanel
 
 if TYPE_CHECKING:
     from pydmp.model.state import OutputState
@@ -255,9 +255,10 @@ def test_cli_control_over_fake(
     as_json = isinstance(expected, dict)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
     assert res.exit_code == exit_code, res.output
-    # The command is the first request after the login; only toggle walks ?WQ before it, and once.
+    # The command is the first request after the login and identity read; only toggle walks ?WQ before it, and once.
     reads = _DEFAULT_WQ_WALK if argv[-1] == "toggle" else ()
-    assert tuple(r[6:-1] for r in fake_panel.requests[1 : 2 + len(reads)]) == (*reads, script[0].encode())
+    sent = fake_panel.requests[CONNECT_FRAMES : CONNECT_FRAMES + 1 + len(reads)]
+    assert tuple(r[6:-1] for r in sent) == (*reads, script[0].encode())
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:

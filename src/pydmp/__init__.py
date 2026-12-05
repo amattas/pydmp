@@ -48,11 +48,20 @@ from .exceptions import (
     DMPProtocolError,
     DMPSessionExpiredError,
     DMPTimeoutError,
+    DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
 from .model.results import ArmResult, FaultedZone
-from .model.snapshot import AreaInfo, OutputInfo, PanelSnapshot, ZoneInfo
-from .model.state import AreaState, OutputState, ZoneState
+from .model.snapshot import (
+    AreaInfo,
+    Inventory,
+    OutputInfo,
+    PanelIdentity,
+    PanelSnapshot,
+    SystemStatus,
+    ZoneInfo,
+)
+from .model.state import AreaState, OutputState, SystemItemState, ZoneState
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
@@ -107,6 +116,11 @@ __all__ = [
     "AreaInfo",
     "ZoneInfo",
     "OutputInfo",
+    # What the panel reports about itself
+    "PanelIdentity",
+    "SystemStatus",
+    "SystemItemState",
+    "Inventory",
     # Results and reply codes
     "ArmResult",
     "FaultedZone",
@@ -144,6 +158,7 @@ __all__ = [
     "DMPOutputError",
     "DMPProtocolError",
     "DMPInvalidResponseError",
+    "DMPUnsupportedFirmwareError",
     "DMPInvalidParameterError",
     # Submodules
     "const",

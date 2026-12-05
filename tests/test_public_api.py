@@ -29,6 +29,8 @@ from pydmp.exceptions import (
     DMPCommandNAKError,
     DMPConnectionError,
     DMPError,
+    DMPProtocolError,
+    DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
 from pydmp.model.results import ArmResult, FaultedZone
@@ -70,10 +72,22 @@ def _updated[E: (Zone, Area)](entity: E, letter: str) -> E:
     return entity
 
 
+def _identity_is_a_property(panel: object) -> bool:
+    """hass-dmp reads ``panel.identity`` (``DeviceInfo``): a property, raising until the first connect."""
+    return isinstance(inspect.getattr_static(type(panel), "identity"), property)
+
+
 def _one_zone_per_number(panel: object) -> bool:
     """hass-dmp keeps zone references: ``zone(n)`` is get-or-create, one live instance per number."""
     assert isinstance(panel, DMPPanel)
     return panel.zone(1) is panel.zone(1)
+
+
+def _pickles_level(error: object) -> bool:
+    """hass-dmp may hand errors across processes: the firmware level survives pickling."""
+    assert isinstance(error, DMPUnsupportedFirmwareError)
+    copy = pickle.loads(pickle.dumps(error))  # noqa: S301 - our own object
+    return isinstance(copy, DMPUnsupportedFirmwareError) and copy.level == error.level
 
 
 def _realtime_example() -> S3Message:
@@ -103,6 +117,8 @@ _PANEL_AWAITED: Final = frozenset(
         "restore_zone",
         "set_output",
         "silence_alarm",
+        "get_system_status",
+        "get_inventory",
     }
 )
 
@@ -127,6 +143,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("set_output", 1, "S"),
             # 2.0 outputs (migration: outputs).
             _call("silence_alarm"),
+            # Migration "Panel identity": system status and inventory.
+            _call("get_system_status"),
+            _call("get_inventory"),
             # Migration "Serial 3 events": attach applies events; apply_event is the same mapping, by hand.
             _call("attach_status_server", "server"),
             _call("detach_status_server", "server"),
@@ -137,7 +156,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         attrs=("is_connected", "zones"),
         # Migration "Entity registry": the private _zones dict is gone; zones is a read-only mapping.
         values=(("zones", MappingProxyType({})),),
-        holds=(_one_zone_per_number,),
+        holds=(_one_zone_per_number, _identity_is_a_property),
     ),
     ApiRow(
         "pydmp:Zone",
@@ -236,6 +255,14 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         bases=(DMPAreaError,),
     ),
     ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
+    # Migration "Panel identity": a page older than every known row layout.
+    ApiRow(
+        "pydmp:DMPUnsupportedFirmwareError",
+        make=lambda: DMPUnsupportedFirmwareError(102),
+        values=(("level", 102),),
+        bases=(DMPProtocolError,),
+        holds=(_pickles_level,),
+    ),
     # 2.0 top-level names (migration: reply model): DEFAULT_PORT moved from pydmp.const.protocol.
     ApiRow("pydmp:DEFAULT_PORT", make=lambda: importlib.import_module("pydmp").DEFAULT_PORT, values=(("real", 2011),)),
     *(
@@ -267,8 +294,13 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             # 2.0 outputs (migration: outputs).
             "OutputState",
             "OutputInfo",
+            # 2.0 panel identity, system status and inventory (migration: panel identity).
+            "PanelIdentity",
+            "SystemStatus",
+            "Inventory",
         )
     ),
+    ApiRow("pydmp:SystemItemState", members=("NORMAL", "TROUBLE")),
     # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.
     ApiRow(
         "pydmp:PanelSupervisor",
@@ -306,6 +338,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_output", 1),
             # 2.0 outputs (migration: outputs).
             _call("silence_alarm"),
+            _call("get_system_status"),
+            _call("get_inventory"),
         ),
         attrs=("is_connected",),
     ),

@@ -39,6 +39,7 @@ EXIT_CODES: Final[Mapping[type[exc_.DMPError], int]] = MappingProxyType(
         exc_.DMPZoneError: 14,
         exc_.DMPOutputError: 15,
         exc_.DMPInvalidParameterError: 16,
+        exc_.DMPUnsupportedFirmwareError: 17,
     }
 )
 """Exit status per ``DMPError`` subclass (docs/guide/cli.md). Codes are never renumbered; new classes append."""

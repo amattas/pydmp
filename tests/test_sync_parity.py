@@ -14,6 +14,7 @@ from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
+from pydmp.sync.panel import _LoopHopServer
 from pydmp.testing import Scenario
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
@@ -206,6 +207,10 @@ def _legacy_script(fake: FakePanel) -> None:
     }
 
 
+async def _ignore(_: S3Message) -> None:
+    pass
+
+
 class _ListenerDouble:
     """A Serial 3 listener on its own thread and loop, with just the two subscription methods."""
 
@@ -244,6 +249,10 @@ def _panel_status_server(fake: FakePanel) -> None:
         panel.attach_status_server(listener)
     assert listener.callbacks == []  # leaving the block detaches what is still attached
     assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
+    # A hop registered while close() runs on another thread removes itself at its first message.
+    _LoopHopServer(listener, panel._runner).register_callback(_ignore)
+    listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
+    assert listener.callbacks == []
 
 
 def _transport_request(fake: FakePanel) -> None:

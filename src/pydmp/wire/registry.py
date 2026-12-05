@@ -8,7 +8,7 @@ be built.
 from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
-from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
+from .fields import AreaList, Choice, Digits, Flag, Key8, OutputSelector
 from .spec import CommandSpec, CursorGroup, Request
 
 _AREAS: Final = AreaList()
@@ -32,9 +32,12 @@ SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS")
 INVENTORY: Final = CommandSpec(name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0)
 """Inventory ``?WX``: slow, needs a long timeout; shares the ``?WA``/``?WB`` cursor ("Session")."""
 AREA_STATUS: Final = CommandSpec(
-    name="area_status", template="?WA{area}", fields=(Digits("area", 2, 1, AREA_MAX),), cursor=CursorGroup.STATUS
+    name="area_status", template="?WA{area}", fields=(Digits("area", 2, 1, 99),), cursor=CursorGroup.STATUS
 )
-"""Areas ``?WA<aa>``: 2-digit start area; there is no bare continuation."""
+"""Areas ``?WA<aa>``: 2-digit start cursor 01-99, not an area capacity; there is no bare continuation.
+
+The loop sends ``?WA<last+1>`` until the reply is exactly ``*WA--``, so ``?WA33`` follows area 32.
+"""
 ZONE_SCAN_START: Final = CommandSpec(
     name="zone_scan_start", template="?WB**Y{start}", fields=(Digits("start", 3, 1, 999),), cursor=CursorGroup.STATUS
 )

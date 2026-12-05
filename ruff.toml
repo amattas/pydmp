@@ -39,18 +39,10 @@ convention = "google"
 # rewrites or deletes the file; new files get no entry.
 # baseline: PR 5 (documentation marker: SLF is selected from PR 5; the private reach in cli.control._zone_command)
 "src/pydmp/cli/control.py" = ["SLF001"]
-# baseline: PR 3
-"fuzz/fuzz_decode_response.py" = ["D103"]
-# baseline: PR 3
-"src/pydmp/transport.py" = ["ANN204", "ANN401", "BLE001", "D102", "D105", "D107", "PYI034", "PYI036", "TRY300", "TRY400"]
-# baseline: PR 3
-"tests/conftest.py" = ["TC003"]
-# baseline: PR 3
+# baseline: PR 5
 "tests/fakes.py" = ["TC002", "TC006"]
-# baseline: PR 3
+# baseline: PR 5
 "tests/test_panel_connection.py" = ["ARG001", "ARG002", "FBT001", "PT018"]
-# baseline: PR 3
-"tests/test_transport.py" = ["ARG002", "TC006"]
 # baseline: PR 4
 "tests/test_command_lengths.py" = ["PT006", "PT018"]
 # baseline: PR 5

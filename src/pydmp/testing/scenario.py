@@ -1,0 +1,236 @@
+"""Declarative state of the fake panel: account, key, listener options, areas, zones and outputs.
+
+Every value is validated when it is built, so a scenario can only describe what a real panel could
+report (docs/protocol.md).
+"""
+
+from dataclasses import dataclass
+from typing import Final
+
+_MAX_NAME: Final = 32
+_KEY_BYTES: Final = 8
+
+
+def _check_name(name: str) -> None:
+    if len(name) > _MAX_NAME or not all(" " <= char <= "~" for char in name):
+        raise ValueError(f"names are at most {_MAX_NAME} printable ASCII characters")
+    if name != name.strip(" "):
+        raise ValueError("names are trimmed: no leading or trailing spaces")
+
+
+def is_zone_number(number: int) -> bool:
+    """Whether a zone with this number can exist (Panel prerequisites and limits).
+
+    Args:
+        number: Zone number.
+
+    Returns:
+        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
+    """
+    keypad_bus = 1 <= number // 10 <= 16 and 1 <= number % 10 <= 4
+    return 1 <= number <= 10 or keypad_bus or 500 <= number <= 999
+
+
+def _check_range(what: str, number: int, low: int, high: int) -> None:
+    if not low <= number <= high:
+        raise ValueError(f"{what} must be {low}-{high}, got {number}")
+
+
+def _check_unique(what: str, keys: list[object]) -> None:
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"duplicate {what} numbers")
+
+
+ZONE_TYPES_24H: Final = frozenset({"FI", "PN", "EM", "SV", "FV", "AR", "CO"})
+"""24-hour-class zone types, listed only in the ``f=Y`` phase of a ``?WB`` scan (Zones ``?WB``)."""
+ZONE_TYPES: Final = ZONE_TYPES_24H | {"NT", "DY", "EX", "A1", "A2", "IN", "DB"}
+"""Zone type codes of a programmed zone (Programming pages ``?ZL``)."""
+ZONE_STATUSES: Final = frozenset("XNLSOM-")
+"""``?WB`` zone status characters; ``-`` is the fourth electrical state, which writes nothing."""
+OUTPUT_STATES: Final = frozenset("OPSTWat")
+"""``?WQ`` output letters (Outputs ``?WQ<sss>``)."""
+_OUTPUT_RANGES: Final = ((1, 6), (450, 474), (480, 499), (500, 999))
+
+
+def fixed_digits(text: str, width: int) -> int | None:
+    """Parse a fixed-width ASCII digit field.
+
+    Args:
+        text: The field, e.g. ``"015"``.
+        width: Its exact width.
+
+    Returns:
+        The number, or ``None`` when ``text`` is not exactly ``width`` ASCII digits.
+    """
+    return int(text) if len(text) == width and text.isascii() and text.isdigit() else None
+
+
+def selector_key(selector: str) -> tuple[int, int] | None:
+    """Parse an output selector into its ``?WQ`` walk key (outputs first, then doors).
+
+    Args:
+        selector: ``sss`` (3 digits) or ``Dnn`` (door).
+
+    Returns:
+        ``(0, sss)`` or ``(1, nn)``, or ``None`` when the selector is malformed.
+    """
+    door = selector[:1] == "D"
+    number = fixed_digits(selector[1:], 2) if door else fixed_digits(selector, 3)
+    return None if number is None else (int(door), number)
+
+
+@dataclass(frozen=True)
+class FakeArea:
+    """One enabled area and its ``?WA`` flags.
+
+    Attributes:
+        number: Area number, 1-32.
+        name: Up to 32 printable ASCII characters, trimmed (docs/protocol.md "Framing").
+        armed: ``?WA`` status ``Y`` (``?WB`` header ``A``); otherwise ``N`` (``D``).
+        burglary: With ``armed``, status ``B`` (an armed area with a burglary-type zone status bit).
+        alarm: ``?WA`` alarm flag ``Y``.
+        schedule: ``?WA`` schedule flag ``Y``.
+        late: ``?WA`` late flag ``Y``.
+
+    Raises:
+        ValueError: If the number is outside 1-32, the name is not trimmed printable ASCII of at most
+            32 characters, or ``burglary`` is set on a disarmed area.
+    """
+
+    number: int
+    name: str
+    armed: bool = False
+    burglary: bool = False
+    alarm: bool = False
+    schedule: bool = False
+    late: bool = False
+
+    def __post_init__(self) -> None:
+        """Validate the area."""
+        _check_range("area", self.number, 1, 32)
+        _check_name(self.name)
+        if self.burglary and not self.armed:
+            raise ValueError("status B is an armed status")
+
+
+@dataclass(frozen=True)
+class FakeZone:
+    """One programmed zone.
+
+    Attributes:
+        number: Zone number: 1-10 on-board, ``k1``-``k4`` for keypad-bus device ``k`` (11-164), or
+            500-999 LX-Bus (docs/protocol.md "Panel prerequisites and limits").
+        name: Up to 32 printable ASCII characters, trimmed.
+        area: The zone's area.
+        zone_type: Two-letter type code from :data:`ZONE_TYPES`.
+        status: ``?WB`` status character from :data:`ZONE_STATUSES`.
+
+    Raises:
+        ValueError: If the number is not a zone number, the area is outside 1-32, the name is invalid
+            or the type or status is unknown.
+    """
+
+    number: int
+    name: str
+    area: int = 1
+    zone_type: str = "NT"
+    status: str = "N"
+
+    def __post_init__(self) -> None:
+        """Validate the zone."""
+        if not is_zone_number(self.number):
+            raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
+        _check_range("zone area", self.area, 1, 32)
+        _check_name(self.name)
+        if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:
+            raise ValueError("unknown zone type or status")
+
+
+@dataclass(frozen=True)
+class FakeOutput:
+    """One output (``"001"``) or door (``"D01"``).
+
+    Attributes:
+        selector: Output 001-006, 450-474, 480-499 or 500-999, or door ``D01``-``D96``.
+        name: Up to 32 printable ASCII characters; unnamed outputs give 4-character ``?WQ`` rows.
+        state: ``?WQ`` letter from :data:`OUTPUT_STATES`.
+
+    Raises:
+        ValueError: If the selector is outside those ranges, or the name or state is invalid.
+    """
+
+    selector: str
+    name: str = ""
+    state: str = "O"
+
+    def __post_init__(self) -> None:
+        """Validate the output."""
+        key = selector_key(self.selector)
+        if key is None:
+            raise ValueError("output selector must be 3 digits or D + 2 digits")
+        door, number = key
+        ranges = ((1, 96),) if door else _OUTPUT_RANGES
+        if not any(low <= number <= high for low, high in ranges):
+            raise ValueError("output selector is outside the panel's output ranges")
+        _check_name(self.name)
+        if len(self.state) != 1 or self.state not in OUTPUT_STATES:
+            raise ValueError("unknown output state letter")
+
+
+DEFAULT_AREAS: Final = (FakeArea(1, "PERIMETER"), FakeArea(2, "INTERIOR"))
+DEFAULT_ZONES: Final = (
+    FakeZone(1, "FRONT DOOR", area=1),
+    FakeZone(2, "BACK DOOR", area=1),
+    FakeZone(3, "HALL MOTION", area=2),
+)
+DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"))
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """Panel state served by :class:`pydmp.testing.FakePanel`.
+
+    Attributes:
+        account: Panel account, 1-5 digits.
+        key: The remote key exactly as the panel compares it: 8 printable ASCII bytes (a shorter key
+            is right-padded with spaces by the client, docs/protocol.md "Login ``!V2``").
+        areas: Enabled areas.
+        zones: Programmed zones; each zone's area must be in ``areas``.
+        outputs: Outputs and doors.
+        login_required: The listener answers ``+V`` to non-``V`` frames before login; when false the
+            first frame logs in implicitly (which mode port 2011 runs is unconfirmed, open item 1
+            **[bench]**), and a later ``!V2`` gets the ``+V0`` banner where a logged-in session would
+            get ``-VB`` (open item 2 **[bench]**).
+        login_allowed: When false every ``!V2`` is answered ``-VA``.
+        busy: When true every ``!V2`` is answered ``-VB``.
+
+    Raises:
+        ValueError: If the account, key or object numbers are invalid.
+    """
+
+    account: str = "1"
+    key: str = "ABCD1234"
+    areas: tuple[FakeArea, ...] = DEFAULT_AREAS
+    zones: tuple[FakeZone, ...] = DEFAULT_ZONES
+    outputs: tuple[FakeOutput, ...] = DEFAULT_OUTPUTS
+    login_required: bool = True
+    login_allowed: bool = True
+    busy: bool = False
+
+    def __post_init__(self) -> None:
+        """Validate the scenario."""
+        digits = self.account.strip(" ")
+        if not (1 <= len(digits) <= 5 and digits.isascii() and digits.isdigit()):
+            raise ValueError("account must be 1-5 digits")
+        if len(self.key) != _KEY_BYTES or not all(" " <= char <= "~" for char in self.key):
+            raise ValueError("key must be exactly 8 printable ASCII characters")
+        _check_unique("area", [area.number for area in self.areas])
+        _check_unique("zone", [zone.number for zone in self.zones])
+        _check_unique("output", [output.selector for output in self.outputs])
+        if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
+            raise ValueError("every zone's area must be in areas")
+
+    @property
+    def account_digits(self) -> str:
+        """The account as the 5 digits of the request and reply headers, e.g. ``"00001"``."""
+        return self.account.strip(" ").zfill(5)

@@ -42,7 +42,9 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
-| `transport.py` / `transport_sync.py` | Async TCP transport (raw bytes) / sync wrapper with protocol |
+| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code) |
+| `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
+| `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
 | `panel.py` / `panel_sync.py` | `DMPPanel` controller / `DMPPanelSync` facade |
@@ -52,6 +54,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events` |
 | `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |
+| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers (`_pages`), own `frames` and `crc`; imports no pydmp framing |
 
 A PR that adds, moves or deletes a module updates this table.
 
@@ -144,7 +147,8 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
 - Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`). New files
   get no entry; the PR that rewrites or deletes a file deletes its entry.
 - Pytest runs with `--strict-markers`; the `bench` marker is registered for tests that need the bench
-  panel.
+  panel. `panel_target` points a `bench` test at the XR150 only under `pytest --bench -m bench` with
+  `PYDMP_BENCH_HOST`/`_ACCOUNT`/`_KEY` set (key via `op run`); otherwise at `pydmp.testing.FakePanel`.
 - Git: Conventional Commits, no attribution trailers; never rebase, amend or force-push pushed commits.
 
 ## 8. Documentation (Zensical + mike)

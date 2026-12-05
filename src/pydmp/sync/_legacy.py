@@ -1,8 +1,9 @@
 """Deprecated 1.x sync entity wrappers (D19): thin views over the 2.0 handles, removed in 3.0.
 
 Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only properties mirror the live
-handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names); each ``*_sync``
-action is one call to the facade method its warning names.
+handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Area and zone
+``*_sync`` actions call the facade method their warning names; output actions run the handle's own method,
+so the handle's local state (``is_on``, which ``toggle_sync`` reads) updates as in 1.x.
 """
 
 import functools
@@ -210,7 +211,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "S")
+        self._runner.run(self._target.turn_on())
 
     @deprecated('DMPPanelSync.set_output(n, "O")')
     def turn_off_sync(self) -> None:
@@ -220,7 +221,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "O")
+        self._runner.run(self._target.turn_off())
 
     @deprecated('DMPPanelSync.set_output(n, "P")')
     def pulse_sync(self) -> None:
@@ -230,7 +231,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, "P")
+        self._runner.run(self._target.pulse())
 
     @deprecated("DMPPanelSync.set_output(n, mode)")
     def set_mode_sync(self, mode: str) -> None:
@@ -244,7 +245,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self.number, mode)
+        self._runner.run(self._target.set_mode(mode))
 
     @deprecated("DMPPanelSync.set_output(n, …) with the mode chosen from output.is_on")
     def toggle_sync(self) -> None:

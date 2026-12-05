@@ -135,6 +135,10 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
 
+The `OutputSync` actions still update the output's local state as in 1.x. Their replacement,
+`DMPPanelSync.set_output()`, does not: call `update_output_status()` before reading `output.state` or
+`output.is_on` again.
+
 `AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
 warning per deprecated call:
 

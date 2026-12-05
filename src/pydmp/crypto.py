@@ -7,6 +7,19 @@ user codes in certain commands. The algorithm is symmetric (encrypt = decrypt).
 from typing import Final
 
 
+def key_term(key8: str) -> int:
+    """The key term of the ``?P=`` seed (1.x rule)."""
+    try:
+        return int(key8[0:2], 16) ^ int(key8[6:8], 16) if len(key8) >= 8 else 0
+    except ValueError:
+        return 0
+
+
+def row_seed(account: int, user_number: int, key_term: int) -> int:
+    """The seed of one ``?P=`` row (1.x rule)."""
+    return ((account + user_number) & 0xFF) ^ key_term
+
+
 class DMPCrypto:
     """LFSR encryption for DMP user codes."""
 

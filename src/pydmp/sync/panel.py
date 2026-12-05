@@ -1,74 +1,21 @@
 """``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member."""
 
-import concurrent.futures
-import logging
 import weakref
-from collections.abc import Awaitable, Callable
 from typing import Self, final
 
 from .._compat import deprecated
-from ..exceptions import DMPConnectionError
+from ..events.model import ParsedEvent
 from ..panel import DMPPanel
-from ..panel.events import EventCallback, EventSource
+from ..panel.events import EventSource
 from ..panel.status import update_status_body
 from ..session.transport import DEFAULT_PORT
-from ._adapter import _sync, _sync_property
+from ._adapter import _on_loop, _sync, _sync_property
 from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
 from ._runner import LoopThread
-
-_LOGGER = logging.getLogger(__name__)
 
 
 async def _build(port: int, reply_timeout: float) -> DMPPanel:
     return DMPPanel(port, reply_timeout)
-
-
-async def _on_loop(method: Callable[[EventSource], None], server: EventSource) -> None:
-    method(server)
-
-
-def _log_failure(future: concurrent.futures.Future[None]) -> None:
-    """Log a status-event handler that failed on the panel loop (exception type only)."""
-    if not future.cancelled() and (error := future.exception()) is not None:
-        _LOGGER.warning("Status event handler failed on the sync panel loop: %s", type(error).__name__)
-
-
-async def _deliver[M](cb: Callable[[M], Awaitable[None]], msg: M) -> None:
-    await cb(msg)
-
-
-def _hop[M](cb: Callable[[M], Awaitable[None]], runner: LoopThread) -> Callable[[M], Awaitable[None]]:
-    """A callback for the listener's loop that runs ``cb`` on the panel loop and returns at once."""
-
-    async def hop(msg: M) -> None:
-        try:
-            future = runner.submit(_deliver(cb, msg))
-        except DMPConnectionError as error:
-            _LOGGER.warning("Status event dropped: %s", type(error).__name__)
-            return
-        future.add_done_callback(_log_failure)
-
-    return hop
-
-
-@final
-class _LoopHopServer:
-    """A listener on another loop, presented to the panel so its callbacks run on the panel's loop."""
-
-    def __init__(self, server: EventSource, runner: LoopThread) -> None:
-        self._server, self._runner = server, runner
-        self._hops: dict[EventCallback, EventCallback] = {}
-
-    def register_callback(self, cb: EventCallback) -> None:
-        """Register a hop on the real listener that submits ``cb`` to the panel loop without waiting."""
-        hop = _hop(cb, self._runner)
-        self._hops[cb] = hop
-        self._server.register_callback(hop)
-
-    def remove_callback(self, cb: EventCallback) -> None:
-        """Remove the hop registered for ``cb``."""
-        if (hop := self._hops.pop(cb, None)) is not None:
-            self._server.remove_callback(hop)
 
 
 @final
@@ -95,7 +42,6 @@ class DMPPanelSync:
         self._runner = LoopThread()
         self._target = self._runner.run(_build(port, timeout))
         self._shims: dict[int, _EntityShim] = {}
-        self._listeners: dict[EventSource, _LoopHopServer] = {}
         weakref.finalize(self, self._runner.close)
 
     connect = _sync(DMPPanel.connect)
@@ -137,23 +83,37 @@ class DMPPanelSync:
         """
         self._runner.run(update_status_body(self._target))
 
-    def attach_status_server(self, server: EventSource) -> None:
-        """Attach a DMPStatusServer to auto-refresh the user cache on Zu events.
-
-        The listener may run on any loop or thread: its callbacks hop to this facade's loop, so the
-        refresh runs where the panel lives. Attaching the same listener twice is a no-op.
+    def apply_event(self, event: ParsedEvent, *, include_replays: bool = False) -> bool:
+        """Update the zone or area an event names, on this facade's loop (see :meth:`DMPPanel.apply_event`).
 
         Args:
-            server: The listener.
+            event: The event.
+            include_replays: Also apply events the panel re-sent late (``is_replay``).
+
+        Returns:
+            Whether a zone's or area's state changed.
 
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        hop = self._listeners.setdefault(server, _LoopHopServer(server, self._runner))
-        self._runner.run(_on_loop(self._target.attach_status_server, hop))
+        return self._runner.run(_on_loop(self._target.apply_event, event, include_replays=include_replays))
+
+    def attach_status_server(self, server: EventSource) -> None:
+        """Apply every event of a Serial 3 listener to this panel (see :meth:`DMPPanel.attach_status_server`).
+
+        The listener may run on any loop or thread: each event is handed to this facade's loop, where the panel
+        lives. Attaching the same listener twice is a no-op.
+
+        Args:
+            server: The listener (``DMPStatusServer`` or ``DMPStatusServerSync``).
+
+        Raises:
+            DMPConnectionError: If the facade is closed.
+        """
+        self._runner.run(_on_loop(self._target.attach_status_server, server))
 
     def detach_status_server(self, server: EventSource) -> None:
-        """Detach a previously attached listener (unknown listeners are ignored).
+        """Stop applying a listener's events (a listener that is not attached is ignored).
 
         Args:
             server: The listener.
@@ -161,8 +121,7 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        if (hop := self._listeners.pop(server, None)) is not None:
-            self._runner.run(_on_loop(self._target.detach_status_server, hop))
+        self._runner.run(_on_loop(self._target.detach_status_server, server))
 
     def close(self) -> None:
         """Stop the loop thread (idempotent); later calls raise ``DMPConnectionError``.

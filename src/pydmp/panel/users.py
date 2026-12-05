@@ -48,6 +48,7 @@ class UsersMixin(_PanelCore):
         self._user_cache_by_code: dict[str, UserCode] = {}
         self._user_cache_by_pin: dict[str, UserCode] = {}
         self._user_cache_lock = asyncio.Lock()
+        self._user_cache_loaded = False
 
     async def get_user_codes(self) -> list[UserCode]:
         """Retrieve all user codes from the panel (de-obfuscating entries).
@@ -105,6 +106,7 @@ class UsersMixin(_PanelCore):
             by_pin = {pin: u for u in users if (pin := (u.pin or "").strip())}
             self._user_cache_by_code = by_code
             self._user_cache_by_pin = by_pin
+            self._user_cache_loaded = True
 
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:
         user = self._user_cache_by_code.get(code)

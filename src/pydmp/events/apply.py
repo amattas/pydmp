@@ -1,0 +1,90 @@
+"""``apply_event``: a Serial 3 event to the zone or area state it implies (orchestration; registry writes).
+
+The reference names the events but maps none of them to a ``?WB``/``?WA`` letter, so the table has two
+provenances (and the realtime guide's table carries the same split):
+
+- **Reference-derived** (the event means what the letter means; docs/protocol.md "Realtime events" and
+  "Zones ``?WB``"): ``Zx`` → ``X`` bypassed, ``Zd`` → ``L`` low battery, ``Zh`` → ``M`` missing; area from
+  ``a``: ``Zq`` ``CL`` → ``A`` armed, ``OP`` → ``D`` disarmed, ``LA`` (late to arm) no change.
+- **Consumer-derived** (hass-dmp's mapping, not a protocol fact; unverified until bench item 8 compares it with
+  ``?WB``): ``Zt``/``Zw`` → ``S``, ``Zr``/``Zy`` → ``N``, ``Zc`` ``DO``/``HO``/``FO`` → ``O``, ``Zc`` ``DC`` → ``N``.
+
+Every other event (``Za`` alarm, ``Zb`` force-arm, ``Zf`` walk-test fail, …) changes nothing.
+"""
+
+from typing import Final
+
+from ..const.events import DMPEventType
+from ..entities.area import Area
+from ..entities.registry import EntityRegistry
+from ..entities.zone import Zone
+from ..exceptions import DMPInvalidParameterError
+from ..model.state import AreaState, ZoneState
+from .model import ParsedEvent
+
+__all__ = ["apply_event"]
+
+_ZONE_STATES: Final[dict[DMPEventType, ZoneState]] = {
+    DMPEventType.ZONE_BYPASS: ZoneState.BYPASSED,  # reference
+    DMPEventType.WIRELESS_LOW_BATTERY: ZoneState.LOW_BATTERY,  # reference
+    DMPEventType.WIRELESS_ZONE_MISSING: ZoneState.MISSING,  # reference
+    DMPEventType.ZONE_TROUBLE: ZoneState.SHORT,  # hass-dmp
+    DMPEventType.ZONE_FAULT: ZoneState.SHORT,  # hass-dmp
+    DMPEventType.ZONE_RESTORE: ZoneState.NORMAL,  # hass-dmp
+    DMPEventType.ZONE_RESET: ZoneState.NORMAL,  # hass-dmp
+}
+_REALTIME_STATES: Final[dict[str, ZoneState]] = {  # Zc, hass-dmp
+    "DO": ZoneState.OPEN,
+    "HO": ZoneState.OPEN,
+    "FO": ZoneState.OPEN,
+    "DC": ZoneState.NORMAL,
+}
+_ARMING_STATES: Final[dict[str, AreaState]] = {"CL": AreaState.ARMED, "OP": AreaState.DISARMED}  # Zq, reference
+
+
+def _state(event: ParsedEvent) -> ZoneState | AreaState | None:
+    """The state the event implies, or ``None``."""
+    code = event.type_code or ""
+    if event.category is DMPEventType.ARMING_STATUS:
+        return _ARMING_STATES.get(code)
+    if event.category is DMPEventType.REAL_TIME_STATUS:
+        return _REALTIME_STATES.get(code)
+    return _ZONE_STATES.get(event.category) if event.category is not None else None
+
+
+def _entity(registry: EntityRegistry, event: ParsedEvent) -> Zone | Area | None:
+    """The area (``Zq``) or zone the event names, created on first use; ``None`` when it names none."""
+    try:
+        if event.category is DMPEventType.ARMING_STATUS:
+            return None if event.area_number is None else registry.area(event.area_number)
+        return None if event.zone_number is None else registry.zone(event.zone_number)
+    except DMPInvalidParameterError:  # a number outside the entity's range (zone 000) names no entity
+        return None
+
+
+def apply_event(registry: EntityRegistry, event: ParsedEvent, *, include_replays: bool = False) -> bool:
+    """Update the zone or area an event names to the state it implies, and take the event's name.
+
+    No account filtering is done here: Serial 3 frames are not authenticated (CRC-16/ARC is computable by
+    anyone), so a caller subscribed to a listener shared by several panels must first check
+    ``account_matches(event.account, panel_account)``. ``DMPPanel.attach_status_server`` does.
+
+    Args:
+        registry: The entities to update (created on first use); call on the loop that owns them.
+        event: The event.
+        include_replays: Also apply events the panel re-sent late (``is_replay``); they may be older than the
+            state already held, so they are skipped by default.
+
+    Returns:
+        Whether an entity's state changed.
+    """
+    if event.is_replay and not include_replays:
+        return False
+    state = _state(event)
+    entity = None if state is None else _entity(registry, event)
+    if state is None or entity is None:
+        return False
+    before = entity.state
+    name = event.area_name if isinstance(entity, Area) else event.zone_name
+    entity.update_state(state, name)
+    return entity.state != before

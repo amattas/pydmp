@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import threading
 from dataclasses import dataclass, field
@@ -10,8 +9,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
-from pydmp.events.model import S3Message
+from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync, parse_s3_message
+from pydmp.events.frame import message_from_body
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.testing import Scenario
@@ -23,7 +22,8 @@ from tests.fakes import wait_until
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pydmp.panel.events import EventCallback
+    from pydmp.events.model import EventCallback, ParsedEvent
+    from pydmp.model.types import Unsubscribe
     from pydmp.testing import FakePanel
 
 
@@ -188,41 +188,39 @@ def _legacy_script(fake: FakePanel) -> None:
 
 
 class _ListenerDouble:
-    """A Serial 3 listener on its own thread and loop, with just the two subscription methods."""
+    """A Serial 3 listener whose callbacks run on another thread, with just ``subscribe``."""
 
     def __init__(self) -> None:
         self.callbacks: list[EventCallback] = []
 
-    def register_callback(self, cb: EventCallback) -> None:
-        self.callbacks.append(cb)
+    def subscribe(self, callback: EventCallback) -> Unsubscribe:
+        self.callbacks.append(callback)
+        return lambda: self.callbacks.remove(callback)
 
-    def remove_callback(self, cb: EventCallback) -> None:
-        self.callbacks.remove(cb)
-
-    def deliver(self, msg: S3Message) -> None:
-        """Run every callback on a fresh event loop in a second thread, as a listener would."""
-
-        async def run() -> None:
-            for cb in list(self.callbacks):
-                await cb(msg)
-
-        thread = threading.Thread(target=asyncio.run, args=(run(),))
+    def deliver(self, event: ParsedEvent) -> None:
+        """Run every callback in a second thread, as a ``DMPStatusServerSync`` would."""
+        thread = threading.Thread(target=lambda: [callback(event) for callback in list(self.callbacks)])
         thread.start()
         thread.join()
 
 
 def _panel_status_server(fake: FakePanel) -> None:
     fake.script("?P=0000", "*P=----")
+    fake.script("?P=0000", "*P=----")
     listener = _ListenerDouble()
     with _panel(fake) as panel:
+        assert panel.check_code("1234", refresh_if_missing=False) is None  # loads the (empty) user cache
         panel.attach_status_server(listener)
         panel.attach_status_server(listener)  # idempotent
-        # A user-code change (Zu) refreshes the user cache: ?P= paging runs on the panel loop.
-        listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
-        wait_until(lambda: b"?P=0000" in _bodies(fake))
+        # A user-code change (Zu) refreshes the loaded user cache: ?P= paging runs on the panel loop.
+        listener.deliver(parse_s3_message(message_from_body("    1", 'Zu\\012\\t "CH\\')))
+        wait_until(lambda: _bodies(fake).count(b"?P=0000") == 2)
+        # apply_event runs on the facade's loop: a Zx bypass event marks zone 1 bypassed.
+        assert panel.apply_event(parse_s3_message(message_from_body("    1", 'Zx\\020\\z 001"DOOR\\'))) is True
+        assert panel.zones[1].state == "X"
         panel.detach_status_server(listener)
         assert listener.callbacks == []
-    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"?P=0000", b"!V0"]
 
 
 def _transport_request(fake: FakePanel) -> None:

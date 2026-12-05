@@ -1,32 +1,38 @@
-"""Status-server attachment: refresh the user-code cache when the panel reports a user-code change."""
+"""Status-server attachment: apply Serial 3 events to the panel's zones and areas, refresh users on ``Zu``."""
 
+import asyncio
 import logging
-from collections.abc import Awaitable, Callable
-from typing import Protocol
+from typing import Final, Protocol
 
 from ..const.events import DMPEventType
-from ..events.model import S3Message
-from ..events.parser import parse_s3_message
+from ..events.apply import apply_event
+from ..events.model import EventCallback, ParsedEvent, account_matches
+from ..model.types import Unsubscribe
+from ..session.keepalive import Clock, MonotonicClock
 from ..session.transport import DEFAULT_PORT
 from .users import UsersMixin
 
 _LOGGER = logging.getLogger(__name__)
 
-type EventCallback = Callable[[S3Message], Awaitable[None]]
+USER_REFRESH_INTERVAL: Final = 60.0
+"""Shortest time between two user-cache refreshes triggered by ``Zu`` events, in seconds."""
 
 
 class EventSource(Protocol):
-    """A Serial 3 listener the panel can subscribe to (``DMPStatusServer``)."""
+    """A Serial 3 listener the panel can subscribe to (``DMPStatusServer`` or ``DMPStatusServerSync``)."""
 
-    def register_callback(self, cb: EventCallback) -> None:
-        """Call ``cb`` with every message received."""
+    def subscribe(self, callback: EventCallback) -> Unsubscribe:
+        """Call ``callback`` with every dispatched event; return a function that stops it."""
+        ...
 
-    def remove_callback(self, cb: EventCallback) -> None:
-        """Stop calling ``cb``."""
+
+def _log_refresh_failure(task: "asyncio.Task[None]") -> None:
+    if not task.cancelled() and (error := task.exception()) is not None:
+        _LOGGER.warning("User cache refresh after a user-code change failed: %s", type(error).__name__)
 
 
 class EventsMixin(UsersMixin):
-    """Status-server attachment."""
+    """Status-server attachment and :meth:`apply_event`."""
 
     def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
         """Initialize panel.
@@ -36,43 +42,90 @@ class EventsMixin(UsersMixin):
             timeout: Connection and reply timeout in seconds
         """
         super().__init__(port, timeout)
-        self._status_callbacks: dict[EventSource, EventCallback] = {}
+        self._status_subscriptions: dict[EventSource, Unsubscribe] = {}
+        self._event_clock: Clock = MonotonicClock()
+        self._user_refresh: asyncio.Task[None] | None = None
+        self._user_refresh_again = False
+        self._last_user_refresh: float | None = None
 
-    def attach_status_server(self, server: EventSource) -> None:
-        """Attach a DMPStatusServer to auto-refresh user cache on Zu events.
+    def apply_event(self, event: ParsedEvent, *, include_replays: bool = False) -> bool:
+        """Update the zone or area an event names (see :func:`pydmp.events.apply.apply_event`).
 
-        When the server receives a User Codes (Zu) event, the panel refreshes its user cache in the
-        background. Call detach_status_server to remove.
+        No account filtering is done here: check ``account_matches(event.account, account)`` first when the
+        event may come from another panel. Call on the panel's event loop.
 
         Args:
-            server: The listener; attaching the same one twice is a no-op.
+            event: The event.
+            include_replays: Also apply events the panel re-sent late (``is_replay``).
+
+        Returns:
+            Whether a zone's or area's state changed.
         """
-        if server in self._status_callbacks:
+        return apply_event(self._registry, event, include_replays=include_replays)
+
+    def attach_status_server(self, server: EventSource) -> None:
+        """Apply every event of a Serial 3 listener to this panel (attaching the same listener twice is a no-op).
+
+        Each event is handed to this panel's event loop, wherever the listener runs (a ``DMPStatusServerSync``
+        on its own thread, or a ``DMPStatusServer`` on this loop). Events whose account is not this panel's
+        connected account are ignored. Otherwise :meth:`apply_event` updates the zones and areas, and a
+        user-code change (``Zu``) refreshes an already-loaded user cache, at most once a minute.
+
+        Args:
+            server: The listener.
+
+        Raises:
+            RuntimeError: If called outside a running event loop.
+        """
+        if server in self._status_subscriptions:
             return
+        loop = asyncio.get_running_loop()
 
-        async def _on_event(msg: S3Message) -> None:
+        def deliver(event: ParsedEvent) -> None:
+            if loop.is_closed():
+                _LOGGER.debug("Serial 3 event dropped: the panel's event loop is closed")
+                return
             try:
-                if parse_s3_message(msg).category is DMPEventType.USER_CODES:
-                    await self._refresh_user_cache()
-            except Exception as e:  # noqa: BLE001 - a listener callback must never raise into the server
-                _LOGGER.debug("Status server callback error: %s", e)
+                loop.call_soon_threadsafe(self._on_status_event, event)
+            except RuntimeError:  # the loop closed after the check
+                _LOGGER.debug("Serial 3 event dropped: the panel's event loop is closed")
 
-        self._status_callbacks[server] = _on_event
-        try:
-            server.register_callback(_on_event)
-        except Exception as e:  # noqa: BLE001 - 1.x contract: a failing listener never breaks the panel
-            _LOGGER.debug("Failed to register status callback: %s", e)
+        self._status_subscriptions[server] = server.subscribe(deliver)
 
     def detach_status_server(self, server: EventSource) -> None:
-        """Detach a previously attached DMPStatusServer (unknown servers are ignored).
+        """Stop applying a listener's events (a listener that is not attached is ignored).
 
         Args:
             server: The listener.
         """
-        cb = self._status_callbacks.pop(server, None)
-        if cb is None:
+        if (unsubscribe := self._status_subscriptions.pop(server, None)) is not None:
+            unsubscribe()
+
+    def _on_status_event(self, event: ParsedEvent) -> None:
+        account = self._active_key[2] if self._active_key is not None else ""
+        if not account_matches(event.account, account):
+            _LOGGER.debug("Serial 3 event for account %s ignored: not this panel's", event.account)
             return
-        try:
-            server.remove_callback(cb)
-        except Exception as e:  # noqa: BLE001 - 1.x contract: a failing listener never breaks the panel
-            _LOGGER.debug("Failed to remove status callback: %s", e)
+        self.apply_event(event)
+        if event.category is DMPEventType.USER_CODES and self._user_cache_loaded:
+            self._schedule_user_refresh()
+
+    def _schedule_user_refresh(self) -> None:
+        """Refresh the user cache now, or once the window since the last refresh ends (coalesced)."""
+        if self._user_refresh is not None and not self._user_refresh.done():
+            self._user_refresh_again = True
+            return
+        self._user_refresh = asyncio.create_task(self._refresh_users_paced(), name="pydmp-user-refresh")
+        self._user_refresh.add_done_callback(_log_refresh_failure)
+
+    async def _refresh_users_paced(self) -> None:
+        while True:
+            if self._last_user_refresh is not None:
+                wait = self._last_user_refresh + USER_REFRESH_INTERVAL - self._event_clock.monotonic()
+                if wait > 0:
+                    await self._event_clock.sleep(wait)
+            self._user_refresh_again = False
+            self._last_user_refresh = self._event_clock.monotonic()
+            await self._refresh_user_cache()
+            if not self._user_refresh_again:
+                return

@@ -12,7 +12,7 @@ from typing import final
 from ..const.events import DMPEventType
 from ..model.types import Unsubscribe
 
-__all__ = ["EventCallback", "MessageCallback", "ParsedEvent", "S3Message", "Unsubscribe"]
+__all__ = ["EventCallback", "MessageCallback", "ParsedEvent", "S3Message", "Unsubscribe", "account_matches"]
 
 
 @final
@@ -98,3 +98,27 @@ type EventCallback = Callable[[ParsedEvent], Awaitable[None] | None]
 """A ``subscribe`` callback: sync or async, called with each dispatched event."""
 type MessageCallback = Callable[[S3Message], Awaitable[None] | None]
 """A deprecated ``register_callback`` callback, called with each dispatched message."""
+
+
+def _account_number(account: str) -> int | None:
+    digits = account.strip()
+    return int(digits) if digits.isascii() and digits.isdecimal() else None
+
+
+def account_matches(event_account: str, panel_account: str) -> bool:
+    """Whether an event came from the panel with ``panel_account`` (the foreign-account rule).
+
+    Accounts compare as numbers after surrounding spaces are removed, so ``"    1"``, ``"1"`` and ``"00001"``
+    match ("Framing": a space reads as ``0``). An account that is not all digits matches nothing. Serial 3
+    frames are not authenticated and one listener may serve several panels, so a direct subscriber that
+    updates one panel's state must check this first.
+
+    Args:
+        event_account: ``ParsedEvent.account`` (or ``S3Message.account``).
+        panel_account: The panel's account, 1-5 digits.
+
+    Returns:
+        Whether both are digit strings naming the same account.
+    """
+    event, panel = _account_number(event_account), _account_number(panel_account)
+    return event is not None and event == panel

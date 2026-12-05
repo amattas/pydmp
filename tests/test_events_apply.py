@@ -63,6 +63,8 @@ APPLY_CASES: list[tuple[str, ParsedEvent, bool, str, bool, str, str]] = [
     ("replay-ignored", _zone("Zx", 't "BU', minutes_ago=5), False, "N", False, "N", "OLD"),
     ("replay-included", _zone("Zx", 't "BU', minutes_ago=5), True, "N", True, "X", "HALL"),
     ("same-state-returns-false", _zone("Zx", 't "BU'), False, "X", False, "X", "HALL"),
+    # Zone 000 (an out-of-range number) names no zone: nothing is created or changed.
+    ("zone-000-ignored", _event("Zx", 't "BU', 'z 000"NONE'), False, "N", False, "N", "OLD"),
 ]
 
 

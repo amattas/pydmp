@@ -89,7 +89,7 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
         connected_panel.bypass_zone(1),
     )
     scans = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] == b"?WB"]
-    assert scans == ([b"?WB**Y001"] + [b"?WB"] * 10) * 2
+    assert scans == [b"?WB**Y001", b"?WB", b"?WB"] * 2
     assert b"@    1!X001\r" in fake_panel.requests
     assert [zone.number for zone in await connected_panel.get_zones()] == [1, 2, 3]
     assert [area.number for area in await connected_panel.get_areas()] == [1, 2]

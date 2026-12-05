@@ -67,8 +67,9 @@ async def test_update_output_status_maps_modes(
 
 async def test_update_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     await connected_panel.update_status()
-    # initial + 10 continuations
-    assert _bodies(fake_panel) == [b"?WB**Y001"] + [b"?WB"] * 10
+    # Zones ?WB: the seed, then bare ?WB until the end page *WB- (the scenario's two area pages, then
+    # *WB-); nothing is sent after the end page.
+    assert _bodies(fake_panel) == [b"?WB**Y001", b"?WB", b"?WB"]
 
 
 async def test_update_output_status_command_sequence(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
@@ -104,7 +105,16 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
 }
-_LOCAL_METHODS = frozenset({"connect", "disconnect", "stop_keepalive", "get_outputs", "get_output", "check_code"})
+_LOCAL_METHODS = frozenset(
+    {
+        "connect",
+        "disconnect",
+        "stop_keepalive",
+        "get_outputs",
+        "get_output",
+        "check_code",
+    }
+)
 
 
 def _io_coroutines() -> list[str]:

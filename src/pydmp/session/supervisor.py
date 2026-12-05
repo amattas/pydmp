@@ -71,7 +71,7 @@ class PanelSupervisor:
         self._clock: Clock = clock or MonotonicClock()
         self._reporter = AvailabilityReporter()
         self._task: asyncio.Task[None] | None = None
-        self._stopping = False
+        self._stopping = self._restarting = False
         self._lost_again: Exception | None = None
         self._connected_at = 0.0
 
@@ -108,9 +108,11 @@ class PanelSupervisor:
             DMPConnectionError: If the connection fails (availability ``UNAVAILABLE``).
             DMPError: Any other panel error from ``connect`` (availability ``UNAVAILABLE``).
         """
-        self._stopping = False
+        self._stopping, self._restarting = False, True  # mute the loss the cancelled reconnect's keep-alive reports
         await self._cancel_reconnect()
-        self._lost_again = None
+        if not self._panel.is_connected:  # stops (and waits for) that keep-alive before connecting again
+            await self._panel.disconnect()
+        self._restarting, self._lost_again = False, None
         try:
             await self._connect()
         except DMPError as exc:
@@ -168,7 +170,7 @@ class PanelSupervisor:
 
     def _on_lost(self, error: Exception) -> None:
         """Keep-alive callback (in its task: only spawn); a loss during a running reconnect is kept for it."""
-        if self._stopping:
+        if self._stopping or self._restarting:
             return
         if self._task is not None and not self._task.done():
             self._lost_again = error
@@ -224,6 +226,5 @@ class PanelSupervisor:
             raise lost if isinstance(lost, DMPError) else DMPConnectionError("Connection lost during resync")
 
     async def _set(self, availability: Availability, error: DMPError | None) -> None:
-        if self._stopping and availability is not Availability.STOPPED:  # stop() ran inside resync
-            return
-        await self._reporter.report(availability, error)
+        if not self._stopping or availability is Availability.STOPPED:  # else stop() ran inside resync
+            await self._reporter.report(availability, error)

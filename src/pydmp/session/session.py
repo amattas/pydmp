@@ -44,9 +44,15 @@ _ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
 def _check_reply(spec: CommandSpec, reply: Reply) -> None:
     """Raise unless ``reply`` can answer a request built from ``spec``.
 
+    A ``-`` refusal may answer any command, except the faulted-zone arm refusals (``-CS``/``-CL``), which
+    answer only ``!C``.
+
     Raises:
-        DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command.
+        DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command,
+            or an arm refusal answers anything but an arm.
     """
+    if isinstance(reply, Nak) and reply.code in ARM_REFUSALS and spec is not registry.ARM:
+        raise DMPInvalidResponseError(f"{spec.name}: an arm refusal (-{reply.code}) that answers another command")
     if isinstance(reply, _ANY_COMMAND):
         return
     code = reply.code if isinstance(reply, Ack) else reply.root if isinstance(reply, Data) else None

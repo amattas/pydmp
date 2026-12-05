@@ -46,7 +46,8 @@ class CommandSpec:
         sensitive: Whether the request body or the reply rows carry secrets.
         timeout: Reply timeout override in seconds, if the command is slow.
         expects: The reply kinds that answer the command (besides ``Nak``, ``Rejected`` and
-            ``SessionClosed``, which may answer any command).
+            ``SessionClosed``, which may answer any command; the arm refusals ``-CS``/``-CL`` answer only
+            the arm).
         reply_codes: The ``Ack`` codes or ``Data`` roots that answer it; another code or root is a
             reply to a different request (``+X`` answering ``!C`` is a desync).
     """

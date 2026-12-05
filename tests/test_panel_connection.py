@@ -120,6 +120,10 @@ async def test_login_outcomes(
     key = panel_target.key[::-1] if wrong == "key" else panel_target.key
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         error = await _connect_once(panel_target, account, key, via=via, timeout=0.2 if script == "hold" else 2.0)
+    if fake is not None and isinstance(script, tuple):
+        # A failed identity read logs out (!V0) before closing, like disconnect(): whether closing the socket
+        # frees a logged-in session is [bench] open item 2.
+        assert fake.requests[-1][6:-1] == b"!V0"
     if isinstance(expected, AuthFailure):
         assert type(error) is DMPAuthenticationError
         assert error.reason is expected

@@ -171,6 +171,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             0,
             id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
         ),
+        pytest.param(
+            replace(ONE_AREA, firmware=214),
+            True,
+            [LOGIN, b"@    1? \r"],
+            [BANNER, b"\x02@     1* 214 X15012/17/21213 \r\x00"],
+            0,
+            id="Version ?: the data version (213 in the v213 sample) is its own field, not the firmware level",
+        ),
     ],
 )
 async def test_fake_session_rules(
@@ -280,6 +288,12 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         ),
         pytest.param(
             lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
+        ),
+        pytest.param(
+            lambda: Scenario(data_version=1000), "data_version must be 0-999", id="Version ?: data version(3)"
+        ),
+        pytest.param(
+            lambda: Scenario(system="N--N-NN-NN-N-N"), "always -", id="System status ?WS: other positions are always -"
         ),
     ],
 )

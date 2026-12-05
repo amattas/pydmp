@@ -173,7 +173,7 @@ async def _unsubscribe_stops_delivery(server: DMPStatusServer, client: S3Client,
 async def _legacy_register_callback(server: DMPStatusServer, client: S3Client, _: pytest.LogCaptureFixture) -> None:
     seen: list[S3Message] = []
     # As in 1.x (a set of callbacks), registering the same callback twice delivers each message once.
-    for _ in range(2):
+    for _attempt in range(2):
         with pytest.warns(DeprecationWarning, match=r"register_callback\(\) is deprecated"):
             unsubscribe = server.register_callback(seen.append)
     await client.send(s3_frame(ARMED, minutes_ago=3))

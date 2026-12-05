@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import runpy
 import sys
 from importlib.metadata import PackageNotFoundError
@@ -19,6 +20,7 @@ from pydmp.const.protocol import DEFAULT_PORT
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 _DIRECTORY: Final = "<a directory>"
+_LOCKED: Final = "<in an unsearchable directory>"
 
 # Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
 _PANEL_COMMANDS = [
@@ -71,7 +73,10 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     assert json.loads(result.output) == {"ok": False, "error": "boom"}
     assert calls == [("built", 4242, 7.5), "disconnect"]
     # The traceback goes to the debug log only, never to the user-facing output.
-    assert any(r.exc_info and r.exc_info[0] is RuntimeError for r in caplog.records if r.name.startswith("pydmp.cli"))
+    assert any(
+        r.name == "pydmp.cli._runner" and r.levelno == logging.DEBUG and r.exc_info and r.exc_info[0] is RuntimeError
+        for r in caplog.records
+    )
 
 
 def test_cli_output_alias_removed(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -110,20 +115,39 @@ def test_cli_help_sections() -> None:
         ),
         pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
         pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
+        # Valid YAML whose timestamp-shaped scalar is an impossible date: datetime raises ValueError.
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n", "Error parsing config", id="bad-timestamp"
+        ),
+        # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
+        pytest.param(_LOCKED, "Cannot read config file", id="permission-denied"),
     ],
 )
 def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected: str) -> None:
     cfg = tmp_path / "cfg.yaml"
     if content == _DIRECTORY:
         cfg.mkdir()
+    elif content == _LOCKED:
+        if sys.platform == "win32" or os.geteuid() == 0:
+            pytest.skip("directory permissions do not deny access here")
+        cfg = tmp_path / "locked" / "cfg.yaml"
+        cfg.parent.mkdir()
+        cfg.write_text("panel:\n  host: h\n  account: '1'\n")
+        cfg.parent.chmod(0)
     elif isinstance(content, bytes):
         cfg.write_bytes(content)
     elif content is not None:
         cfg.write_text(content)
-    out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+    try:
+        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+    finally:
+        cfg.parent.chmod(0o700)
     assert out.exit_code == 1
+    assert out.exc_info is not None
+    assert out.exc_info[0] is SystemExit  # a clean exit, never an escaped exception
     assert expected in out.output
     assert "SECRET12" not in out.output
+    assert "2020-13-45" not in out.output
 
 
 @pytest.mark.parametrize(

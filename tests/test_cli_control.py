@@ -2,6 +2,7 @@
 
 import json
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -12,25 +13,24 @@ from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, PanelResponse
 
 
 class _Out:
+    #: The output methods run, in order; ``test_cli_set_output`` clears it.
+    called: list[str] = []  # noqa: RUF012 -- shared on purpose, so the test sees what ran
+
     def __init__(self, num: int) -> None:
         self.number = num
         self.name = f"Output {num}"
-        self._state = ""
-
-    def to_dict(self) -> dict[str, object]:
-        return {"number": self.number, "name": self.name, "state": self._state}
 
     async def turn_on(self) -> None:
-        self._state = "ON"
+        self.called.append("turn_on")
 
     async def turn_off(self) -> None:
-        self._state = "OF"
+        self.called.append("turn_off")
 
     async def pulse(self) -> None:
-        self._state = "PL"
+        self.called.append("pulse")
 
     async def toggle(self) -> None:
-        self._state = "TP"
+        self.called.append("toggle")
 
 
 class _Panel(MinimalPanel):
@@ -66,6 +66,20 @@ class _FailingOut(_Out):
 class _FailingOutputPanel(_Panel):
     async def get_output(self, n: int) -> _Out:
         return _FailingOut(n)
+
+
+_OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
+
+
+class _BadParameterPanel(_Panel):
+    async def get_output(self, n: int) -> _Out:
+        raise click.BadParameter(f"no output {n}")
+
+
+class _AbortPanel(_Panel):
+    async def get_output(self, n: int) -> _Out:
+        del n
+        raise click.Abort
 
 
 class _FailingConnectPanel(MinimalPanel):
@@ -113,11 +127,26 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
     ("panel", "argv", "exit_code", "expected"),
     [
         pytest.param(_Panel, ["3", "pulse"], 0, "Setting output 3 to pulse", id="text-ok"),
+        pytest.param(_Panel, ["4", "toggle"], 0, "Setting output 4 to toggle", id="text-toggle"),
         pytest.param(
-            _Panel, ["1", "on", "--json"], 0, {"ok": True, "action": "output", "output": 1, "mode": "on"}, id="json-ok"
+            _Panel,
+            ["1", "on", "--json"],
+            0,
+            {"ok": True, "action": "output", "output": 1, "mode": "on"},
+            id="json-ok",
+        ),
+        pytest.param(
+            _Panel,
+            ["2", "off", "--json"],
+            0,
+            {"ok": True, "action": "output", "output": 2, "mode": "off"},
+            id="json-off",
         ),
         pytest.param(_FailingOutputPanel, ["1", "on", "--json"], 1, {"ok": False, "error": "fail"}, id="json-error"),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
+        # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
+        pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 1", id="bad-parameter"),
+        pytest.param(_AbortPanel, ["1", "on", "--json"], 1, "Aborted!", id="abort"),
     ],
 )
 def test_cli_set_output(
@@ -129,8 +158,11 @@ def test_cli_set_output(
     exit_code: int,
     expected: str | dict[str, object],
 ) -> None:
+    _Out.called.clear()
     cli_panel(panel)
     r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), "set-output", *argv])
+    # Exactly the output method named by the mode ran, and only on success.
+    assert _Out.called == ([_OUTPUT_METHODS[argv[1]]] if exit_code == 0 else [])
     assert r.exit_code == exit_code
     assert r.exc_info is None or r.exc_info[0] in (SystemExit, None)
     assert "Traceback" not in r.output

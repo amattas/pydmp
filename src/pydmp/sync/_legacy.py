@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Concatenate, Self, final
 
 from .._compat import deprecated
 from ..entities import Area, Output, Zone
-from ..model.state import AreaState, OutputState, ZoneState
+from ..model.state import AreaState, OutputState, ZoneState, parse_state
 from ..panel import DMPPanel
 from ._adapter import _sync_property
 from ._runner import LoopThread
@@ -243,12 +243,11 @@ class OutputSync(_EntityShim):
             mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal.
 
         Raises:
-            ValueError: If the mode is not an output letter (nothing is sent).
-            DMPInvalidParameterError: If the letter is not a command mode (nothing is sent).
+            DMPInvalidParameterError: If the mode is not an output letter or not a command mode (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, OutputState(mode))
+        self._facade.set_output(self._target.selector, parse_state(OutputState, mode))
 
     @deprecated("DMPPanelSync.set_output(selector, …) with the mode chosen from output.state")
     def toggle_sync(self) -> None:

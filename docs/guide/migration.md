@@ -171,7 +171,7 @@ the supervisor or your own reconnect loop, not both.
    `pydmp.events.model` and `pydmp.events.parser`.
 2. `DMPStatusServer` now verifies each frame's CRC-16/ARC. A frame with a bad CRC is answered with NAK
    (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply. The
-   first of each on a connection is logged as a WARNING, so frames that never verify are visible.
+   first of each since the last valid frame is logged as a WARNING, so frames that never verify are visible.
    Before 2.0 every line with an account was ACKed and delivered.
 3. Callbacks run after the ACK from a bounded queue (256 events by default, `queue_size=`); when it is
    full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its
@@ -197,8 +197,9 @@ the supervisor or your own reconnect loop, not both.
    Skip them when updating live state, as `apply_event()` does unless `include_replays=True`.
 10. `DMPPanel.attach_status_server()` takes a `DMPStatusServer` or `DMPStatusServerSync`, must be called
     from the panel's event loop, and now also applies each event to the panel's zones and areas. Events
-    whose account differs from the panel's account are ignored, and a user-code change (`Zu`) refreshes an
-    already-loaded user list at most once a minute.
+    whose account differs from the account of the panel's last successful `connect()` are ignored (all of
+    them before the first one), events are applied while the command session is down, and a user-code change
+    (`Zu`) refreshes an already-loaded user list at most once a minute.
 11. `S3Message` and `ParsedEvent` are now frozen, slotted dataclasses: their fields can no longer be
     assigned, and they have no `__dict__`. Use `dataclasses.replace()` to derive a changed copy.
 

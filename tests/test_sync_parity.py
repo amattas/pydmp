@@ -93,6 +93,8 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
     if _marks(async_member) != _marks(sync_member):
         problems.append(f"{sync_name}: __pydmp_* attributes differ")
     wrapped = getattr(sync_member, "__wrapped__", None)
+    if wrapped is not None and wrapped.__qualname__ == f"{case.sync_cls.__qualname__}.{sync_name}":
+        wrapped = None  # a decorator (@deprecated) on a hand-written member, not a delegation
     if name not in case.aliases and wrapped is not None and wrapped is not async_member:
         problems.append(f"{sync_name} delegates to {wrapped.__qualname__}")
     mirrored = getattr(getattr(sync_member, "_get", None), "__self__", None)

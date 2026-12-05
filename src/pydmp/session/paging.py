@@ -155,7 +155,7 @@ async def iter_resend_last[T, K: Hashable](
         DMPInvalidParameterError: If ``start`` or a stepped value is not valid for the field.
         DMPInvalidResponseError: If the walk does not end within ``walk.max_pages``, a reply is not this
             command's data, a page cannot be decoded, a page of malformed rows gives no key to resume from,
-            or the next request would repeat the one just sent.
+            or a page without a new record steps to a repeat of the request just sent.
         DMPCommandRejectedError: If the panel answers ``--``.
         DMPCommandNAKError: If the panel refuses a page.
         DMPConnectionError: If the session is closed or the connection fails.
@@ -173,6 +173,6 @@ async def iter_resend_last[T, K: Hashable](
             yield ScanPage(fresh, end=page.end, skipped=page.skipped, resume=page.resume)
             if page.end or (key := _next_key(page, fresh, walk)) is None or (value := walk.step(key)) is None:
                 return
-            if value == sent:  # a stateless query answers the same request with the same page
+            if value == sent and not fresh:  # a stateless query answers the same request with the same page
                 raise DMPInvalidResponseError(f"{spec.template[:_ROOT_WIDTH]} walk did not advance past {sent!r}")
     raise _unended(spec.template, walk.max_pages)

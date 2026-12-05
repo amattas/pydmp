@@ -48,8 +48,9 @@ def _resume_area(page: ScanPage[AreaInfo]) -> int | None:
 _AREA_WALK: Final = ResendWalk(
     key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1, resume=_resume_area
 )
-"""Areas ``?WA<aa>``: every page that continues the walk moves past an area, so 32 areas end it in 33 pages;
-a page of malformed rows is stepped past from its last readable ``aa``."""
+"""Areas ``?WA<aa>``: ``?WA<last+1>`` from the page's last new area; a page with malformed rows steps from its
+last readable ``aa``, a page of already-listed rows ends the walk, and a step that repeats the request just
+sent raises. The walk is bounded at 33 pages."""
 
 
 async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:

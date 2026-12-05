@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from ...exceptions import DMPInvalidResponseError
-from ...model.snapshot import ZoneInfo
+from ...model.snapshot import AreaInfo, ZoneInfo
 from ...model.state import AreaState, ZoneState
 from ..fields import AREA_MAX
 
@@ -107,3 +107,40 @@ def decode_wb_page(payload: str) -> ScanPage[ZoneInfo]:
         else:
             zones.append(zone)
     return ScanPage(tuple(zones), end=payload == _WB_TAIL, skipped=skipped)
+
+
+def _area_row(row: str) -> AreaInfo | None:
+    """``<aa><s><f2><f3><f4><name>`` as an :class:`AreaInfo`, or ``None`` when malformed."""
+    number = _number(row[:2], AREA_MAX)
+    state = _WA_STATES.get(row[2:3])
+    if len(row) < _WA_FIXED or number is None or state is None:
+        return None
+    in_alarm, in_schedule, late = (flag == _FLAG_SET for flag in row[3:_WA_FIXED])
+    return AreaInfo(
+        number=number,
+        name=row[_WA_FIXED:].strip(),
+        state=state,
+        in_alarm=in_alarm,
+        in_schedule=in_schedule,
+        late=late,
+    )
+
+
+def decode_wa_page(payload: str) -> ScanPage[AreaInfo]:
+    """Decode one ``*WA`` page (docs/protocol.md "Areas ``?WA<aa>``").
+
+    Status ``N`` reads as disarmed, ``Y`` and ``B`` as armed; a flag is set only by ``Y`` (any other byte,
+    such as the reply-buffer filler ``-``, is false). The page ends the loop only when it is exactly ``--``.
+
+    Args:
+        payload: The ``*WA`` reply after its root.
+
+    Returns:
+        The areas, the end flag and the malformed-row count.
+
+    Raises:
+        DMPInvalidResponseError: If the page does not end in ``--``.
+    """
+    rows, skipped = _split_records(payload, _WA_TAIL)
+    areas = [area for row in rows if (area := _area_row(row)) is not None]
+    return ScanPage(tuple(areas), end=payload == _WA_TAIL, skipped=skipped + len(rows) - len(areas))

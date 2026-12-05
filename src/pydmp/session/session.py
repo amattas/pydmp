@@ -129,12 +129,15 @@ class Session:
 
         Raises:
             DMPTimeoutError: If the connection is not established in time.
-            DMPConnectionError: If the connection fails.
+            DMPConnectionError: If the connection fails, or :meth:`close` ran while connecting.
         """
         await self.close()
         transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
         self._transport = transport
         await transport.connect()
+        if self._transport is not transport:  # close() ran meanwhile: nothing may use this socket
+            await transport.disconnect()
+            raise DMPConnectionError("Session closed while connecting")
         self._pump = Pump(transport)
 
     async def login(self, remote_key: str) -> LoginAccepted:
@@ -156,11 +159,11 @@ class Session:
                 reply (empty, ``--``, ``+V``, malformed or another command's).
         """
         request = registry.LOGIN.build(key=remote_key)
-        if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
-            # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
-            await self.logout()
         _LOGGER.info("Logging in to account %s", self._account.strip())
         try:
+            if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
+                # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
+                await self.logout()
             reply = await self.request(request)
         except DMPSessionExpiredError as exc:  # +V answering !V2 is a failed login, not an idle expiry
             raise DMPConnectionError("login not acknowledged: SessionClosed") from exc
@@ -188,12 +191,13 @@ class Session:
         self._pump_mark(SessionState.OPEN)
 
     async def close(self) -> None:
-        """Close the connection; a no-op when closed."""
+        """Close the connection; a no-op when closed (an :meth:`open` still connecting then fails)."""
         pump, self._pump = self._pump, None
+        transport, self._transport = self._transport, None
         if pump is not None:
             await pump.stop()
-        if self._transport is not None:
-            await self._transport.disconnect()
+        if transport is not None:
+            await transport.disconnect()
 
     async def wait_closed(self) -> DMPConnectionError:
         """Wait until the session ends, and say why.
@@ -262,6 +266,8 @@ class Session:
         if spec.cursor is not None and self._cursor_owners[spec.cursor] is not asyncio.current_task():
             raise RuntimeError(f"{spec.name}: send it inside session.cursor({spec.cursor.name})")
         async with self._wire:
+            await self._live()[0].pace()
+            # The reply slot opens only now: a frame that arrived while pacing answers nothing sent.
             transport, pump = self._live()
             frame = encode_request(self._account, request.body)
             log_frame(">>>", frame, sensitive=spec.sensitive)

@@ -174,8 +174,12 @@ class Transport:
             await writer.wait_closed()
         _LOGGER.info("Transport disconnected")
 
+    async def pace(self) -> None:
+        """Wait for the pacer's next send turn (call once before each :meth:`send`)."""
+        await self._pacer.wait_turn()
+
     async def send(self, frame: bytes) -> None:
-        """Wait for the pacer, then write one request frame.
+        """Write one request frame (the caller waited for :meth:`pace` first).
 
         The caller serialises requests: the next frame goes on the wire only after the reply to the
         previous one was read (docs/protocol.md "Framing": never pipeline).
@@ -189,7 +193,6 @@ class Transport:
         writer = self._writer
         if writer is None:
             raise DMPConnectionError("Not connected to panel")
-        await self._pacer.wait_turn()
         try:
             writer.write(frame)
             await writer.drain()

@@ -1,17 +1,23 @@
 """Status scans: areas and zones (``?WB``), outputs (``?WQ``) and the entity lookups built on them."""
 
 import logging
+from collections.abc import AsyncIterator, Callable
 from typing import Final, cast
 
 from ..entities import Area, CommandSender, Output, Zone
+from ..model.snapshot import PanelSnapshot
+from ..session.paging import iter_cursor_pages
 from ..wire import registry
-from ..wire.pages._legacy import AreaStatus, ZoneStatus, parse_outputs, parse_status
-from ..wire.spec import CursorGroup
+from ..wire.pages._legacy import AreaStatus, StatusResponse, ZoneStatus, parse_outputs, parse_status
+from ..wire.pages.scans import ScanPage, decode_wb_page
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
-_SCAN_CONTINUATIONS: Final = 10
+type _Decode[T] = Callable[[str], ScanPage[T]]
+
+_SCAN_PAGES: Final = 200
+"""Page bound of one ``?WB`` scan (pages hold at most 11 records)."""
 _OUTPUT_MAX: Final = 999
 _DEFAULT_OUTPUTS: Final = range(1, 5)
 # ?WQ letter -> the Output state 1.x reports (Outputs ?WQ<sss>).
@@ -27,6 +33,22 @@ _OUTPUT_STATE: Final = {
 }
 
 
+async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:
+    """Every record of a scan; one count-only WARNING when malformed records were skipped."""
+    records: list[T] = []
+    skipped = 0
+    async for page in pages:
+        records.extend(page.records)
+        skipped += page.skipped
+    if skipped:
+        _LOGGER.warning("%s scan skipped %d malformed records", root, skipped)
+    return tuple(records)
+
+
+def _legacy_page(payload: str) -> ScanPage[StatusResponse]:
+    return ScanPage((parse_status(payload),), end=payload == "-")
+
+
 class StatusMixin(_PanelCore):
     """Area, zone and output status."""
 
@@ -35,24 +57,45 @@ class StatusMixin(_PanelCore):
         """This panel as its handles see it (``DMPPanel`` adds the commands from ``ControlMixin``)."""
         return cast("CommandSender", self)
 
+    def _zone_pages[T](self, decode: _Decode[T]) -> AsyncIterator[ScanPage[T]]:
+        seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
+        return iter_cursor_pages(self._require_session(), seed, cont, max_pages=_SCAN_PAGES, decode=decode)
+
+    async def refresh(self) -> PanelSnapshot:
+        """Read every zone from the panel (``?WB**Y001``, then bare ``?WB`` until the empty page ``*WB-``).
+
+        Never call it inside ``session.cursor()``: the scan holds the status cursor itself.
+
+        Returns:
+            The snapshot.
+
+        Raises:
+            DMPConnectionError: If not connected or the connection fails.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPSessionExpiredError: If the panel answers ``+V``.
+            DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
+                scan does not end within 200 pages.
+        """
+        zones = await _collect(self._zone_pages(decode_wb_page), "?WB")
+        snapshot = PanelSnapshot(zones=zones)
+        self._last_snapshot = snapshot
+        _LOGGER.debug("Refreshed: %d areas, %d zones", len(snapshot.areas), len(snapshot.zones))
+        return snapshot
+
     async def update_status(self) -> None:
-        """Update status of all areas and zones from panel (``?WB**Y001`` then 10 bare ``?WB``).
+        """Update status of all areas and zones from panel (``?WB**Y001``, then bare ``?WB`` until ``*WB-``).
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
             DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
         """
-        session = self._require_session()
         _LOGGER.debug("Updating panel status")
-        requests = [registry.ZONE_SCAN_START.build(start=1)] + [registry.ZONE_SCAN_NEXT.build()] * _SCAN_CONTINUATIONS
         areas: dict[str, AreaStatus] = {}
         zones: dict[str, ZoneStatus] = {}
-        async with session.cursor(CursorGroup.STATUS):
-            for request in requests:
-                page = parse_status((await session.expect_data(request)).payload)
-                areas.update(page.areas)
-                zones.update(page.zones)
+        for page in await _collect(self._zone_pages(_legacy_page), "?WB"):
+            areas.update(page.areas)
+            zones.update(page.zones)
         for area in areas.values():
             number = int(area.number)
             if number in self._areas:

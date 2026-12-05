@@ -14,6 +14,7 @@ from ..wire import registry
 
 if TYPE_CHECKING:
     from ..entities import Area, Output, Zone
+    from ..model.snapshot import PanelSnapshot
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class _PanelCore:
         self._zones: dict[int, Zone] = {}
         self._outputs: dict[int, Output] = {}
         self._keepalive: KeepAlive | None = None
+        self._last_snapshot: PanelSnapshot | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -80,6 +82,7 @@ class _PanelCore:
         session = Session(account=account)
         registry.LOGIN.build(key=remote_key)
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
+        self._last_snapshot = None
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
@@ -131,6 +134,7 @@ class _PanelCore:
         _LOGGER.info("Disconnecting from panel")
         await self.stop_keepalive()
         session, self._session, self._crypto = self._session, None, None
+        self._last_snapshot = None
         if session is not None and session.is_connected:
             try:
                 await session.logout()

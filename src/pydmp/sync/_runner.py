@@ -31,7 +31,9 @@ class LoopThread:
             name: Thread name.
         """
         self._loop = asyncio.new_event_loop()
-        self._lock = threading.Lock()
+        # Reentrant: a GC pass inside submit() can run a dropped facade's finalizer, which closes this runner on
+        # the same thread.
+        self._lock = threading.RLock()
         self._closed = False
         self._release: tuple[Release, float] | None = None
         running = threading.Event()
@@ -58,13 +60,17 @@ class LoopThread:
             A future for its result.
 
         Raises:
-            DMPConnectionError: If the runner is closed.
+            DMPConnectionError: If the runner is closed, also by a close() re-entered during this call.
         """
         with self._lock:
             if self._closed:
                 coro.close()
                 raise DMPConnectionError("sync facade is closed")
-            return asyncio.run_coroutine_threadsafe(coro, self._loop)
+            try:
+                return asyncio.run_coroutine_threadsafe(coro, self._loop)
+            except RuntimeError:  # the loop was closed by a close() re-entered here (a GC finalizer)
+                coro.close()
+                raise DMPConnectionError("sync facade is closed") from None
 
     def run[T](self, coro: Coroutine[object, object, T], *, timeout: float | None = None) -> T:
         """Run ``coro`` on the loop and block until it finishes.

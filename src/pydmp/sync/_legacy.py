@@ -2,8 +2,10 @@
 
 Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only properties mirror the live
 handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Area and zone
-``*_sync`` actions call the facade method their warning names; output actions run the handle's own method,
-so the handle's local state (``is_on``, which ``toggle_sync`` reads) updates as in 1.x.
+``*_sync`` actions run the panel method their warning names; output actions run the handle's own method,
+so the handle's local state (``is_on``, which ``toggle_sync`` reads) updates as in 1.x. A shim holds the
+facade's panel and loop thread, never the facade: the facade's shim cache must not form a reference cycle,
+so a facade dropped without ``close()`` is finalized at once on the dropping thread.
 """
 
 import functools
@@ -36,9 +38,9 @@ def _name(handle: _Handle) -> str:
 class _EntityShim:
     """A sync view of one entity handle, bound to the facade that returned it."""
 
-    __slots__ = ("_facade", "_runner", "_target")
+    __slots__ = ("_panel", "_runner", "_target")
 
-    _facade: "DMPPanelSync"
+    _panel: DMPPanel
     _runner: LoopThread
     _target: _Handle
 
@@ -46,8 +48,8 @@ class _EntityShim:
     name = _sync_property(_name)
 
     def _attach(self, handle: _Handle, facade: "DMPPanelSync") -> None:
-        self._facade, self._target = facade, handle
-        self._runner = facade._runner  # noqa: SLF001 - the facade's loop thread, shared by its shims
+        self._target = handle
+        self._panel, self._runner = facade._target, facade._runner  # noqa: SLF001 - shared with its shims
 
     @classmethod
     def _bind(cls, handle: _Handle, facade: "DMPPanelSync") -> Self:
@@ -98,7 +100,8 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.arm_areas([self.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+        arm = self._panel.arm_areas([self.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+        self._runner.run(arm)
 
     @deprecated("DMPPanelSync.disarm_areas([n])")
     def disarm_sync(self) -> None:
@@ -108,7 +111,7 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.disarm_areas([self.number])
+        self._runner.run(self._panel.disarm_areas([self.number]))
 
     @deprecated("DMPPanelSync.update_status(), then read .state")
     def get_state_sync(self) -> str:
@@ -120,7 +123,7 @@ class AreaSync(_EntityShim):
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.update_status()
+        self._runner.run(self._panel.update_status())
         return self.state
 
 
@@ -156,7 +159,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.bypass_zone(self.number)
+        self._runner.run(self._panel.bypass_zone(self.number))
 
     @deprecated("DMPPanelSync.restore_zone(n)")
     def restore_sync(self) -> None:
@@ -166,7 +169,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.restore_zone(self.number)
+        self._runner.run(self._panel.restore_zone(self.number))
 
     @deprecated("DMPPanelSync.update_status(), then read .state")
     def get_state_sync(self) -> str:
@@ -178,7 +181,7 @@ class ZoneSync(_EntityShim):
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.update_status()
+        self._runner.run(self._panel.update_status())
         return self.state
 
 

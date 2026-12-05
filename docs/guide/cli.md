@@ -102,7 +102,7 @@ pydmp listen --json --duration 10 | jq
 ```
 
 ## Notes
-- Every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits 1; the panel is always disconnected, and `Ctrl+C` stops `listen` cleanly.
+- Once the config file has loaded, every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits 1; the panel is always disconnected, and `Ctrl+C` stops `listen` cleanly. A config file that exists but cannot be read, parsed or understood prints `Error: …` as text (even with `--json`) and exits 1; usage errors exit 2.
 - The CLI uses the same async APIs. Commands serialize on a single connection with built-in rate limiting.
 - Some panels accept a blank/placeholder key for `!V2` auth; otherwise configure a valid `remote_key`.
 - Only user-code replies (`*P=`) are obfuscated; normal commands/status are plain ASCII.

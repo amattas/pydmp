@@ -1,5 +1,6 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
+import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -48,17 +49,19 @@ class _PanelCore:
         self._zones: dict[int, Zone] = {}
         self._outputs: dict[int, Output] = {}
         self._keepalive: KeepAlive | None = None
+        self._teardown: asyncio.Task[None] | None = None
 
     @property
     def is_connected(self) -> bool:
-        """Check if connected to panel."""
+        """Check if connected to panel (False once the panel ended the session with ``+V``)."""
         return self._session is not None and self._session.is_connected
 
     async def connect(self, host: str, account: str, remote_key: str) -> None:
         """Connect to panel and log in.
 
         Only the panel's ``+V0``/``+V1`` banner logs in; on any failure the socket is closed before the
-        error is raised, so ``connect()`` can be called again.
+        error is raised, so ``connect()`` can be called again. A session that is no longer connected (dropped,
+        or ended by the panel's ``+V``) is torn down first, with its keep-alive.
 
         Args:
             host: Panel IP address or hostname
@@ -79,6 +82,7 @@ class _PanelCore:
             return
         session = Session(account=account)
         registry.LOGIN.build(key=remote_key)
+        await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
@@ -124,21 +128,18 @@ class _PanelCore:
         """Disconnect from panel.
 
         Always releases the active-connection registration and clears state, even when the connection has
-        already dropped, so a later ``connect()`` can succeed.
+        already dropped, so a later ``connect()`` can succeed. The registration is released before the
+        ``!V0``, so a slow logout never releases a newer connection's; a teardown still running (the
+        keep-alive's) is waited for, so the old socket is closed when this returns.
         """
-        if self._session is None and self._active_key is None:
-            return
-        _LOGGER.info("Disconnecting from panel")
         await self.stop_keepalive()
         session, self._session, self._crypto = self._session, None, None
-        if session is not None and session.is_connected:
-            try:
-                await session.logout()
-            except DMPError as e:
-                _LOGGER.debug("Panel disconnect send failed: %s", e)
         self._release()
         if session is not None:
-            await session.close()
+            _LOGGER.info("Disconnecting from panel")
+            self._teardown = asyncio.create_task(_close(session), name="pydmp-disconnect")
+        if self._teardown is not None and not self._teardown.done():
+            await asyncio.shield(self._teardown)
 
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
         """Start the keep-alive (``!H`` every ``interval`` seconds, send to send) while connected.
@@ -160,6 +161,8 @@ class _PanelCore:
         await self.stop_keepalive()
 
         async def lost(error: DMPConnectionError) -> None:
+            if self._session is not session:  # connect() or disconnect() already replaced the watched session
+                return
             await self.disconnect()
             if on_disconnect is not None:
                 await call_maybe_async(on_disconnect, error)
@@ -192,6 +195,18 @@ class _PanelCore:
         Raises:
             DMPConnectionError: If not connected.
         """
-        if self._session is None or not self._session.is_connected:
+        session = self._session
+        if session is None or not (session.is_connected or session.expired):
             raise DMPConnectionError("Not connected to panel")
-        return self._session
+        return session  # an expired session raises DMPSessionExpiredError from its request, sending nothing
+
+
+async def _close(session: Session) -> None:
+    """Log out (``!V0``) while the session is live, then close its socket."""
+    try:
+        if session.is_connected:
+            await session.logout()
+    except DMPError as e:
+        _LOGGER.debug("Panel disconnect send failed: %s", e)
+    finally:
+        await session.close()

@@ -27,7 +27,7 @@ class CliState:
     settings: PanelSettings | None
 
 
-def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
+def panel_command(name: str, *, progress: str | None = None) -> Callable[[CommandBody], click.Command]:
     """Turn ``async def body(panel, out, *, <params>)`` into the click command ``name`` with ``--json/-j``.
 
     Write the ``@click.argument``/``@click.option`` decorators below ``@panel_command(...)``: they collect on
@@ -36,6 +36,7 @@ def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
 
     Args:
         name: The command name.
+        progress: A progress line shown (text mode only) before connecting to the panel.
 
     Returns:
         A decorator building the command from the body.
@@ -47,7 +48,8 @@ def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
             state = click.get_current_context().find_object(CliState)
             if state is None:
                 raise click.UsageError("pydmp commands must run under the pydmp group")
-            asyncio.run(_execute(name, body, state=state, out=Reporter(as_json=as_json), params=params))
+            out = Reporter(as_json=as_json)
+            asyncio.run(_execute(name, body, state=state, out=out, params=params, progress=progress))
 
         json_option = click.Option(["--json", "-j", "as_json"], is_flag=True, help="Output JSON instead of text")
         click_params = [*reversed(getattr(body, "__click_params__", ())), json_option]
@@ -57,7 +59,13 @@ def panel_command(name: str) -> Callable[[CommandBody], click.Command]:
 
 
 async def _execute(
-    name: str, body: CommandBody, *, state: CliState, out: Reporter, params: Mapping[str, object]
+    name: str,
+    body: CommandBody,
+    *,
+    state: CliState,
+    out: Reporter,
+    params: Mapping[str, object],
+    progress: str | None,
 ) -> None:
     """Connect with the configured settings, run ``body``, report any failure and always disconnect."""
     _LOG.info("CLI: %s", name)
@@ -66,6 +74,8 @@ async def _execute(
         out.fail(FileNotFoundError(config_not_found(state.config_path)))
     panel = DMPPanel(port=settings.port, timeout=settings.timeout)
     try:
+        if progress is not None:
+            out.progress(progress)
         await panel.connect(settings.host, settings.account, settings.remote_key)
         await body(panel, out, **params)
     except Exception as exc:  # noqa: BLE001 -- the one CLI failure boundary; exit status 1 via Reporter.fail

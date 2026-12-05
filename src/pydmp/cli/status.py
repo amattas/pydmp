@@ -10,7 +10,7 @@ from ._render import Reporter, listing
 from ._runner import panel_command
 
 
-@panel_command("get-areas")
+@panel_command("get-areas", progress="Connecting to panel")
 async def get_areas(panel: DMPPanel, out: Reporter) -> None:
     """List areas and their state."""
     await panel.update_status()
@@ -23,7 +23,7 @@ async def get_areas(panel: DMPPanel, out: Reporter) -> None:
     out.table(table, "areas", [area.to_dict() for area in areas])
 
 
-@panel_command("get-zones")
+@panel_command("get-zones", progress="Connecting to panel")
 async def get_zones(panel: DMPPanel, out: Reporter) -> None:
     """List zones and their state."""
     await panel.update_status()

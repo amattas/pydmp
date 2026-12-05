@@ -287,8 +287,8 @@ def _transport_request(fake: FakePanel) -> None:
     idle.close()
     # As DMPPanel.connect: a reply that is not a login reply is a DMPConnectionError (the decoded error is
     # its cause; +V raises DMPSessionExpiredError itself), and the socket is closed.
-    for reply, cause in (("--", DMPCommandRejectedError), ("+V", DMPSessionExpiredError)):
-        fake.script("!V2", reply)
+    for login_reply, cause in (("--", DMPCommandRejectedError), ("+V", DMPSessionExpiredError)):
+        fake.script("!V2", login_reply)
         refused = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0)
         with pytest.raises(DMPConnectionError) as caught:
             refused.connect()

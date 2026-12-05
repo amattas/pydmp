@@ -98,7 +98,7 @@ async def set_output(panel: DMPPanel, out: Reporter, *, output: str, action: str
 
 @panel_command("silence-alarm")
 async def silence_alarm(panel: DMPPanel, out: Reporter) -> None:
-    """Silence the alarm (!Q000O)."""
+    """Silence the alarm (!Q000O; unconfirmed, docs/protocol.md open item 6)."""
     out.progress("Silencing the alarm")
     await panel.silence_alarm()
     out.done("Alarm silenced", {"action": "silence-alarm"})

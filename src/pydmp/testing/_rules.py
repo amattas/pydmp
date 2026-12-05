@@ -118,6 +118,7 @@ def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violat
 def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     """``!Q<sss><m>``: ``+Q`` for a listed output or door and for ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
 
+    ``!Q000O`` and ``!QDnn`` answering ``+Q`` is docs/protocol.md open item 6 **[bench]**.
     The panel accepts any mode letter, so the fake does too; favorites and groups are not modelled.
     """
     del session, violate

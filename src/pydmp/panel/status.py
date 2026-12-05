@@ -36,14 +36,18 @@ def _selector(output: OutputInfo) -> str:
 
 
 def _resend(last: str) -> str:
-    """``?WQ<last selector>``: the page restarts at that row, which the walk drops as a repeat."""
+    """``?WQ<last selector>``: the page restarts at that row, which the walk drops as a repeat.
+
+    The re-send-last paging is docs/protocol.md open item 4 **[bench]**.
+    """
     return last
 
 
 _AREA_WALK: Final = ResendWalk(key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
 """Areas ``?WA<aa>``: every page that continues the walk adds an area, so 32 areas end it in 33 pages."""
 _OUTPUT_WALK: Final = ResendWalk(key=_selector, step=_resend, decode=decode_wq_page, max_pages=_OUTPUT_PAGES)
-"""Outputs ``?WQ<sss>``: stateless, so no cursor; ends on ``*WQ---`` or a page with no new selector."""
+"""Outputs ``?WQ<sss>``: stateless, so no cursor; ends on ``*WQ---`` or a page with no new selector
+(re-send-last paging: docs/protocol.md open item 4 **[bench]**)."""
 
 
 async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:
@@ -67,7 +71,10 @@ async def _scan_areas_and_zones(session: Session) -> PanelSnapshot:
 
 
 async def _scan_outputs(session: Session) -> tuple[OutputInfo, ...]:
-    """``?WQ001``, then ``?WQ<last selector>`` with the repeated row dropped, until nothing new comes back."""
+    """``?WQ001``, then ``?WQ<last selector>`` with the repeated row dropped, until nothing new comes back.
+
+    The re-send-last paging is docs/protocol.md open item 4 **[bench]**.
+    """
     return await _collect(iter_resend_last(session, registry.OUTPUT_STATUS, 1, _OUTPUT_WALK), "?WQ")
 
 
@@ -143,7 +150,8 @@ class StatusMixin(_PanelCore):
 
         Areas come from ``?WA01``, then ``?WA<last+1>`` until ``*WA--``; zones from ``?WB**Y001``, then bare
         ``?WB`` until the empty page ``*WB-``; outputs from ``?WQ001``, then ``?WQ<last selector>`` until a
-        page brings no new output. The area and zone scans each hold the status cursor, so never call this
+        page brings no new output (docs/protocol.md open item 4 **[bench]**). Only this and
+        :meth:`get_outputs` send ``?WQ``. The area and zone scans each hold the status cursor, so never call this
         inside ``session.cursor()``. The handles are updated in one step after every scan succeeded: a
         failed or cancelled refresh changes none of them.
 
@@ -250,6 +258,8 @@ class StatusMixin(_PanelCore):
 
     async def get_outputs(self) -> list[Output]:
         """Read every output the panel lists (one ``?WQ`` walk) and update their live handles.
+
+        The walk re-sends the last selector of each page (docs/protocol.md open item 4 **[bench]**).
 
         Returns:
             The live handles, in the panel's walk order (on-board, wireless, LX-Bus, then doors); ``[]``

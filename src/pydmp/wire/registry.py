@@ -82,7 +82,8 @@ OUTPUT_STATUS: Final = CommandSpec(
     expects=_DATA,
     reply_codes=_codes("WQ"),
 )
-"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; re-sent with the last selector to page."""
+"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; paged by re-sending the last selector
+(docs/protocol.md open item 4 **[bench]**)."""
 
 # Control commands
 ARM: Final = CommandSpec(
@@ -114,7 +115,8 @@ SET_OUTPUT: Final = CommandSpec(
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
 SILENCE_ALARM: Final = CommandSpec(name="silence_alarm", template="!Q000O", expects=_ACK, reply_codes=_codes("Q"))
-"""Alarm silence ``!Q000O`` (Outputs ``!Q``): selector ``000`` is reachable only through this fixed body."""
+"""Alarm silence ``!Q000O`` (Outputs ``!Q``; docs/protocol.md open item 6 **[bench]**): selector ``000`` is
+reachable only through this fixed body."""
 SENSOR_RESET: Final = CommandSpec(
     name="sensor_reset",
     template="!E{selector}",

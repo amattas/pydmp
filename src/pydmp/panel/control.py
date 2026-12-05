@@ -93,7 +93,8 @@ class ControlMixin(_PanelCore):
         """Set an output: ``!Q<SSS><M>``; once accepted, its live handle (if any) takes the read-back letter.
 
         Args:
-            selector: Output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` (door)
+            selector: Output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` (door;
+                ``!QDnn`` is docs/protocol.md open item 6 **[bench]**)
                 or ``"F01"``-``"F20"`` (favorite). ``000`` is the alarm silence: :meth:`silence_alarm`.
             mode: ``OFF``, ``STEADY``, ``PULSE``, ``MOMENTARY`` or ``TEMPORAL`` (the panel never rejects a
                 mode, so it is validated here).
@@ -110,7 +111,7 @@ class ControlMixin(_PanelCore):
             handle.update_state(read_back(mode))
 
     async def silence_alarm(self) -> None:
-        """Silence the alarm: ``!Q000O`` (Outputs ``!Q``).
+        """Silence the alarm: ``!Q000O`` (Outputs ``!Q``; unconfirmed on a panel, open item 6 **[bench]**).
 
         Raises:
             DMPCommandNAKError: If the panel refuses (``-Q``: unable to silence alarm).

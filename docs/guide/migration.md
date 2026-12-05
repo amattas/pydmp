@@ -11,6 +11,15 @@ This page highlights recent breaking changes that removed temporary compatibilit
 unchanged (`{"ok": true, "action": "output", "output": 3, "mode": "pulse"}`). Scripts that still call
 `pydmp output` now exit with status 2 and `No such command 'output'`.
 
+### Transport reads one frame per request
+
+**Transport reads one frame per request.** `DMPTransport.send_and_receive()` now returns exactly one reply
+frame, ending at its CR (an optional trailing NUL is discarded), instead of every byte received until the line
+went quiet. A panel that does not answer within `timeout` raises `DMPTimeoutError` (previously `b""` was
+returned), and a closed socket raises `DMPConnectionError`; in both cases the transport closes itself.
+Requests no longer wait an extra second each, so a full status scan is several times faster. `DMPTransport`
+is now an alias of the internal transport and leaves the public API later in 2.0.
+
 ## Removed Aliases
 
 - `DMPConnection` - use `DMPTransport`

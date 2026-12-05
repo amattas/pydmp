@@ -11,12 +11,16 @@ import pytest
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError
-from pydmp.model.snapshot import ZoneInfo
-from pydmp.model.state import ZoneState
+from pydmp.model.snapshot import AreaInfo, ZoneInfo
+from pydmp.model.state import AreaState, ZoneState
 from pydmp.testing import FakeArea, FakeZone, Scenario
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
+    from pydmp.wire.pages.scans import ScanPage
     from tests.bench import PanelTarget
 
 
@@ -39,10 +43,35 @@ _UNUSED_ZONES = (
     FakeZone(501, "SMOKE", zone_type="FI"),
 )
 _PAGE = "*WBL001NFRONT\x1e-"
+# Areas ?WA<aa>: 10 rows per page, then ?WA<last+1>; area 12 has no zones, so only ?WA lists it.
+_PAGED_AREAS = (
+    FakeArea(1, "MAIN"),
+    FakeArea(2, "UP", armed=True, alarm=True),
+    FakeArea(3, "SHOP", armed=True, burglary=True, schedule=True),
+    *(FakeArea(n, f"AREA {n}") for n in range(4, 11)),
+    FakeArea(11, "YARD", late=True),
+    FakeArea(12, "EMPTY"),
+)
+_PAGED_ZONES = (FakeZone(1, "FRONT", area=1), FakeZone(2, "BACK", area=11))
+_TOP_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(22, 33))
 
 
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
     return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
+
+
+def _areas(*areas: FakeArea) -> tuple[AreaInfo, ...]:
+    return tuple(
+        AreaInfo(
+            number=area.number,
+            name=area.name,
+            state=AreaState.ARMED if area.armed else AreaState.DISARMED,
+            in_alarm=area.alarm,
+            in_schedule=area.schedule,
+            late=area.late,
+        )
+        for area in areas
+    )
 
 
 @dataclass(frozen=True)
@@ -51,14 +80,70 @@ class ScanCase:
 
     scenario: Scenario
     zones: tuple[ZoneInfo, ...] | None = None
+    areas: tuple[AreaInfo, ...] | None = None
     error: type[Exception] | None = None
     sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
     scripts: tuple[tuple[str, str], ...] = ()
+    invariants: bool = False
 
 
-def _scan(row_id: str, case: ScanCase) -> object:
+def _scan(row_id: str, case: ScanCase, *marks: pytest.MarkDecorator) -> object:
     """One ``test_panel_scan`` row; the fake serves the case's scenario."""
-    return pytest.param(case, case.scenario, id=row_id)
+    return pytest.param(case, case.scenario, id=row_id, marks=marks)
+
+
+class _Recorder[T]:
+    """A page decoder that also keeps every raw payload it decodes."""
+
+    def __init__(self, decode: Callable[[str], ScanPage[T]]) -> None:
+        self.decode = decode
+        self.payloads: list[str] = []
+
+    def __call__(self, payload: str) -> ScanPage[T]:
+        self.payloads.append(payload)
+        return self.decode(payload)
+
+
+async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
+    """Panel-agnostic facts of "Zones ?WB" and "Areas ?WA<aa>" (bench item 4), re-reading both scans raw."""
+    from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
+    from pydmp.wire import registry
+    from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
+
+    session = panel._session
+    assert session is not None
+    wa, wb = _Recorder(decode_wa_page), _Recorder(decode_wb_page)
+    walk = ResendWalk(
+        key=lambda area: area.number, step=lambda last: last + 1 if last < 32 else None, decode=wa, max_pages=4
+    )
+    [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, walk)]
+    seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
+    [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=200, decode=wb)]
+    records = [record for payload in wb.payloads for record in payload.split("\x1e")[:-1]]
+    headers = {int(record[1:4]) for record in records if record[:1] == "A"}
+    numbers = [zone.number for zone in snapshot.zones]
+    listed = {area.number for area in snapshot.areas}
+    assert (wa.payloads[-1], wb.payloads[-1]) == ("--", "-")  # *WA-- ends ?WA, *WB- ends ?WB
+    assert len(numbers) == len(set(numbers))  # no zone number repeats
+    assert headers <= listed  # every ?WB header area is a ?WA area
+    assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
+
+
+async def _check_refresh(panel: DMPPanel, case: ScanCase) -> None:
+    """Run ``refresh()`` once and check what the case names."""
+    if case.error is not None:
+        with pytest.raises(case.error, match="did not end within 200 pages"):
+            await panel.refresh()
+        assert panel._last_snapshot is None
+        return
+    snapshot = await panel.refresh()
+    assert panel._last_snapshot is snapshot
+    if case.areas is not None:
+        assert snapshot.areas == case.areas
+    if case.zones is not None:
+        assert snapshot.zones == case.zones
+    if case.invariants:
+        await _assert_scan_invariants(panel, snapshot)
 
 
 @pytest.mark.parametrize(
@@ -89,29 +174,46 @@ def _scan(row_id: str, case: ScanCase) -> object:
                 scripts=(("?WB", _PAGE),) * 201,
             ),
         ),
+        _scan(
+            "areas-paged (Areas ?WA<aa>: ?WA<last+1> until *WA--; flags; zoneless area listed)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=_areas(*_PAGED_AREAS),
+                zones=_zones(*_PAGED_ZONES),
+                sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+            ),
+        ),
+        _scan(
+            "areas-stop-at-32 (Areas ?WA<aa>: aa is 01-32, so ?WA33 is never sent)",
+            ScanCase(
+                Scenario(areas=_TOP_AREAS, zones=()),
+                areas=_areas(*_TOP_AREAS),
+                zones=(),
+                sent={"?WA": ("?WA01", "?WA32"), "?WB": ("?WB**Y001",)},
+            ),
+        ),
+        _scan(
+            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA)",
+            ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
+            pytest.mark.bench,
+        ),
     ],
     indirect=["panel_target"],
 )
 async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
     fake = panel_target.fake
-    assert fake is not None
     for prefix, reply in case.scripts:
+        assert fake is not None
         fake.script(prefix, reply)
     panel = DMPPanel(port=panel_target.port, timeout=2.0)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
-        if case.error is not None:
-            with pytest.raises(case.error, match="did not end within 200 pages"):
-                await panel.refresh()
-            assert panel._last_snapshot is None
-        else:
-            snapshot = await panel.refresh()
-            assert snapshot.zones == case.zones
-            assert panel._last_snapshot is snapshot
+        await _check_refresh(panel, case)
     finally:
         await panel.disconnect()
-    sent = [body.decode() for body in _bodies(fake)]
-    assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
+    if fake is not None:
+        sent = [body.decode() for body in _bodies(fake)]
+        assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
 
 
 @pytest.mark.parametrize(

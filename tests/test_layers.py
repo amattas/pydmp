@@ -42,6 +42,7 @@ _DATA: Final = (
 _PURE: Final = (
     "pydmp.wire",
     "pydmp.crypto",
+    "pydmp.events",
     "pydmp.events.frame",
     "pydmp.events.parser",
     "pydmp.events.model",
@@ -83,11 +84,8 @@ LAYERS: Final[tuple[Layer, ...]] = (
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
 LEGACY_MODULES: Final[dict[str, int]] = {
-    "pydmp.panel.events": 10,
     "pydmp.panel.users": 12,
     "pydmp.profile": 12,
-    "pydmp.status_parser": 10,
-    "pydmp.status_server": 10,
     "pydmp.user": 12,
     "pydmp.wire.pages._legacy": 12,
 }

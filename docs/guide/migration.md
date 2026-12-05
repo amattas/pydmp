@@ -230,6 +230,48 @@ the supervisor or your own reconnect loop, not both.
    --json` rows carry `selector`, `number`, `name`, `state` (a letter), `is_on`, `is_off`. New:
    `pydmp silence-alarm` (`!Q000O`; **[bench]**, docs/protocol.md open item 6).
 
+### Serial 3 events
+
+1. `pydmp.status_server` and `pydmp.status_parser` are removed. Import `DMPStatusServer`, `S3Message`,
+   `ParsedEvent` and `parse_s3_message` from `pydmp` (unchanged) or from `pydmp.events.server`,
+   `pydmp.events.model` and `pydmp.events.parser`.
+2. `DMPStatusServer` now verifies each frame's CRC-16/ARC. A frame with a bad CRC is answered with NAK
+   (`STX <account> 0x15 CR`) and is not delivered; a line that is not a Serial 3 frame gets no reply. Each
+   is logged as a WARNING at most once a minute (DEBUG otherwise), so frames that never verify are visible.
+   Before 2.0 every line with an account was ACKed and delivered.
+3. Callbacks run after the ACK from a bounded queue (256 events by default, `queue_size=`); when it is
+   full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its
+   traceback and the other callbacks still run. At most `max_connections` (default 8) panel connections are
+   accepted at once, and a connection that sends no valid frame for `idle_timeout` seconds (default 300)
+   is closed; the panel is expected to reconnect for its next event **[bench]**. A limit below 1 (or `idle_timeout` not above 0)
+   raises `DMPInvalidParameterError`. Serial 3 frames are not authenticated (the CRC only
+   detects corruption): restrict the listener with firewall rules or bind it to the interface facing the
+   panel.
+4. `DMPStatusServer.register_callback()` is deprecated and will be removed in 3.0. Use
+   `subscribe(callback)`: the callback receives a `ParsedEvent` and the call returns a function that
+   unsubscribes. `register_callback()` still passes `S3Message` and now returns that function too.
+5. `DMPStatusServer.remove_callback()` is removed. Call the function returned by `subscribe()` or
+   `register_callback()`.
+6. `ParsedEvent.system_code` is now the `Zs` system-message number from the type field (for example
+   `"070"`); it was always `None` for real frames.
+7. `DMPEventType.LOCKDOWN` (`Zn`) is new, and `Zb`, `Zj` and `Zm` events now set `code_enum`. Code that
+   warns on unhandled categories should handle or ignore `Zn`.
+8. Names in `ParsedEvent` have their 16-character padding removed and are otherwise kept as received. A `\`
+   or `"` in a programmed name arrives as `/` or `'` and cannot be told apart from a real `/` or `'`. New fields: `area_number`, `zone_number`, `user`, `user_name`, `qualifiers`, `minutes_ago`,
+   `is_replay`.
+9. Events with `is_replay=True` happened `minutes_ago` minutes earlier and were re-sent by the panel.
+   Skip them when updating live state, as `apply_event()` does unless `include_replays=True`.
+10. `DMPPanel.attach_status_server()` takes a `DMPStatusServer` or `DMPStatusServerSync`, must be called
+    from the panel's event loop, and now also applies each event to the panel's zones and areas. Events
+    whose account differs from the account of the panel's last successful `connect()` are ignored (all of
+    them before the first one), events are applied while the command session is down, and a user-code change
+    (`Zu`) refreshes an already-loaded user list at most once a minute.
+11. `S3Message` and `ParsedEvent` are now frozen, slotted dataclasses: their fields can no longer be
+    assigned, and they have no `__dict__`. Use `dataclasses.replace()` to derive a changed copy.
+
+New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel.apply_event()` /
+`DMPPanelSync.apply_event()` and `account_matches()`. See [Realtime Status](realtime-status.md).
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
@@ -256,6 +298,7 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(selector, mode)` | 3.0 |
 | `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` (also reads outputs); the 1.x scope is `Area.get_state()` | 3.0 |
 | `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` (also reads outputs) | 3.0 |
+| `DMPStatusServer.register_callback()` (still passes `S3Message`; now returns the unsubscribe function) | `DMPStatusServer.subscribe()` | 3.0 |
 
 The `OutputSync` actions still update the output's local state as in 1.x, and so does their replacement:
 once the panel accepts `DMPPanelSync.set_output()`, the output's live handle takes the read-back state

@@ -1,5 +1,4 @@
-"""Integration-flavored panel behaviors: keepalive lifecycle, status-server
-attach/detach, check_code caching paths, and paginated fetch loops."""
+"""Integration-flavored panel behaviors: keepalive lifecycle, check_code caching paths, and paginated fetch loops."""
 
 from __future__ import annotations
 
@@ -8,18 +7,16 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 
-from pydmp.const.events import DMPEventType
 from pydmp.crypto import DMPCrypto
 from pydmp.exceptions import DMPConnectionError, DMPSessionExpiredError, DMPTimeoutError
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
-from pydmp.status_server import S3Message
 from tests.fakes import ManualClock, make_user_code
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Callable
 
     from pydmp.testing import FakePanel
     from pydmp.user import UserCode as ProtoUserCode
@@ -91,52 +88,6 @@ async def test_keepalive_reply_handling(
     # The keep-alive never closes the session itself; only the panel's +V ends it (then it is not connected).
     assert session.is_connected is (lost is not DMPSessionExpiredError)
     await session.close()
-
-
-async def test_attach_detach_status_server(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Merge of test_panel_more.py::test_attach_status_server_idempotence_and_detach_unknown
-    # and test_panel_status_server_integration.py::test_attach_detach_status_server:
-    # idempotent attach, unknown detach no-op, callback fires and triggers
-    # _refresh_user_cache.
-    p = DMPPanel()
-    refreshed = {"count": 0}
-
-    async def refresh() -> None:
-        refreshed["count"] += 1
-
-    monkeypatch.setattr(p, "_refresh_user_cache", refresh)
-
-    class Srv:
-        def __init__(self) -> None:
-            self._cbs: list[Callable[[S3Message], Awaitable[None]]] = []
-
-        def register_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
-            self._cbs.append(cb)
-
-        def remove_callback(self, cb: Callable[[S3Message], Awaitable[None]]) -> None:
-            if cb in self._cbs:
-                self._cbs.remove(cb)
-
-    class _Evt:
-        category = DMPEventType.USER_CODES
-
-    monkeypatch.setattr("pydmp.panel.events.parse_s3_message", lambda msg: _Evt())
-
-    s = Srv()
-    p.attach_status_server(s)
-    p.attach_status_server(s)  # idempotent
-    assert len(s._cbs) == 1
-    # Trigger the callback the server itself holds
-    for cb in list(s._cbs):
-        await cb(S3Message("1", "Zc", None, [], ""))
-    assert refreshed["count"] == 1
-
-    # Detach unknown does nothing
-    p.detach_status_server(Srv())
-    # Detach registered
-    p.detach_status_server(s)
-    assert s._cbs == []
-    assert not p._status_callbacks
 
 
 @pytest.mark.parametrize(

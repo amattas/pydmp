@@ -317,11 +317,10 @@ pydmp/
 ├── panel/               # Async panel controller (DMPPanel)
 ├── entities/            # Area, Zone and Output handles
 ├── model/               # Result types (ArmResult, FaultedZone)
-├── sync/                # DMPPanelSync, DMPTransportSync (private loop thread); deprecated *Sync wrappers
+├── sync/                # DMPPanelSync, DMPTransportSync, DMPStatusServerSync (private loop thread); deprecated *Sync wrappers
 ├── _compat.py           # The deprecation decorator
 ├── crypto.py            # LFSR obfuscation of user codes
-├── status_server.py     # Serial 3 (S3) realtime listener
-├── status_parser.py     # Parse S3 Z-frames to typed events
+├── events/              # Serial 3 realtime events: frame check, typed events, listener, apply_event
 ├── user.py              # User code model
 ├── profile.py           # User profile model
 ├── testing/             # FakePanel: protocol-accurate fake panel for tests

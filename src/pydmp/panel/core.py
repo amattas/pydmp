@@ -16,7 +16,6 @@ from ..wire import registry
 
 if TYPE_CHECKING:
     from ..model.snapshot import PanelSnapshot
-    from .events import EventCallback, EventSource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -47,6 +46,7 @@ class _PanelCore:
         self._session: Session | None = None
         self._crypto: DMPCrypto | None = None
         self._active_key: tuple[str, int, str] | None = None
+        self._login_account: str | None = None  # the last successful login's; kept across disconnects
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
         self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
@@ -54,10 +54,10 @@ class _PanelCore:
         self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
-        self._status_callbacks: dict[EventSource, EventCallback] = {}
+        self._user_cache_loaded = False  # set by UsersMixin once a user-code cache refresh completes
 
     async def _refresh_user_cache(self) -> None:
-        """Refresh the user-code cache (``UsersMixin`` implements it)."""
+        """Refresh the user-code cache (``UsersMixin`` implements it; ``EventsMixin`` calls it on ``Zu``)."""
         raise NotImplementedError
 
     @property
@@ -111,6 +111,7 @@ class _PanelCore:
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
         self._crypto = crypto
+        self._login_account = account
         _LOGGER.info("Panel connected")
 
     def _claim(self, key: tuple[str, int, str]) -> None:

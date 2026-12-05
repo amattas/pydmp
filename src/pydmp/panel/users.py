@@ -104,6 +104,7 @@ class UsersMixin(_PanelCore):
             by_pin = {pin: u for u in users if (pin := (u.pin or "").strip())}
             self._user_cache_by_code = by_code
             self._user_cache_by_pin = by_pin
+            self._user_cache_loaded = True
 
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:
         user = self._user_cache_by_code.get(code)

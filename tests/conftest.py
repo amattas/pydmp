@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from .bench import PanelTarget, select_bench_target
-from .fakes import FakeReader, FakeWriter, ManualClock, MinimalPanel, frame_with_header, make_user_code
+from .fakes import FakeWriter, ManualClock, MinimalPanel, make_user_code
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Iterator
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.testing import FakePanel, Scenario
 
-__all__ = ["FakeReader", "FakeWriter", "ManualClock", "MinimalPanel", "frame_with_header", "make_user_code"]
+__all__ = ["FakeWriter", "ManualClock", "MinimalPanel", "make_user_code"]
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

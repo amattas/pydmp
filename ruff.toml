@@ -41,16 +41,6 @@ convention = "google"
 "tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
 # baseline: PR 9
 "src/pydmp/const/strings.py" = ["RUF002"]
-# baseline: PR 10
-"src/pydmp/const/events.py" = ["D101", "ERA001", "RUF002", "RUF003"]
-# baseline: PR 10
-"src/pydmp/status_parser.py" = ["C901", "D202", "PLR0912", "PLR0915", "RUF002", "TC001"]
-# baseline: PR 10
-"src/pydmp/status_server.py" = ["ANN204", "BLE001", "D102", "D107", "PLR2004"]
-# baseline: PR 10
-"tests/test_fuzz.py" = ["PT018", "TC003"]
-# baseline: PR 10
-"tests/test_status_server.py" = ["ARG001", "FBT001", "PLW0108"]
 # baseline: PR 12
 "src/pydmp/crypto.py" = ["ANN204", "C901", "PLR2004", "RET504"]
 # baseline: PR 12

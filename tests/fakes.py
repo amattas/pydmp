@@ -17,19 +17,6 @@ ConfigFactory = Callable[..., Path]
 CliPanel = Callable[[type[object]], None]
 
 
-class FakeReader:
-    """Minimal async reader that yields pre-chunked byte payloads."""
-
-    def __init__(self, chunks: list[bytes]) -> None:
-        self._chunks = list(chunks)
-
-    async def read(self, n: int = -1) -> bytes:
-        del n
-        if not self._chunks:
-            return b""
-        return self._chunks.pop(0)
-
-
 class FakeWriter:
     """Minimal async writer that records everything written to it."""
 
@@ -83,20 +70,9 @@ class ManualClock:
         await asyncio.sleep(0)
 
 
-def as_stream_reader(fake: FakeReader) -> asyncio.StreamReader:
-    """Cast a structurally compatible fake at a stream-reader boundary."""
-    return cast("asyncio.StreamReader", fake)
-
-
 def as_stream_writer(fake: FakeWriter) -> asyncio.StreamWriter:
     """Cast a structurally compatible fake at a stream-writer boundary."""
     return cast("asyncio.StreamWriter", fake)
-
-
-def frame_with_header(account: bytes, z_body: bytes) -> bytes:
-    """Build a real-panel-shaped S3 frame."""
-    header = b"\x02\x00\x00\x00\x00\x00\x00"
-    return header + account + z_body + b"\r"
 
 
 def wait_until(predicate: Callable[[], object], *, timeout: float = 5.0) -> None:

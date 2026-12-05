@@ -16,9 +16,22 @@ import pytest
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
+from pydmp.testing.s3 import s3_body, s3_frame
 
 from .bench import PanelTarget, select_bench_target
-from .fake_client import BANNER, LOGIN, PLUS_V, SILENCE, STAR_H, H, MakeFake, Step, raw_exchange
+from .fake_client import (
+    BANNER,
+    LOGIN,
+    PLUS_V,
+    REFERENCE_S3_BODY,
+    REFERENCE_S3_FRAME,
+    SILENCE,
+    STAR_H,
+    H,
+    MakeFake,
+    Step,
+    raw_exchange,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -220,6 +233,21 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             b"\x02@ 12345*WQ001OSIREN\x1e---\r",
             id="Outputs ?WQ: data rows end in 0x1E, fixed tail, NUL optional",
         ),
+        pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN').encode("ascii"),
+            REFERENCE_S3_BODY.encode("ascii"),
+            id="Realtime events: reference example body, LLL 042 counts Z through CR",
+        ),
+        pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', pad_names=True).encode("ascii"),
+            b'Za\\060\\t "BU\\z 003"FRONT DOOR      \\a 001"MAIN            \\',
+            id="Realtime events: names padded to 16, the type code not; LLL 060 = 042 + 6 + 12",
+        ),
+        pytest.param(
+            s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
+            REFERENCE_S3_FRAME,
+            id="Realtime events: STX CRC4 SP SP acct5 SP &min5 body CR, CRC over the rest of the line",
+        ),
     ],
 )
 def test_frame_builders_known_answer(frame: bytes, expected: bytes) -> None:
@@ -267,6 +295,10 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         pytest.param(
             lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
         ),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 989), "LLL", id="Realtime events: LLL is 3 digits"),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 988), None, id="Realtime events: LLL 999 fits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=100_000), "min5", id="Realtime events: min5 is 5 digits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=-1), "min5", id="Realtime events: min5 is not negative"),
     ],
 )
 def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:

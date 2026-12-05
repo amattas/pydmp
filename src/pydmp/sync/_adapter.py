@@ -17,6 +17,11 @@ class SyncFacade[T](Protocol):
     def _target(self) -> T: ...
 
 
+async def _on_loop[**P, R](fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    """Run the plain (non-coroutine) callable ``fn`` as a coroutine, so ``LoopThread.run`` calls it on the loop."""
+    return fn(*args, **kwargs)
+
+
 def _sync[T, **P, R](
     fn: Callable[Concatenate[T, P], Coroutine[object, object, R]],
 ) -> Callable[Concatenate[SyncFacade[T], P], R]:

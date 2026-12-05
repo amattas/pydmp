@@ -22,6 +22,17 @@ STAR_H = b"\x02@     1*H\r\x00"
 SILENCE = b""
 _SILENCE_WAIT = 0.2
 
+REFERENCE_S3_BODY = 'Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\'
+"""The docs/protocol.md "Realtime events" example body (41 characters; with CR, ``LLL`` = 042)."""
+REFERENCE_S3_FRAME = b'\x02F14D      1 &00000Za\\042\\t "BU\\z 003"FRONT DOOR\\a 001"MAIN\\\r'
+"""That body in a full PC Log frame: account ``    1``, ``&00000``.
+
+The CRC ``F14D`` was computed by hand with ``testing.crc.crc16_arc`` (pinned by the catalogue check value)
+over the bytes after the CRC field: from the first ``SP`` after ``CRC4`` through the final ``\\``, CR
+excluded ("CRC-16/ARC … over the rest of the line after the CRC field"). It was never produced by
+``s3_frame``, so the builder and ``events.frame`` cannot share a misreading of the span.
+"""
+
 
 async def read_reply(reader: asyncio.StreamReader) -> bytes:
     """Read one frame (to CR plus a NUL if one follows), or ``SILENCE`` when none arrives."""

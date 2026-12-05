@@ -82,12 +82,12 @@ asyncio.run(main())
 
 ```python
 import asyncio
-from pydmp import DMPStatusServer, parse_s3_message
+from pydmp import DMPStatusServer
 
 
 async def run():
     server = DMPStatusServer(host="127.0.0.1", port=5001)
-    server.register_callback(lambda msg: print(parse_s3_message(msg)))
+    server.subscribe(print)  # each acknowledged event, as a ParsedEvent
     await server.start()
     await asyncio.sleep(3600)
 

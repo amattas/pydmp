@@ -30,6 +30,9 @@ from . import _log as _log
 from . import const, exceptions
 from .crypto import DMPCrypto
 from .entities import Area, Output, Zone
+from .events.model import ParsedEvent, S3Message, account_matches
+from .events.parser import parse_s3_message
+from .events.server import DMPStatusServer
 from .exceptions import (
     DMPAreaError,
     DMPArmRefusedError,
@@ -54,9 +57,7 @@ from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from .session.transport import DEFAULT_PORT
-from .status_parser import ParsedEvent, parse_s3_message
-from .status_server import DMPStatusServer, S3Message
-from .sync import DMPPanelSync, DMPTransportSync
+from .sync import DMPPanelSync, DMPStatusServerSync, DMPTransportSync
 from .sync._legacy import AreaSync, OutputSync, ZoneSync
 from .wire.codes import AuthFailure, NakCode
 
@@ -122,9 +123,11 @@ __all__ = [
     # Low-level API (advanced use)
     "DMPTransportSync",
     "DMPStatusServer",
+    "DMPStatusServerSync",
     "S3Message",
     "ParsedEvent",
     "parse_s3_message",
+    "account_matches",
     "DMPCrypto",
     # Exceptions
     "DMPError",

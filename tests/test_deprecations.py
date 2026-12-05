@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final, cast
 import pytest
 
 import pydmp
-from pydmp import AreaSync, DMPPanel, DMPPanelSync, OutputSync, ZoneSync
+from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPStatusServer, OutputSync, ZoneSync
 from pydmp._compat import Deprecation, iter_deprecated
 
 if TYPE_CHECKING:
@@ -36,9 +36,10 @@ OWNERS: Final[dict[type, Callable[[DMPPanelSync], object]]] = {
     OutputSync: lambda panel: panel.get_outputs()[0],  # read, so toggle_sync() knows the state
     DMPPanel: lambda panel: panel._target,
     DMPPanelSync: lambda panel: panel,
+    DMPStatusServer: lambda _: DMPStatusServer(port=0),
 }
 # Required parameter name -> the value a row passes.
-SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S"}
+SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S", "callback": print}
 # Scripted replies for the commands the deprecated actions send (the fake does not model them).
 REPLIES: Final = (("!C01", "+C"), ("!O01", "+O"), ("!X001", "+X"), ("!Y001", "+Y"), ("!Q001", "+Q"))
 

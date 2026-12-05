@@ -10,7 +10,7 @@ from typing import Any
 from .area import Area
 from .const.events import DMPEventType
 from .const.protocol import DEFAULT_PORT
-from .exceptions import DMPAuthenticationError, DMPConnectionError, DMPInvalidParameterError
+from .exceptions import DMPAuthenticationError, DMPConnectionError
 from .output import Output
 from .profile import UserProfile
 from .protocol import (
@@ -663,8 +663,7 @@ class DMPPanel:
             DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
             DMPConnectionError: If there is no transport or protocol.
         """
-        if not any(request.spec is spec for spec in registry.ALL_SPECS):
-            raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")
+        registry.require_registered(request)
         if not self._connection or not self._protocol:
             raise DMPConnectionError("Not connected to panel")
         frame = encode_request(self._protocol.account_number, request.body)

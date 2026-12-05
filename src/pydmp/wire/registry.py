@@ -7,8 +7,9 @@ be built.
 
 from typing import Final
 
+from ..exceptions import DMPInvalidParameterError
 from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
-from .spec import CommandSpec, CursorGroup
+from .spec import CommandSpec, CursorGroup, Request
 
 _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
@@ -112,3 +113,16 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     USER_PROFILES,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""
+
+
+def require_registered(request: Request) -> None:
+    """Check that ``request`` was built from a spec in :data:`ALL_SPECS` (by identity).
+
+    Args:
+        request: The request about to be sent.
+
+    Raises:
+        DMPInvalidParameterError: If its spec is not a registry spec.
+    """
+    if not any(request.spec is spec for spec in ALL_SPECS):
+        raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")

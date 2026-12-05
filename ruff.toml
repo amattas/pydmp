@@ -43,8 +43,6 @@ convention = "google"
 "tests/fakes.py" = ["TC002", "TC006"]
 # baseline: PR 5
 "tests/test_panel_connection.py" = ["ARG001", "ARG002", "FBT001", "PT018"]
-# baseline: PR 4
-"tests/test_command_lengths.py" = ["PT006", "PT018"]
 # baseline: PR 5
 "src/pydmp/area.py" = ["ANN204", "FBT001", "FBT002", "G004", "TC006", "TRY301"]
 # baseline: PR 5
@@ -52,13 +50,11 @@ convention = "google"
 # baseline: PR 5
 "src/pydmp/panel.py" = ["ANN204", "ANN401", "BLE001", "C901", "D202", "FBT001", "FBT002", "G004", "PLR0912", "PLR5501", "PYI034", "PYI036"]
 # baseline: PR 5
-"src/pydmp/protocol.py" = ["ANN204", "ANN401", "C901", "D101", "D301", "ERA001", "G004", "PLR0911", "PLR0912", "PLR0915", "PLW2901", "RET505", "TRY300"]
+"src/pydmp/protocol.py" = ["ANN204", "C901", "D101", "D301", "ERA001", "G004", "PLR0911", "PLR0912", "PLR0915", "PLW2901", "RET505", "TRY300"]
 # baseline: PR 5
 "src/pydmp/zone.py" = ["ANN204", "G004", "TC006", "TRY301"]
 # baseline: PR 5
 "tests/test_entities.py" = ["FBT001", "PT006", "PT018", "TC006"]
-# baseline: PR 5
-"tests/test_panel_arming.py" = ["FBT001", "PT011", "PT018"]
 # baseline: PR 5
 "tests/test_protocol.py" = ["ERA001", "PT006"]
 # baseline: PR 5

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from pydmp.transport_sync import DMPTransportSync
+from pydmp.wire import registry
 
 
 class _FakeTransport:
@@ -45,7 +46,7 @@ def test_transport_sync_connect_disconnect(monkeypatch: pytest.MonkeyPatch) -> N
     assert t._transport.sent == [b"@    1!V2TESTKEY \r"]
 
     # A command goes out framed for the account; an empty reply decodes to None.
-    assert t.send_command("!H") is None
+    assert t.send_command(registry.KEEP_ALIVE.build()) is None
     assert t._transport.sent[-1] == b"@    1!H\r"
 
     t.disconnect()

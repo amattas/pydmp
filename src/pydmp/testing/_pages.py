@@ -118,3 +118,30 @@ def _walk_key(output: FakeOutput) -> tuple[int, int]:
 
 def _output_row(output: FakeOutput) -> str:
     return f"{output.selector}{output.state}{output.name}"
+
+
+def version_reply(scenario: Scenario) -> str:
+    """Render ``? ``: version, a space suffix, model, ``MM/DD/YY`` build date, data version and a space.
+
+    The data version repeats the firmware level, as in the v213 sample ``* 213 X15012/17/21213 ``.
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    level = f"{scenario.firmware:03d}"
+    return f"* {level} {scenario.model}{scenario.build_date:%m/%d/%y}{level} "
+
+
+def identity_reply(scenario: Scenario) -> str:
+    """Render ``?ZX1``: ``*ZX1`` + 12 uppercase hex MAC + 8 uppercase hex serial.
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    return f"*ZX1{scenario.mac}{scenario.serial}"

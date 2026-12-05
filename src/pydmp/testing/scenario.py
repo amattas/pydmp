@@ -5,9 +5,14 @@ report (docs/protocol.md).
 """
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Final
 
 _MAX_NAME: Final = 32
+_UPPER_HEX: Final = frozenset("0123456789ABCDEF")
+_MAC_DIGITS: Final = 12
+_SERIAL_DIGITS: Final = 8
+_MODEL_CHARS: Final = 4
 _KEY_BYTES: Final = 8
 _ACCOUNT_DIGITS: Final = 5
 _ONBOARD_ZONES: Final = 10
@@ -40,6 +45,11 @@ def is_zone_number(number: int) -> bool:
 def _check_range(what: str, number: int, low: int, high: int) -> None:
     if not low <= number <= high:
         raise ValueError(f"{what} must be {low}-{high}, got {number}")
+
+
+def _check_hex(what: str, text: str, digits: int) -> None:
+    if len(text) != digits or not set(text) <= _UPPER_HEX:
+        raise ValueError(f"{what} must be {digits} uppercase hex digits")
 
 
 def _check_unique(what: str, keys: list[object]) -> None:
@@ -209,9 +219,14 @@ class Scenario:
             get ``-VB`` (open item 2 **[bench]**).
         login_allowed: When false every ``!V2`` is answered ``-VA``.
         busy: When true every ``!V2`` is answered ``-VB``.
+        firmware: Firmware level of the ``? `` reply (0-999; v213 by default).
+        model: Model token of the ``? `` reply (4 printable characters, e.g. ``X150``).
+        build_date: Firmware build date of the ``? `` reply.
+        mac: MAC of the ``?ZX1`` reply, 12 uppercase hex digits (the C4 sample by default).
+        serial: Serial of the ``?ZX1`` reply, 8 uppercase hex digits.
 
     Raises:
-        ValueError: If the account, key or object numbers are invalid.
+        ValueError: If the account, key, object numbers or identity fields are invalid.
     """
 
     account: str = "1"
@@ -222,6 +237,11 @@ class Scenario:
     login_required: bool = True
     login_allowed: bool = True
     busy: bool = False
+    firmware: int = 213
+    model: str = "X150"
+    build_date: date = date(2021, 12, 17)
+    mac: str = "000B9402C5A9"
+    serial: str = "00035FE1"
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -235,6 +255,14 @@ class Scenario:
         _check_unique("output", [output.selector for output in self.outputs])
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
+        self._check_identity()
+
+    def _check_identity(self) -> None:
+        _check_range("firmware", self.firmware, 0, 999)
+        if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
+            raise ValueError("model must be 4 printable ASCII characters")
+        _check_hex("mac", self.mac, _MAC_DIGITS)
+        _check_hex("serial", self.serial, _SERIAL_DIGITS)
 
     @property
     def account_digits(self) -> str:

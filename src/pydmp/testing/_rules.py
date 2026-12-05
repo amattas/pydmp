@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from ._pages import EMPTY_WB, wa_page, wb_pages, wq_page
+from ._pages import EMPTY_WB, identity_reply, version_reply, wa_page, wb_pages, wq_page
 from .scenario import Scenario
 
 Violate = Callable[[str], None]
@@ -127,7 +127,19 @@ def _set_output(scenario: Scenario, session: Connection, body: str, violate: Vio
     return ["+Q" if silence or listed else "-Q"]
 
 
+def _version(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [version_reply(scenario) if body == "? " else "--"]
+
+
+def _identity(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [identity_reply(scenario) if body == "?ZX1" else "--"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
+    "? ": _version,
+    "?ZX": _identity,
     "!V2": _login,
     "!V0": _logout,
     "!H": _keep_alive,

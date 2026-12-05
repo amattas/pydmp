@@ -1,6 +1,7 @@
 """The single log-redaction function (docs/protocol.md: Login, user codes, profiles, programming pages)."""
 
 import pytest
+
 from pydmp.wire.redact import redact
 
 
@@ -14,26 +15,10 @@ from pydmp.wire.redact import redact
             id="?P= user codes",
         ),
         pytest.param("@     1*U001FF000000FF000000001", "@     1*U<redacted>", id="?U profiles"),
-        pytest.param(
-            "@     1*ZZ12345678",
-            "@     1*ZZ<redacted>",
-            id="Programming pages: ?ZZ lockout code",
-        ),
-        pytest.param(
-            "@     1*ZI1C0A80001",
-            "@     1*ZI<redacted>",
-            id="Programming pages: ?ZI network",
-        ),
-        pytest.param(
-            "@     1*Zn2DEADBEEF",
-            "@     1*Zn<redacted>",
-            id="Programming pages: ?Zn network",
-        ),
-        pytest.param(
-            b"@     1*WS---N-NN-NN-N-N",
-            "@     1*WS---N-NN-NN-N-N",
-            id="non-secret frame unchanged",
-        ),
+        pytest.param("@     1*ZZ12345678", "@     1*ZZ<redacted>", id="Programming pages: ?ZZ lockout code"),
+        pytest.param("@     1*ZI1C0A80001", "@     1*ZI<redacted>", id="Programming pages: ?ZI network"),
+        pytest.param("@     1*Zn2DEADBEEF", "@     1*Zn<redacted>", id="Programming pages: ?Zn network"),
+        pytest.param(b"@     1*WS---N-NN-NN-N-N", "@     1*WS---N-NN-NN-N-N", id="non-secret frame unchanged"),
         pytest.param(
             b"\x02@     1*P=00011A2B3C\r\x00\x02@     1*H\r",
             "\x02@     1*P=<redacted>\r\x00\x02@     1*H\r",

@@ -13,39 +13,14 @@ from pydmp.wire.framing import FrameReader, encode_request
 @pytest.mark.parametrize(
     ("account", "body", "expected"),
     [
-        pytest.param(
-            "1",
-            "!H",
-            b"@    1!H\r",
-            id="Framing/Request: account 1 !H = 40 20 20 20 20 31 21 48 0D",
-        ),
+        pytest.param("1", "!H", b"@    1!H\r", id="Framing/Request: account 1 !H = 40 20 20 20 20 31 21 48 0D"),
         pytest.param("00001", "!H", b"@00001!H\r", id="Framing/Request: 00001 kept as given"),
-        pytest.param(
-            "123456",
-            "!H",
-            DMPInvalidParameterError,
-            id="Framing/Request: AAAAA is exactly 5 chars",
-        ),
+        pytest.param("123456", "!H", DMPInvalidParameterError, id="Framing/Request: AAAAA is exactly 5 chars"),
         pytest.param("1a", "!H", DMPInvalidParameterError, id="account: digits only"),
         pytest.param("1", "", DMPInvalidParameterError, id="body: empty"),
-        pytest.param(
-            "1",
-            "!V2AB\rCD",
-            DMPInvalidParameterError,
-            id="Framing/Request: CR ends a frame",
-        ),
-        pytest.param(
-            "1",
-            "!V2AB\nCD",
-            DMPInvalidParameterError,
-            id="Framing/Request: LF is ignored",
-        ),
-        pytest.param(
-            "1",
-            "!V2AB\x02CD",
-            DMPInvalidParameterError,
-            id="Framing/Request: STX discards a partial frame",
-        ),
+        pytest.param("1", "!V2AB\rCD", DMPInvalidParameterError, id="Framing/Request: CR ends a frame"),
+        pytest.param("1", "!V2AB\nCD", DMPInvalidParameterError, id="Framing/Request: LF is ignored"),
+        pytest.param("1", "!V2AB\x02CD", DMPInvalidParameterError, id="Framing/Request: STX discards a partial frame"),
         pytest.param("1", "!V2AB\x00CD", DMPInvalidParameterError, id="body: NUL"),
         pytest.param("1", "!V2ABÄCD", DMPInvalidParameterError, id="body: non-ASCII"),
     ],
@@ -67,42 +42,19 @@ _VALID = b"\x02@     1+O\r"
     ("stream", "expected", "nuls"),
     [
         pytest.param(
-            b"\x02@     1*H\r\x00",
-            [b"@     1*H"],
-            1,
-            id="Framing/Reply: CR ends a frame, NUL after it skipped",
+            b"\x02@     1*H\r\x00", [b"@     1*H"], 1, id="Framing/Reply: CR ends a frame, NUL after it skipped"
         ),
         pytest.param(b"\x02@     1*H\r", [b"@     1*H"], 0, id="Framing/Reply: NUL optional"),
-        pytest.param(
-            b"\x02@   \n  1+O\r\x00",
-            [b"@     1+O"],
-            1,
-            id="Framing/Request: LF ignored",
-        ),
-        pytest.param(
-            b"\r\r\x02@     1--\r",
-            [b"@     1--"],
-            0,
-            id="Framing/Request: CR on empty buffer ignored",
-        ),
-        pytest.param(
-            b"\x02@  junk\x02@     1+C\r",
-            [b"@     1+C"],
-            0,
-            id="Framing/Request: STX discards partial",
-        ),
+        pytest.param(b"\x02@   \n  1+O\r\x00", [b"@     1+O"], 1, id="Framing/Request: LF ignored"),
+        pytest.param(b"\r\r\x02@     1--\r", [b"@     1--"], 0, id="Framing/Request: CR on empty buffer ignored"),
+        pytest.param(b"\x02@  junk\x02@     1+C\r", [b"@     1+C"], 0, id="Framing/Request: STX discards partial"),
         pytest.param(
             b"\x02@     1+V\r\x00\x02@     1*H\r\x00",
             [b"@     1+V", b"@     1*H"],
             2,
             id="Framing/Reply: two frames, NUL between",
         ),
-        pytest.param(
-            b"\x02@     1*" + b"X" * 16 + b"\r",
-            DMPInvalidResponseError,
-            0,
-            id="overflow raises and resets",
-        ),
+        pytest.param(b"\x02@     1*" + b"X" * 16 + b"\r", DMPInvalidResponseError, 0, id="overflow raises and resets"),
     ],
 )
 def test_frame_reader(stream: bytes, expected: list[bytes] | type[Exception], nuls: int) -> None:

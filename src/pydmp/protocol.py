@@ -1,13 +1,10 @@
 """DMP protocol encoder and decoder."""
 
 import logging
-import re
 from dataclasses import dataclass
 from typing import Any
 
 from .const.protocol import (
-    MESSAGE_PREFIX,
-    MESSAGE_TERMINATOR,
     RESPONSE_DELIMITER,
     ZONE_DELIMITER,
 )
@@ -27,17 +24,10 @@ from .crypto import DMPCrypto
 from .exceptions import DMPInvalidResponseError, DMPProtocolError
 from .profile import UserProfile
 from .user import UserCode
+from .wire.framing import encode_request
+from .wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
-
-# Redact the remote key carried by auth frames (!V2<key>) before logging.
-# The key runs from after "!V2" up to the message terminator.
-_AUTH_REDACT_RE = re.compile(r"(!V2)[^\r]*")
-
-
-def _redact_auth(frame: str) -> str:
-    """Redact the remote key in an auth (!V2) frame for safe logging."""
-    return _AUTH_REDACT_RE.sub(r"\1<redacted>", frame)
 
 
 @dataclass
@@ -135,19 +125,16 @@ class DMPProtocol:
 
         Raises:
             DMPProtocolError: If command cannot be encoded
+            DMPInvalidParameterError: If the account or the formatted command cannot form one
+                request frame (see ``pydmp.wire.framing.encode_request``)
         """
         try:
-            # Format command with parameters
             formatted_command = command.format(**kwargs)
-
-            # Build full message: @[ACCOUNT][COMMAND]\r
-            message = f"{MESSAGE_PREFIX}{self.account_number}{formatted_command}{MESSAGE_TERMINATOR}"
-
-            _LOGGER.debug("Encoded command: %s", _redact_auth(message.strip()))
-            return message.encode()
-
         except (KeyError, ValueError) as e:
             raise DMPProtocolError(f"Failed to encode command: {e}") from e
+        message = encode_request(self.account_number, formatted_command)
+        _LOGGER.debug("Encoded command: %s", redact(message.strip()))
+        return message
 
     def decode_response(
         self, response: bytes
@@ -179,7 +166,7 @@ class DMPProtocol:
             for i, line in enumerate(lines):
                 if not line:
                     continue
-                _LOGGER.debug(f"[resp line {i}] {line[:120]!r}")
+                _LOGGER.debug("[resp line %d] %r", i, redact(line)[:120])
 
             status_response = StatusResponse(areas={}, zones={})
             outputs_response = OutputsResponse(outputs={})

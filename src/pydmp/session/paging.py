@@ -40,6 +40,9 @@ class ResendWalk[T, K: Hashable]:
         resume: The key to step from when a page that does not end the walk has malformed records
             (``?WA``: ``ScanPage.resume``, the last readable ``aa``); ``None`` steps from the last new
             record instead. The default always returns ``None`` (``?WQ``).
+        end_on_repeat: Whether a page that is not an end page and has neither a new nor a malformed record
+            ends the walk (``?WQ``: done when nothing new comes back) or raises (``?WA``, whose only end
+            signal is ``*WA--``).
     """
 
     key: Callable[[T], K]
@@ -47,6 +50,7 @@ class ResendWalk[T, K: Hashable]:
     decode: Callable[[str], ScanPage[T]]
     max_pages: int
     resume: Callable[[ScanPage[T]], K | None] = field(default=_no_resume)
+    end_on_repeat: bool = True
 
 
 def _unended(body: str, max_pages: int) -> DMPInvalidResponseError:
@@ -68,13 +72,16 @@ def _next_key[T, K: Hashable](page: ScanPage[T], fresh: tuple[T, ...], walk: Res
 
     A page with malformed records steps from the walk's resume key (so a trailing bad row is not read
     twice), else from its last new record; any other page steps from its last new record and stops when
-    it has none.
+    it has none (or raises, for a walk that does not end on a repeat).
 
     Raises:
-        DMPInvalidResponseError: If the page has malformed records only and no key to resume from.
+        DMPInvalidResponseError: If the page has malformed records only and no key to resume from, or holds
+            only already-listed records in a walk that does not end on a repeat.
     """
     last = walk.key(fresh[-1]) if fresh else None
     if not page.skipped:
+        if last is None and not walk.end_on_repeat:
+            raise DMPInvalidResponseError("scan page repeated already-listed records")
         return last
     key = walk.resume(page)
     if key is None:
@@ -137,8 +144,8 @@ async def iter_resend_last[T, K: Hashable](
 ) -> AsyncIterator[ScanPage[T]]:
     """Walk a stateless query by re-sending it from the last record (``?WA<last+1>``, ``?WQ<last>``).
 
-    The walk stops after an end page, when ``walk.step`` returns ``None``, or on a page with neither a new
-    key nor a malformed record; a page with malformed records steps from ``walk.resume`` when it gives a
+    The walk stops after an end page, when ``walk.step`` returns ``None``, or (``walk.end_on_repeat``) on a
+    page with neither a new key nor a malformed record; a page with malformed records steps from ``walk.resume`` when it gives a
     key. The spec's cursor group, if any, is held for the whole walk.
 
     Args:
@@ -155,7 +162,8 @@ async def iter_resend_last[T, K: Hashable](
         DMPInvalidParameterError: If ``start`` or a stepped value is not valid for the field.
         DMPInvalidResponseError: If the walk does not end within ``walk.max_pages``, a reply is not this
             command's data, a page cannot be decoded, a page of malformed rows gives no key to resume from,
-            or a page without a new record steps to a repeat of the request just sent.
+            a page without a new record steps to a repeat of the request just sent, or a page of
+            already-listed records comes in a walk that does not end on a repeat.
         DMPCommandRejectedError: If the panel answers ``--``.
         DMPCommandNAKError: If the panel refuses a page.
         DMPConnectionError: If the session is closed or the connection fails.

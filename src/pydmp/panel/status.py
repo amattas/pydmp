@@ -46,10 +46,15 @@ def _resume_area(page: ScanPage[AreaInfo]) -> int | None:
 
 
 _AREA_WALK: Final = ResendWalk(
-    key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1, resume=_resume_area
+    key=_number,
+    step=_next_area,
+    decode=decode_wa_page,
+    max_pages=AREA_MAX + 1,
+    resume=_resume_area,
+    end_on_repeat=False,
 )
-"""Areas ``?WA<aa>``: ``?WA<last+1>`` from the page's last new area; a page with malformed rows steps from its
-last readable ``aa``, a page of already-listed rows ends the walk, and a step that repeats the request just
+"""Areas ``?WA<aa>``: ``?WA<last+1>`` from the page's last new area until ``*WA--``; a page with malformed rows
+steps from its last readable ``aa``, and a page of already-listed rows or a step that repeats the request just
 sent raises. The walk is bounded at 33 pages."""
 
 
@@ -143,8 +148,8 @@ class StatusMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
             DMPInvalidResponseError: If a reply cannot be decoded or answers another command, a ``?WA`` page
-                of malformed rows gives no area number to go on from, or a scan does not end within its page
-                bound (33 ``?WA`` pages, 200 ``?WB`` pages).
+                of malformed rows gives no area number to go on from, a ``?WA`` page lists only areas already
+                listed, or a scan does not end within its page bound (33 ``?WA`` pages, 200 ``?WB`` pages).
         """
         session = self._require_session()
         areas = await _collect(iter_resend_last(session, registry.AREA_STATUS, 1, _AREA_WALK), "?WA")

@@ -369,7 +369,7 @@ async def test_paging_rejects_misbuilt_scan(
 async def test_resend_last_walk_repeats_after_a_new_row(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     """A re-send-last walk (``?WQ<last selector>``) may repeat a request after a new row: the repeat's page
     holds only that row, so it ends the walk; only a repeat from a page without a new row raises."""
-    walk = replace(_AREA_WALK, step=lambda last: last)
+    walk = replace(_AREA_WALK, step=lambda last: last, end_on_repeat=True)
     fake_panel.script("?WA01", "*WA01N---A\x1e--")
     fake_panel.script("?WA01", "*WA01N---A\x1e--")
     assert connected_panel._session is not None

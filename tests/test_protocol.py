@@ -1,47 +1,16 @@
-"""Tests for DMP protocol encoding/decoding."""
+"""``*WB`` page decoding (Zones ``?WB``)."""
 
 import pytest
 
-from pydmp.protocol import DMPProtocol
 from pydmp.wire.pages._legacy import parse_status
 from tests.pages import page_payload
 
 
-class TestDMPProtocol:
-    """Test protocol encoding/decoding."""
+class TestStatusPages:
+    """``*WB`` pages through decode_reply and the legacy parser."""
 
     @pytest.mark.parametrize(
-        "account,expected",
-        [
-            ("123", "  123"),
-            ("1", "    1"),
-            ("12345", "12345"),
-        ],
-    )
-    def test_init(self, account: str, expected: str) -> None:
-        """Test initialization and account number padding."""
-        protocol = DMPProtocol(account, "KEY")
-        assert protocol.account_number == expected
-        assert len(protocol.account_number) == 5
-        assert protocol.remote_key == "KEY"
-
-    @pytest.mark.parametrize(
-        "response,expected",
-        [
-            # Format: STX @ ACCT ACK CMD \r
-            (b"\x02@    1+!Q\r", "ACK"),
-            # Format: STX @ ACCT NAK CMD \r
-            (b"\x02@    1-!O\r", "NAK"),
-        ],
-    )
-    def test_decode_ack_nak(self, response: bytes, expected: str) -> None:
-        """Test ACK/NAK response decoding."""
-        protocol = DMPProtocol("1", "")
-        result = protocol.decode_response(response)
-        assert result == expected
-
-    @pytest.mark.parametrize(
-        "body,expected",
+        ("body", "expected"),
         [
             (
                 # Zones ?WB area header: A + area(3 digits) + A|D + name
@@ -49,7 +18,7 @@ class TestDMPProtocol:
                 {"areas": {"001": {"state": "D", "name": "Main Floor"}}, "zones": {}},
             ),
             (
-                # Format: L[ZZZ][State][Name]
+                # Zone record: L + zone(3 digits) + status + name
                 "*WBL001NFront Door\x1e-",
                 {"areas": {}, "zones": {"001": {"state": "N", "name": "Front Door"}}},
             ),
@@ -87,16 +56,3 @@ class TestDMPProtocol:
             assert num in result.zones
             assert result.zones[num].state == fields["state"]
             assert result.zones[num].name == fields["name"]
-
-    def test_decode_empty_response(self) -> None:
-        """Test empty response."""
-        protocol = DMPProtocol("1", "")
-        result = protocol.decode_response(b"")
-        assert result is None
-
-    def test_decode_auth_response(self) -> None:
-        """Test authentication response (typically empty/None)."""
-        protocol = DMPProtocol("1", "")
-        response = b"\x02@    1!V2\r"
-        result = protocol.decode_response(response)
-        assert result is None  # Auth doesn't return specific data

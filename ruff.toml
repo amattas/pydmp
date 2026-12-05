@@ -51,10 +51,6 @@ convention = "google"
 "src/pydmp/zone.py" = ["ANN204", "G004", "TC006", "TRY301"]
 # baseline: PR 5
 "tests/test_entities.py" = ["FBT001", "PT006", "PT018", "TC006"]
-# baseline: PR 5
-"tests/test_protocol.py" = ["ERA001", "PT006"]
-# baseline: PR 5
-"tests/test_protocol_edges.py" = ["PT018"]
 # baseline: PR 6
 "src/pydmp/panel_sync.py" = ["ANN204", "ANN401", "PYI034", "PYI036"]
 # baseline: PR 6

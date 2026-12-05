@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
-from pydmp.sync._runner import LoopThread, shutdown
+from pydmp.sync._runner import LoopThread
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -109,17 +109,32 @@ def _close_during_run(runner: LoopThread) -> None:
     assert [type(exc) for exc in caught] == [DMPConnectionError]
 
 
-def _shutdown_releases_first(runner: LoopThread) -> None:
+def _close_releases_first(runner: LoopThread) -> None:
     released: list[threading.Thread] = []
 
     async def release() -> None:
         released.append(threading.current_thread())
         raise DMPConnectionError("already gone")  # a failed release still closes the runner
 
-    shutdown(runner, release)
-    shutdown(runner, release)  # idempotent: nothing left to release
+    runner.close(release=release)
+    runner.close(release=release)  # idempotent: nothing left to release
     assert released == [runner._thread]
     assert runner.closed
+
+
+def _close_releases_from_loop_thread(runner: LoopThread) -> None:
+    # A finalizer or callback on the loop thread cannot wait, yet the release still runs before the loop stops.
+    released: list[threading.Thread] = []
+
+    async def release() -> None:
+        released.append(threading.current_thread())
+
+    async def close_here() -> None:
+        runner.close(release=release)
+
+    runner.submit(close_here())
+    runner._thread.join(_WAIT)
+    assert released == [runner._thread]
 
 
 def _close_cancels_background(runner: LoopThread) -> None:
@@ -156,7 +171,8 @@ def runner() -> Iterator[LoopThread]:
         pytest.param(_timeout_cancels, id="timeout-cancels"),
         pytest.param(_after_close, id="after-close"),
         pytest.param(_close_during_run, id="close-during-run"),
-        pytest.param(_shutdown_releases_first, id="shutdown-releases-first"),
+        pytest.param(_close_releases_first, id="close-releases-first"),
+        pytest.param(_close_releases_from_loop_thread, id="close-releases-from-loop-thread"),
         pytest.param(_close_cancels_background, id="close-cancels-background"),
         pytest.param(_interpreter_exit, id="interpreter-exit"),
     ],

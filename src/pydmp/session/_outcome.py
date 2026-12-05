@@ -10,7 +10,6 @@ from ..exceptions import (
     DMPInvalidResponseError,
     DMPSessionExpiredError,
 )
-from ..wire import registry
 from ..wire.codes import ARM_REFUSALS
 from ..wire.replies import Ack, Data, Nak, Rejected, Reply, SessionClosed
 from ..wire.spec import CommandSpec
@@ -22,13 +21,13 @@ def check_reply(spec: CommandSpec, reply: Reply) -> None:
     """Raise unless ``reply`` can answer a request built from ``spec``.
 
     A ``-`` refusal may answer any command, except the faulted-zone arm refusals (``-CS``/``-CL``), which
-    answer only ``!C``.
+    answer only a spec that lists them in ``reply_codes`` (the arm).
 
     Raises:
         DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command,
             or an arm refusal answers anything but an arm.
     """
-    if isinstance(reply, Nak) and reply.code in ARM_REFUSALS and spec is not registry.ARM:
+    if isinstance(reply, Nak) and reply.code in ARM_REFUSALS and reply.code not in spec.reply_codes:
         raise DMPInvalidResponseError(f"{spec.name}: an arm refusal (-{reply.code}) that answers another command")
     if isinstance(reply, _ANY_COMMAND):
         return

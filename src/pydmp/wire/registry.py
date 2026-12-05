@@ -89,7 +89,7 @@ ARM: Final = CommandSpec(
     template="!C{areas},{bypass}{force}{instant}",
     fields=(_AREAS, Flag("bypass"), Flag("force"), Flag("instant")),
     expects=_ACK,
-    reply_codes=_codes("C", "CB", "CF"),
+    reply_codes=_codes("C", "CB", "CF", "CS", "CL"),
 )
 """Arm ``!C``: concatenated 2-digit areas, then all three flags."""
 DISARM: Final = CommandSpec(

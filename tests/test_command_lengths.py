@@ -1,74 +1,161 @@
-"""Tests to assert command payload formatting/lengths.
+"""Golden request frames: every registry spec renders the reference bytes (docs/protocol.md).
 
-These validate that encoded commands match the expected Serial 3
-wire format used by the panel: "@" + 5-char account + COMMAND + "\r".
-
-They also ensure fixed-width numeric fields (area=2, zone=3, output=3)
-are respected in example calls.
+A request is ``@`` + the account right-justified to 5 characters + the body + CR ("Framing"). The
+expected frames are written from the reference, never derived from the code under test. Rows name the
+registry constant as a string and resolve it in the test body, so a row for a spec a later PR adds is
+one failed row, not a collection error.
 """
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
-from pydmp.protocol import DMPProtocol
-
-
-def _prot() -> DMPProtocol:
-    # Account is left-padded to 5 chars
-    return DMPProtocol("1", "TESTKEY")
+from pydmp.wire import registry
+from pydmp.wire.framing import encode_request
 
 
 @pytest.mark.parametrize(
-    "cmd,kwargs,expected",
+    ("spec_name", "values", "expected"),
     [
-        # Authentication and disconnect / keep-alive
-        (DMPCommand.AUTH.value, {"key": "TESTKEY"}, "@    1!V2TESTKEY\r"),
-        (DMPCommand.DISCONNECT.value, {}, "@    1!V0\r"),
-        (DMPCommand.KEEP_ALIVE.value, {}, "@    1!H\r"),
-        # System info
-        (DMPCommand.GET_MAC.value, {}, "@    1?ZX1\r"),
-        (DMPCommand.GET_SOFTWARE_VERSION.value, {}, "@    1? \r"),
-        (DMPCommand.GET_SYSTEM_STATUS.value, {}, "@    1?WS\r"),
-        # Area status (2-digit area) and continuation
-        (DMPCommand.GET_AREA_STATUS.value, {"area": "01"}, "@    1?WA01\r"),
-        (DMPCommand.GET_AREA_STATUS_CONT.value, {}, "@    1?WA\r"),
-        # Output status (3-digit output) and continuation
-        (DMPCommand.GET_OUTPUT_STATUS.value, {"output": "001"}, "@    1?WQ001\r"),
-        (DMPCommand.GET_OUTPUT_STATUS_CONT.value, {}, "@    1?WQ\r"),
-        # Zone status initial (3-digit zone) and continuation
-        (DMPCommand.GET_ZONE_STATUS.value, {"zone": "001"}, "@    1?WB**Y001\r"),
-        (DMPCommand.GET_ZONE_STATUS_CONT.value, {}, "@    1?WB\r"),
-        # Area control: arm (2-digit area), with and without instant flag
-        (
-            DMPCommand.ARM.value,
-            {"area": "01", "bypass": "N", "force": "N", "instant": ""},
-            "@    1!C01,NN\r",
+        # Session commands
+        pytest.param(
+            "LOGIN",
+            {"key": "TESTKEY"},
+            b"@    1!V2TESTKEY \r",
+            id="login-pads-to-8 (Login !V2)",
         ),
-        (
-            DMPCommand.ARM.value,
-            {"area": "01", "bypass": "Y", "force": "N", "instant": "Y"},
-            "@    1!C01,YNY\r",
+        pytest.param(
+            "LOGIN",
+            {"key": "ABCD1234"},
+            b"@    1!V2ABCD1234\r",
+            id="login-exact-8 (Login !V2)",
         ),
-        # Multi-area: concatenate two-digit areas
-        (
-            DMPCommand.ARM.value,
-            {"area": "0102", "bypass": "N", "force": "N", "instant": ""},
-            "@    1!C0102,NN\r",
+        pytest.param(
+            "LOGIN",
+            {"key": " " * 16},
+            b"@    1!V2        \r",
+            id="login-blank-16-spaces (Login !V2)",
         ),
-        (DMPCommand.DISARM.value, {"area": "01"}, "@    1!O01\r"),
-        (DMPCommand.DISARM.value, {"area": "0102"}, "@    1!O0102\r"),
-        # Zone control (3-digit)
-        (DMPCommand.BYPASS_ZONE.value, {"zone": "001"}, "@    1!X001\r"),
-        (DMPCommand.RESTORE_ZONE.value, {"zone": "001"}, "@    1!Y001\r"),
-        (DMPCommand.SENSOR_RESET.value, {}, "@    1!E001\r"),
-        # Output control (3-digit + mode)
-        (DMPCommand.OUTPUT.value, {"output": "001", "mode": "S"}, "@    1!Q001S\r"),
+        pytest.param("LOGOUT", {}, b"@    1!V0\r", id="logout (Logout !V0)"),
+        pytest.param("KEEP_ALIVE", {}, b"@    1!H\r", id="keep-alive (Keep-alive !H)"),
+        # Status queries
+        pytest.param("VERSION", {}, b"@    1? \r", id="version (Version ? )"),
+        pytest.param("IDENTITY", {}, b"@    1?ZX1\r", id="identity (Identity ?ZX1)"),
+        pytest.param(
+            "SYSTEM_STATUS", {}, b"@    1?WS\r", id="system-status (System status ?WS)"
+        ),
+        pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
+        pytest.param(
+            "AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"
+        ),
+        pytest.param(
+            "AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"
+        ),
+        pytest.param(
+            "ZONE_SCAN_START",
+            {"start": 1},
+            b"@    1?WB**Y001\r",
+            id="zones-seed (Zones ?WB)",
+        ),
+        pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": 1},
+            b"@    1?WQ001\r",
+            id="outputs-001 (Outputs ?WQ<sss>)",
+        ),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": "D01"},
+            b"@    1?WQD01\r",
+            id="outputs-door (Outputs ?WQ<sss>)",
+        ),
+        # Control commands
+        pytest.param(
+            "ARM",
+            {"areas": [1], "bypass": False, "force": False, "instant": False},
+            b"@    1!C01,NNN\r",
+            id="arm-refuse (Arm !C)",
+        ),
+        pytest.param(
+            "ARM",
+            {"areas": [1], "bypass": True, "force": False, "instant": True},
+            b"@    1!C01,YNY\r",
+            id="arm-bypass-instant (Arm !C)",
+        ),
+        pytest.param(
+            "ARM",
+            {"areas": [1, 2], "bypass": False, "force": False, "instant": False},
+            b"@    1!C0102,NNN\r",
+            id="arm-two-areas (Arm !C)",
+        ),
+        pytest.param(
+            "ARM",
+            {"areas": [32], "bypass": False, "force": True, "instant": False},
+            b"@    1!C32,NYN\r",
+            id="arm-area-32-force (Arm !C)",
+        ),
+        pytest.param(
+            "DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"
+        ),
+        pytest.param(
+            "DISARM",
+            {"areas": [1, 2]},
+            b"@    1!O0102\r",
+            id="disarm-two-areas (Disarm !O)",
+        ),
+        pytest.param(
+            "BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"
+        ),
+        pytest.param(
+            "RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": 1, "mode": "S"},
+            b"@    1!Q001S\r",
+            id="output-steady (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "D01", "mode": "S"},
+            b"@    1!QD01S\r",
+            id="output-door (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "F20", "mode": "P"},
+            b"@    1!QF20P\r",
+            id="output-favorite-20 (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": 450, "mode": "T"},
+            b"@    1!Q450T\r",
+            id="output-wireless (Outputs !Q)",
+        ),
+        pytest.param(
+            "SENSOR_RESET",
+            {"selector": "001"},
+            b"@    1!E001\r",
+            id="sensor-reset (Sensor reset !E001)",
+        ),
+        # User codes and profiles
+        pytest.param(
+            "USER_CODES",
+            {"user": 9999},
+            b"@    1?P=9999\r",
+            id="user-codes-9999 (?P=<NNNN>)",
+        ),
+        pytest.param(
+            "USER_PROFILES",
+            {"profile": 100},
+            b"@    1?U100\r",
+            id="profiles-100 (?U<NNN>)",
+        ),
     ],
 )
-def test_command_payloads_and_lengths(cmd: str, kwargs: dict[str, str], expected: str) -> None:
-    protocol = _prot()
-    encoded = protocol.encode_command(cmd, **kwargs)
-    assert encoded.decode("utf-8") == expected
-    # Verify framing: starts with '@', has 5-char account and ends with CR
-    assert expected.startswith("@") and expected.endswith("\r")
-    assert expected[1:6] == "    1"
+def test_command_payloads_and_lengths(
+    spec_name: str, values: dict[str, object], expected: bytes
+) -> None:
+    request = getattr(registry, spec_name).build(**values)
+    assert encode_request("1", request.body) == expected
+    assert "body=" not in repr(request)

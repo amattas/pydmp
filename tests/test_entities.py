@@ -36,28 +36,28 @@ class _FakePanel:
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "valid_number", "invalid_number", "letter", "state", "initial", "changed"),
+    ("entity_cls", "valid_number", "letters", "state", "initial"),
     [
-        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet.
-        (Area, 1, 0, "A", AreaState.ARMED, None, "D"),
-        (Zone, 5, 0, "X", ZoneState.BYPASSED, None, "N"),
-        (Output, 12, 0, "X", "X", "unknown", "O"),
+        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet. Each row reads
+        # its first letter, then changes to the second.
+        (Area, 1, ("A", "D"), AreaState.ARMED, None),
+        (Zone, 5, ("X", "N"), ZoneState.BYPASSED, None),
+        (Output, 12, ("X", "O"), "X", "unknown"),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
     entity_cls: EntityClass,
     valid_number: int,
-    invalid_number: int,
     *,
-    letter: str,
+    letters: tuple[str, str],
     state: str,
     initial: str | None,
-    changed: str,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     p = cast_panel(_FakePanel())
+    letter, changed = letters
     with pytest.raises(DMPInvalidParameterError):
-        entity_cls(p, invalid_number)
+        entity_cls(p, 0)
     if entity_cls is Area:
         # Panel prerequisites and limits: up to 32 areas (XR550).
         assert Area(p, 32).number == 32

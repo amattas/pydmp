@@ -12,7 +12,15 @@ from ...crypto import row_seed, xor_secret_block
 from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserCode
-from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, NumberedPage, RowLayout
+from ..layouts import (
+    NEWEST_VERIFIED_LEVEL,
+    FieldSpec,
+    LayoutTable,
+    NumberedPage,
+    RowLayout,
+    decode_fixed_row,
+    decode_numbered_page,
+)
 from ..replies import Data
 
 _PIN_DIGITS: Final = 6
@@ -131,11 +139,25 @@ def decode_user_row(row: str, *, level: FirmwareLevel, account: int, key_term: i
 
 
 def decode_user_page(data: Data, *, level: FirmwareLevel, account: int, key_term: int) -> NumberedPage[UserCode]:
-    """Decode one ``*P=`` page (red stub: every chunk is a row).
+    """Decode one ``*P=`` reply: 0-2 rows and the ``----`` fill.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout (once per page).
+        account: The panel account number.
+        key_term: :func:`pydmp.crypto.key_term` of the session's key.
+
+    Returns:
+        The page; a malformed row is counted in ``skipped`` and its number still sets ``last_number``.
 
     Raises:
-        DMPInvalidResponseError: If a row is malformed.
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``*P=`` page ending in ``----``.
     """
-    rows = [row for row in data.payload.split("\x1e") if row]
-    users = tuple(decode_user_row(row, level=level, account=account, key_term=key_term) for row in rows)
-    return NumberedPage(records=users, last_number=users[-1].number if users else None)
+    layout = USER_ROWS.select(level)
+    return decode_numbered_page(
+        data,
+        "P=",
+        number_width=4,
+        decode=lambda row: _user(decode_fixed_row(row, layout), account, key_term),
+    )

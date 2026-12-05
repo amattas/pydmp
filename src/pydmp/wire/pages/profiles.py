@@ -11,7 +11,15 @@ from typing import Final
 from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserProfile
-from ..layouts import NEWEST_VERIFIED_LEVEL, FieldSpec, LayoutTable, NumberedPage, RowLayout
+from ..layouts import (
+    NEWEST_VERIFIED_LEVEL,
+    FieldSpec,
+    LayoutTable,
+    NumberedPage,
+    RowLayout,
+    decode_fixed_row,
+    decode_numbered_page,
+)
 from ..replies import Data
 
 _HEX: Final = frozenset("0123456789ABCDEF")
@@ -167,11 +175,23 @@ def decode_profile_row(row: str, *, level: FirmwareLevel) -> UserProfile:
 
 
 def decode_profile_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[UserProfile]:
-    """Decode one ``*U`` page (red stub: every chunk is a row).
+    """Decode one ``*U`` reply: 0-2 rows and the ``----`` fill.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout (once per page).
+
+    Returns:
+        The page; a malformed row is counted in ``skipped`` and its number still sets ``last_number``.
 
     Raises:
-        DMPInvalidResponseError: If a row is malformed.
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``*U`` page ending in ``----``.
     """
-    rows = [row for row in data.payload.split("\x1e") if row]
-    profiles = tuple(decode_profile_row(row, level=level) for row in rows)
-    return NumberedPage(records=profiles, last_number=profiles[-1].number if profiles else None)
+    layout = PROFILE_ROWS.select(level)
+    return decode_numbered_page(
+        data,
+        "U",
+        number_width=3,
+        decode=lambda row: _profile(decode_fixed_row(row, layout)),
+    )

@@ -1,0 +1,126 @@
+"""The allow-list: every command pydmp may send, one frozen :class:`CommandSpec` each.
+
+Each spec cites its docs/protocol.md section. Nothing outside this module describes a sendable body;
+commands the reference lists under "Do not send" or "Not for general use" have no spec, so they cannot
+be built.
+"""
+
+from typing import Final
+
+from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
+from .spec import CommandSpec, CursorGroup
+
+_AREAS: Final = AreaList()
+_ZONE: Final = Digits("zone", 3, 1, 999)
+
+# Session commands
+LOGIN: Final = CommandSpec(
+    name="login", template="!V2{key}", fields=(Key8(),), sensitive=True
+)
+"""Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
+LOGOUT: Final = CommandSpec(name="logout", template="!V0")
+"""Logout ``!V0``."""
+KEEP_ALIVE: Final = CommandSpec(name="keep_alive", template="!H")
+"""Keep-alive ``!H``."""
+
+# Status queries
+VERSION: Final = CommandSpec(name="version", template="? ")
+"""Version ``? ``."""
+IDENTITY: Final = CommandSpec(name="identity", template="?ZX1")
+"""Identity ``?ZX1``."""
+SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS")
+"""System status ``?WS``."""
+INVENTORY: Final = CommandSpec(
+    name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0
+)
+"""Inventory ``?WX``: slow, needs a long timeout; shares the ``?WA``/``?WB`` cursor ("Session")."""
+AREA_STATUS: Final = CommandSpec(
+    name="area_status",
+    template="?WA{area}",
+    fields=(Digits("area", 2, 1, AREA_MAX),),
+    cursor=CursorGroup.STATUS,
+)
+"""Areas ``?WA<aa>``: 2-digit start area; there is no bare continuation."""
+ZONE_SCAN_START: Final = CommandSpec(
+    name="zone_scan_start",
+    template="?WB**Y{start}",
+    fields=(Digits("start", 3, 1, 999),),
+    cursor=CursorGroup.STATUS,
+)
+"""Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
+ZONE_SCAN_NEXT: Final = CommandSpec(
+    name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS
+)
+"""Zones ``?WB`` bare continuation."""
+OUTPUT_STATUS: Final = CommandSpec(
+    name="output_status",
+    template="?WQ{output}",
+    fields=(OutputSelector(favorites=False),),
+)
+"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door."""
+
+# Control commands
+ARM: Final = CommandSpec(
+    name="arm",
+    template="!C{areas},{bypass}{force}{instant}",
+    fields=(_AREAS, Flag("bypass"), Flag("force"), Flag("instant")),
+)
+"""Arm ``!C``: concatenated 2-digit areas, then all three flags."""
+DISARM: Final = CommandSpec(name="disarm", template="!O{areas}", fields=(_AREAS,))
+"""Disarm ``!O``: the trailing comma is optional and not sent."""
+BYPASS_ZONE: Final = CommandSpec(
+    name="bypass_zone", template="!X{zone}", fields=(_ZONE,)
+)
+"""Zone bypass ``!X<ZZZ>``."""
+RESTORE_ZONE: Final = CommandSpec(
+    name="restore_zone", template="!Y{zone}", fields=(_ZONE,)
+)
+"""Zone reset ``!Y<ZZZ>``."""
+SET_OUTPUT: Final = CommandSpec(
+    name="set_output",
+    template="!Q{output}{mode}",
+    fields=(OutputSelector(favorites=True), Choice("mode", frozenset("OSPMT"))),
+)
+"""Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
+SENSOR_RESET: Final = CommandSpec(
+    name="sensor_reset",
+    template="!E{selector}",
+    fields=(Choice("selector", frozenset({"001"})),),
+)
+"""Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
+
+# User codes and profiles
+USER_CODES: Final = CommandSpec(
+    name="user_codes",
+    template="?P={user}",
+    fields=(Digits("user", 4, 0, 9999),),
+    sensitive=True,
+)
+"""``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
+USER_PROFILES: Final = CommandSpec(
+    name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),)
+)
+"""``?U<NNN>`` profiles; never send above 100."""
+
+ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
+    LOGIN,
+    LOGOUT,
+    KEEP_ALIVE,
+    VERSION,
+    IDENTITY,
+    SYSTEM_STATUS,
+    INVENTORY,
+    AREA_STATUS,
+    ZONE_SCAN_START,
+    ZONE_SCAN_NEXT,
+    OUTPUT_STATUS,
+    ARM,
+    DISARM,
+    BYPASS_ZONE,
+    RESTORE_ZONE,
+    SET_OUTPUT,
+    SENSOR_RESET,
+    USER_CODES,
+    USER_PROFILES,
+)
+"""Every spec above; a request whose spec is not one of these is never sent."""

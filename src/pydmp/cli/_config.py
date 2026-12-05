@@ -25,6 +25,11 @@ class ConfigError(ValueError):
     """The CLI configuration file cannot be read, parsed or understood."""
 
 
+def config_not_found(path: Path) -> str:
+    """Return the message for a configuration file that does not exist at ``path``."""
+    return f"Config file not found: {path}"
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class PanelSettings:
     """Connection settings for one panel; the remote key never appears in ``repr``."""
@@ -54,7 +59,7 @@ def load_settings(path: Path) -> PanelSettings:
         with path.open(encoding="utf-8") as stream:
             raw: object = yaml.safe_load(stream)
     except FileNotFoundError:
-        raise ConfigError(f"Config file not found: {path}") from None
+        raise ConfigError(config_not_found(path)) from None
     except (OSError, UnicodeDecodeError) as exc:
         raise ConfigError(f"Cannot read config file: {path} ({type(exc).__name__})") from None
     except yaml.YAMLError as exc:
@@ -84,16 +89,27 @@ def _normalize_config(raw: object) -> PanelSettings | None:
 def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
     """Build the settings; a missing or empty ``host``/``account`` is an unknown shape, an empty key is blank."""
     host, account, remote_key = mapping.get("host"), mapping.get("account"), mapping.get("remote_key")
-    if host is None or account is None:
+    if host is None or account is None or not str(host).strip() or not str(account).strip():
         return None
-    port = str(mapping.get("port", "")).strip()
     try:
         return PanelSettings(
             host=str(host),
             account=str(account),
             remote_key="" if remote_key is None else str(remote_key),
-            port=int(port) if port else DEFAULT_PORT,
+            port=_port(mapping.get("port")),
             timeout=float(str(mapping.get("timeout", DEFAULT_TIMEOUT))),
         )
     except ValueError:
         raise ConfigError(_INVALID_NUMBER) from None
+
+
+def _port(raw: object) -> int:
+    """Return the configured port: the default when absent or blank, an integral float as its integer.
+
+    Raises:
+        ValueError: ``raw`` is not an integer (a fraction, text or a boolean).
+    """
+    if isinstance(raw, float) and raw.is_integer():
+        return int(raw)
+    text = "" if raw is None else str(raw).strip()
+    return int(text) if text else DEFAULT_PORT

@@ -11,7 +11,7 @@ from typing import Concatenate
 import click
 
 from .. import DMPPanel
-from ._config import PanelSettings
+from ._config import PanelSettings, config_not_found
 from ._render import Reporter
 
 _LOG = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ async def _execute(
     _LOG.info("CLI: %s", name)
     settings = state.settings
     if settings is None:
-        out.fail(FileNotFoundError(f"Config file not found: {state.config_path}"))
+        out.fail(FileNotFoundError(config_not_found(state.config_path)))
     panel = DMPPanel(port=settings.port, timeout=settings.timeout)
     try:
         await panel.connect(settings.host, settings.account, settings.remote_key)

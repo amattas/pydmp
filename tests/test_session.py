@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,13 +11,14 @@ import pytest
 from pydmp.exceptions import (
     DMPConnectionError,
     DMPInvalidParameterError,
+    DMPSessionExpiredError,
     DMPTimeoutError,
 )
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.wire import registry
-from pydmp.wire.codes import AuthFailure
-from pydmp.wire.replies import LoginAccepted, LoginRefused
+from pydmp.wire.codes import AckCode, AuthFailure
+from pydmp.wire.replies import Ack, KeepAlive, LoginAccepted, LoginRefused
 from pydmp.wire.spec import CommandSpec
 
 if TYPE_CHECKING:
@@ -108,4 +110,74 @@ async def test_relogin_on_open_socket_sends_logout_first(panel_target: PanelTarg
         if panel_target.fake is not None:
             assert [frame[6:9] for frame in panel_target.fake.requests] == [b"!V2", b"!V0", b"!V2"]
     finally:
+        await session.close()
+
+
+_STRAY_P = "*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----"
+_IDLE_EXPIRY_WAIT = 95.0  # Framing/Session [bench] open item 2: the panel's idle timeout is 90 s
+_SENSOR_RESET = registry.SENSOR_RESET.build(selector="001")
+
+
+async def _stray_after_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    fake.script("!H", "*H", _STRAY_P)
+    with caplog.at_level(logging.WARNING, logger="pydmp"):
+        assert await session.request(registry.KEEP_ALIVE.build()) == KeepAlive()
+        assert await session.request(_SENSOR_RESET) == Ack(AckCode.E)
+    assert [record.levelno for record in caplog.records] == [logging.WARNING]
+    assert "Data" in caplog.text
+    assert "1A2B3C4D5E6F" not in caplog.text
+
+
+async def _late_keep_alive_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    del caplog
+    fake.script("!X001", "*H", "+X")
+    assert await session.request(registry.BYPASS_ZONE.build(zone=1)) == Ack(AckCode.X)
+
+
+async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    del caplog
+    fake.script("!E001", "+V")
+    with pytest.raises(DMPSessionExpiredError):
+        await session.request(_SENSOR_RESET)
+
+
+_SCRIPTED = {
+    "stray-after-reply": (_stray_after_reply, None),
+    "late-*H-while-pending": (_late_keep_alive_reply, None),
+    "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
+}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [*_SCRIPTED, pytest.param("idle-+V", marks=pytest.mark.bench), "idle-eof"],
+)
+async def test_unsolicited_frames(panel_target: PanelTarget, caplog: pytest.LogCaptureFixture, row: str) -> None:
+    # Framing/Session: one reader takes every frame; a frame no pending request can take is dropped (logged
+    # as kind and length only), and the panel's +V ends the session from any source, at once.
+    fake = panel_target.fake
+    session = Session(account=panel_target.account)
+    await session.open(panel_target.host, panel_target.port, timeout=2.0 if fake is not None else 5.0)
+    await session.login(panel_target.key)
+    closed = asyncio.ensure_future(session.wait_closed())
+    try:
+        if row in _SCRIPTED:
+            action, ends = _SCRIPTED[row]
+            assert fake is not None
+            await action(session, fake, caplog)
+            await asyncio.sleep(0)
+            assert (type(closed.result()) if closed.done() else None) is ends
+            return
+        sent = len(fake.requests) if fake is not None else 0
+        if fake is not None:
+            fake.drop() if row == "idle-eof" else fake.expire_session()
+        expected = DMPConnectionError if row == "idle-eof" else DMPSessionExpiredError
+        assert type(await asyncio.wait_for(closed, _IDLE_EXPIRY_WAIT)) is expected
+        with pytest.raises(expected):
+            await session.request(_SENSOR_RESET)
+        if fake is not None:
+            await asyncio.sleep(0.05)
+            assert len(fake.requests) == sent
+    finally:
+        closed.cancel()
         await session.close()

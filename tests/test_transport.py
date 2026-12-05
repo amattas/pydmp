@@ -17,6 +17,7 @@ from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer, Transport
 from pydmp.wire import registry
 from pydmp.wire.framing import MAX_FRAME_BYTES, encode_request
+from pydmp.wire.replies import KeepAlive
 
 from .fakes import FakeWriter, as_stream_writer
 
@@ -30,6 +31,12 @@ LOGIN = b"@    1!V2ABCD1234\r"
 H = b"@    1!H\r"
 
 
+async def _round_trip(transport: Transport, frame: bytes) -> bytes:
+    """Send one frame and read the next (the session's pump is the only reader in pydmp itself)."""
+    await transport.send(frame)
+    return await transport.read_frame()
+
+
 @pytest.mark.bench
 @pytest.mark.parametrize(
     "panel_target",
@@ -41,12 +48,16 @@ async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
     header = b"@ " + str(int(panel_target.account)).rjust(5).encode()
     transport = Transport(panel_target.host, panel_target.port, timeout=2.0)
     await transport.connect()
+
+    async def exchange(body: str) -> bytes:
+        return await _round_trip(transport, encode_request(panel_target.account, body))
+
     try:
-        login = await transport.exchange(encode_request(panel_target.account, "!V2" + panel_target.key.ljust(8)))
+        login = await exchange("!V2" + panel_target.key.ljust(8))
         assert login.startswith((header + b"+V0", header + b"+V1"))
         for _ in range(2):
-            assert await transport.exchange(encode_request(panel_target.account, "!H")) == header + b"*H"
-        assert await transport.exchange(encode_request(panel_target.account, "!V0")) == header + b"+V"
+            assert await exchange("!H") == header + b"*H"
+        assert await exchange("!V0") == header + b"+V"
     finally:
         await transport.disconnect()
 
@@ -62,29 +73,30 @@ async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
         pytest.param(
             "expire_session",
             b"@     1+V",
-            id="Framing/Session [bench] open items 1-2: bare +V is returned to the caller, socket closed",
+            id="Framing/Session [bench] open items 1-2: an unsolicited +V is read as a frame, socket stays open",
         ),
         pytest.param("never-connected", DMPConnectionError, id="never connected"),
     ],
 )
 async def test_exchange_failures(fake_panel: FakePanel, *, control: str, expected: type[Exception] | bytes) -> None:
-    # Fail closed: the socket is closed before raising, so a late reply is never read as the next answer.
+    # Fail closed: a failed send or read closes the socket before raising, so a late reply is never read.
     factory = _eof_after_login if control == "eof" else None
     transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2, connection_factory=factory)
     if control != "never-connected":
         await transport.connect()
-        await transport.exchange(LOGIN)
+        await _round_trip(transport, LOGIN)
     if control == "oversize":
         fake_panel.script("!H", "*" + "X" * MAX_FRAME_BYTES)
     elif control in {"hold", "drop", "expire_session"}:
         getattr(fake_panel, control)()
     if isinstance(expected, bytes):
-        assert await transport.exchange(H) == expected
+        assert await transport.read_frame() == expected
     else:
         with pytest.raises(expected) as exc_info:
-            await transport.exchange(H)
+            await _round_trip(transport, H)
         assert exc_info.type is expected
-    assert not transport.is_connected
+    assert transport.is_connected is isinstance(expected, bytes)
+    await transport.disconnect()
 
 
 class _RecordingPacer:
@@ -111,19 +123,21 @@ class _RecordingPacer:
     ],
 )
 async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool) -> None:
-    # The pacer runs once before each send, inside the wire lock; teardown asserts no pipelining.
+    # The pacer runs once before each send, inside the session's wire lock; teardown asserts no pipelining.
     pacer = _RecordingPacer(fake_panel)
-    async with Transport(fake_panel.host, fake_panel.port, timeout=1.0, pacer=pacer) as transport:
-        assert transport.is_connected
-        await transport.exchange(LOGIN)
-        if script:
-            fake_panel.script(*script)
-        if concurrent:
-            replies = list(await asyncio.gather(transport.exchange(H), transport.exchange(H)))
-        else:
-            replies = [await transport.exchange(H), await transport.exchange(H)]
-        assert replies == [b"@     1*H", b"@     1*H"]
-    assert not transport.is_connected
+    session = Session(account=fake_panel.scenario.account, pacer=pacer)
+    await session.open(fake_panel.host, fake_panel.port, timeout=1.0)
+    await session.login(fake_panel.scenario.key)
+    if script:
+        fake_panel.script(*script)
+    keep_alive = registry.KEEP_ALIVE.build()
+    if concurrent:
+        replies = list(await asyncio.gather(session.request(keep_alive), session.request(keep_alive)))
+    else:
+        replies = [await session.request(keep_alive), await session.request(keep_alive)]
+    assert replies == [KeepAlive(), KeepAlive()]
+    await session.close()
+    assert not session.is_connected
     assert pacer.seen == [0, 1, 2]
 
 

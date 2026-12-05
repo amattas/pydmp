@@ -1,0 +1,240 @@
+"""Frame-accurate asyncio TCP transport (docs/protocol.md "Framing").
+
+``Transport.exchange`` puts exactly one request on the wire under the wire lock, waits for one reply
+frame (read to CR, optional NUL skipped, STX resync) and releases the lock. Pacing and the connection
+are injectable. Every failure closes the socket before it is raised.
+"""
+
+import asyncio
+import contextlib
+import logging
+from collections import deque
+from collections.abc import Awaitable
+from typing import Final, Protocol, Self, final
+
+from ..const.protocol import DEFAULT_PORT, RATE_LIMIT_SECONDS
+from ..exceptions import DMPConnectionError, DMPTimeoutError
+from ..wire.framing import FrameReader
+from ..wire.redact import redact
+
+_LOGGER = logging.getLogger(__name__)
+_READ_SIZE: Final = 4096
+
+__all__ = ["DEFAULT_PORT", "RATE_LIMIT_SECONDS", "ConnectionFactory", "IntervalPacer", "Pacer", "Transport"]
+
+
+class Pacer(Protocol):
+    """Decides when the next request may go on the wire."""
+
+    async def wait_turn(self) -> None:
+        """Wait until the next request may be sent; called inside the wire lock, before each send."""
+
+
+@final
+class IntervalPacer:
+    """Keep at least ``interval`` seconds between the starts of consecutive sends."""
+
+    def __init__(self, interval: float) -> None:
+        """Create a pacer.
+
+        Args:
+            interval: Minimum send-to-send spacing in seconds; ``0`` disables pacing.
+        """
+        self._interval = interval
+        self._last: float | None = None
+
+    async def wait_turn(self) -> None:
+        """Sleep until ``interval`` has passed since the previous turn."""
+        loop = asyncio.get_running_loop()
+        if self._last is not None:
+            delay = self._last + self._interval - loop.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+        self._last = loop.time()
+
+
+class ConnectionFactory(Protocol):
+    """Opens the TCP stream; ``asyncio.open_connection`` by default."""
+
+    def __call__(self, host: str, port: int) -> Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+        """Open a connection to ``host:port``.
+
+        Args:
+            host: Panel host.
+            port: Panel port.
+
+        Returns:
+            An awaitable of the stream pair.
+        """
+        ...
+
+
+@final
+class Transport:
+    """One TCP connection to a panel, carrying one request at a time.
+
+    Attributes:
+        host: Panel host.
+        port: Panel port.
+        timeout: Default seconds to wait for a connection or a reply.
+    """
+
+    def __init__(
+        self,
+        host: str,
+        port: int = DEFAULT_PORT,
+        timeout: float = 10.0,
+        *,
+        pacer: Pacer | None = None,
+        connection_factory: ConnectionFactory | None = None,
+    ) -> None:
+        """Create a disconnected transport.
+
+        Args:
+            host: Panel host.
+            port: Panel port.
+            timeout: Default seconds to wait for a connection or a reply.
+            pacer: Send pacing; default ``IntervalPacer(RATE_LIMIT_SECONDS)`` (0.3 s), read when the
+                transport is built.
+            connection_factory: Opens the stream; default ``asyncio.open_connection``.
+        """
+        self.host = host
+        self.port = port
+        self.timeout = timeout
+        self._pacer: Pacer = pacer if pacer is not None else IntervalPacer(RATE_LIMIT_SECONDS)
+        self._open: ConnectionFactory = connection_factory or asyncio.open_connection
+        self._reader: asyncio.StreamReader | None = None
+        self._writer: asyncio.StreamWriter | None = None
+        self._frames = FrameReader()
+        self._pending: deque[bytes] = deque()
+        self._wire_lock = asyncio.Lock()
+
+    @property
+    def is_connected(self) -> bool:
+        """Whether the socket is open (it closes itself on any exchange failure)."""
+        return self._writer is not None and not self._writer.is_closing()
+
+    async def connect(self) -> None:
+        """Open the connection; a no-op when already connected.
+
+        Raises:
+            DMPTimeoutError: If the connection is not established within ``timeout``.
+            DMPConnectionError: If the connection fails.
+        """
+        if self.is_connected:
+            return
+        try:
+            reader, writer = await asyncio.wait_for(self._open(self.host, self.port), self.timeout)
+        except TimeoutError as exc:
+            raise DMPTimeoutError(f"Connection timeout to {self.host}:{self.port}") from exc
+        except OSError as exc:
+            raise DMPConnectionError(f"Failed to connect to {self.host}:{self.port}: {exc}") from exc
+        self._reader, self._writer = reader, writer
+        self._frames = FrameReader()
+        self._pending.clear()
+        _LOGGER.info("Transport connected to %s:%s", self.host, self.port)
+
+    async def disconnect(self) -> None:
+        """Close the connection; a no-op when not connected."""
+        writer = self._writer
+        if writer is None:
+            return
+        self._close(writer)
+        with contextlib.suppress(OSError):
+            await writer.wait_closed()
+        _LOGGER.info("Transport disconnected")
+
+    async def exchange(self, request: bytes, *, timeout: float | None = None) -> bytes:  # noqa: ASYNC109 - per-call reply timeout
+        """Send one request frame and return the next reply frame.
+
+        Holds the wire lock from pacing to the reply, so concurrent callers never pipeline. The reply
+        is the next frame on the wire: an unsolicited frame (the ``+V`` of an idle-expired session)
+        is returned as if it answered ``request``; handling it is the session's job.
+
+        Args:
+            request: One encoded request (``pydmp.wire.framing.encode_request``).
+            timeout: Seconds to wait for the reply; default ``self.timeout``.
+
+        Returns:
+            The frame between STX and CR, e.g. ``b"@     1*H"``.
+
+        Raises:
+            DMPConnectionError: If not connected, the panel closed the socket or the socket failed.
+            DMPTimeoutError: If no complete frame arrives within the timeout.
+            DMPInvalidResponseError: If a reply frame is longer than ``MAX_FRAME_BYTES``.
+        """
+        async with self._wire_lock:
+            reader, writer = self._reader, self._writer
+            if reader is None or writer is None:
+                raise DMPConnectionError("Not connected to panel")
+            await self._pacer.wait_turn()
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug(">>> %r", redact(request))
+            try:
+                return await asyncio.wait_for(
+                    self._round_trip(reader, writer, request), self.timeout if timeout is None else timeout
+                )
+            except TimeoutError as exc:
+                self._close(writer)
+                raise DMPTimeoutError("No reply from panel within the timeout") from exc
+            except OSError as exc:
+                self._close(writer)
+                raise DMPConnectionError(f"Connection to panel failed: {exc}") from exc
+            except BaseException:
+                self._close(writer)
+                raise
+
+    async def send_and_receive(self, data: bytes) -> bytes:
+        """Return ``STX + exchange(data) + CR`` for the 1.x decoder (removed later in 2.0).
+
+        Args:
+            data: One encoded request.
+
+        Returns:
+            The reply frame with its STX and CR restored (the optional NUL is dropped).
+
+        Raises:
+            DMPConnectionError: As for :meth:`exchange`.
+            DMPTimeoutError: As for :meth:`exchange`.
+            DMPInvalidResponseError: As for :meth:`exchange`.
+        """
+        return b"\x02" + await self.exchange(data) + b"\r"
+
+    async def __aenter__(self) -> Self:
+        """Connect.
+
+        Returns:
+            The connected transport.
+
+        Raises:
+            DMPConnectionError: As for :meth:`connect`.
+        """
+        await self.connect()
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Disconnect."""
+        await self.disconnect()
+
+    async def _round_trip(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, request: bytes) -> bytes:
+        writer.write(request)
+        await writer.drain()
+        while not self._pending:
+            chunk = await reader.read(_READ_SIZE)
+            if not chunk:
+                raise DMPConnectionError("Panel closed the connection")
+            nuls = self._frames.nuls_skipped
+            frames = self._frames.feed(chunk)
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                for frame in frames:
+                    _LOGGER.debug("<<< %r (nul=%s)", redact(frame), self._frames.nuls_skipped > nuls)
+            self._pending.extend(frames)
+        return self._pending.popleft()
+
+    def _close(self, writer: asyncio.StreamWriter) -> None:
+        """Close ``writer`` and forget its state if it is still the current connection."""
+        writer.close()
+        if self._writer is writer:
+            self._reader = self._writer = None
+            self._frames = FrameReader()
+            self._pending.clear()

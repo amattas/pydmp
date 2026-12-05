@@ -4,17 +4,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 import pytest
 
 from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
 from pydmp.session.transport import Transport
-from pydmp.testing import FakePanel
 from pydmp.transport import DMPTransport
 from pydmp.wire.framing import MAX_FRAME_BYTES, encode_request
 
-from .bench import PanelTarget
 from .fakes import FakeWriter, as_stream_writer
+
+if TYPE_CHECKING:
+    from pydmp.session.transport import ConnectionFactory
+    from pydmp.testing import FakePanel
+
+    from .bench import PanelTarget
 
 LOGIN = b"@    1!V2ABCD1234\r"
 H = b"@    1!H\r"
@@ -23,10 +28,7 @@ H = b"@    1!H\r"
 @pytest.mark.bench
 @pytest.mark.parametrize(
     ("panel_target", "shim"),
-    [
-        pytest.param({"nul": True}, True, id="nul-on"),
-        pytest.param({"nul": False}, False, id="nul-off"),
-    ],
+    [pytest.param({"nul": True}, True, id="nul-on"), pytest.param({"nul": False}, False, id="nul-off")],
     indirect=["panel_target"],
 )
 async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> None:  # noqa: FBT001
@@ -49,6 +51,7 @@ async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> Non
         await transport.disconnect()
 
 
+@pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     ("control", "expected"),
     [
@@ -57,12 +60,7 @@ async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> Non
         pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
     ],
 )
-async def test_exchange_failures(
-    fake_panel: FakePanel,
-    rate_limit_off: None,
-    control: str,
-    expected: type[Exception],
-) -> None:
+async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: type[Exception]) -> None:
     # Fail closed: the socket is closed before raising, so a late reply is never read as the next answer.
     transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2)
     await transport.connect()
@@ -98,16 +96,10 @@ async def _refuse(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.S
 
 @pytest.mark.parametrize(
     ("factory", "expected"),
-    [
-        pytest.param(_hang, DMPTimeoutError, id="hangs"),
-        pytest.param(_refuse, DMPConnectionError, id="oserror"),
-    ],
+    [pytest.param(_hang, DMPTimeoutError, id="hangs"), pytest.param(_refuse, DMPConnectionError, id="oserror")],
 )
-async def test_transport_connect_failures(
-    factory: object,
-    expected: type[Exception],
-) -> None:
-    transport = Transport("h", 1, timeout=0.05, connection_factory=factory)  # type: ignore[arg-type]
+async def test_transport_connect_failures(factory: ConnectionFactory, expected: type[Exception]) -> None:
+    transport = Transport("h", 1, timeout=0.05, connection_factory=factory)
     with pytest.raises(expected) as exc_info:
         await transport.connect()
     assert exc_info.type is expected
@@ -132,6 +124,7 @@ class _SplitReader(asyncio.StreamReader):
 P_REPLY = b"\x02@     1*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----\r\x00"
 
 
+@pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     ("pieces", "secret", "marker"),
     [
@@ -142,8 +135,8 @@ P_REPLY = b"\x02@     1*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000A
 )
 async def test_transport_debug_log_redacts(
     fake_panel: FakePanel,
-    rate_limit_off: None,
     caplog: pytest.LogCaptureFixture,
+    *,
     pieces: list[bytes] | None,
     secret: str,
     marker: str,

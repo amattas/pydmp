@@ -8,13 +8,14 @@ alone never drives the real panel.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from pydmp.testing import FakePanel
 
 BENCH_ENV = ("PYDMP_BENCH_HOST", "PYDMP_BENCH_ACCOUNT", "PYDMP_BENCH_KEY")

@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from .bench import PanelTarget, select_bench_target
 from .fakes import FakeReader, FakeWriter, MinimalPanel, frame_with_header, install_fake_transport, make_user_code
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
+
     from pydmp.testing import FakePanel, Scenario
 
 __all__ = ["FakeReader", "FakeWriter", "MinimalPanel", "frame_with_header", "install_fake_transport", "make_user_code"]

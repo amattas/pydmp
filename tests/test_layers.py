@@ -95,6 +95,7 @@ LEGACY_MODULES: Final[dict[str, int]] = {
     "pydmp.transport": 5,
     "pydmp.transport_sync": 6,
     "pydmp.user": 12,
+    "pydmp.wire.pages._legacy": 12,
     "pydmp.zone": 5,
 }
 

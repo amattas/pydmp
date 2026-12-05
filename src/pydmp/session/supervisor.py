@@ -108,10 +108,7 @@ class PanelSupervisor:
             DMPConnectionError: If the connection fails (availability ``UNAVAILABLE``).
             DMPError: Any other panel error from ``connect`` (availability ``UNAVAILABLE``).
         """
-        self._stopping, self._restarting = (
-            False,
-            True,
-        )  # mute the loss the cancelled reconnect's keep-alive reports
+        self._stopping, self._restarting = False, True  # mute the loss the cancelled reconnect's keep-alive reports
         await self._cancel_reconnect()
         if not self._panel.is_connected:  # stops (and waits for) that keep-alive before connecting again
             await self._panel.disconnect()
@@ -226,7 +223,7 @@ class PanelSupervisor:
             await run_resync(self._resync)
         lost = self._lost_again
         if not self._stopping and (lost is not None or not self._panel.is_connected):
-            raise (lost if isinstance(lost, DMPError) else DMPConnectionError("Connection lost during resync"))
+            raise lost if isinstance(lost, DMPError) else DMPConnectionError("Connection lost during resync")
 
     async def _set(self, availability: Availability, error: DMPError | None) -> None:
         if not self._stopping or availability is Availability.STOPPED:  # else stop() ran inside resync

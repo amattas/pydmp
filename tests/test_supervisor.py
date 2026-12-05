@@ -10,12 +10,7 @@ import pytest
 
 from pydmp.exceptions import DMPAuthenticationError, DMPError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from pydmp.session.supervisor import (
-    Availability,
-    Backoff,
-    PanelCredentials,
-    PanelSupervisor,
-)
+from pydmp.session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from pydmp.wire.codes import AuthFailure
 
 from .fakes import ManualClock
@@ -26,12 +21,7 @@ if TYPE_CHECKING:
     from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
 
-A, U, F, S = (
-    Availability.AVAILABLE,
-    Availability.UNAVAILABLE,
-    Availability.AUTH_FAILED,
-    Availability.STOPPED,
-)
+A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH_FAILED, Availability.STOPPED
 
 
 @dataclass(frozen=True)
@@ -66,14 +56,7 @@ ROWS = {
     "stop-during-start": Row("none", (), fault="stop-in-connect"),  # never leaves STOPPED
     "restart-mid-backoff": Row("restart", (A, U, A, U), (10.0, 10.0), logins=2),
     # start() again (refused -VB) while the reconnect's resync waits for a reply: nothing reconnects after it.
-    "restart-in-resync": Row(
-        "restart-in-resync",
-        (A, U),
-        (10.0,),
-        resyncs=1,
-        logins=3,
-        fault="block-in-resync",
-    ),
+    "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
 }
 
 
@@ -178,12 +161,7 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
     await _trigger(supervisor, observer, clock)
     await _until(lambda: tuple(observer.states) == row.states and observer.resyncs == row.resyncs)
     await asyncio.sleep(0.05)  # nothing further happens
-    assert (
-        tuple(observer.states),
-        tuple(clock.sleeps),
-        observer.resyncs,
-        _logins(fake_panel),
-    ) == (
+    assert (tuple(observer.states), tuple(clock.sleeps), observer.resyncs, _logins(fake_panel)) == (
         row.states,
         row.sleeps,
         row.resyncs,

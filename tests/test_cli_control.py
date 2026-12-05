@@ -225,6 +225,14 @@ def test_cli_set_output(
         ),
         # Outputs !Q: alarm silence is !Q000O.
         pytest.param(["silence-alarm"], ("!Q000O", "+Q"), 0, {"ok": True, "action": "silence-alarm"}, id="silence"),
+        # toggle reads the outputs first (?WQ, skipped below): output 001 reads back O, so it turns on.
+        pytest.param(
+            ["set-output", "1", "toggle"],
+            ("!Q001S", "+Q"),
+            0,
+            {"ok": True, "action": "output", "output": "001", "mode": "toggle"},
+            id="set-output-toggle-reads-first",
+        ),
     ],
 )
 def test_cli_control_over_fake(
@@ -242,7 +250,8 @@ def test_cli_control_over_fake(
     as_json = isinstance(expected, dict)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
     assert res.exit_code == exit_code, res.output
-    assert fake_panel.requests[1][6:-1] == script[0].encode()
+    bodies = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] != b"?WQ"]
+    assert bodies[0] == script[0].encode()
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:

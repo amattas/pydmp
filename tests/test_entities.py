@@ -65,14 +65,15 @@ async def test_entity_constructor_validation_and_state_updates(
     e.update_state(letter, name="Updated")
     assert (e.name, e.state) == ("Updated", state)
 
+    # All three refuse a letter the panel never sends.
+    with pytest.raises(DMPInvalidParameterError):
+        e.update_state("Q")
     if entity_cls is Output:
         # Output has no get_state()/refresh hook; verify its selector instead (Outputs !Q: 3 digits).
         assert (cast("Output", e).selector, cast("Output", e).number) == ("012", 12)
         return
 
-    # Area and Zone refuse a letter the panel never sends, and get_state() triggers panel.refresh().
-    with pytest.raises(DMPInvalidParameterError):
-        e.update_state("Q")
+    # get_state() triggers panel.refresh().
     raw_panel = _FakePanel()
     e2 = entity_cls(cast_panel(raw_panel), valid_number, name="Orig2")
     await cast("Area | Zone", e2).get_state()
@@ -116,24 +117,39 @@ async def test_output_toggle(
 
 
 @pytest.mark.parametrize(
-    ("mode", "expected_state"),
+    ("mode", "expected_state", "call"),
     [
-        # Outputs !Q modes; the state is the ?WQ read-back letter, so momentary reads back O.
-        (OutputState.MOMENTARY, OutputState.OFF),
-        (OutputState.OFF, OutputState.OFF),
-        (OutputState.PULSE, OutputState.PULSE),
-        (OutputState.STEADY, OutputState.STEADY),
-        (OutputState.TEMPORAL, OutputState.TEMPORAL),
+        # Outputs !Q modes; the state is the ?WQ read-back letter, so momentary reads back O. The helpers
+        # (turn_off, pulse, turn_on, temporal) send their mode.
+        (OutputState.MOMENTARY, OutputState.OFF, None),
+        (OutputState.OFF, OutputState.OFF, "turn_off"),
+        (OutputState.PULSE, OutputState.PULSE, "pulse"),
+        (OutputState.STEADY, OutputState.STEADY, "turn_on"),
+        (OutputState.TEMPORAL, OutputState.TEMPORAL, "temporal"),
     ],
 )
 async def test_output_set_mode_mapping(
-    fake_panel: FakePanel, connected_panel: DMPPanel, mode: OutputState, expected_state: OutputState
+    fake_panel: FakePanel,
+    connected_panel: DMPPanel,
+    *,
+    mode: OutputState,
+    expected_state: OutputState,
+    call: str | None,
 ) -> None:
     fake_panel.script(f"!Q001{mode.value}", "+Q")
     o = Output(connected_panel, 1, "R1")
-    await o.set_mode(mode)
+    await (getattr(o, call)() if call else o.set_mode(mode))
     assert fake_panel.requests[1:] == (f"@    1!Q001{mode.value}\r".encode(),)
     assert o.state is expected_state
+    # is_on covers every active read-back letter (S, P, T); to_dict() rows carry the letter.
+    assert o.to_dict() == {
+        "selector": "001",
+        "number": 1,
+        "name": "R1",
+        "state": expected_state.value,
+        "is_on": expected_state is not OutputState.OFF,
+        "is_off": expected_state is OutputState.OFF,
+    }
 
 
 # ---------------------------------------------------------------------------

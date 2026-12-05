@@ -239,13 +239,16 @@ def _output(selector: str, name: str, state: OutputState) -> OutputInfo:
             id="empty_page (Outputs ?WQ<sss>: 0 rows + --- ends the walk)",
         ),
         pytest.param(
-            f"*WQ001ABOGUS{RS}002SGOOD{RS}---",
+            f"*WQ001ABOGUS{RS}F05SFAV{RS}000SX{RS}003MMOM{RS}002SGOOD{RS}---",
             ScanPage(
                 records=(_output("002", "GOOD", OutputState.STEADY),),
                 end=False,
-                skipped=1,
+                skipped=4,
             ),
-            id="bad_record_skipped (Outputs ?WQ<sss>: A is no output letter; the rest is kept)",
+            id=(
+                "bad_record_skipped (Outputs ?WQ<sss>: A is no output letter, F05 and 000 are no ?WQ selector, "
+                "M is a command-only mode; the rest is kept)"
+            ),
         ),
         pytest.param(
             f"*WQ001SSIREN{RS}",

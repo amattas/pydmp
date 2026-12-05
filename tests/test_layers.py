@@ -85,11 +85,9 @@ LAYERS: Final[tuple[Layer, ...]] = (
 LEGACY_MODULES: Final[dict[str, int]] = {
     "pydmp.panel.events": 10,
     "pydmp.panel.users": 12,
-    "pydmp.panel_sync": 6,
     "pydmp.profile": 12,
     "pydmp.status_parser": 10,
     "pydmp.status_server": 10,
-    "pydmp.transport_sync": 6,
     "pydmp.user": 12,
     "pydmp.wire.pages._legacy": 12,
 }

@@ -39,7 +39,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 - **`DMPPanel._send_command` is removed.** Test stubs that replaced it should run the panel against
   `pydmp.testing.FakePanel` instead (see "Panel Command Shim Removed").
 - **`DMPTransportSync.send_command` takes a `Request`.** Replace `send_command(DMPCommand.X.value,
-  **kwargs)` with `send_command(registry.X.build(**values))`.
+  **kwargs)` with `send_command(registry.X.build(**values))`. (`send_command` itself was replaced by
+  `request()` later in 2.0, see "Sync facade".)
 - **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N`. 1.x sent two
   flags, and the panel then read the CR as the third byte. Whether `N` and a missing flag behave the same
   is unconfirmed (**[bench]**, protocol open item 3).
@@ -65,7 +66,7 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    dataclasses). Send commands through `DMPPanel`; a refusal raises a `DMPCommandNAKError` subclass whose
    `code` (`NakCode`) and `text` replace `last_nak_detail`.
 2. **`DMPTransport` and `pydmp.transport` are removed.** Use `DMPPanel` (or `DMPTransportSync`, whose
-   `send_command` now returns a typed reply from `pydmp.wire.replies`, e.g. `KeepAlive()` for `!H`).
+   `request()` returns a typed reply from `pydmp.wire.replies`, e.g. `KeepAlive()` for `!H`).
 3. **`DMPAreaError`, `DMPZoneError` and `DMPOutputError` now derive from `DMPCommandNAKError`** and are raised
    only when the panel refuses a command. Connection failures during `Area`/`Zone`/`Output` commands now
    raise `DMPConnectionError` unwrapped. `arm_areas`/`disarm_areas` refusals raise `DMPAreaError`
@@ -100,6 +101,76 @@ an undecodable banner) now makes `connect()` raise `DMPConnectionError` (the dec
 `__cause__`; `+V` raises `DMPSessionExpiredError`) and close the connection, so a retry logs in again; 1.x
 counted it as a successful login. `DMPTransportSync.connect()` follows the same rule and, as in 1.x, does
 nothing when already connected.
+
+### Sync facade
+
+1. **`DMPTransportSync.send_command()` is removed.** Build a request from the command registry and call
+   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). A `?WA`, `?WB`
+   or `?WX` request holds the status cursor for that call only, as `send_command` did. The ignored
+   `encrypt_user_code` and `user_code` parameters are gone: no command carries a user code on a remote-key
+   session.
+2. **The modules `pydmp.panel_sync` and `pydmp.transport_sync` are removed.** Import `DMPPanelSync` and
+   `DMPTransportSync` from `pydmp` (or `pydmp.sync`).
+3. **The sync API runs on its own thread.** Each `DMPPanelSync`/`DMPTransportSync` owns a private event
+   loop on a daemon thread, so it now works inside a running event loop and keeps keep-alive running
+   between calls. Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync
+   object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread:
+   `DMPPanelSync.close()` also detaches status listeners and disconnects (`!V0`), and
+   `DMPTransportSync.close()` closes the connection without logging out. `DMPPanelSync.__init__` takes the
+   same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every `DMPPanel` method (`arm_areas`,
+   `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
+4. **Leaving a `with` block closes the sync object.** A `DMPPanelSync` or `DMPTransportSync` cannot be
+   reused after its `with` block (every call raises `DMPConnectionError`); create a new one. In 1.x the
+   block only disconnected. `DMPTransportSync.disconnect()` no longer hides a malformed logout reply: it
+   raises `DMPInvalidResponseError` after closing the connection.
+5. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
+   result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
+
+### Deprecated in 2.0, removed in 3.0
+
+These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
+your call that names the replacement. They are removed in 3.0. Run your code with
+`python -W error::DeprecationWarning` (or read pytest's warning summary) to find every use. Reading
+properties (`area.state`, `zone.is_bypassed`, `output.is_on`, …) is not deprecated: from 3.0 the same
+getters return `Area`, `Zone` and `Output`, which have the same properties.
+
+| 1.x (deprecated in 2.0) | Replacement | Removed in |
+|---|---|---|
+| `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
+| `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
+| `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
+| `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
+| `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
+| `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(n, "S")` | 3.0 |
+| `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(n, "O")` | 3.0 |
+| `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
+| `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
+| `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
+
+The `OutputSync` actions still update the output's local state as in 1.x. Their replacement,
+`DMPPanelSync.set_output()`, does not: call `update_output_status()` before reading `output.state` or
+`output.is_on` again.
+
+`AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
+warning per deprecated call:
+
+```python title="1.x"
+areas = panel.get_areas()
+areas[0].arm_sync()
+state = areas[0].get_state_sync()
+```
+
+The same steps without deprecated calls:
+
+```python
+panel.arm_areas([1])
+panel.update_status()
+state = panel.get_area(1).state
+```
 
 ## Removed Aliases
 

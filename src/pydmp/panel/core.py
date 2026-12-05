@@ -135,23 +135,25 @@ class _PanelCore:
         """Disconnect from panel.
 
         Always releases the active-connection registration and clears state, even when the connection has
-        already dropped, so a later ``connect()`` can succeed.
+        already dropped or the call is cancelled during the logout, so a later ``connect()`` can succeed.
         """
         if self._session is None and self._active_key is None:
             return
         _LOGGER.info("Disconnecting from panel")
         await self.stop_keepalive()
         session, self._session, self._crypto = self._session, None, None
-        if session is not None and session.is_connected:
-            try:
-                await session.logout()
-            except DMPError as e:
-                _LOGGER.debug("Panel disconnect send failed: %s", e)
-        if self._active_key is not None:
-            _ACTIVE_CONNECTIONS.discard(self._active_key)
-            self._active_key = None
-        if session is not None:
-            await session.close()
+        try:
+            if session is not None and session.is_connected:
+                try:
+                    await session.logout()
+                except DMPError as e:
+                    _LOGGER.debug("Panel disconnect send failed: %s", e)
+        finally:
+            if self._active_key is not None:
+                _ACTIVE_CONNECTIONS.discard(self._active_key)
+                self._active_key = None
+            if session is not None:
+                await session.close()
 
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
         """Start periodic keep-alive (``!H``) while connected.

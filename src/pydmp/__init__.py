@@ -21,9 +21,9 @@ Example (Sync):
     >>>
     >>> panel = DMPPanelSync()
     >>> panel.connect("192.168.1.100", "00001", "YOUR_KEY")
-    >>> areas = panel.get_areas()
-    >>> areas[0].arm_sync()
+    >>> panel.arm_areas([1])
     >>> panel.disconnect()
+    >>> panel.close()
 """
 
 from importlib.metadata import PackageNotFoundError
@@ -52,11 +52,11 @@ from .exceptions import (
 )
 from .model.results import ArmResult, FaultedZone
 from .panel import DMPPanel
-from .panel_sync import AreaSync, DMPPanelSync, OutputSync, ZoneSync
 from .session.transport import DEFAULT_PORT
 from .status_parser import ParsedEvent, parse_s3_message
 from .status_server import DMPStatusServer, S3Message
-from .transport_sync import DMPTransportSync
+from .sync import DMPPanelSync, DMPTransportSync
+from .sync._legacy import AreaSync, OutputSync, ZoneSync
 from .wire.codes import AuthFailure, NakCode
 
 

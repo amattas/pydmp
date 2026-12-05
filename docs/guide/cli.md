@@ -39,9 +39,11 @@ Print areas and zones separately.
 ### Arm/Disarm
 ```bash
 pydmp arm "1,2,3" [--bypass-faulted|-b] [--force-arm|-f] [--instant|-i/--no-instant] [--json|-j]
-pydmp disarm <AREA> [--json|-j]
+pydmp disarm "1,2" [--json|-j]
 ```
-`arm` accepts a comma-separated list of areas and sends a single `!C` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). `disarm` takes a single area and sends `!O`.
+`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
+
+Keep-alive and status-server attachment are library-only (`DMPPanel`/`DMPPanelSync.start_keepalive`, `attach_status_server`): each CLI command is a one-shot session. Use `pydmp listen` for realtime events.
 
 ### Zones
 ```bash

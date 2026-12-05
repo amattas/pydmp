@@ -37,14 +37,6 @@ convention = "google"
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
 # rewrites or deletes the file; new files get no entry.
-# baseline: PR 6
-"src/pydmp/panel_sync.py" = ["ANN204", "ANN401", "FBT001", "FBT002", "PYI034", "PYI036", "SLF001"]
-# baseline: PR 6
-"src/pydmp/transport_sync.py" = ["ANN204", "ANN401", "ARG002", "D102", "D105", "FBT001", "FBT002", "PLR0917", "PYI034", "PYI036"]
-# baseline: PR 6
-"tests/test_panel_sync.py" = ["FBT001", "FBT002", "PT018", "TC006"]
-# baseline: PR 6
-"tests/test_transport_sync.py" = ["FBT001", "FBT002", "PT018", "TC002"]
 # baseline: PR 7
 "tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
 # baseline: PR 8

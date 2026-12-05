@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from pydmp import DMPTransportSync
 from pydmp.exceptions import (
     DMPCommandRejectedError,
     DMPConnectionError,
@@ -15,7 +16,7 @@ from pydmp.exceptions import (
     DMPSessionExpiredError,
 )
 from pydmp.panel import DMPPanel
-from pydmp.transport_sync import DMPTransportSync
+from tests.fakes import wait_until
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
@@ -35,7 +36,7 @@ def _delay_open(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "reconnect-keepalive"])
+@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "reconnect-keepalive", "logout-cancelled"])
 async def test_disconnect_releases_guard_after_socket_drop(
     fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
@@ -44,6 +45,8 @@ async def test_disconnect_releases_guard_after_socket_drop(
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
     # registration. "reconnect-keepalive": a keep-alive of the dropped session that ticks while the
     # reconnect is still opening must neither tear the new session down nor notify.
+    # "logout-cancelled": a disconnect cancelled while !V0 waits for its reply (a sync close() bound)
+    # still releases the registration and closes the socket.
     import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
@@ -59,11 +62,20 @@ async def test_disconnect_releases_guard_after_socket_drop(
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
         _delay_open(monkeypatch, 0.5)
-    fake_panel.drop()
-    if path == "disconnect-first":
+    if path == "logout-cancelled":
+        fake_panel.script("!V0")  # no answer
+        task = asyncio.create_task(p.disconnect())
+        await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert key not in panel_mod._ACTIVE_CONNECTIONS
+    elif path == "disconnect-first":
+        fake_panel.drop()
         await p.disconnect()
         assert key not in panel_mod._ACTIVE_CONNECTIONS
     else:
+        fake_panel.drop()
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()
     assert not p.is_connected

@@ -128,18 +128,17 @@ asyncio.run(main())
 ```python
 from pydmp import DMPPanelSync
 
-panel = DMPPanelSync()
-panel.connect("192.168.1.100", "00001", "YOUR_KEY")
+with DMPPanelSync() as panel:  # leaving the block disconnects and stops its thread
+    panel.connect("192.168.1.100", "00001", "YOUR_KEY")
+    panel.arm_areas([1])
 
-areas = panel.get_areas()
-areas[0].arm_sync()
-
-state = areas[0].get_state_sync()
-if state == "A":
-    print("Armed (Away)")
-
-panel.disconnect()
+    panel.update_status()
+    if panel.get_area(1).state == "A":
+        print("Armed (Away)")
 ```
+
+`DMPPanelSync` has every `DMPPanel` method as a blocking call. The 1.x `areas[0].arm_sync()` style still
+works in 2.x but is deprecated; see the migration guide ("Deprecated in 2.0, removed in 3.0").
 
 ## API Documentation
 
@@ -258,8 +257,8 @@ pydmp get-zones
 # Arm area(s)
 pydmp arm "1,2"
 
-# Disarm area (no user code needed)
-pydmp disarm 1
+# Disarm area(s) (no user code needed)
+pydmp disarm "1,2"
 
 # Zone control
 pydmp set-zone-bypass 5
@@ -318,9 +317,9 @@ pydmp/
 ├── panel/               # Async panel controller (DMPPanel)
 ├── entities/            # Area, Zone and Output handles
 ├── model/               # Result types (ArmResult, FaultedZone)
-├── transport_sync.py    # Sync session wrapper
+├── sync/                # DMPPanelSync, DMPTransportSync (private loop thread); deprecated *Sync wrappers
+├── _compat.py           # The deprecation decorator
 ├── crypto.py            # LFSR obfuscation of user codes
-├── panel_sync.py        # Sync panel controller and sync entity wrappers
 ├── status_server.py     # Serial 3 (S3) realtime listener
 ├── status_parser.py     # Parse S3 Z-frames to typed events
 ├── user.py              # User code model

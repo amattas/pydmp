@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -67,6 +68,14 @@ def frame_with_header(account: bytes, z_body: bytes) -> bytes:
     """Build a real-panel-shaped S3 frame."""
     header = b"\x02\x00\x00\x00\x00\x00\x00"
     return header + account + z_body + b"\r"
+
+
+def wait_until(predicate: Callable[[], object], *, timeout: float = 5.0) -> None:
+    """Block until ``predicate()`` is truthy; fail the test after ``timeout`` seconds."""
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, f"condition not met within {timeout} s"
+        time.sleep(0.01)
 
 
 def cast_panel(fake: object) -> DMPPanel:

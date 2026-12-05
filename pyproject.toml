@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydmp"
-version = "2.0.0-alpha5"
+version = "2.0.0-alpha6"
 description = "Python library for controlling DMP alarm systems"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -71,6 +71,8 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers --cov --cov-report=term-missing:skip-covered"
+# An empty enumeration (test_deprecated_members_warn) fails collection instead of skipping.
+empty_parameter_set_mark = "fail_at_collect"
 markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set"]
 
 [tool.coverage.run]

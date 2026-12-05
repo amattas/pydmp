@@ -91,10 +91,13 @@ async def test_entity_constructor_validation_and_state_updates(
         # toggle(): OFF turns on (steady); an active state (S, P, T, W) turns off; is_on/is_off agree.
         pytest.param(OutputState.STEADY, OutputState.OFF, id="steady-off"),
         pytest.param(OutputState.PULSE, OutputState.OFF, id="pulse-off"),
+        pytest.param(OutputState.WINK, OutputState.OFF, id="wink-off"),
         pytest.param(OutputState.OFF, OutputState.STEADY, id="off-steady"),
         # Unknown (never read) or a panic state: refused before anything is sent.
         pytest.param(None, DMPInvalidParameterError, id="none-raises"),
-        pytest.param(OutputState.PANIC_ALARM, DMPInvalidParameterError, id="panic_alarm-raises"),
+        pytest.param(
+            OutputState.PANIC_ALARM, DMPInvalidParameterError, id="panic_alarm-raises"
+        ),
     ],
 )
 async def test_output_toggle(
@@ -113,7 +116,11 @@ async def test_output_toggle(
         return
     await o.toggle()
     assert fake_panel.requests[1:] == (f"@    1!Q001{after.value}\r".encode(),)
-    assert (o.state, o.is_on, o.is_off) == (after, after is OutputState.STEADY, after is OutputState.OFF)
+    assert (o.state, o.is_on, o.is_off) == (
+        after,
+        after is OutputState.STEADY,
+        after is OutputState.OFF,
+    )
 
 
 @pytest.mark.parametrize(

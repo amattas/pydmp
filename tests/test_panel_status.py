@@ -3,6 +3,7 @@ not-connected guard of every panel coroutine."""
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
@@ -151,10 +152,11 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
-    """``get_zones()`` after ``zone(number)`` scans once, lists only the scanned zones and then answers from cache."""
+    """``get_zones()`` and ``get_areas()`` at once after ``zone(number)`` scan once, list only the scanned zones
+    and then answer from cache."""
     assert case.zones is not None
     created = panel.zone(number)
-    zones = await panel.get_zones()
+    zones, _ = await asyncio.gather(panel.get_zones(), panel.get_areas())
     assert [(zone.number, zone.name, zone.state) for zone in zones] == [
         (zone.number, zone.name, zone.state) for zone in case.zones
     ]
@@ -305,7 +307,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "get-zones-after-zone-n (hass-dmp cache: zone(n) first, then one scan; get_zones() lists the scan's zones)",
+            "get-zones-after-zone-n (hass-dmp cache: zone(n), then get_zones() and get_areas() at once share one scan)",
             ScanCase(
                 Scenario(),
                 zones=_zones(*Scenario().zones),

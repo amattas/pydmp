@@ -1,0 +1,182 @@
+"""``apply_event``: Serial 3 events to zone and area state, and the panel's attached listener.
+
+Row ids carry the mapping's provenance. ``ref-``: the event means what the ``?WB``/``?WA`` letter means
+(docs/protocol.md "Realtime events" and "Zones ``?WB``": ``X`` bypassed, ``L`` low battery, ``M`` missing;
+``Zq`` ``OP`` disarmed, ``CL`` armed, ``LA`` late to arm). ``hass-``: hass-dmp's mapping, not a protocol
+fact, unverified until the bench session compares it with ``?WB`` (bench item 8).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING, cast
+
+import pytest
+
+from pydmp import DMPStatusServer, ParsedEvent, parse_s3_message
+from pydmp.entities import CommandSender, EntityRegistry
+from pydmp.events.apply import apply_event
+from pydmp.events.frame import message_from_body
+from pydmp.testing import S3Client
+from pydmp.testing.s3 import s3_body, s3_frame
+from tests.fakes import ManualClock
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Awaitable, Callable
+
+    from pydmp import DMPPanel
+    from pydmp.testing import FakePanel
+
+
+def _event(event: str, *subs: str, minutes_ago: int = 0) -> ParsedEvent:
+    return parse_s3_message(message_from_body("    1", s3_body(event, *subs), minutes_ago=minutes_ago))
+
+
+def _zone(event: str, *subs: str, minutes_ago: int = 0) -> ParsedEvent:
+    return _event(event, *subs, 'z 003"HALL', 'a 001"MAIN', minutes_ago=minutes_ago)
+
+
+def _arming(code: str) -> ParsedEvent:
+    return _event("Zq", f't "{code}', 'u 00001"ADMIN', 'a 001"MAIN')
+
+
+# id, event, include_replays, letter before, returns, letter after, name after
+APPLY_CASES: list[tuple[str, ParsedEvent, bool, str, bool, str, str]] = [
+    ("ref-Zd-L", _zone("Zd"), False, "N", True, "L", "HALL"),
+    ("ref-Zx-X", _zone("Zx", 't "BU'), False, "N", True, "X", "HALL"),
+    ("ref-Zh-M", _zone("Zh"), False, "N", True, "M", "HALL"),
+    ("ref-Zq-CL-armed", _arming("CL"), False, "D", True, "A", "MAIN"),
+    ("ref-Zq-OP-disarmed", _arming("OP"), False, "A", True, "D", "MAIN"),
+    ("ref-Zq-LA-ignored", _arming("LA"), False, "D", False, "D", "OLD"),
+    ("hass-Zt-S", _zone("Zt", 't "BU'), False, "N", True, "S", "HALL"),
+    ("hass-Zw-S", _zone("Zw", 't "BU'), False, "N", True, "S", "HALL"),
+    ("hass-Zr-N", _zone("Zr", 't "BU'), False, "O", True, "N", "HALL"),
+    ("hass-Zy-N", _zone("Zy", 't "BU'), False, "O", True, "N", "HALL"),
+    ("hass-Zc-DO-O", _zone("Zc", 't "DO'), False, "N", True, "O", "HALL"),
+    ("hass-Zc-HO-O", _zone("Zc", 't "HO'), False, "N", True, "O", "HALL"),
+    ("hass-Zc-FO-O", _zone("Zc", 't "FO'), False, "N", True, "O", "HALL"),
+    ("hass-Zc-DC-N", _zone("Zc", 't "DC'), False, "O", True, "N", "HALL"),
+    # An alarm is not a zone status letter; alarm tracking stays with the application.
+    ("Za-ignored", _zone("Za", 't "BU'), False, "N", False, "N", "OLD"),
+    # "Zf: walk-test fail", not a zone trouble (hass-dmp mapped it to S).
+    ("Zf-ignored", _zone("Zf"), False, "N", False, "N", "OLD"),
+    ("replay-ignored", _zone("Zx", 't "BU', minutes_ago=5), False, "N", False, "N", "OLD"),
+    ("replay-included", _zone("Zx", 't "BU', minutes_ago=5), True, "N", True, "X", "HALL"),
+    ("same-state-returns-false", _zone("Zx", 't "BU'), False, "X", False, "X", "HALL"),
+]
+
+
+@pytest.mark.parametrize(
+    ("event", "include_replays", "before", "returns", "after", "name"),
+    [pytest.param(*case, id=case_id) for case_id, *case in APPLY_CASES],
+)
+def test_apply_event(
+    event: ParsedEvent, *, include_replays: bool, before: str, returns: bool, after: str, name: str
+) -> None:
+    registry = EntityRegistry(cast("CommandSender", object()))
+    entity = registry.area(1) if event.category == "Zq" else registry.zone(3)
+    entity.update_state(before, "OLD")
+    assert apply_event(registry, event, include_replays=include_replays) is returns
+    assert (entity.state, entity.name) == (after, name)
+
+
+ZX_BODY = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
+ZU_BODY = s3_body("Zu", 't "CH', 'u 00002"BOB')
+ZX_1, ZU = s3_frame(ZX_BODY), s3_frame(ZU_BODY)
+
+
+def _user_scans(fake: FakePanel) -> int:
+    return sum(frame[6:-1] == b"?P=0000" for frame in fake.requests)
+
+
+async def _until(predicate: Callable[[], object]) -> None:
+    async with asyncio.timeout(3):
+        while not predicate():  # noqa: ASYNC110 - the fake panel answers on its own thread
+            await asyncio.sleep(0.01)
+
+
+async def _load_users(panel: DMPPanel, fake: FakePanel) -> None:
+    """A consumer call that loads the user cache (one empty ``?P=`` page, "?P= user codes")."""
+    fake.script("?P=0000", "*P=----")
+    await panel.check_code("1234", refresh_if_missing=False)
+
+
+async def _zx(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    del fake
+    panel.attach_status_server(server)
+    await client.send(ZX_1)
+    await _until(lambda: panel.zone(1).state == "X")
+    assert panel.zone(1).name == "FRONT DOOR"
+
+
+async def _zu(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    await _load_users(panel, fake)
+    panel.attach_status_server(server)
+    fake.script("?P=0000", "*P=----")
+    await client.send(ZU)
+    await _until(lambda: _user_scans(fake) == 2)
+
+
+async def _detach(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    del fake
+    panel.attach_status_server(server)
+    panel.attach_status_server(server)  # idempotent: one subscription, so one detach ends delivery
+    panel.detach_status_server(DMPStatusServer(port=0))  # never attached: a no-op
+    panel.detach_status_server(server)
+    await client.send(ZX_1)
+    await asyncio.sleep(0.2)
+    assert panel.zone(1).state is None
+
+
+async def _foreign_account(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    await _load_users(panel, fake)
+    panel.attach_status_server(server)
+    # Frames are not authenticated: another panel's account on a shared listener changes nothing here.
+    for body in (ZX_BODY, ZU_BODY):
+        await client.send(s3_frame(body, account="    2"))
+    await asyncio.sleep(0.2)
+    assert (panel.zone(1).state, _user_scans(fake)) == (None, 1)
+
+
+async def _zu_rate_limited(panel: DMPPanel, fake: FakePanel, server: DMPStatusServer, client: S3Client) -> None:
+    clock = ManualClock()
+    panel._event_clock = clock
+    await _load_users(panel, fake)
+    panel.attach_status_server(server)
+    fake.script("?P=0000", "*P=----")
+    fake.script("?P=0000", "*P=----")
+    await client.send(ZU)
+    await _until(lambda: _user_scans(fake) == 2)
+    # A second Zu inside the 60 s window: one trailing refresh once the window has passed.
+    await client.send(ZU)
+    await _until(lambda: _user_scans(fake) == 3)
+    (wait,) = clock.sleeps
+    assert 59 < wait <= 60
+
+
+@pytest.fixture
+async def listener() -> AsyncIterator[DMPStatusServer]:
+    server = DMPStatusServer("127.0.0.1", 0)
+    await server.start()
+    yield server
+    await server.stop()
+
+
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(_zx, id="Zx"),
+        pytest.param(_zu, id="Zu"),
+        pytest.param(_detach, id="detach"),
+        pytest.param(_foreign_account, id="foreign-account-ignored"),
+        pytest.param(_zu_rate_limited, id="zu-rate-limited"),
+    ],
+)
+async def test_attached_server_updates_panel(
+    connected_panel: DMPPanel,
+    fake_panel: FakePanel,
+    listener: DMPStatusServer,
+    scenario: Callable[[DMPPanel, FakePanel, DMPStatusServer, S3Client], Awaitable[None]],
+) -> None:
+    async with S3Client("127.0.0.1", listener.port) as client:
+        await scenario(connected_panel, fake_panel, listener, client)

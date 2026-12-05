@@ -341,6 +341,8 @@ _AREAS_JSON = [
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
         pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
+        # System status ?WS labels: R/N normal, T trouble, - not used.
+        pytest.param(["system", "status"], ("AC power", "Trouble", "Battery", "Normal", "Not used"), id="status-text"),
         pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "areas": [1]}, id="disarm-json"),
         pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
         pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),

@@ -7,9 +7,11 @@ import threading
 from collections.abc import Callable, Coroutine
 from typing import final
 
-from ..exceptions import DMPConnectionError, DMPTimeoutError
+from ..exceptions import DMPConnectionError, DMPError, DMPTimeoutError
 
 _LOGGER = logging.getLogger(__name__)
+
+type Release = Callable[[], Coroutine[object, object, None]]
 
 
 @final
@@ -29,6 +31,7 @@ class LoopThread:
         self._loop = asyncio.new_event_loop()
         self._lock = threading.Lock()
         self._closed = False
+        self._release: tuple[Release, float] | None = None
         running = threading.Event()
         self._thread = threading.Thread(target=self._main, args=(running,), name=name, daemon=True)
         self._thread.start()
@@ -94,18 +97,24 @@ class LoopThread:
         except concurrent.futures.CancelledError as exc:  # only close() cancels a task this call waits on
             raise DMPConnectionError("sync facade was closed during the call") from exc
 
-    def close(self, *, timeout: float = 5.0) -> None:
-        """Cancel pending tasks, stop the loop and join the thread (idempotent).
+    def close(self, *, timeout: float = 5.0, release: Release | None = None) -> None:
+        """Refuse new calls, run ``release()``, cancel pending tasks, stop the loop and join the thread.
 
-        Called from the loop thread itself (a callback), it only stops the loop and does not wait.
+        Idempotent: only the first call's ``release`` runs. The release runs on the loop thread once the loop
+        stops, whichever thread closes, bounded by ``timeout``; a release that fails or times out is logged at
+        DEBUG (exception type only). Called from the loop thread itself (a callback or a finalizer), it does
+        not wait.
 
         Args:
-            timeout: Seconds to wait for the thread to finish.
+            timeout: Seconds to wait for the release, and for the thread to finish.
+            release: Builds the coroutine that releases the connection (it must not reference the facade).
         """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
+            if release is not None:
+                self._release = (release, timeout)
             self._loop.call_soon_threadsafe(self._loop.stop)
         if not self.on_loop_thread():
             self._thread.join(timeout)
@@ -117,30 +126,20 @@ class LoopThread:
         try:
             loop.run_forever()
         finally:
+            if self._release is not None:
+                loop.run_until_complete(_release_quietly(*self._release))
             loop.run_until_complete(_drain(loop))
             loop.close()
             _LOGGER.debug("Sync loop thread stopped")
 
 
-def shutdown(runner: LoopThread, release: Callable[[], Coroutine[object, object, None]]) -> None:
-    """Run ``release()`` on the loop, then close ``runner`` (idempotent, from any thread).
-
-    The facades' ``close()`` and finalizers use it, so the connection is released before the loop stops. A
-    release that finds the connection gone, or a runner closed concurrently, is logged at DEBUG (exception
-    type only). From the loop thread itself (a callback) a blocking wait would deadlock, so only the runner
-    is closed there.
-
-    Args:
-        runner: The facade's runner.
-        release: Builds the coroutine that releases the connection (it must not reference the facade).
-    """
+async def _release_quietly(release: Release, timeout: float) -> None:  # noqa: ASYNC109 - the close() bound
+    """Await ``release()`` within ``timeout``; its failure must not stop the loop from closing."""
     try:
-        if not runner.closed and not runner.on_loop_thread():
-            runner.run(release())
-    except DMPConnectionError as exc:
-        _LOGGER.debug("Release on close skipped: %s", type(exc).__name__)
-    finally:
-        runner.close()
+        async with asyncio.timeout(timeout):
+            await release()
+    except (DMPError, TimeoutError) as exc:
+        _LOGGER.debug("Release on close failed: %s", type(exc).__name__)
 
 
 async def _drain(loop: asyncio.AbstractEventLoop) -> None:

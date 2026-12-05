@@ -46,7 +46,7 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
 | `panel/` | `DMPPanel` controller |
-| `sync/` | Blocking facades on a private loop thread: `LoopThread` and `shutdown` (`_runner`), `_sync`/`_sync_property` (`_adapter`), `DMPPanelSync` (`panel`), `DMPTransportSync` (`session`), deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`) |
+| `sync/` | Blocking facades on a private loop thread: `LoopThread` (`_runner`), `_sync`/`_sync_property` (`_adapter`), `DMPPanelSync` (`panel`), `DMPTransportSync` (`session`), deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`) |
 | `_compat.py` | `deprecated`, `Deprecation`, `iter_deprecated`: the only deprecation mechanism |
 | `entities/` | `Area`, `Zone`, `Output` handles (`area`, `zone`, `output`) and the `CommandSender` protocol (`sender`) |
 | `model/` | `results`: `ArmResult`, `FaultedZone` |

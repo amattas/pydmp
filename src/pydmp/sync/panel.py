@@ -12,7 +12,7 @@ from ..panel.events import EventCallback, EventSource
 from ..session.transport import DEFAULT_PORT
 from ._adapter import _sync, _sync_property
 from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
-from ._runner import LoopThread, shutdown
+from ._runner import LoopThread
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,11 +76,11 @@ class _LoopHopServer:
 
 
 def _teardown(runner: LoopThread, panel: DMPPanel, listeners: dict[EventSource, _LoopHopServer]) -> None:
-    """Detach every listener, disconnect (log out) and stop the loop; never references the facade."""
+    """Disconnect (log out) as the loop stops, then detach every listener; never references the facade."""
+    runner.close(release=panel.disconnect)
     for hop_server in listeners.values():
         hop_server.detach_all()
     listeners.clear()
-    shutdown(runner, panel.disconnect)
 
 
 @final
@@ -187,7 +187,8 @@ class DMPPanelSync:
         """Detach status listeners, disconnect (``!V0``) and stop the loop thread (idempotent).
 
         Keep-alive stops, and the host, port and account are free for a new connection. Later calls raise
-        ``DMPConnectionError``. Called from a callback on the loop thread, it only stops the thread.
+        ``DMPConnectionError``. Called from a callback on the loop thread, it does not wait: the logout runs
+        as the loop stops.
         """
         _teardown(self._runner, self._target, self._listeners)
 

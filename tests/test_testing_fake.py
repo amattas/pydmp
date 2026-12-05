@@ -14,6 +14,7 @@ import pytest
 
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
+from pydmp.testing.frames import data, nak
 
 from .bench import PanelTarget, select_bench_target
 
@@ -40,8 +41,14 @@ async def _read_reply(reader: asyncio.StreamReader) -> bytes:
         return frame
 
 
-async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[bytes]:
-    """Write each bytes step in one write (or call the named control) and read what comes back."""
+Step = bytes | Callable[[FakePanel], object]
+
+
+async def _raw_exchange(fake: FakePanel, steps: Sequence[Step]) -> list[bytes]:
+    """Write each bytes step in one write (or call the control) and read the next frame that comes back.
+
+    An empty bytes step writes nothing and only reads the next frame.
+    """
     reader, writer = await asyncio.open_connection(fake.host, fake.port)
     replies = []
     try:
@@ -50,7 +57,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
                 writer.write(step)
                 await writer.drain()
             else:
-                getattr(fake, step)()
+                step(fake)
             replies.append(await _read_reply(reader))
     finally:
         writer.close()
@@ -93,7 +100,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
             [LOGIN, LOGIN],
             [BANNER, b"\x02@     1-VB\r\x00"],
             0,
-            id="Login !V2: second !V2 on a logged-in session -VB",
+            id="Login !V2 [bench] open item 2: second !V2 on a logged-in session -VB",
         ),
         pytest.param(
             replace(ONE_AREA, busy=True), True, [LOGIN], [b"\x02@     1-VB\r\x00"], 0, id="Login !V2: busy -VB"
@@ -137,7 +144,7 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
         pytest.param(
             ONE_AREA,
             True,
-            [LOGIN, "expire_session", H],
+            [LOGIN, FakePanel.expire_session, H],
             [BANNER, PLUS_V, PLUS_V],
             0,
             id="Framing/Session [bench] open item 2: idle expiry sends unsolicited +V and logs out",
@@ -150,6 +157,22 @@ async def _raw_exchange(fake: FakePanel, steps: Sequence[bytes | str]) -> list[b
             1,
             id="Framing/Request: two requests in one read are one frame",
         ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, lambda fake: fake.script("!H"), H, H],
+            [BANNER, SILENCE, SILENCE, STAR_H],
+            0,
+            id="FakePanel.script: no replies answers one request with silence",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, lambda fake: fake.script("!H", "*H", "+X"), H, b""],
+            [BANNER, SILENCE, STAR_H, b"\x02@     1+X\r\x00"],
+            0,
+            id="FakePanel.script: several replies answer one request in order",
+        ),
     ],
 )
 async def test_fake_session_rules(
@@ -157,7 +180,7 @@ async def test_fake_session_rules(
     *,
     scenario: Scenario,
     nul: bool,
-    steps: list[bytes | str],
+    steps: list[Step],
     expected: list[bytes],
     violations: int,
 ) -> None:
@@ -166,6 +189,32 @@ async def test_fake_session_rules(
     sent = b"".join(step for step in steps if isinstance(step, bytes))
     assert fake.requests == tuple(part + b"\r" for part in sent.split(b"\r")[:-1])
     assert len(fake.take_violations()) == violations
+
+
+async def test_fake_restart_serves_a_clean_panel() -> None:
+    # Context manager; stop() is idempotent; a restarted fake has forgotten hold() and unused scripts.
+    fake = FakePanel(ONE_AREA)
+    with fake:
+        fake.hold()
+        fake.script("!V2", "-VA")
+    fake.stop()
+    with fake:
+        assert await _raw_exchange(fake, [LOGIN]) == [BANNER]
+
+
+@pytest.mark.parametrize(
+    ("frame", "expected"),
+    [
+        pytest.param(nak("1", "VC"), b"\x02@     1-VC\r\x00", id="Framing/Reply: nak -VC, header @ SP AAAAA"),
+        pytest.param(
+            data("12345", "WQ", ["001OSIREN"], "---", nul=False),
+            b"\x02@ 12345*WQ001OSIREN\x1e---\r",
+            id="Outputs ?WQ: data rows end in 0x1E, fixed tail, NUL optional",
+        ),
+    ],
+)
+def test_frame_builders_known_answer(frame: bytes, expected: bytes) -> None:
+    assert frame == expected
 
 
 @pytest.mark.parametrize(
@@ -283,6 +332,20 @@ THIRTEEN_OUTPUTS = Scenario(
             id="Framing/Session: ?WA inside a ?WB scan is a violation",
         ),
         pytest.param(
+            WB_SCENARIO,
+            [b"?WB**N001", b"?WX", b"?WB", b"?WB"],
+            [WB_AREA1, b"--", WB_AREA2, WB_END],
+            1,
+            id="Framing/Session: ?WX inside a ?WB scan is a violation",
+        ),
+        pytest.param(
+            WB_SCENARIO,
+            [b"?WB**N001", b"!V0", b"!V2ABCD1234", b"?WA01"],
+            [WB_AREA1, b"+V", b"+V02" + b"00001" * 4, b"*WA01Y---PERIMETER\x1e02N---INTERIOR\x1e03N---GARAGE\x1e--"],
+            0,
+            id="Framing/Session: logout ends the ?WB scan cursor",
+        ),
+        pytest.param(
             WA_SCENARIO,
             [b"?WA01", b"?WA04"],
             [b"*WA01YY--PERIMETER\x1e02N-Y-INTERIOR\x1e03B--YGARAGE\x1e--", b"*WA--"],
@@ -330,6 +393,47 @@ async def test_fake_pages(
     assert replies[0].startswith(b"\x02@     1+V02")
     assert replies[1:] == [b"\x02@     1" + body + b"\r\x00" for body in expected]
     assert len(fake.take_violations()) == violations
+
+
+@pytest.mark.parametrize(
+    ("build", "error"),
+    [
+        pytest.param(lambda: FakeArea(0, "A"), "area must be 1-32", id="Capacity: areas 1-32"),
+        pytest.param(lambda: FakeArea(1, "x" * 33), "at most 32 printable", id="Framing/Reply: names up to 32"),
+        pytest.param(lambda: FakeArea(1, "A\x1e"), "at most 32 printable", id="Framing/Reply: names printable"),
+        pytest.param(lambda: FakeArea(1, " A"), "trimmed", id="Framing/Reply: names trimmed, leading space"),
+        pytest.param(lambda: FakeZone(1, "Z "), "trimmed", id="Framing/Reply: names trimmed, trailing space"),
+        pytest.param(lambda: FakeArea(1, "A", burglary=True), "armed status", id="Areas ?WA: B is an armed status"),
+        pytest.param(lambda: FakeZone(1, "Z", zone_type="ZZ"), "zone type", id="Programming ?ZL: zone type code"),
+        pytest.param(lambda: FakeZone(1, "Z", status="Q"), "zone type or status", id="Zones ?WB: status character"),
+        pytest.param(lambda: FakeZone(10, "Z"), None, id="Limits: zones 1-10 on-board"),
+        pytest.param(lambda: FakeZone(164, "Z"), None, id="Limits: zones k1-k4 for keypad-bus device 16"),
+        pytest.param(lambda: FakeZone(500, "Z"), None, id="Limits: zones 500+ LX-Bus"),
+        pytest.param(lambda: FakeZone(15, "Z"), "zone number", id="Limits: zone k5 does not exist"),
+        pytest.param(lambda: FakeZone(20, "Z"), "zone number", id="Limits: zone k0 does not exist"),
+        pytest.param(lambda: FakeZone(171, "Z"), "zone number", id="Limits: no keypad-bus device 17"),
+        pytest.param(lambda: FakeZone(499, "Z"), "zone number", id="Limits: below LX-Bus 500"),
+        pytest.param(lambda: FakeOutput("01"), "3 digits", id="Outputs ?WQ: 3-digit selector"),
+        pytest.param(lambda: FakeOutput("007"), "output ranges", id="Outputs ?WQ: 007 outside the output ranges"),
+        pytest.param(lambda: FakeOutput("D97"), "output ranges", id="Outputs ?WQ: doors D01-D96"),
+        pytest.param(lambda: FakeOutput("001", state="Z"), "state letter", id="Outputs ?WQ: state letter"),
+        pytest.param(lambda: Scenario(account="123456"), "1-5 digits", id="Framing/Request: account 1-5 digits"),
+        pytest.param(lambda: Scenario(key="ABCD123"), "exactly 8", id="Login !V2: key exactly 8 bytes"),
+        pytest.param(
+            lambda: Scenario(areas=(FakeArea(1, "A"), FakeArea(1, "B"))), "duplicate area", id="Areas ?WA: unique"
+        ),
+        pytest.param(
+            lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
+        ),
+    ],
+)
+def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:
+    # A scenario can only describe what a real panel could report.
+    if error is None:
+        build()
+        return
+    with pytest.raises(ValueError, match=error):
+        build()
 
 
 BENCH_ENV = {"PYDMP_BENCH_HOST": "192.0.2.10", "PYDMP_BENCH_ACCOUNT": "1", "PYDMP_BENCH_KEY": "ABCD1234"}

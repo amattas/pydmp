@@ -79,9 +79,10 @@ def refusal(spec: CommandSpec, reply: Reply, error: type[DMPCommandNAKError] = D
 class Session:
     """One panel connection: open, log in, send typed requests, log out, close.
 
-    A request interrupted after its frame was sent (timeout or cancellation) leaves the session closed,
-    because its late reply could otherwise be read as the next request's: the transport closes itself
-    on every exchange failure.
+    A request interrupted after its frame was sent (timeout or cancellation), or answered by a reply
+    that cannot be decoded or answers another command, leaves the session closed, because its real reply
+    could otherwise be read as the next request's: the transport closes itself on every exchange
+    failure, and the session closes it on a decode or desync error.
     """
 
     def __init__(
@@ -145,7 +146,8 @@ class Session:
             DMPSessionExpiredError: If the panel answers ``+V``.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPCommandNAKError: If the panel answers another ``-`` token (e.g. ``-VV``).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         reply = await self.request(registry.LOGIN.build(key=remote_key))
         if isinstance(reply, LoginAccepted | LoginRefused):
@@ -204,7 +206,8 @@ class Session:
                 nothing is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         registry.require_registered(request)
         group = request.spec.cursor
@@ -218,8 +221,14 @@ class Session:
         log_frame(">>>", frame, sensitive=spec.sensitive)
         raw = await transport.exchange(frame)
         log_frame("<<<", raw, sensitive=spec.sensitive, nul=transport.last_nul)
-        reply = decode_reply(raw)
-        _check_reply(spec, reply)
+        try:
+            reply = decode_reply(raw)
+            _check_reply(spec, reply)
+        except DMPInvalidResponseError:
+            # Out of step with the panel: the real reply may still be queued and must never answer the
+            # next request.
+            await transport.disconnect()
+            raise
         return reply
 
     async def expect_ack(self, request: Request, *, error: type[DMPCommandNAKError] = DMPCommandNAKError) -> Ack:
@@ -240,7 +249,8 @@ class Session:
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         return await self._expect(request, Ack, error)
 
@@ -261,7 +271,8 @@ class Session:
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
-            DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
+            DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
+                is then closed).
         """
         return await self._expect(request, Data, error)
 

@@ -68,7 +68,8 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 4. **Replies the library cannot decode raise `DMPInvalidResponseError`**; `--` raises
    `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`). Previously all
    three counted as success. A reply that answers a different command (for example `+X` to an arm) also
-   raises `DMPInvalidResponseError`.
+   raises `DMPInvalidResponseError`. After an undecodable or foreign reply the connection is closed (the
+   real reply may still be queued); reconnect and log in again.
 5. **`DMPPanel.arm_areas` returns `ArmResult`** (`areas`, and `bypassed`/`forced` for `+CB`/`+CF`) instead
    of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
 6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,

@@ -46,14 +46,17 @@ def load_settings(path: Path) -> PanelSettings:
         The settings of the one configured panel.
 
     Raises:
-        ConfigError: The file is missing, is not valid YAML (the message names only the line and column, never
-            the offending text, which may hold the remote key) or has an unknown shape.
+        ConfigError: The file is missing or unreadable (a directory, no permission, not UTF-8), is not valid
+            YAML (the message names only the line and column, never the offending text, which may hold the
+            remote key) or has an unknown shape.
     """
     try:
         with path.open(encoding="utf-8") as stream:
             raw: object = yaml.safe_load(stream)
     except FileNotFoundError:
         raise ConfigError(f"Config file not found: {path}") from None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Cannot read config file: {path} ({type(exc).__name__})") from None
     except yaml.YAMLError as exc:
         raise ConfigError(_parse_error(exc)) from None
     settings = _normalize_config(raw)
@@ -79,14 +82,16 @@ def _normalize_config(raw: object) -> PanelSettings | None:
 
 
 def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
-    if not {"host", "account"}.issubset(mapping.keys()):
+    """Build the settings; a missing or empty ``host``/``account`` is an unknown shape, an empty key is blank."""
+    host, account, remote_key = mapping.get("host"), mapping.get("account"), mapping.get("remote_key")
+    if host is None or account is None:
         return None
     port = str(mapping.get("port", "")).strip()
     try:
         return PanelSettings(
-            host=str(mapping["host"]),
-            account=str(mapping["account"]),
-            remote_key=str(mapping.get("remote_key", "")),
+            host=str(host),
+            account=str(account),
+            remote_key="" if remote_key is None else str(remote_key),
             port=int(port) if port else DEFAULT_PORT,
             timeout=float(str(mapping.get("timeout", DEFAULT_TIMEOUT))),
         )

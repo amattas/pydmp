@@ -13,6 +13,8 @@ _LOGGER = logging.getLogger(__name__)
 
 type Release = Callable[[], Coroutine[object, object, None]]
 
+_JOIN_MARGIN = 1.0  # seconds past the release bound: a cut release's cleanup (socket close) and the drain
+
 
 @final
 class LoopThread:
@@ -106,7 +108,8 @@ class LoopThread:
         not wait.
 
         Args:
-            timeout: Seconds to wait for the release, and for the thread to finish.
+            timeout: Seconds the release may run; the thread gets one more second to finish the release's
+                cleanup after a cut, and the drain.
             release: Builds the coroutine that releases the connection (it must not reference the facade).
         """
         with self._lock:
@@ -117,7 +120,7 @@ class LoopThread:
                 self._release = (release, timeout)
             self._loop.call_soon_threadsafe(self._loop.stop)
         if not self.on_loop_thread():
-            self._thread.join(timeout)
+            self._thread.join(timeout + _JOIN_MARGIN)
 
     def _main(self, running: threading.Event) -> None:
         loop = self._loop

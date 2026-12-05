@@ -8,7 +8,6 @@ are injectable. Every failure closes the socket before it is raised.
 import asyncio
 import contextlib
 import logging
-from collections import deque
 from collections.abc import Awaitable
 from typing import Final, Protocol, Self, final
 
@@ -54,18 +53,10 @@ class IntervalPacer:
 
 
 class ConnectionFactory(Protocol):
-    """Opens the TCP stream; ``asyncio.open_connection`` by default."""
+    """Opens the TCP stream to ``host:port``; ``asyncio.open_connection`` by default."""
 
     def __call__(self, host: str, port: int) -> Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
-        """Open a connection to ``host:port``.
-
-        Args:
-            host: Panel host.
-            port: Panel port.
-
-        Returns:
-            An awaitable of the stream pair.
-        """
+        """Return an awaitable of the ``(reader, writer)`` pair for ``host:port``."""
         ...
 
 
@@ -106,7 +97,6 @@ class Transport:
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
         self._frames = FrameReader()
-        self._pending: deque[bytes] = deque()
         self._wire_lock = asyncio.Lock()
 
     @property
@@ -131,7 +121,6 @@ class Transport:
             raise DMPConnectionError(f"Failed to connect to {self.host}:{self.port}: {exc}") from exc
         self._reader, self._writer = reader, writer
         self._frames = FrameReader()
-        self._pending.clear()
         _LOGGER.info("Transport connected to %s:%s", self.host, self.port)
 
     async def disconnect(self) -> None:
@@ -148,8 +137,9 @@ class Transport:
         """Send one request frame and return the next reply frame.
 
         Holds the wire lock from pacing to the reply, so concurrent callers never pipeline. The reply
-        is the next frame on the wire: an unsolicited frame (the ``+V`` of an idle-expired session)
-        is returned as if it answered ``request``; handling it is the session's job.
+        is the first frame read after the send: an unsolicited frame (the ``+V`` of an idle-expired
+        session) is returned as if it answered ``request``; handling it is the session's job. Further
+        frames that arrive in the same read are logged and discarded, never kept for a later request.
 
         Args:
             request: One encoded request (``pydmp.wire.framing.encode_request``).
@@ -194,9 +184,7 @@ class Transport:
             The reply frame with its STX and CR restored (the optional NUL is dropped).
 
         Raises:
-            DMPConnectionError: As for :meth:`exchange`.
-            DMPTimeoutError: As for :meth:`exchange`.
-            DMPInvalidResponseError: As for :meth:`exchange`.
+            DMPConnectionError: As for :meth:`exchange` (also its timeout and overflow errors).
         """
         return b"\x02" + await self.exchange(data) + b"\r"
 
@@ -219,17 +207,18 @@ class Transport:
     async def _round_trip(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, request: bytes) -> bytes:
         writer.write(request)
         await writer.drain()
-        while not self._pending:
+        frames: list[bytes] = []
+        while not frames:
             chunk = await reader.read(_READ_SIZE)
             if not chunk:
                 raise DMPConnectionError("Panel closed the connection")
             nuls = self._frames.nuls_skipped
             frames = self._frames.feed(chunk)
-            if _LOGGER.isEnabledFor(logging.DEBUG):
-                for frame in frames:
-                    _LOGGER.debug("<<< %r (nul=%s)", redact(frame), self._frames.nuls_skipped > nuls)
-            self._pending.extend(frames)
-        return self._pending.popleft()
+        if _LOGGER.isEnabledFor(logging.DEBUG):
+            _LOGGER.debug("<<< %r (nul=%s)", redact(frames[0]), self._frames.nuls_skipped > nuls)
+            for stale in frames[1:]:
+                _LOGGER.debug("<<< dropped %r: not a reply to this request", redact(stale))
+        return frames[0]
 
     def _close(self, writer: asyncio.StreamWriter) -> None:
         """Close ``writer`` and forget its state if it is still the current connection."""
@@ -237,4 +226,3 @@ class Transport:
         if self._writer is writer:
             self._reader = self._writer = None
             self._frames = FrameReader()
-            self._pending.clear()

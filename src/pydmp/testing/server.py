@@ -234,8 +234,8 @@ class FakePanel:
     async def _send(self, session: Session, bodies: list[str] | None) -> None:
         if self._held or not bodies:
             return
-        for body in bodies:
-            session.writer.write(reply(self.scenario.account, body, nul=self._nul))
+        # One write per request, so every reply frame to it reaches the client together.
+        session.writer.write(b"".join(reply(self.scenario.account, body, nul=self._nul) for body in bodies))
         await session.writer.drain()
 
     def _answer(self, session: Session, text: str) -> list[str] | None:

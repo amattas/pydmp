@@ -82,7 +82,7 @@ class DMPPanelSync:
         """Get specific area by number.
 
         Args:
-            number: Area number (1-8)
+            number: Area number (1-32)
 
         Returns:
             AreaSync object

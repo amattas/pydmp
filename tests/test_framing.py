@@ -1,11 +1,13 @@
 """Request encoder and reply frame reader (docs/protocol.md "Framing")."""
 
+import itertools
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from pydmp.wire.framing import FrameReader, encode_request
 
 from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
+from pydmp.wire.framing import FrameReader, encode_request
 
 
 @pytest.mark.parametrize(
@@ -17,9 +19,7 @@ from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
             b"@    1!H\r",
             id="Framing/Request: account 1 !H = 40 20 20 20 20 31 21 48 0D",
         ),
-        pytest.param(
-            "00001", "!H", b"@00001!H\r", id="Framing/Request: 00001 kept as given"
-        ),
+        pytest.param("00001", "!H", b"@00001!H\r", id="Framing/Request: 00001 kept as given"),
         pytest.param(
             "123456",
             "!H",
@@ -50,9 +50,7 @@ from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
         pytest.param("1", "!V2ABÄCD", DMPInvalidParameterError, id="body: non-ASCII"),
     ],
 )
-def test_encode_request(
-    account: str, body: str, expected: bytes | type[Exception]
-) -> None:
+def test_encode_request(account: str, body: str, expected: bytes | type[Exception]) -> None:
     if isinstance(expected, bytes):
         assert encode_request(account, body) == expected
         return
@@ -74,9 +72,7 @@ _VALID = b"\x02@     1+O\r"
             1,
             id="Framing/Reply: CR ends a frame, NUL after it skipped",
         ),
-        pytest.param(
-            b"\x02@     1*H\r", [b"@     1*H"], 0, id="Framing/Reply: NUL optional"
-        ),
+        pytest.param(b"\x02@     1*H\r", [b"@     1*H"], 0, id="Framing/Reply: NUL optional"),
         pytest.param(
             b"\x02@   \n  1+O\r\x00",
             [b"@     1+O"],
@@ -109,9 +105,7 @@ _VALID = b"\x02@     1+O\r"
         ),
     ],
 )
-def test_frame_reader(
-    stream: bytes, expected: list[bytes] | type[Exception], nuls: int
-) -> None:
+def test_frame_reader(stream: bytes, expected: list[bytes] | type[Exception], nuls: int) -> None:
     reader = FrameReader(max_frame=16)
     if isinstance(expected, list):
         assert reader.feed(stream) == expected
@@ -122,27 +116,17 @@ def test_frame_reader(
     assert reader.nuls_skipped == nuls
 
 
-_bodies = st.binary(min_size=1, max_size=40).filter(
-    lambda b: not set(b) & {0x00, 0x02, 0x0A, 0x0D}
-)
+_bodies = st.binary(min_size=1, max_size=40).filter(lambda b: not set(b) & {0x00, 0x02, 0x0A, 0x0D})
 
 
 @given(
     frames=st.lists(st.tuples(_bodies, st.booleans()), max_size=6),
     cuts=st.lists(st.integers(min_value=0, max_value=400), max_size=10),
 )
-def test_frame_reader_chunking_property(
-    frames: list[tuple[bytes, bool]], cuts: list[int]
-) -> None:
-    stream = b"".join(
-        b"\x02" + body + b"\r" + (b"\x00" if nul else b"") for body, nul in frames
-    )
+def test_frame_reader_chunking_property(frames: list[tuple[bytes, bool]], cuts: list[int]) -> None:
+    stream = b"".join(b"\x02" + body + b"\r" + (b"\x00" if nul else b"") for body, nul in frames)
     bounds = sorted({0, len(stream), *(c for c in cuts if c < len(stream))})
     reader = FrameReader()
-    got = [
-        frame
-        for lo, hi in zip(bounds, bounds[1:], strict=False)
-        for frame in reader.feed(stream[lo:hi])
-    ]
+    got = [frame for lo, hi in itertools.pairwise(bounds) for frame in reader.feed(stream[lo:hi])]
     assert got == [body for body, _ in frames]
     assert reader.nuls_skipped == sum(nul for _, nul in frames)

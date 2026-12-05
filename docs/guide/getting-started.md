@@ -17,12 +17,12 @@ from pydmp import DMPPanel
 
 panel = DMPPanel()
 await panel.connect(host="192.168.1.100", account="00001", remote_key="YOURKEY")
-snapshot = await panel.refresh()  # connect() is side-effect free; refresh() reads every area and zone
+snapshot = await panel.refresh()  # connect() is side-effect free; refresh() reads every area, zone and output
 
 areas = await panel.get_areas()  # List[Area]: every enabled area, state AreaState.ARMED or DISARMED
 zones = await panel.get_zones()  # List[Zone]: every zone the panel lists
 front = panel.zone(1)  # the one live Zone for number 1, updated in place by every refresh()
-outs = await panel.get_outputs()  # List[Output]: every output the panel lists (?WQ walk), [] when none
+outs = list(panel.outputs.values())  # the Outputs refresh() read; get_outputs() would walk ?WQ again
 ```
 
 ## Arm/Disarm

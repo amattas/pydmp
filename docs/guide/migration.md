@@ -69,8 +69,9 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`). Previously all
    three counted as success. A reply that answers a different command (for example `+X` to an arm) also
    raises `DMPInvalidResponseError`. After an undecodable or foreign reply the connection is closed (the
-   real reply may still be queued); reconnect and log in again. `update_status()` now stops at the `*WB-`
-   end page instead of always sending ten bare `?WB` continuations.
+   real reply may still be queued); reconnect and log in again. The keep-alive's `on_disconnect` also fires
+   when a desync, timeout or cancellation closed the session, at the next keep-alive. `update_status()` now
+   stops at the `*WB-` end page instead of always sending ten bare `?WB` continuations.
 5. **`DMPPanel.arm_areas` returns `ArmResult`** (`areas`, and `bypassed`/`forced` for `+CB`/`+CF`) instead
    of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
 6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,
@@ -89,7 +90,8 @@ A refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not detected by `connect()
 raises `DMPAuthenticationError` for it. A login reply that is not a login reply at all (`--`, a bare `+V`,
 an undecodable banner) now makes `connect()` raise `DMPConnectionError` (the decoded error is its
 `__cause__`; `+V` raises `DMPSessionExpiredError`) and close the connection, so a retry logs in again; 1.x
-counted it as a successful login.
+counted it as a successful login. `DMPTransportSync.connect()` follows the same rule and, as in 1.x, does
+nothing when already connected.
 
 ## Removed Aliases
 

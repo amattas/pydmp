@@ -146,9 +146,9 @@ class _PanelCore:
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
         """Start periodic keep-alive (``!H``) while connected.
 
-        If a keep-alive send fails, the panel is disconnected (so ``is_connected`` becomes False and the
-        active-connection guard is released), ``on_disconnect`` is invoked with the exception, and the loop
-        ends.
+        If a keep-alive send fails, including because another request closed the session in between, the
+        panel is disconnected (so ``is_connected`` becomes False and the active-connection guard is
+        released), ``on_disconnect`` is invoked with the exception, and the loop ends.
 
         Args:
             interval: Seconds between keep-alive messages (default 10, at least 1)
@@ -167,7 +167,10 @@ class _PanelCore:
         _LOGGER.debug("Keep-alive loop started (%.1fs)", self._keepalive_interval)
         keep_alive = registry.KEEP_ALIVE.build()
         try:
-            while self.is_connected:
+            # Runs until disconnect() clears the session (it cancels this task first), not while the socket
+            # is up: a session closed underneath (desync, timeout, cancellation) fails the next !H, which
+            # disconnects and notifies.
+            while self._session is not None:
                 try:
                     await self._send_keep_alive(keep_alive)
                 except DMPError as e:

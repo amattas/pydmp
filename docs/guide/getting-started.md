@@ -17,10 +17,11 @@ from pydmp import DMPPanel
 
 panel = DMPPanel()
 await panel.connect(host="192.168.1.100", account="00001", remote_key="YOURKEY")
-await panel.update_status()  # connect() is side-effect free; call explicit updates as needed
+snapshot = await panel.refresh()  # connect() is side-effect free; refresh() reads every area and zone
 
-areas = await panel.get_areas()  # List[Area]
-zones = await panel.get_zones()  # List[Zone]
+areas = await panel.get_areas()  # List[Area]: every enabled area, state AreaState.ARMED or DISARMED
+zones = await panel.get_zones()  # List[Zone]: every zone the panel lists
+front = panel.zone(1)  # the one live Zone for number 1, updated in place by every refresh()
 outs = await panel.get_outputs()  # List[Output] (1..4 are created on demand)
 ```
 
@@ -82,7 +83,7 @@ def availability_changed(state: Availability, error: DMPError | None) -> None:
     print(f"panel {state}: {error}")
 
 
-async with PanelSupervisor(panel, credentials, resync=panel.update_status) as supervisor:
+async with PanelSupervisor(panel, credentials, resync=panel.refresh) as supervisor:
     supervisor.on_availability_change(availability_changed)
     await panel.arm_areas([1])
 ```
@@ -110,7 +111,7 @@ with DMPPanelSync() as panel:
     panel.connect("192.168.1.100", "00001", "YOURKEY")
     panel.start_keepalive()
     panel.arm_areas([1], instant=True)
-    panel.update_status()
+    panel.refresh()
     print(panel.get_area(1).state)
 ```
 

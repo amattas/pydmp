@@ -44,6 +44,32 @@ def encode_request(account: str, body: str) -> bytes:
     return b"@" + digits.rjust(_ACCOUNT_WIDTH).encode("ascii") + body.encode("ascii") + b"\r"
 
 
+_REPLY_PREFIX: Final = b"@ "
+_REPLY_HEADER_LEN: Final = len(_REPLY_PREFIX) + _ACCOUNT_WIDTH
+_ACCOUNT_CHARS: Final = frozenset(b"0123456789 ")
+
+
+def strip_account(frame: bytes) -> tuple[str, str]:
+    """Split one reply frame into its header account and its body.
+
+    Only the header's shape is checked (``@``, one space, 5 characters of digits and spaces); the
+    account is never compared with the session's.
+
+    Args:
+        frame: One :class:`FrameReader` frame, ``@ SP AAAAA <body>`` (no STX, CR or NUL).
+
+    Returns:
+        ``(account, body)``; the account with spaces read as ``0`` (``"00001"``), the body as text.
+
+    Raises:
+        DMPInvalidResponseError: If the header is malformed (the message gives only the length).
+    """
+    account = frame[len(_REPLY_PREFIX) : _REPLY_HEADER_LEN]
+    if not frame.startswith(_REPLY_PREFIX) or len(account) != _ACCOUNT_WIDTH or not set(account) <= _ACCOUNT_CHARS:
+        raise DMPInvalidResponseError(f"reply frame without an '@ AAAAA' header ({len(frame)} bytes)")
+    return account.decode("ascii").replace(" ", "0"), frame[_REPLY_HEADER_LEN:].decode("latin-1")
+
+
 @final
 class FrameReader:
     """Incremental reply-frame splitter with bounded memory.

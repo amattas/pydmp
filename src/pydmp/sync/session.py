@@ -53,12 +53,13 @@ class DMPTransportSync:
     expect_data = _sync(Session.expect_data)
 
     def connect(self) -> None:
-        """Open the connection and log in (``!V2``; the login reply is not checked yet).
+        """Open the connection and log in (``!V2``); on any failure the connection is closed again.
 
         Raises:
-            DMPConnectionError: If the connection fails or the facade is closed.
+            DMPAuthenticationError: If the panel refuses the login (``reason`` says why).
+            DMPConnectionError: If the connection fails, the login reply is not a login reply or the
+                facade is closed.
             DMPTimeoutError: If the connection or the login reply times out.
-            DMPInvalidResponseError: If the login reply is not a login reply.
         """
         self._runner.run(self._open())
 
@@ -101,8 +102,12 @@ class DMPTransportSync:
             self.close()
 
     async def _open(self) -> None:
-        await self._target.open(self._host, self._port, timeout=self._timeout)
-        await self._target.login(self._remote_key)
+        try:
+            await self._target.open(self._host, self._port, timeout=self._timeout)
+            await self._target.login(self._remote_key)
+        except BaseException:
+            await self._target.close()
+            raise
 
     async def _close(self) -> None:
         try:

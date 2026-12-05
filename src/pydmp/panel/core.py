@@ -55,8 +55,8 @@ class _PanelCore:
     async def connect(self, host: str, account: str, remote_key: str) -> None:
         """Connect to panel and log in.
 
-        A login refusal (``-VC``, ``-VA``, ``-VB``, ``-VU``) is not detected yet: the session stays open,
-        as in 1.x.
+        Only the panel's ``+V0``/``+V1`` banner logs in; on any failure the socket is closed before the
+        error is raised, so ``connect()`` can be called again.
 
         Args:
             host: Panel IP address or hostname
@@ -64,8 +64,10 @@ class _PanelCore:
             remote_key: Remote key for authentication
 
         Raises:
-            DMPConnectionError: If the connection fails, or another live panel instance holds the same
-                host, port and account.
+            DMPAuthenticationError: If the panel refuses the login; ``reason`` says why and
+                ``requires_reauth`` is true only for a wrong key.
+            DMPConnectionError: If the connection fails, the login reply is not a login reply, or another
+                live panel instance holds the same host, port and account.
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
                 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -85,9 +87,14 @@ class _PanelCore:
                 "Only one connection is allowed."
             )
         self._session = session
-        await session.open(host, self.port, timeout=self.timeout)
-        _LOGGER.info("Authenticating panel session")
-        await session.login(remote_key)
+        try:
+            await session.open(host, self.port, timeout=self.timeout)
+            await session.login(remote_key)
+        except BaseException:
+            # Any failed login closes the socket, so disconnect() stays safe and connect() can be retried.
+            self._session = None
+            await session.close()
+            raise
         self._crypto = DMPCrypto(int(account), remote_key)
         _ACTIVE_CONNECTIONS.add(key)
         self._active_key = key

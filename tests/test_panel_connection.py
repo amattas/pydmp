@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import pickle
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,7 +25,14 @@ if TYPE_CHECKING:
     from .bench import PanelTarget
 
 
-async def _connect_once(via: str, target: PanelTarget, account: str, key: str, timeout: float) -> DMPError | None:  # noqa: ASYNC109
+async def _connect_once(
+    target: PanelTarget,
+    account: str,
+    key: str,
+    *,
+    via: str = "async",
+    timeout: float = 2.0,  # noqa: ASYNC109
+) -> DMPError | None:
     """Connect (async ``DMPPanel`` or ``DMPTransportSync``) and disconnect; return what ``connect()`` raised."""
     if via == "sync":
         transport = DMPTransportSync(target.host, account, key, port=target.port, timeout=timeout)
@@ -80,7 +88,7 @@ async def test_login_outcomes(
         if fake is not None:
             pytest.skip("bench only: the reply of an implicit-login listener is unconfirmed")
         outcome = await asyncio.wait_for(
-            _connect_once("async", panel_target, panel_target.account, panel_target.key, 2.0),
+            _connect_once(panel_target, panel_target.account, panel_target.key),
             10,
         )
         logging.getLogger(__name__).warning("implicit-login listener: connect() -> %r", type(outcome).__name__)
@@ -90,18 +98,19 @@ async def test_login_outcomes(
     account = str(int(panel_target.account) + 1) if wrong == "account" else panel_target.account
     key = panel_target.key[::-1] if wrong == "key" else panel_target.key
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
-        error = await _connect_once(via, panel_target, account, key, 0.2 if script == "hold" else 2.0)
+        error = await _connect_once(panel_target, account, key, via=via, timeout=0.2 if script == "hold" else 2.0)
     if isinstance(expected, AuthFailure):
         assert type(error) is DMPAuthenticationError
         assert error.reason is expected
         assert error.requires_reauth is (expected is AuthFailure.WRONG_KEY)
+        assert pickle.loads(pickle.dumps(error)).reason is expected  # noqa: S301 - our own object
     else:
         assert type(error) is expected if expected is not None else error is None
     for secret in {key, panel_target.key}:
         assert secret not in f"{error!s}{error!r}{caplog.text}"
     if error is not None and script != "hold":
         # The socket and the one-connection guard are released: a retry with the right key logs in.
-        assert await _connect_once("async", panel_target, panel_target.account, panel_target.key, 2.0) is None
+        assert await _connect_once(panel_target, panel_target.account, panel_target.key) is None
 
 
 @pytest.mark.usefixtures("rate_limit_off")

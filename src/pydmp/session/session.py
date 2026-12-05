@@ -8,12 +8,14 @@ raises instead of passing for this one.
 
 import asyncio
 import contextlib
+import logging
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from typing import Final, final
 
 from ..exceptions import (
     DMPArmRefusedError,
+    DMPAuthenticationError,
     DMPCommandNAKError,
     DMPCommandRejectedError,
     DMPConnectionError,
@@ -37,6 +39,8 @@ from ..wire.replies import (
 )
 from ..wire.spec import CommandSpec, CursorGroup, Request
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
+
+_LOGGER = logging.getLogger(__name__)
 
 _ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
 _ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
@@ -119,25 +123,35 @@ class Session:
         self._transport = Transport(host, port, timeout, pacer=self._pacer, connection_factory=self._factory)
         await self._transport.connect()
 
-    async def login(self, remote_key: str) -> LoginAccepted | LoginRefused:
-        """Send ``!V2`` and return the decoded login reply.
+    async def login(self, remote_key: str) -> LoginAccepted:
+        """Send ``!V2`` and return the login banner (docs/protocol.md "Login ``!V2``").
 
-        A refusal is returned, not raised (the panel's caller decides what it means).
+        Only ``+V0…``/``+V1…`` logs in; every other outcome raises.
 
         Args:
             remote_key: The remote key (right-padded with spaces to 8 bytes).
 
         Returns:
-            The banner or the refusal.
+            The banner.
 
         Raises:
             DMPInvalidParameterError: If the key is not at most 8 printable ASCII bytes (nothing is sent).
-            DMPConnectionError: If the session is closed or the connection fails.
-            DMPInvalidResponseError: If the reply is not a login reply.
+            DMPAuthenticationError: If the panel refuses (``-VC``, ``-VA``, ``-VB``, ``-VU``); ``reason`` says why.
+            DMPTimeoutError: If no reply arrives in time (the session is then closed).
+            DMPConnectionError: If the session is closed, the connection fails or the reply is not a login
+                reply (empty, ``--``, malformed or another command's).
         """
-        reply = await self.request(registry.LOGIN.build(key=remote_key))
-        if not isinstance(reply, LoginAccepted | LoginRefused):
-            raise DMPInvalidResponseError(f"login: a {type(reply).__name__} reply")
+        request = registry.LOGIN.build(key=remote_key)
+        _LOGGER.info("Logging in to account %s", self._account.strip())
+        try:
+            reply = await self.request(request)
+        except DMPInvalidResponseError as exc:
+            raise DMPConnectionError(f"login not acknowledged: {exc}") from exc
+        if isinstance(reply, LoginRefused):
+            _LOGGER.warning("Login refused for account %s: %s", self._account.strip(), reply.reason.name)
+            raise DMPAuthenticationError(reason=reply.reason)
+        if not isinstance(reply, LoginAccepted):
+            raise DMPConnectionError(f"login not acknowledged: {type(reply).__name__}")
         return reply
 
     async def logout(self) -> None:

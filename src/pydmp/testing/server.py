@@ -24,7 +24,7 @@ _READ_SIZE: Final = 4096
 class FakePanel:
     """A DMP panel that speaks the integrator protocol on ``127.0.0.1``.
 
-    Controls (``script``, ``drop``, ``hold``, ``expire_session``) may be called from any thread and
+    Controls (``script``, ``delay``, ``drop``, ``hold``, ``expire_session``) may be called from any thread and
     take effect before they return; each raises ``TimeoutError`` if the server loop does not run it
     within 5 s. ``requests`` and ``violations`` are thread-safe snapshots.
 
@@ -49,6 +49,7 @@ class FakePanel:
         self._requests: list[bytes] = []
         self._violations: list[str] = []
         self._scripts: dict[str, deque[tuple[str, ...]]] = {}
+        self._delays: dict[str, float] = {}
         self._held = False
         self._sessions: dict[Connection, asyncio.StreamWriter] = {}
         self._tasks: set[asyncio.Task[None]] = set()
@@ -98,7 +99,7 @@ class FakePanel:
     def stop(self) -> None:
         """Close every connection and the server, stop the loop and join the thread (idempotent).
 
-        A later :meth:`start` serves a clean panel: :meth:`hold` and unused scripts are forgotten.
+        A later :meth:`start` serves a clean panel: :meth:`hold`, delays and unused scripts are forgotten.
 
         Raises:
             TimeoutError: If the server loop does not shut down within 5 s.
@@ -114,6 +115,7 @@ class FakePanel:
             self._loop = self._thread = None
             self._held = False
             self._scripts.clear()
+            self._delays.clear()
 
     def __enter__(self) -> Self:
         """Start the fake.
@@ -151,6 +153,20 @@ class FakePanel:
             TimeoutError: If the server loop does not run the control within 5 s.
         """
         self._control(lambda: self._scripts.setdefault(prefix, deque()).append(replies))
+
+    def delay(self, prefix: str, seconds: float) -> None:
+        """From now on answer every request whose body starts with ``prefix`` ``seconds`` late (until :meth:`stop`).
+
+        The connection reads nothing else meanwhile, like a panel busy with a slow query (Inventory ``?WX``).
+
+        Args:
+            prefix: Start of the request body after ``@AAAAA``, e.g. ``"?WX"``.
+            seconds: The delay.
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
+        """
+        self._control(lambda: self._delays.__setitem__(prefix, seconds))
 
     def drop(self) -> None:
         """Close every client connection now; new connections are still accepted.
@@ -269,7 +285,10 @@ class FakePanel:
                 self._violate(f"{len(frames)} requests in one read: send one and wait for its reply")
                 await self._send(writer, ["--"])
             else:
-                await self._send(writer, self._answer(session, frames[0][:-1].decode("latin-1")))
+                text = frames[0][:-1].decode("latin-1")
+                bodies = self._answer(session, text)
+                await asyncio.sleep(max((s for p, s in self._delays.items() if text[6:].startswith(p)), default=0.0))
+                await self._send(writer, bodies)
 
     async def _send(self, writer: asyncio.StreamWriter, bodies: list[str] | None) -> None:
         if self._held or not bodies:

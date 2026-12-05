@@ -72,6 +72,11 @@ def _updated[E: (Zone, Area)](entity: E, letter: str) -> E:
     return entity
 
 
+def _identity_is_a_property(panel: object) -> bool:
+    """hass-dmp reads ``panel.identity`` (``DeviceInfo``): a property, raising until the first connect."""
+    return isinstance(inspect.getattr_static(type(panel), "identity"), property)
+
+
 def _one_zone_per_number(panel: object) -> bool:
     """hass-dmp keeps zone references: ``zone(n)`` is get-or-create, one live instance per number."""
     assert isinstance(panel, DMPPanel)
@@ -111,6 +116,8 @@ _PANEL_AWAITED: Final = frozenset(
         "bypass_zone",
         "restore_zone",
         "set_output",
+        "get_system_status",
+        "get_inventory",
     }
 )
 
@@ -133,6 +140,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("bypass_zone", 5),
             _call("restore_zone", 5),
             _call("set_output", 1, "S"),
+            # Migration "Panel identity": system status and inventory.
+            _call("get_system_status"),
+            _call("get_inventory"),
             # Migration "Serial 3 events": attach applies events; apply_event is the same mapping, by hand.
             _call("attach_status_server", "server"),
             _call("detach_status_server", "server"),
@@ -143,7 +153,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         attrs=("is_connected", "zones"),
         # Migration "Entity registry": the private _zones dict is gone; zones is a read-only mapping.
         values=(("zones", MappingProxyType({})),),
-        holds=(_one_zone_per_number,),
+        holds=(_one_zone_per_number, _identity_is_a_property),
     ),
     ApiRow(
         "pydmp:Zone",
@@ -320,6 +330,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_zone", 1),
             _call("get_outputs"),
             _call("get_output", 1),
+            _call("get_system_status"),
+            _call("get_inventory"),
         ),
         attrs=("is_connected",),
     ),

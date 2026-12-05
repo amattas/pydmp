@@ -145,3 +145,16 @@ def identity_reply(scenario: Scenario) -> str:
         The reply body.
     """
     return f"*ZX1{scenario.mac}{scenario.serial}"
+
+
+def inventory_reply(scenario: Scenario) -> str:
+    """Render ``?WX``: ``*WX1`` + areas(2) + zones(3) + users(4) + count(3) + ``000`` + count(3).
+
+    Args:
+        scenario: Panel state.
+
+    Returns:
+        The reply body.
+    """
+    areas, zones, users, first, second = scenario.inventory
+    return f"*WX1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}"

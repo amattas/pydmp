@@ -13,6 +13,9 @@ _UPPER_HEX: Final = frozenset("0123456789ABCDEF")
 _MAC_DIGITS: Final = 12
 _SERIAL_DIGITS: Final = 8
 _MODEL_CHARS: Final = 4
+_WS_CHARS: Final = 14
+_WS_LETTERS: Final = frozenset("NRT-")
+_WX_WIDTHS: Final = (2, 3, 4, 3, 3)
 _KEY_BYTES: Final = 8
 _ACCOUNT_DIGITS: Final = 5
 _ONBOARD_ZONES: Final = 10
@@ -224,6 +227,10 @@ class Scenario:
         build_date: Firmware build date of the ``? `` reply.
         mac: MAC of the ``?ZX1`` reply, 12 uppercase hex digits (the C4 sample by default).
         serial: Serial of the ``?ZX1`` reply, 8 uppercase hex digits.
+        system: The 14 characters of the ``?WS`` reply after ``*WS`` (``N``/``R`` normal, ``T`` trouble, ``-``
+            not used); all items normal by default.
+        inventory: The ``?WX`` counts: areas, zones, users and the two unlabelled counts (2, 3, 4, 3 and 3
+            digits).
 
     Raises:
         ValueError: If the account, key, object numbers or identity fields are invalid.
@@ -242,6 +249,8 @@ class Scenario:
     build_date: date = date(2021, 12, 17)
     mac: str = "000B9402C5A9"
     serial: str = "00035FE1"
+    system: str = "---N-NN-NN-N-N"
+    inventory: tuple[int, int, int, int, int] = (2, 3, 0, 0, 0)
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -263,6 +272,12 @@ class Scenario:
             raise ValueError("model must be 4 printable ASCII characters")
         _check_hex("mac", self.mac, _MAC_DIGITS)
         _check_hex("serial", self.serial, _SERIAL_DIGITS)
+        if len(self.system) != _WS_CHARS or not set(self.system) <= _WS_LETTERS:
+            raise ValueError("system must be 14 characters of N, R, T and -")
+        if len(self.inventory) != len(_WX_WIDTHS):
+            raise ValueError("inventory must be 5 counts")
+        for count, width in zip(self.inventory, _WX_WIDTHS, strict=True):
+            _check_range("inventory count", count, 0, 10**width - 1)
 
     @property
     def account_digits(self) -> str:

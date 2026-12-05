@@ -9,10 +9,14 @@ import pytest
 
 from pydmp.crypto import DMPCrypto
 from pydmp.exceptions import DMPSessionExpiredError, DMPTimeoutError
+from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
+from pydmp.wire import registry
+from pydmp.wire.pages.system import decode_inventory
+from pydmp.wire.spec import CursorGroup
 from tests.fakes import CONNECT_FRAMES, ManualClock, make_user_code
 
 if TYPE_CHECKING:
@@ -26,6 +30,11 @@ def _keep_alives(fake: FakePanel) -> int:
     return sum(frame[6:-1] == b"!H" for frame in fake.requests)
 
 
+async def _inventory(session: Session) -> Inventory:
+    async with session.cursor(CursorGroup.STATUS):
+        return decode_inventory(await session.expect_data(registry.INVENTORY.build()))
+
+
 @pytest.mark.parametrize(
     ("setup", "lost", "sent"),
     [
@@ -33,6 +42,9 @@ def _keep_alives(fake: FakePanel) -> int:
         pytest.param(("--", "--", "*H", "--", "--", "--"), DMPTimeoutError, 6, id="miss-count-and-reset"),
         pytest.param("hold", DMPTimeoutError, 3, id="silence"),
         pytest.param("expire_session", DMPSessionExpiredError, 1, id="unsolicited-+V"),
+        # Inventory ?WX answered after 0.4 s, past the 0.2 s session timeout but inside its own 60 s: the !H
+        # waits for the wire and counts no miss; the inventory read succeeds.
+        pytest.param("slow-inventory", None, 3, id="slow-?WX-no-miss"),
     ],
 )
 async def test_keepalive_reply_handling(
@@ -59,20 +71,28 @@ async def test_keepalive_reply_handling(
             fake_panel.script("!H", reply)
     elif setup == "hold":
         fake_panel.hold()
+    inventory = None
+    if setup == "slow-inventory":
+        fake_panel.delay("?WX", 0.4)
+        inventory = asyncio.create_task(_inventory(session))
+        await asyncio.sleep(0.05)  # ?WX is on the wire before the first !H
     keep_alive.start()
     if setup == "expire_session":
         while not clock.sleeps:  # noqa: ASYNC110 - the loop sleeps after its first !H
             await asyncio.sleep(0.01)
         fake_panel.expire_session()
     if lost is None:
-        while _keep_alives(fake_panel) < sent:  # noqa: ASYNC110 - the fake records requests on its own thread
-            await asyncio.sleep(0.01)
+        async with asyncio.timeout(5):  # a lost keep-alive stops sending: fail, never hang
+            while _keep_alives(fake_panel) < sent and not done.is_set():  # noqa: ASYNC110 - fake's own thread
+                await asyncio.sleep(0.01)
     else:
         await asyncio.wait_for(done.wait(), timeout=5)
     await keep_alive.stop()
     await keep_alive.stop()
     await asyncio.sleep(0.05)
     assert [type(exc) for exc in reported] == ([] if lost is None else [lost])
+    if inventory is not None:
+        assert await inventory == Inventory(areas=2, zones=3, users=0, unlabelled=(0, 0))
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
     # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
     assert set(clock.sleeps) == {10.0 - clock.step}

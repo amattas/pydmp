@@ -18,6 +18,7 @@ from .fakes import ManualClock
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
 
 A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH_FAILED, Availability.STOPPED
@@ -62,10 +63,12 @@ def _logins(fake: FakePanel) -> int:
 @pytest.mark.parametrize("row", [pytest.param(row, id=name) for name, row in ROWS.items()])
 async def test_supervisor_transitions(fake_panel: FakePanel, row: Row) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=1.0)
-    resyncs: list[None] = []
+    resyncs: list[PanelSnapshot] = []
 
-    async def resync() -> None:
-        resyncs.append(None)
+    async def resync() -> PanelSnapshot:
+        # The documented resync is panel.refresh (it returns the snapshot).
+        resyncs.append(await panel.refresh())
+        return resyncs[-1]
 
     clock = ManualClock(gated=row.trigger == "stop")
     credentials = PanelCredentials(host=fake_panel.host, account="1", remote_key=fake_panel.scenario.key)

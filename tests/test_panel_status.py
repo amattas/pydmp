@@ -150,7 +150,8 @@ class _Recorder[T]:
 
 
 async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
-    """Panel-agnostic facts of "Outputs ?WQ<sss>" (bench item 4), re-walking ``?WQ`` raw."""
+    """Panel-agnostic facts of "Outputs ?WQ<sss>" (open item 4 **[bench]**: the re-send restart row), re-walking
+    ``?WQ`` raw."""
     from pydmp.session.paging import ResendWalk, iter_resend_last
     from pydmp.wire import registry
     from pydmp.wire.pages.scans import decode_wq_page
@@ -171,6 +172,11 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
     selectors = [output.selector for output in snapshot.outputs]
     # ?WQ001 first, then each request re-sends the last selector of the page before it.
     assert resent == [page.records[-1].selector for page in pages[: len(resent)]]
+    # ?WQ<last selector> restarts at that row (the duplicate first row): an empty or shifted page fails here
+    # instead of silently cutting both walks short.
+    for sent_selector, page in zip(resent, pages[1:], strict=True):
+        assert page.records[:1], f"?WQ{sent_selector} answered an empty page"
+        assert page.records[0].selector == sent_selector, f"?WQ{sent_selector} did not restart at {sent_selector}"
     assert len(pages) == len(resent) + 1 < 200  # the walk ended within the bound
     assert len(selectors) == len(set(selectors))  # no selector repeats
     assert selectors == [output.selector for output in walked]
@@ -357,7 +363,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA, ?WQ re-send walk)",
+            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA, ?WQ re-send restart row)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),

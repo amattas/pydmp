@@ -88,13 +88,14 @@ class DMPPanel:
         Raises:
             DMPAuthenticationError: If the panel rejects the remote key
             DMPConnectionError: If connection fails
-            DMPInvalidParameterError: If the remote key is not 8 printable ASCII bytes (before any I/O)
+            DMPInvalidParameterError: If the account or remote key cannot form the login frame (before any I/O)
             DMPTimeoutError: If the connection attempt times out
         """
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
         login = registry.LOGIN.build(key=remote_key)
+        encode_request(account, login.body)  # an unframeable account fails here, before any I/O
 
         _LOGGER.info(f"Connecting to panel at {host}:{self.port}")
 

@@ -31,9 +31,11 @@ class DMPTransportSync:
         """Initialize sync transport.
 
         Raises:
-            DMPInvalidParameterError: If the remote key is not 8 printable ASCII bytes (no socket opens).
+            DMPInvalidParameterError: If the remote key is not 8 printable ASCII bytes or the account is
+                not 1-5 digits (no socket opens).
         """
         self._login = registry.LOGIN.build(key=remote_key)
+        encode_request(account, self._login.body)  # an unframeable account fails here, before any I/O
         self._transport = DMPTransport(host, port, timeout)
         self._protocol = DMPProtocol(account, remote_key)
         self._loop: asyncio.AbstractEventLoop | None = None

@@ -111,28 +111,50 @@ class DMPPanelSync:
         weakref.finalize(self, _teardown, self._runner, self._target, self._listeners)
 
     connect = _sync(DMPPanel.connect)
+    """Blocking `DMPPanel.connect` (same arguments, result and errors)."""
     disconnect = _sync(DMPPanel.disconnect)
+    """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
+    """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)
+    """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
+    """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
     update_status = _sync(DMPPanel.update_status)
+    """Blocking `DMPPanel.update_status` (same arguments, result and errors)."""
     update_output_status = _sync(DMPPanel.update_output_status)
+    """Blocking `DMPPanel.update_output_status` (same arguments, result and errors)."""
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
     get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
+    """Blocking `DMPPanel.get_areas`; in 2.x returns deprecated `AreaSync` wrappers."""
     get_area = _shim_one(DMPPanel.get_area, AreaSync)
+    """Blocking `DMPPanel.get_area`; in 2.x returns the deprecated `AreaSync` wrapper."""
     get_zones = _shim_list(DMPPanel.get_zones, ZoneSync)
+    """Blocking `DMPPanel.get_zones`; in 2.x returns deprecated `ZoneSync` wrappers."""
     get_zone = _shim_one(DMPPanel.get_zone, ZoneSync)
+    """Blocking `DMPPanel.get_zone`; in 2.x returns the deprecated `ZoneSync` wrapper."""
     get_outputs = _shim_list(DMPPanel.get_outputs, OutputSync)
+    """Blocking `DMPPanel.get_outputs`; in 2.x returns deprecated `OutputSync` wrappers."""
     get_output = _shim_one(DMPPanel.get_output, OutputSync)
+    """Blocking `DMPPanel.get_output`; in 2.x returns the deprecated `OutputSync` wrapper."""
     arm_areas = _sync(DMPPanel.arm_areas)
+    """Blocking `DMPPanel.arm_areas` (same arguments, result and errors)."""
     disarm_areas = _sync(DMPPanel.disarm_areas)
+    """Blocking `DMPPanel.disarm_areas` (same arguments, result and errors)."""
     bypass_zone = _sync(DMPPanel.bypass_zone)
+    """Blocking `DMPPanel.bypass_zone` (same arguments, result and errors)."""
     restore_zone = _sync(DMPPanel.restore_zone)
+    """Blocking `DMPPanel.restore_zone` (same arguments, result and errors)."""
     set_output = _sync(DMPPanel.set_output)
+    """Blocking `DMPPanel.set_output` (same arguments, result and errors)."""
     sensor_reset = _sync(DMPPanel.sensor_reset)
+    """Blocking `DMPPanel.sensor_reset` (same arguments, result and errors)."""
     get_user_codes = _sync(DMPPanel.get_user_codes)
+    """Blocking `DMPPanel.get_user_codes` (same arguments, result and errors)."""
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
+    """Blocking `DMPPanel.get_user_profiles` (same arguments, result and errors)."""
     check_code = _sync(DMPPanel.check_code)
+    """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
 
     def attach_status_server(self, server: EventSource) -> None:
         """Attach a DMPStatusServer to auto-refresh the user cache on Zu events.

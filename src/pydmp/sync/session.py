@@ -48,9 +48,13 @@ class DMPTransportSync:
         weakref.finalize(self, shutdown, self._runner, self._target.close)
 
     is_connected = _sync_property(Session.is_connected)
+    """`Session.is_connected` (a plain read on the calling thread; it works after close)."""
     request = _sync(Session.request)
+    """Blocking `Session.request` (same arguments, result and errors)."""
     expect_ack = _sync(Session.expect_ack)
+    """Blocking `Session.expect_ack` (same arguments, result and errors)."""
     expect_data = _sync(Session.expect_data)
+    """Blocking `Session.expect_data` (same arguments, result and errors)."""
 
     def connect(self) -> None:
         """Open the connection and log in (``!V2``; the login reply is not checked yet).

@@ -47,6 +47,11 @@ async def _arm_33(panel: DMPPanel) -> None:
     await panel.arm_areas([33])
 
 
+async def _arm_instant_str(panel: DMPPanel) -> None:
+    # A truthy non-bool (from YAML or a service call) must not become I=Y (an instant arm).
+    await panel.arm_areas([1], instant="N")  # type: ignore[arg-type]
+
+
 async def _disarm_empty(panel: DMPPanel) -> None:
     await panel.disarm_areas([])
 
@@ -62,6 +67,7 @@ async def _send_unregistered(panel: DMPPanel) -> None:
     [
         pytest.param("TOOLONGKEY", None, id="connect-long-key"),
         pytest.param(_KEY, _arm_33, id="arm-33"),
+        pytest.param(_KEY, _arm_instant_str, id="arm-instant-not-bool"),
         pytest.param(_KEY, _disarm_empty, id="disarm-empty"),
         pytest.param(_KEY, _send_unregistered, id="unregistered-spec"),
     ],

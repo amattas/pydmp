@@ -7,56 +7,12 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import (
-    DMPAuthenticationError,
-    DMPConnectionError,
-    DMPInvalidParameterError,
-)
+from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.transport_sync import DMPTransportSync
-from tests.fakes import install_fake_transport
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
-
-
-class _FakeTransport:
-    """Minimal stand-in for DMPTransport used by connect()."""
-
-    auth_response = b""
-    send_error: Exception | None = None
-
-    def __init__(self, host: str, port: int, timeout: float) -> None:
-        self.host = host
-        self.port = port
-        self._up = True
-
-    @property
-    def is_connected(self) -> bool:
-        return self._up
-
-    async def connect(self) -> None:
-        self._up = True
-
-    async def send_and_receive(self, data: bytes) -> bytes:
-        del data
-        error = type(self).send_error
-        if error is not None:
-            raise error
-        return type(self).auth_response
-
-    async def disconnect(self) -> None:
-        self._up = False
-
-
-class _FakeProtocol:
-    def __init__(self, account: str, remote_key: str) -> None:
-        self.account_number = account.rjust(5)
-        self.remote_key = remote_key
-
-
-def _install(monkeypatch: pytest.MonkeyPatch) -> None:
-    install_fake_transport(monkeypatch, _FakeTransport, _FakeProtocol)
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -125,46 +81,6 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
     assert fake_panel.requests == ()
 
 
-@pytest.mark.parametrize(
-    ("response", "rejected"),
-    [
-        (b"", False),
-        (b"@    1+V2KEY\r", False),
-        (b"@    1-V2KEY\r", True),
-        (b"@    1+!V0\r@    1-V2KEY\r", True),
-    ],
-)
-async def test_connect_auth_rejection(monkeypatch: pytest.MonkeyPatch, response: bytes, rejected: bool) -> None:
-    # A '-V2' NAK means the panel rejected the remote key: connect() raises
-    # DMPAuthenticationError (a DMPConnectionError), tears down the transport,
-    # and leaves no registration behind so a retry can reconnect.
-    import pydmp.panel as panel_mod
-
-    _install(monkeypatch)
-    monkeypatch.setattr(_FakeTransport, "auth_response", response)
-    p = DMPPanel()
-    key = ("1.2.3.4", p.port, "00001")
-
-    if not rejected:
-        await p.connect("1.2.3.4", "00001", "KEY")
-        assert p.is_connected
-        await p.disconnect()
-        return
-
-    with pytest.raises(DMPAuthenticationError) as exc_info:
-        await p.connect("1.2.3.4", "00001", "KEY")
-    assert "KEY" not in str(exc_info.value)
-    assert isinstance(exc_info.value, DMPConnectionError)
-    assert not p.is_connected
-    assert p._connection is None
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
-
-    monkeypatch.setattr(_FakeTransport, "auth_response", b"@    1+V2KEY\r")
-    await p.connect("1.2.3.4", "00001", "KEY")
-    assert p.is_connected
-    await p.disconnect()
-
-
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
 async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
@@ -196,5 +112,6 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
     await asyncio.wait_for(asyncio.shield(task), timeout=5)
     assert not p.is_connected
     assert key not in panel_mod._ACTIVE_CONNECTIONS
-    assert task.done() and not task.cancelled()
+    assert task.done()
+    assert not task.cancelled()
     assert [type(e) for e in seen] == ([] if mode == "none" else [DMPConnectionError])

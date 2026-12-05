@@ -147,6 +147,8 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
             id="json-error",
         ),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
+        # Outputs !Q selectors: an invalid one is a usage error, before the panel is contacted (no "boom").
+        pytest.param(_FailingConnectPanel, ["Z01", "on"], 2, "Invalid value", id="bad-selector-before-connect"),
         # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
         pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 1", id="bad-parameter"),
         pytest.param(_AbortPanel, ["1", "on", "--json"], 1, "Aborted!", id="abort"),

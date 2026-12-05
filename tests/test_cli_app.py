@@ -148,6 +148,8 @@ def test_cli_help_sections() -> None:
     assert r.exit_code == 0
     assert "Panel Control" in r.output
     assert "Status & Query" in r.output
+    # Every command sits in a named section, so none falls through to "Other Commands".
+    assert "Other Commands" not in r.output
 
 
 @pytest.mark.parametrize(

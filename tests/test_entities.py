@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, cast
 
 import pytest
@@ -35,12 +36,12 @@ class _FakePanel:
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "valid_number", "invalid_number", "letter", "state", "initial"),
+    ("entity_cls", "valid_number", "invalid_number", "letter", "state", "initial", "changed"),
     [
         # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet.
-        (Area, 1, 0, "A", AreaState.ARMED, None),
-        (Zone, 5, 0, "X", ZoneState.BYPASSED, None),
-        (Output, 12, 0, "X", "X", "unknown"),
+        (Area, 1, 0, "A", AreaState.ARMED, None, "D"),
+        (Zone, 5, 0, "X", ZoneState.BYPASSED, None, "N"),
+        (Output, 12, 0, "X", "X", "unknown", "O"),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
@@ -51,6 +52,8 @@ async def test_entity_constructor_validation_and_state_updates(
     letter: str,
     state: str,
     initial: str | None,
+    changed: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     p = cast_panel(_FakePanel())
     with pytest.raises(DMPInvalidParameterError):
@@ -63,8 +66,15 @@ async def test_entity_constructor_validation_and_state_updates(
 
     assert entity_cls(p, valid_number).state == initial
     e = entity_cls(p, valid_number, name="Orig")
-    e.update_state(letter, name="Updated")
-    assert (e.name, e.state) == ("Updated", state)
+    with caplog.at_level(logging.INFO, logger="pydmp"):
+        e.update_state(letter, name="Updated")
+        e.update_state(changed)
+    # The first read of an Area or Zone is not a change (a first refresh of a 200-zone panel logs no INFO
+    # line); each later change logs one.
+    infos = [record.getMessage() for record in caplog.records if record.levelno >= logging.INFO]
+    assert (e.name, len(infos)) == ("Updated", 1 + (initial is not None))
+    e.update_state(letter)
+    assert e.state == state
 
     if entity_cls is Output:
         # Output has no get_state()/refresh hook; verify its own extra instead.

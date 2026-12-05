@@ -8,10 +8,10 @@ page without its fixed tail raises. Nothing here logs.
 from dataclasses import dataclass
 from typing import Final, final
 
-from ...exceptions import DMPInvalidResponseError
+from ...exceptions import DMPInvalidParameterError, DMPInvalidResponseError
 from ...model.snapshot import AreaInfo, OutputInfo, ZoneInfo
 from ...model.state import AreaState, OutputState, ZoneState
-from ..fields import AREA_MAX
+from ..fields import AREA_MAX, OutputSelector
 
 RECORD_END: Final = "\x1e"
 """Terminator of every name-carrying record ("Reply": names end in ``0x1E``)."""
@@ -27,8 +27,7 @@ _WA_STATES: Final = {"N": AreaState.DISARMED, "Y": AreaState.ARMED, "B": AreaSta
 _FLAG_SET: Final = "Y"
 _WQ_TAIL: Final = "---"
 _WQ_FIXED: Final = 4  # sss + letter
-_OUTPUT_MAX: Final = 999
-_DOOR_MAX: Final = 96
+_WQ_SELECTOR: Final = OutputSelector(favorites=False)  # 001-999 or D01-D96, as ?WQ lists them
 _WQ_STATES: Final = {state.value: state for state in OutputState if state is not OutputState.MOMENTARY}
 
 
@@ -154,10 +153,13 @@ def decode_wa_page(payload: str) -> ScanPage[AreaInfo]:
 def _output_row(row: str) -> OutputInfo | None:
     """``<sss><letter><name>`` as an :class:`OutputInfo`, or ``None`` when malformed."""
     selector, state = row[:3], _WQ_STATES.get(row[3:4])
-    number = _number(selector, _OUTPUT_MAX)
-    door = selector[:1] == "D" and _number(selector[1:], _DOOR_MAX) is not None
-    if state is None or (number is None and not door):
+    if state is None:
         return None
+    try:
+        _WQ_SELECTOR.normalise(selector)
+    except DMPInvalidParameterError:
+        return None
+    number = int(selector) if selector.isdigit() else None
     return OutputInfo(selector=selector, number=number, name=row[_WQ_FIXED:].strip(), state=state)
 
 

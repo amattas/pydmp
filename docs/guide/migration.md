@@ -169,10 +169,12 @@ the supervisor or your own reconnect loop, not both.
 
 1. **Outputs are read from the panel.** `get_outputs()` no longer returns outputs 1-4 unconditionally.
    It pages `?WQ` and returns every output the panel lists, in panel order: on-board 001-006, wireless
-   450-474 and 480-499, LX-Bus 500+, doors `D01`-`D96`. A panel with no outputs returns `[]`. Only
-   `get_outputs()` and `refresh()` send `?WQ`; `get_areas()`/`get_zones()` on a new connection and the
-   deprecated `update_status()` keep the 1.x `?WA` + `?WB` scope. The `?WQ` re-send-last paging is still
-   **[bench]** (docs/protocol.md open item 4).
+   450-474 and 480-499, LX-Bus 500+, doors `D01`-`D96`. A panel with no outputs returns `[]`. It needs
+   a connection and raises `DMPConnectionError` before `connect()` (1.x returned outputs 1-4 without
+   one). Only `get_outputs()` and `refresh()` send `?WQ`; `get_areas()`/`get_zones()` on a new
+   connection, `Area.get_state()`/`Zone.get_state()` (and their deprecated `get_state_sync()` shims), the
+   CLI's `get-areas`/`get-zones` and the deprecated `update_status()` keep the 1.x `?WA` + `?WB` scope.
+   The `?WQ` re-send-last paging is still **[bench]** (docs/protocol.md open item 4).
 2. **`update_output_status()` is removed.** Call `get_outputs()`, or `refresh()` and read
    `snapshot.outputs`. `DMPPanelSync.update_output_status` is removed too.
 3. **One output state vocabulary.** `Output.state` is an `OutputState` (or `None` before the first read)
@@ -180,10 +182,11 @@ the supervisor or your own reconnect loop, not both.
    panic alarm/test. `M` (momentary) is a command mode only; the panel reads it back as `O`. The values
    `ON`, `OF`, `PL`, `TP`, `MO` and `"unknown"` are gone; `const.strings.OUTPUT_STATUS` is keyed by `OutputState`.
    After an accepted `set_output()` or `set_mode()` the live handle takes the read-back letter.
-4. **Selectors.** `panel.output()` and `set_output()` take an `int` 1-999 or a selector string `"001"`,
-   `"D01"` (door) or `"F05"` (favorite, 01-20). `Output.selector` is the canonical string and
-   `Output.number` is `None` for doors and favorites. An invalid selector raises
-   `DMPInvalidParameterError` (previously `KeyError`). `Output.formatted_number` is removed (use
+4. **Selectors.** `get_output()` (and `DMPPanelSync.get_output()`), `panel.output()` and `set_output()`
+   take an `int` 1-999 or a selector string `"001"`, `"D01"` (door) or `"F05"` (favorite, 01-20).
+   `Output.selector` is the canonical string and `Output.number` is `None` for doors and favorites. An
+   invalid selector raises `DMPInvalidParameterError`, a `ValueError` (`get_output()` raised `KeyError`
+   in 1.x). `Output.formatted_number` is removed (use
    `Output.selector`), and `panel.outputs` is keyed by the selector string, not an `int`.
 5. **Modes are validated before sending.** `set_output()`/`set_mode()` accept `OFF`, `STEADY`, `PULSE`,
    `MOMENTARY` and `TEMPORAL`; anything else raises `DMPInvalidParameterError`. The panel itself accepts

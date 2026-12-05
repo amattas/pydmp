@@ -58,16 +58,18 @@ async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> Non
         pytest.param("hold", DMPTimeoutError, id="hold"),
         pytest.param("drop", DMPConnectionError, id="drop"),
         pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
+        pytest.param("never-connected", DMPConnectionError, id="never connected"),
     ],
 )
 async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: type[Exception]) -> None:
     # Fail closed: the socket is closed before raising, so a late reply is never read as the next answer.
     transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2)
-    await transport.connect()
-    await transport.exchange(LOGIN)
+    if control != "never-connected":
+        await transport.connect()
+        await transport.exchange(LOGIN)
     if control == "oversize":
         fake_panel.script("!H", "*" + "X" * MAX_FRAME_BYTES)
-    else:
+    elif control in {"hold", "drop"}:
         getattr(fake_panel, control)()
     # The hold row goes through the public shim: before this PR it returned b"" on silence.
     send = transport.send_and_receive if control == "hold" else transport.exchange
@@ -75,12 +77,6 @@ async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: 
         await send(H)
     assert exc_info.type is expected
     assert not transport.is_connected
-
-
-async def test_transport_send_without_connect_raises() -> None:
-    t = Transport("example", 1234, timeout=1.0)
-    with pytest.raises(DMPConnectionError):
-        await t.exchange(b"PING")
 
 
 async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:

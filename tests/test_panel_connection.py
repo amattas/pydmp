@@ -62,8 +62,9 @@ def _install(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct"])
 async def test_disconnect_releases_guard_after_socket_drop(fake_panel: FakePanel, path: str) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
-    # instance: disconnect() still releases the registration despite the drop, and connect()
-    # directly after a drop (seen by a failing command) is not blocked by its own registration.
+    # instance: disconnect() swallows the failing !V0 send and still releases the registration,
+    # and connect() directly after a drop (seen by a failing command) is not blocked by its own
+    # registration.
     import pydmp.panel as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
@@ -99,22 +100,6 @@ async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel) -> 
             await p2.connect(fake_panel.host, "1", "ABCD1234")
     finally:
         await p1.disconnect()
-
-
-@pytest.mark.usefixtures("rate_limit_off")
-async def test_disconnect_cleanup_and_send_fail(fake_panel: FakePanel) -> None:
-    # disconnect() must swallow a failing !V0 send (the socket already dropped) and still
-    # fully clear connection state.
-    import pydmp.panel as panel_mod
-
-    p = DMPPanel(port=fake_panel.port)
-    await p.connect(fake_panel.host, "1", "ABCD1234")
-    key = (fake_panel.host, fake_panel.port, "1")
-    fake_panel.drop()
-
-    await p.disconnect()  # should swallow send failure and clear state
-    assert p._connection is None and p._protocol is None and p._active_key is None
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
 
 
 @pytest.mark.parametrize(

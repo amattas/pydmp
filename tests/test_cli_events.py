@@ -3,6 +3,7 @@ import json
 import signal
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -51,7 +52,7 @@ async def _no_sleep(_: float) -> None:
 
 @pytest.mark.parametrize("ending", ["duration", "sigint"])
 @pytest.mark.parametrize("as_json", [False, True])
-def test_cli_listen(monkeypatch: pytest.MonkeyPatch, ending: str, *, as_json: bool) -> None:
+def test_cli_listen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ending: str, *, as_json: bool) -> None:
     monkeypatch.setattr(_Srv, "interrupt", ending == "sigint")
     monkeypatch.setattr(_Srv, "instances", [], raising=False)
     monkeypatch.setattr(cli.events, "DMPStatusServer", _Srv)
@@ -62,7 +63,8 @@ def test_cli_listen(monkeypatch: pytest.MonkeyPatch, ending: str, *, as_json: bo
     args = ["listen", "--duration", "1" if ending == "duration" else "0"]
     if as_json:
         args.insert(1, "--json")
-    res = CliRunner().invoke(cli.cli, args)
+    # An absent config file: never read a config.yaml in the working directory.
+    res = CliRunner().invoke(cli.cli, ["-c", str(tmp_path / "absent.yaml"), *args])
 
     assert res.exit_code == (0 if ending == "duration" else 1)
     first, *rest = res.output.splitlines()

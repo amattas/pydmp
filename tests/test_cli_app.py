@@ -104,6 +104,10 @@ def test_cli_help_sections() -> None:
         ),
         pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
         pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
+        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", id="empty-host"),
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", id="port-fraction"
+        ),
         pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
         pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
     ],
@@ -122,10 +126,31 @@ def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected
     assert "SECRET12" not in out.output
 
 
-def test_cli_command_outside_the_group_is_a_usage_error() -> None:
-    out = CliRunner().invoke(cli.cli.commands["get-areas"], [])
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        pytest.param(None, "pydmp group", id="outside-group"),
+        pytest.param(["arm", "1,x"], "not a comma-separated list of area numbers", id="arm-bad-areas"),
+    ],
+)
+def test_cli_usage_errors_never_build_a_panel(
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str] | None, expected: str
+) -> None:
+    built: list[int] = []
+
+    class RecordingPanel(MinimalPanel):
+        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
+            super().__init__(port, timeout)
+            built.append(port)
+
+    cli_panel(RecordingPanel)
+    if argv is None:
+        out = CliRunner().invoke(cli.cli.commands["get-areas"], [])
+    else:
+        out = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv])
     assert out.exit_code == 2
-    assert "pydmp group" in out.output
+    assert expected in out.output
+    assert built == []
 
 
 class _Area:
@@ -199,8 +224,8 @@ _AREAS_JSON = [{"number": 1, "name": "A1", "state": "D"}, {"number": 2, "name": 
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
         pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
-        pytest.param(["get-areas"], "Areas", id="get-areas-text"),
-        pytest.param(["get-zones"], "Zones", id="get-zones-text"),
+        pytest.param(["get-areas"], ("Connecting to panel", "Areas"), id="get-areas-text"),
+        pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
         pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "area": 1}, id="disarm-json"),
         pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
         pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),
@@ -208,7 +233,7 @@ _AREAS_JSON = [{"number": 1, "name": "A1", "state": "D"}, {"number": 2, "name": 
     ],
 )
 def test_cli_command_success(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str], expected: str | dict[str, object]
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str], expected: str | tuple[str, ...] | dict[str, object]
 ) -> None:
     cli_panel(_StatusPanel)
     r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv])
@@ -216,7 +241,8 @@ def test_cli_command_success(
     if isinstance(expected, dict):
         assert json.loads(r.output) == expected
     else:
-        assert expected in r.output
+        for text in (expected,) if isinstance(expected, str) else expected:
+            assert text in r.output
 
 
 def test_cli_quiet_and_debug_flags_via_arm(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
@@ -249,6 +275,9 @@ def test_normalize_config_shapes() -> None:
     # top-level mapping, and the one-element list of it
     raw2 = {"host": "h", "account": "1", "remote_key": "SECRETKEY"}
     assert _config._normalize_config(raw2) == _config._normalize_config([raw2]) == settings()
+
+    # an integral float port (1.x accepted it) is that port
+    assert _config._normalize_config({**raw2, "port": float(DEFAULT_PORT)}) == settings()
 
     # 'remote_key:' with no value is a blank key, not the text 'None'
     assert _config._normalize_config({"host": "h", "account": "1", "remote_key": None}) == settings(remote_key="")

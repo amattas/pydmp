@@ -75,13 +75,22 @@ class DMPTransportSync:
     ) -> Reply:
         """Send a registry request and return its decoded reply.
 
+        A ``?WA``/``?WB``/``?WX`` request holds its cursor group for this one request only.
+
         Raises:
             DMPInvalidParameterError: If the request's spec is not in the registry, before any I/O.
             DMPConnectionError: If not connected or the connection fails.
             DMPInvalidResponseError: If the reply is undecodable or answers another command.
         """
-        reply: Reply = self._run(self._session.request(request))
+        reply: Reply = self._run(self._send(request))
         return reply
+
+    async def _send(self, request: Request) -> Reply:
+        group = request.spec.cursor
+        if group is None:
+            return await self._session.request(request)
+        async with self._session.cursor(group):
+            return await self._session.request(request)
 
     def __enter__(self) -> "DMPTransportSync":
         self.connect()

@@ -22,6 +22,8 @@ from pydmp.wire.codes import AckCode, AuthFailure
 from pydmp.wire.replies import Ack, KeepAlive, LoginAccepted, LoginRefused
 from pydmp.wire.spec import CommandSpec
 
+from .fakes import FakeWriter, as_stream_writer
+
 if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.testing import FakePanel
@@ -94,10 +96,11 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
 
 
 @pytest.mark.bench
-@pytest.mark.parametrize("row", ["logout-first", "raw-second-v2"])
+@pytest.mark.parametrize("row", ["logout-first", "raw-second-v2", "logout-answered-by-another-command"])
 async def test_relogin_on_open_socket_sends_logout_first(panel_target: PanelTarget, row: str) -> None:
     # Logout !V0: "Send it before logging in again on the same socket"; Login !V2 [bench] open item 2: a
-    # second !V2 on a logged-in session gets -VB.
+    # second !V2 on a logged-in session gets -VB. A !V0 reply that is not +V fails the login as a
+    # connection error.
     session = Session(account=panel_target.account)
     await session.open(panel_target.host, panel_target.port, timeout=2.0)
     try:
@@ -106,6 +109,13 @@ async def test_relogin_on_open_socket_sends_logout_first(panel_target: PanelTarg
             if panel_target.fake is not None:
                 pytest.skip("bench only: the fake's -VB rule is pinned by test_fake_session_rules")
             assert await session.request(registry.LOGIN.build(key=panel_target.key)) == LoginRefused(AuthFailure.BUSY)
+            return
+        if row == "logout-answered-by-another-command":
+            if panel_target.fake is None:
+                pytest.skip("fake only: the reply is scripted")
+            panel_target.fake.script("!V0", "+X")
+            with pytest.raises(DMPConnectionError):
+                await session.login(panel_target.key)
             return
         assert isinstance(await session.login(panel_target.key), LoginAccepted)
         if panel_target.fake is not None:
@@ -149,6 +159,33 @@ async def _drop_while_sending(session: Session, fake: FakePanel, caplog: pytest.
     assert "never retrieved" not in caplog.text
 
 
+async def _stray_during_pacing(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    # A stray frame that arrives while the next request still waits for its send turn is dropped: the
+    # request's reply slot opens only when its frame goes on the wire.
+    del session, fake, caplog
+    reader = asyncio.StreamReader()
+
+    def feed(body: str) -> None:
+        reader.feed_data(b"\x02@     1" + body.encode() + b"\r\x00")
+
+    async def connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        del host, port
+        return reader, as_stream_writer(FakeWriter())
+
+    class _StrayPacer:
+        async def wait_turn(self) -> None:
+            feed(_STRAY_P)
+            await asyncio.sleep(0.01)  # the reader routes the stray before the frame is written
+            asyncio.get_running_loop().call_later(0.01, feed, "+E")
+
+    paced = Session(account="1", pacer=_StrayPacer(), connection_factory=connect)
+    await paced.open("panel", 2011, timeout=1.0)
+    try:
+        assert await paced.request(_SENSOR_RESET) == Ack(AckCode.E)
+    finally:
+        await paced.close()
+
+
 async def _late_keep_alive_reply(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
     del caplog
     fake.script("!X001", "*H", "+X")
@@ -164,6 +201,7 @@ async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: py
 
 _SCRIPTED = {
     "stray-after-reply": (_stray_after_reply, None),
+    "stray-during-pacing": (_stray_during_pacing, None),
     "late-*H-while-pending": (_late_keep_alive_reply, None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
     "drop-while-sending": (_drop_while_sending, DMPConnectionError),

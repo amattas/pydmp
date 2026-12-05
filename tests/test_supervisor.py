@@ -27,7 +27,7 @@ A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH
 class Row:
     """One supervisor scenario: login replies scripted after (or before) start, a trigger, what follows."""
 
-    trigger: str  # none | drop | expire | stop
+    trigger: str  # none | drop | expire | stop | restart
     states: tuple[Availability, ...]
     sleeps: tuple[float, ...] = ()
     resyncs: int = 0
@@ -35,7 +35,7 @@ class Row:
     scripted: tuple[str, ...] = ()
     start_refused: AuthFailure | None = None
     idle: float = 0.0  # seconds the session lived before the trigger
-    fault: str = ""  # drop-in-resync | raise-in-resync | drop-in-callback | stop-in-callback
+    fault: str = ""  # drop-in-resync | raise-in-resync | drop-in-callback | stop-in-callback | stop-in-connect
 
 
 ROWS = {
@@ -52,6 +52,8 @@ ROWS = {
     "resync-raises": Row("drop", (A, U, A), (10.0, 20.0), resyncs=2, logins=3, fault="raise-in-resync"),
     "lost-in-available-callback": Row("drop", (A, U, A, U, A), (10.0, 10.0), 2, 3, fault="drop-in-callback"),
     "stop-from-callback": Row("drop", (A, U, S), fault="stop-in-callback"),
+    "stop-during-start": Row("none", (), fault="stop-in-connect"),  # never leaves STOPPED
+    "restart-mid-backoff": Row("restart", (A, U, A, U), (10.0, 10.0), logins=2),
 }
 
 
@@ -108,24 +110,35 @@ async def _start(supervisor: PanelSupervisor, fake: FakePanel, row: Row) -> None
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("row", [pytest.param(row, id=name) for name, row in ROWS.items()])
-async def test_supervisor_transitions(fake_panel: FakePanel, row: Row) -> None:
+async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypatch: pytest.MonkeyPatch) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=1.0)
     observer = _Observer(row, fake_panel)
-    clock = ManualClock(gated=row.trigger == "stop")
+    clock = ManualClock(gated=row.trigger in {"stop", "restart"})
     credentials = PanelCredentials(host=fake_panel.host, account="1", remote_key=fake_panel.scenario.key)
     supervisor = observer.supervisor = PanelSupervisor(panel, credentials, resync=observer.resync, clock=clock)
     supervisor.on_availability_change(observer.changed)
     later: list[Availability] = []  # a second callback never gets a stale state after a nested stop()
     supervisor.on_availability_change(lambda state, _error: later.append(state))
+    if row.fault == "stop-in-connect":  # stop() runs while start() is still connecting
+        connect = panel.connect
+
+        async def stopped_then_connect(host: str, account: str, remote_key: str) -> None:
+            await supervisor.stop()
+            await connect(host, account, remote_key)
+
+        monkeypatch.setattr(panel, "connect", stopped_then_connect)
     await _start(supervisor, fake_panel, row)
-    if row.trigger in {"drop", "stop"}:
+    if row.trigger in {"drop", "stop", "restart"}:
         fake_panel.drop()
     elif row.trigger == "expire":
         clock.now += row.idle
         fake_panel.expire_session()
-    if row.trigger == "stop":
+    if row.trigger in {"stop", "restart"}:
         await _until(lambda: clock.sleeps == [10.0])
-        await supervisor.stop()
+        await (supervisor.stop() if row.trigger == "stop" else supervisor.start())
+    if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
+        await _until(lambda: observer.states.count(A) == 2)
+        fake_panel.drop()
     await _until(lambda: tuple(observer.states) == row.states and observer.resyncs == row.resyncs)
     await asyncio.sleep(0.05)  # nothing further happens
     assert (tuple(observer.states), tuple(clock.sleeps), observer.resyncs, _logins(fake_panel)) == (
@@ -134,8 +147,8 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row) -> None:
         row.resyncs,
         row.logins,
     )
-    assert panel.is_connected is (observer.states[-1] is A)
-    assert later[-1] is observer.states[-1]
+    assert panel.is_connected is (observer.states[-1:] == [A])
+    assert later[-1:] == observer.states[-1:]
     assert "remote_key" not in repr(credentials)
     assert fake_panel.scenario.key not in repr(supervisor)
     await supervisor.stop()

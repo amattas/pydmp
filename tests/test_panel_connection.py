@@ -187,6 +187,35 @@ async def test_disconnect_releases_guard_after_socket_drop(
     await other.disconnect()
 
 
+async def test_disconnect_while_connecting_aborts_connect(
+    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # disconnect() while connect() is still opening the socket wins: connect() raises instead of logging in
+    # on a socket nothing owns, and no reader task or login outlives it.
+    opened = asyncio.Event()
+    open_connection = asyncio.open_connection
+
+    async def slow_open(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        opened.set()
+        await asyncio.sleep(0.05)
+        return await open_connection(host, port)
+
+    monkeypatch.setattr("asyncio.open_connection", slow_open)
+    p = DMPPanel(port=fake_panel.port, timeout=1.0)
+    connecting = asyncio.create_task(p.connect(fake_panel.host, "1", "ABCD1234"))
+    await opened.wait()
+    await p.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await connecting
+    assert not p.is_connected
+    assert [task for task in asyncio.all_tasks() if task.get_name() == "pydmp-session-reader"] == []
+    assert fake_panel.requests == ()
+    monkeypatch.undo()
+    other = DMPPanel(port=fake_panel.port)
+    await other.connect(fake_panel.host, "1", "ABCD1234")  # nothing holds the one-connection guard
+    await other.disconnect()
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     "second_account",
@@ -243,14 +272,15 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str, trigger: str) -> None:
     # A lost keep-alive (socket closed, or 3 replies that are not *H) drops the connection (is_connected
     # False, guard released), then notifies the optional callback once (sync or async; callback errors
-    # are swallowed), and the loop ends.
+    # are swallowed) without waiting for a !V0 to the panel it gave up on, and the loop ends. Starting
+    # it twice leaves one loop: exactly 3 !H before the loss.
     p = DMPPanel(port=fake_panel.port, timeout=2.0)
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    seen: list[tuple[type[Exception], bool]] = []
+    seen: list[tuple[type[Exception], bool, bool]] = []
     notified = asyncio.Event()
 
     def record(exc: Exception) -> None:
-        seen.append((type(exc), p.is_connected))
+        seen.append((type(exc), p.is_connected, b"@    1!V0\r" in fake_panel.requests))
         notified.set()
         if mode == "raising":
             raise RuntimeError("callback boom")
@@ -265,6 +295,7 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
         for _ in range(3):
             fake_panel.script("!H", "--")
     await p.start_keepalive(1.0, on_disconnect=callback)
+    await p.start_keepalive(1.0, on_disconnect=callback)
 
     if callback is None:
         while p.is_connected:  # noqa: ASYNC110 - no callback to wait on
@@ -274,7 +305,9 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
     await asyncio.sleep(0.05)
     assert not p.is_connected
     expected = DMPTimeoutError if trigger == "wrong-replies" else DMPConnectionError
-    assert seen == ([] if callback is None else [(expected, False)])
+    assert seen == ([] if callback is None else [(expected, False, False)])
+    if trigger == "wrong-replies":
+        assert sum(frame == b"@    1!H\r" for frame in fake_panel.requests) == 3
     second = DMPPanel(port=fake_panel.port)
     await second.connect(fake_panel.host, "1", "ABCD1234")  # the one-connection guard was released
     await second.disconnect()

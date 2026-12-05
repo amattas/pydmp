@@ -85,9 +85,7 @@ def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo
         ),
         pytest.param(
             f"*WBL0x1NBAD{RS}L002ZBAD{RS}A033DBAD{RS}L000NBAD{RS}L00{RS}L003NGOOD{RS}-",
-            ScanPage(
-                records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5
-            ),
+            ScanPage(records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5),
             id="skip-malformed (Zones ?WB: bad digits, letter Z, area 033, zone 000, short record)",
         ),
         pytest.param(
@@ -102,9 +100,7 @@ def _area(number: int, name: str, state: AreaState, flags: str = "") -> AreaInfo
         ),
     ],
 )
-def test_decode_wb_page(
-    body: str, expected: ScanPage[ZoneInfo] | type[Exception]
-) -> None:
+def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception]) -> None:
     payload = page_payload(body, "WB")
     if isinstance(expected, type):
         with pytest.raises(expected):
@@ -159,9 +155,7 @@ def test_decode_wb_page(
         ),
     ],
 )
-def test_decode_wa_page(
-    body: str, expected: ScanPage[AreaInfo] | type[Exception]
-) -> None:
+def test_decode_wa_page(body: str, expected: ScanPage[AreaInfo] | type[Exception]) -> None:
     payload = page_payload(body, "WA")
     if isinstance(expected, type):
         with pytest.raises(expected):

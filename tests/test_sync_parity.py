@@ -32,7 +32,13 @@ class ParityCase:
 
 
 PAIRS = [
-    ParityCase("panel", DMPPanel, DMPPanelSync, sync_only=frozenset({"close"})),
+    ParityCase(
+        "panel",
+        DMPPanel,
+        DMPPanelSync,
+        excluded={"attach_status_server": "Task 4", "detach_status_server": "Task 4"},
+        sync_only=frozenset({"close"}),
+    ),
 ]
 
 
@@ -103,7 +109,11 @@ def _panel_keepalive(fake: FakePanel) -> None:
     notified: list[threading.Thread] = []
     panel = _panel(fake)
     try:
-        panel.start_keepalive(on_disconnect=lambda _: notified.append(threading.current_thread()))
+        # The next !H after the drop goes out one (minimum) interval later; it fails and disconnects.
+        panel.start_keepalive(
+            interval=1,
+            on_disconnect=lambda _: notified.append(threading.current_thread()),
+        )
         wait_until(lambda: b"!H" in _bodies(fake))
         fake.drop()
         wait_until(lambda: notified)

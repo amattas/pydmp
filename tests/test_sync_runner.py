@@ -23,9 +23,11 @@ _WAIT = 5.0
 # An unclosed runner with a pending background task must not keep the interpreter alive.
 _EXIT_SCRIPT = """
 import asyncio
+from pydmp import DMPPanelSync
 from pydmp.sync._runner import LoopThread
 runner = LoopThread()
 runner.submit(asyncio.sleep(3600))
+panel = DMPPanelSync()
 """
 
 

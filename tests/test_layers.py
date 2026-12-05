@@ -181,6 +181,31 @@ def _layered() -> dict[str, Layer | None]:
     return {module: _classify(module) for module in _sources() if module != FACADE and module not in LEGACY_MODULES}
 
 
+# Spec §3.4 "no raw path to the socket": who may frame a request and who may put it on the wire.
+RAW_FRAME_USERS: Final = ("pydmp.wire.framing", "pydmp.session.session", "pydmp.testing")
+WIRE_CALLERS: Final = ("pydmp.session",)
+
+
+def _raw_frame_sites(module: str) -> tuple[bool, bool]:
+    """Whether ``module`` names ``encode_request`` and whether it calls an ``.exchange(...)``."""
+    tree = ast.parse(_sources()[module].read_text(encoding="utf-8"))
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    calls = any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "exchange"
+        for node in ast.walk(tree)
+    )
+    return "encode_request" in names, calls
+
+
+def _raw_frame() -> dict[str, list[str]]:
+    sites = {module: _raw_frame_sites(module) for module in _sources()}
+    framers = [m for m, (frames, _) in sites.items() if frames and not any(_under(m, p) for p in RAW_FRAME_USERS)]
+    senders = [m for m, (_, sends) in sites.items() if sends and not any(_under(m, p) for p in WIRE_CALLERS)]
+    return {"encode_request outside the session": framers, "Transport.exchange outside session/": senders}
+
+
 def _unclassified() -> dict[str, list[str]]:
     unmatched = sorted(module for module, row in _layered().items() if row is None)
     stale = sorted(
@@ -202,6 +227,7 @@ def _type_checking_edges() -> dict[str, list[str]]:
 _GLOBAL_ROWS: Final[dict[str, Callable[[], dict[str, list[str]]]]] = {
     "unclassified": _unclassified,
     "type-checking-edges": _type_checking_edges,
+    "raw-frame": _raw_frame,
 }
 
 

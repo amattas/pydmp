@@ -186,6 +186,29 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         bases=(DMPAreaError,),
     ),
     ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
+    # 2.0 top-level names (migration: reply model): DEFAULT_PORT moved from pydmp.const.protocol.
+    ApiRow("pydmp:DEFAULT_PORT", make=lambda: importlib.import_module("pydmp").DEFAULT_PORT, values=(("real", 2011),)),
+    *(
+        ApiRow(f"pydmp:{name}")
+        for name in (
+            "ArmResult",
+            "FaultedZone",
+            "AuthFailure",
+            "NakCode",
+            "DMPError",
+            "DMPCommandError",
+            "DMPCommandNAKError",
+            "DMPCommandRejectedError",
+            "DMPSessionExpiredError",
+            "DMPArmRefusedError",
+            "DMPAreaError",
+            "DMPZoneError",
+            "DMPOutputError",
+            "DMPInvalidResponseError",
+            "DMPInvalidParameterError",
+            "DMPTimeoutError",
+        )
+    ),
     ApiRow(
         "pydmp:DMPPanelSync",
         calls=(

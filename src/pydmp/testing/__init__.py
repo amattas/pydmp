@@ -25,10 +25,10 @@ reference or here):
 - Two requests in one read: the reference gives no reply; the fake records a violation and answers one
   ``--``.
 
-Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``?WA``, ``?WB`` and ``?WQ`` answers
-the generic reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those).
-``?WX`` is accepted only so the ``?WB`` cursor rule can be checked; its ``*WX1`` reply is not
-modelled.
+Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``? ``, ``?ZX1``, ``?WA``, ``?WB``, ``?WQ``, ``?WS``,
+``?WX``, ``!Q``, ``?P=`` and ``?U`` answers the generic reject ``--``, where a real panel answers it (use
+``FakePanel.script`` for those). ``?P=`` and ``?U`` pages hold at most 2 rows (the page budget's practical
+result), and profile 000 is listed only when the scenario has it.
 
 Example:
     >>> with FakePanel(Scenario(key="ABCD1234")) as fake:  # doctest: +SKIP

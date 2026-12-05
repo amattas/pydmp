@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
+from ..model.users import UserCode, UserProfile
+
 _MAX_NAME: Final = 32
 _UPPER_HEX: Final = frozenset("0123456789ABCDEF")
 _MAC_DIGITS: Final = 12
@@ -23,6 +25,10 @@ _KEYPAD_DEVICES: Final = 16
 _ZONES_PER_KEYPAD: Final = 4
 _LX_BUS_FIRST: Final = 500
 _LX_BUS_LAST: Final = 999
+_CODE_DIGITS: Final = 12
+_PIN_DIGITS: Final = 6
+_PROFILE_SLOTS: Final = 4
+_NO_PROFILE: Final = 255
 
 
 def _check_name(name: str) -> None:
@@ -203,6 +209,49 @@ DEFAULT_ZONES: Final = (
     FakeZone(3, "HALL MOTION", area=2),
 )
 DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
+TEST_USER: Final = UserCode(
+    number=1,
+    code="1234",
+    pin="56",
+    profiles=(1,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="TEST USER",
+)
+"""The dedicated test user (the bench panel's is named by ``PYDMP_BENCH_TEST_USER``/``_CODE``/``_PIN``)."""
+DEFAULT_PROFILES: Final = (
+    UserProfile(
+        number=1,
+        arm_disarm_areas=(1, 2),
+        access_areas=(1, 2),
+        output_group=0,
+        menu_options=(0xFF, 0xFF, 0x0F, 0x00),
+        schedules=(),
+        rearm_delay=0,
+        inactive_audit_days=0,
+        private_doors=(),
+        name="MASTER",
+    ),
+)
+
+
+def _check_users(users: tuple[UserCode, ...], profiles: tuple[UserProfile, ...]) -> None:
+    """Validate ``?P=`` users and ``?U`` profiles against the reference's ranges and widths."""
+    _check_unique("user", [user.number for user in users])
+    _check_unique("profile", [profile.number for profile in profiles])
+    for user in users:
+        _check_range("user", user.number, 0, 9999)
+        _check_name(user.name)
+        if len(user.code) > _CODE_DIGITS or len(user.pin) > _PIN_DIGITS or not set(user.code + user.pin) <= _UPPER_HEX:
+            raise ValueError("user code and PIN are at most 12 and 6 uppercase hex digits")
+        if len(user.profiles) > _PROFILE_SLOTS or not all(0 <= number < _NO_PROFILE for number in user.profiles):
+            raise ValueError("a user has at most 4 profiles, each 0-254")
+    for profile in profiles:
+        _check_range("profile", profile.number, 0, 100)
+        _check_name(profile.name)
 
 
 @dataclass(frozen=True)
@@ -231,6 +280,9 @@ class Scenario:
             not used); all items normal by default.
         inventory: The ``?WX`` counts: areas, zones, users and the two unlabelled counts (2, 3, 4, 3 and 3
             digits).
+        users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
+            (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
+        profiles: The ``?U`` profiles, rendered at ``firmware``.
 
     Raises:
         ValueError: If the account, key, object numbers or identity fields are invalid.
@@ -251,6 +303,8 @@ class Scenario:
     serial: str = "00035FE1"
     system: str = "---N-NN-NN-N-N"
     inventory: tuple[int, int, int, int, int] = (2, 3, 0, 0, 0)
+    users: tuple[UserCode, ...] = (TEST_USER,)
+    profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -265,6 +319,7 @@ class Scenario:
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
         self._check_reports()
+        _check_users(self.users, self.profiles)
 
     def _check_reports(self) -> None:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""

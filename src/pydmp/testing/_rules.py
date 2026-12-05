@@ -9,7 +9,17 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
-from ._pages import EMPTY_WB, identity_reply, inventory_reply, version_reply, wa_page, wb_pages, wq_page
+from ._pages import (
+    EMPTY_WB,
+    identity_reply,
+    inventory_reply,
+    profile_page,
+    user_page,
+    version_reply,
+    wa_page,
+    wb_pages,
+    wq_page,
+)
 from .frames import page
 from .scenario import Scenario
 
@@ -142,6 +152,16 @@ def _identity(scenario: Scenario, session: Connection, body: str, violate: Viola
     return [identity_reply(scenario) if body == "?ZX1" else "--"]
 
 
+def _users(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [user_page(scenario, body[2:]) or "--"]
+
+
+def _profiles(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [profile_page(scenario, body[2:]) or "--"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "? ": _version,
     "?ZX": _identity,
@@ -154,4 +174,6 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "?WS": _system_status,
     "?WQ": _outputs,
     "!Q": _set_output,
+    "?P=": _users,
+    "?U": _profiles,
 }

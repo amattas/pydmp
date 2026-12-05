@@ -393,12 +393,34 @@ Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
 | 47 | 6 | Start date (> 190) |
 | 53 | … | User name + `0x1E` |
 
+Older firmware levels drop fields from the end of the fixed part, so the name moves forward
+**[F]** (the v213 emitter's level gates):
+
+| Firmware level | Code | PIN | Profiles | Expiration | `----` | Flags at 44 | Start date | Name |
+|---|---|---|---|---|---|---|---|---|
+| < 103 | 4/10 | 14/6 | 20/12 | 32/6 | 38/4 | none | none | 42 |
+| 103–171 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | none | none | 44 |
+| 172–181 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | active | none | 45 |
+| 182–190 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | active, send to locks | none | 46 |
+| ≥ 191 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | active, send to locks, temporary | 47/6 | 53 |
+
+Offset/width pairs; the user number is always 0/4. The expiration and start dates are 3 x
+`%02d` in the order the record stores them; their calendar format is not established.
+
 Obfuscation **[F+L]**: 13 keystream bytes per row (6 code bytes, 3 PIN bytes, 4 profile
-bytes), reseeded per row.
-- LFSR: `s = (s>>1) | (((s ^ s>>2 ^ s>>3 ^ s>>4) & 1) << 7)`; 0 → 0xFF.
+bytes; 12 below firmware 103, with 5 code bytes), reseeded per row from the row's clear user
+number.
+- LFSR: `s = (s>>1) | (((s ^ s>>2 ^ s>>3 ^ s>>4) & 1) << 7)`; 0 → 0xFF. The first keystream
+  byte is one step after the seed; the seed itself is never used. **[F]**
+- Code and PIN bytes are sent as 2 uppercase hex digits of `byte ^ ks`; each profile is sent
+  as `%03d` of `(profile & 0xFF) ^ ks`, in the order code, PIN, profiles 1–4. XOR is
+  symmetric, so the same keystream decodes. **[F+L]**
+- Code and PIN are BCD with unused digits `F`; a code and PIN of all `F` with profiles 255
+  is the blank (deleted) record **[L]**.
 - Seed = `((account & 0xFF) + user_number) ^ h(K[0],K[1]) ^ h(K[6],K[7])` mod 256. `K` is the
   8-byte `!V2` key as sent (space-padded). `h(a,b) = (n(a)<<4)+n(b)`, with `n()` = index in
   **uppercase** `0123456789ABCDEF` and `0xFF` for any other byte. A blank key contributes 0.
+  Short, lowercase and non-hex keys are not bench-checked **[bench]** (open item 5).
 - The seed uses the user **number**, not the user code.
 
 ### `?U<NNN>` profiles
@@ -417,10 +439,17 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
+
+Area masks **[F]**: the 32-bit mask is sent as 8 hex digits, least-significant nibble first, each
+nibble with its 4 bits reversed. So mask bit `b` is digit `b // 4`, value `0x8 >> (b % 4)`.
+Reading bit `a-1` as area `a` (areas 1, 2, 5, 32 → `C8000001`) is not checked against known
+programming **[bench]** (open item 5).
+
+Profile 000 is always listed, as an all-zero row. **[F]**
 
 ### Writes (hazardous)
 - `!P=<rows>----` → `+P`. Rows mirror the read row with the same obfuscation. A decoded code
@@ -592,7 +621,8 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 2. 90 s idle `+V`; `-VB` on double login.
 3. `!C` instant flag with the Instant Arm option on and off; the `--` arm gate.
 4. `?WQ` restart-from-last-selector paging on a panel with more than 11 outputs.
-5. `?P=` seed with short, lowercase and non-hex keys.
+5. `?P=` seed with short, lowercase and non-hex keys; `?U` area-mask bit order against known
+   profile programming.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming.
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

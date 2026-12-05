@@ -1,37 +1,42 @@
 """User codes and profiles (``?P=``, ``?U``) and the user-code cache behind ``check_code``."""
 
 import asyncio
+import functools
 import logging
+from collections.abc import Callable
 from typing import Final
 
-from ..profile import UserProfile
+from ..exceptions import DMPConnectionError
+from ..model.users import UserCode, UserProfile
+from ..session.paging import iter_numbered_rows
+from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
-from ..user import UserCode
 from ..wire import registry
-from ..wire.pages._legacy import (
-    UserCodesResponse,
-    UserProfilesResponse,
-    parse_user_codes,
-    parse_user_profiles,
-)
+from ..wire.layouts import NumberedPage
+from ..wire.pages.profiles import decode_profile_page
+from ..wire.pages.users import decode_user_page
+from ..wire.replies import Data
+from ..wire.spec import CommandSpec
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
-_MAX_USER_PAGES: Final = 200
 _LAST_USER: Final = 9999
-_MAX_PROFILE_PAGES: Final = 50
-_LAST_PROFILE: Final = 99
+_LAST_PROFILE: Final = 100
 
 
-def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last_allowed: int) -> int | None:
-    """The next page's start number, or ``None`` when the walk is done (1.x continuation rule)."""
-    if not (page.has_more and page.last_number and page.last_number.isdigit()):
-        return None
-    last = int(page.last_number)
-    if last >= last_allowed or last + 1 == start:
-        return None
-    return last + 1
+async def _scan[T](
+    session: Session, spec: CommandSpec, limit: int, decode: Callable[[Data], NumberedPage[T]]
+) -> list[T]:
+    """Every record of a numbered query from 0; one count-only WARNING when rows were skipped."""
+    records: list[T] = []
+    skipped = 0
+    async for page in iter_numbered_rows(session, spec, 0, limit=limit, decode=decode):
+        records.extend(page.records)
+        skipped += page.skipped
+    if skipped:
+        _LOGGER.warning("%s scan skipped %d malformed rows", "*" + min(spec.reply_codes), skipped)
+    return records
 
 
 class UsersMixin(_PanelCore):
@@ -51,50 +56,45 @@ class UsersMixin(_PanelCore):
         self._user_cache_loaded = False
 
     async def get_user_codes(self) -> list[UserCode]:
-        """Retrieve all user codes from the panel (de-obfuscating entries).
+        """Read every populated user (``?P=0000``, then ``?P=<last+1>`` up to user 9999), deobfuscated.
 
         Returns:
-            The user codes, in panel order.
+            The users, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
-            DMPCommandError: If the panel refuses a page.
-            DMPInvalidResponseError: If a reply or a row cannot be decoded.
+            DMPCommandRejectedError: If the panel answers a page ``--``.
+            DMPCommandNAKError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply is not a ``*P=`` page or the pager does not advance.
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
-        users: list[UserCode] = []
-        start: int | None = 0
-        for _ in range(_MAX_USER_PAGES):
-            term = self._key_term
-            if start is None or term is None:
-                break
-            reply = await session.expect_data(registry.USER_CODES.build(user=start))
-            page = parse_user_codes(reply.payload, self._account_number, term)
-            users.extend(page.users)
-            start = _next_start(page, start, _LAST_USER)
-        return users
+        if self._key_term is None:
+            raise DMPConnectionError("Not connected to panel")
+        decode = functools.partial(
+            decode_user_page,
+            level=self.identity.firmware_level,
+            account=self._account_number,
+            key_term=self._key_term,
+        )
+        return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
 
     async def get_user_profiles(self) -> list[UserProfile]:
-        """Retrieve all user profiles from the panel.
+        """Read every populated profile (``?U000``, then ``?U<last+1>`` up to profile 100).
 
         Returns:
-            The profiles, in panel order.
+            The profiles, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
-            DMPCommandError: If the panel refuses a page.
-            DMPInvalidResponseError: If a reply cannot be decoded.
+            DMPCommandRejectedError: If the panel answers a page ``--``.
+            DMPCommandNAKError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply is not a ``*U`` page or the pager does not advance.
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
-        profiles: list[UserProfile] = []
-        start: int | None = 0
-        for _ in range(_MAX_PROFILE_PAGES):
-            if start is None:
-                break
-            page = parse_user_profiles((await session.expect_data(registry.USER_PROFILES.build(profile=start))).payload)
-            profiles.extend(page.profiles)
-            start = _next_start(page, start, _LAST_PROFILE)
-        return profiles
+        decode = functools.partial(decode_profile_page, level=self.identity.firmware_level)
+        return await _scan(session, registry.USER_PROFILES, _LAST_PROFILE, decode)
 
     async def _refresh_user_cache(self) -> None:
         """Refresh internal user code cache from panel."""
@@ -102,8 +102,8 @@ class UsersMixin(_PanelCore):
             users = await self.get_user_codes()
             # Build the replacement maps fully, then swap the references atomically so a concurrent
             # check_code() never observes a partially-populated (or emptied) cache.
-            by_code = {code: u for u in users if (code := (u.code or "").strip())}
-            by_pin = {pin: u for u in users if (pin := (u.pin or "").strip())}
+            by_code = {u.code: u for u in users if u.code}
+            by_pin = {u.pin: u for u in users if u.pin}
             self._user_cache_by_code = by_code
             self._user_cache_by_pin = by_pin
             self._user_cache_loaded = True

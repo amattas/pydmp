@@ -12,6 +12,10 @@ from ._runner import panel_command
 _FLAG: Final[dict[bool | None, str]] = {True: "Y", False: "N", None: ""}
 
 
+def _numbers(numbers: tuple[int, ...]) -> str:
+    return ",".join(str(number) for number in numbers)
+
+
 @panel_command("get-users")
 async def get_users(panel: DMPPanel, out: Reporter) -> None:
     """List panel user codes (decrypted)."""
@@ -19,12 +23,12 @@ async def get_users(panel: DMPPanel, out: Reporter) -> None:
     table = listing("Users", "Code", "PIN", "Start", "End", "Active", "Temporary")
     for user in users:
         table.add_row(
-            user.number,
+            f"{user.number:04d}",
             user.name or "",
             user.code,
             user.pin,
             fmt_ddmmyy(user.start_date),
-            fmt_ddmmyy(user.end_date),
+            fmt_ddmmyy(user.expiration_date),
             _FLAG[user.active],
             _FLAG[user.temporary],
         )
@@ -38,13 +42,13 @@ async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
     table = listing("Profiles", "Output Group", "Areas", "Access Areas", "Menu", "Rearm")
     for profile in profiles:
         table.add_row(
-            profile.number,
+            f"{profile.number:03d}",
             profile.name or "",
-            profile.output_group,
-            profile.areas_mask,
-            profile.access_areas_mask,
-            profile.menu_options,
-            profile.rearm_delay,
+            str(profile.output_group),
+            _numbers(profile.arm_disarm_areas),
+            _numbers(profile.access_areas),
+            " ".join(f"{option:02X}" for option in profile.menu_options),
+            str(profile.rearm_delay),
         )
     out.table(table, "profiles", [asdict(profile) for profile in profiles])
 

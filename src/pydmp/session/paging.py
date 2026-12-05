@@ -1,10 +1,11 @@
-"""Paged status scans over one :class:`~pydmp.session.session.Session` (docs/protocol.md "Status queries").
+"""Paged queries over one :class:`~pydmp.session.session.Session` (docs/protocol.md "Status queries").
 
 Each helper is an async generator of decoded :class:`~pydmp.wire.pages.scans.ScanPage` values. It sends one
 request at a time, holds the command's cursor group for the whole scan ("Session": ``?WA``, ``?WB`` and
 ``?WX`` share cursor state, so another scan waits instead of interleaving) and raises once a scan exceeds its
 page bound. The cursor lock is not re-entrant: never iterate a helper inside ``session.cursor()``. Consume a
-helper to the end, or close it (``contextlib.aclosing``), so the cursor is released.
+helper to the end, or close it (``contextlib.aclosing``), so the cursor is released. :func:`iter_numbered_rows`
+walks the numbered queries (``?P=``, ``?U``) instead, yielding :class:`~pydmp.wire.layouts.NumberedPage` values.
 """
 
 import contextlib
@@ -14,7 +15,9 @@ from dataclasses import dataclass
 from typing import final
 
 from ..exceptions import DMPInvalidResponseError
+from ..wire.layouts import NumberedPage
 from ..wire.pages.scans import ScanPage
+from ..wire.replies import Data
 from ..wire.spec import CommandSpec, Request
 from .session import Session
 
@@ -132,3 +135,50 @@ async def iter_resend_last[T, K: Hashable](
             if page.end or not fresh or (value := walk.step(walk.key(fresh[-1]))) is None:
                 return
     raise _unended(spec.template, walk.max_pages)
+
+
+async def iter_numbered_rows[T](
+    session: Session,
+    spec: CommandSpec,
+    start: int,
+    *,
+    limit: int,
+    decode: Callable[[Data], NumberedPage[T]],
+) -> AsyncIterator[NumberedPage[T]]:
+    """Walk a numbered query by re-sending it from ``<last + 1>`` (``?P=<NNNN>``, ``?U<NNN>``, ``?EI<NNNNN>``).
+
+    One request at a time ("Framing": never pipeline), each answered before the next is built; the spec's
+    cursor group, if any, is held for the whole walk. The walk stops after a page with no row or whose last
+    number is at least ``limit``, so nothing above ``limit`` is ever requested.
+
+    Args:
+        session: The logged-in session.
+        spec: A spec with exactly one field, the start number.
+        start: The first request's number.
+        limit: The highest number the query serves (9999 users, 100 profiles).
+        decode: Decodes one reply into a page; checks the reply's root.
+
+    Yields:
+        Every page, in order.
+
+    Raises:
+        ValueError: If ``spec`` does not have exactly one field (nothing is sent).
+        DMPInvalidResponseError: If a page's last number is below the number it was requested from (the pager
+            would not advance), a reply is not this command's data or a page cannot be decoded.
+        DMPUnsupportedFirmwareError: If ``decode`` has no row layout for the panel's firmware.
+        DMPCommandRejectedError: If the panel answers ``--``.
+        DMPCommandNAKError: If the panel refuses a page.
+        DMPConnectionError: If the session is closed or the connection fails.
+    """
+    if len(spec.fields) != 1:
+        raise ValueError(f"{spec.name}: a numbered walk needs exactly one field")
+    name, number = spec.fields[0].name, start
+    async with _hold(session, spec):
+        while True:
+            page = decode(await session.expect_data(spec.build(**{name: number})))
+            yield page
+            if page.last_number is None or page.last_number >= limit:
+                return
+            if page.last_number < number:
+                raise DMPInvalidResponseError(f"{spec.name}: a page whose last row is before its start")
+            number = page.last_number + 1

@@ -7,31 +7,31 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.profile import UserProfile
-from pydmp.user import UserCode
+from pydmp.model.users import UserCode, UserProfile
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, make_user_code
 
 _USER = UserCode(
-    number="0001",
+    number=1,
     code="1234",
     pin="",
-    profiles=("001", "002", "003", "004"),
-    temp_date="010125",
-    exp_date="0900",
+    profiles=(1, 2),
+    expiration_date="310125",
     start_date="010125",
-    end_date="310125",
-    flags="YYN",
     active=True,
+    send_code_to_locks=True,
     temporary=False,
     name="USER",
 )
 _PROFILE = UserProfile(
-    number="001",
-    areas_mask="C3000000",
-    access_areas_mask="C3000000",
-    output_group="001",
-    menu_options="MENUOPTS",
-    rearm_delay="005",
+    number=1,
+    arm_disarm_areas=(1, 2, 5, 32),
+    access_areas=(1, 2),
+    output_group=1,
+    menu_options=(0xFF, 0x0F, 0x00, 0x01),
+    schedules=(3,),
+    rearm_delay=5,
+    inactive_audit_days=30,
+    private_doors=(2,),
     name="ADMIN",
 )
 

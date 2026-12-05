@@ -83,12 +83,7 @@ LAYERS: Final[tuple[Layer, ...]] = (
 )
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
-LEGACY_MODULES: Final[dict[str, int]] = {
-    "pydmp.panel.users": 12,
-    "pydmp.profile": 12,
-    "pydmp.user": 12,
-    "pydmp.wire.pages._legacy": 12,
-}
+LEGACY_MODULES: Final[dict[str, int]] = {}
 
 # Importer -> modules it may import only under ``if TYPE_CHECKING:`` (spec §3.3 typing edge: the exception
 # attributes are typed with ``wire`` types, while ``wire.replies`` imports ``exceptions`` at runtime).

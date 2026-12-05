@@ -19,8 +19,8 @@ from pydmp.wire.spec import CursorGroup
 from tests.fakes import ManualClock, make_user_code
 
 if TYPE_CHECKING:
+    from pydmp.model.users import UserCode as ProtoUserCode
     from pydmp.testing import FakePanel
-    from pydmp.user import UserCode as ProtoUserCode
 
 
 def _keep_alives(fake: FakePanel) -> int:
@@ -106,12 +106,12 @@ async def test_keepalive_reply_handling(
 @pytest.mark.parametrize(
     ("refresh", "expected"),
     [
-        pytest.param("loads", "0001", id="refresh-hit"),
+        pytest.param("loads", 1, id="refresh-hit"),
         pytest.param("off", None, id="miss-no-refresh"),
         pytest.param("raises", None, id="refresh-raises"),
     ],
 )
-async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: str | None) -> None:
+async def test_check_code(monkeypatch: pytest.MonkeyPatch, refresh: str, expected: int | None) -> None:
     # Empty cache: a refresh that loads the code finds it; a miss with
     # refresh_if_missing=False resolves to None even though a second refresh
     # would find the code; a refresh that raises resolves to None.

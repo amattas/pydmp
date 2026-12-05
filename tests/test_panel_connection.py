@@ -180,21 +180,28 @@ async def test_connect_rejects_unframeable_key_before_opening_socket(
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("mode", ["sync", "async", "none", "raising"])
-async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str) -> None:
-    # A failed keep-alive send must drop the connection (is_connected False,
-    # guard released), notify the optional callback (sync or async; callback
-    # errors are swallowed) and end the loop.
-    import pydmp.panel.core as panel_mod
-
-    p = DMPPanel(port=fake_panel.port)
+@pytest.mark.parametrize(
+    ("mode", "trigger"),
+    [
+        pytest.param("sync", "drop", id="sync"),
+        pytest.param("async", "drop", id="async"),
+        pytest.param("none", "drop", id="none"),
+        pytest.param("raising", "drop", id="raising"),
+        pytest.param("async", "wrong-replies", id="wrong-replies"),
+    ],
+)
+async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel, mode: str, trigger: str) -> None:
+    # A lost keep-alive (socket closed, or 3 replies that are not *H) drops the connection (is_connected
+    # False, guard released), then notifies the optional callback once (sync or async; callback errors
+    # are swallowed), and the loop ends.
+    p = DMPPanel(port=fake_panel.port, timeout=2.0)
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    key = (fake_panel.host, fake_panel.port, "1")
-
-    seen: list[Exception] = []
+    seen: list[tuple[type[Exception], bool]] = []
+    notified = asyncio.Event()
 
     def record(exc: Exception) -> None:
-        seen.append(exc)
+        seen.append((type(exc), p.is_connected))
+        notified.set()
         if mode == "raising":
             raise RuntimeError("callback boom")
 
@@ -202,14 +209,22 @@ async def test_keepalive_failure_disconnects_and_notifies(fake_panel: FakePanel,
         record(exc)
 
     callback = {"sync": record, "raising": record, "async": record_async, "none": None}[mode]
-    fake_panel.drop()  # the panel closes the socket: the first keep-alive read sees EOF
+    if trigger == "drop":
+        fake_panel.drop()  # the panel closes the socket: the session's reader sees EOF
+    else:
+        for _ in range(3):
+            fake_panel.script("!H", "--")
     await p.start_keepalive(1.0, on_disconnect=callback)
-    task = p._keepalive_task
-    assert task is not None
 
-    await asyncio.wait_for(asyncio.shield(task), timeout=5)
+    if callback is None:
+        while p.is_connected:  # noqa: ASYNC110 - no callback to wait on
+            await asyncio.sleep(0.01)
+    else:
+        await asyncio.wait_for(notified.wait(), timeout=5)
+    await asyncio.sleep(0.05)
     assert not p.is_connected
-    assert key not in panel_mod._ACTIVE_CONNECTIONS
-    assert task.done()
-    assert not task.cancelled()
-    assert [type(e) for e in seen] == ([] if mode == "none" else [DMPConnectionError])
+    expected = DMPTimeoutError if trigger == "wrong-replies" else DMPConnectionError
+    assert seen == ([] if callback is None else [(expected, False)])
+    second = DMPPanel(port=fake_panel.port)
+    await second.connect(fake_panel.host, "1", "ABCD1234")  # the one-connection guard was released
+    await second.disconnect()

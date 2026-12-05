@@ -84,9 +84,6 @@ itself was removed later in 2.0 (see "Typed replies and errors").
    and is never used for a library error. Scripts that tested for exit 1 should test for non-zero or the
    specific code.
 
-The panel login is unchanged in this release: a refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not
-detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for it.
-
 ### Sync facade
 
 1. **`DMPTransportSync.send_command()` is removed.** Build a request from the command registry and call
@@ -103,6 +100,35 @@ detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for
    `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
 4. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
    result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
+
+### Login, keep-alive and reconnect
+
+1. **A refused login now fails `connect()`.** `DMPPanel.connect()` and `DMPTransportSync.connect()`
+   succeed only on the panel's `+V0`/`+V1` reply. `-VC`, `-VA`, `-VB` and `-VU` raise
+   `DMPAuthenticationError` with `reason` set to `AuthFailure.WRONG_KEY`, `NOT_ALLOWED`, `BUSY` or
+   `ACCOUNT_MISMATCH`. Start a re-authentication only when `exc.requires_reauth` is true (wrong key);
+   treat `BUSY` and `NOT_ALLOWED` as "retry later" and `ACCOUNT_MISMATCH` as a configuration error.
+2. **Other login replies are connection errors.** An empty reply, `--` or any unexpected reply raises
+   `DMPConnectionError`; no reply raises `DMPTimeoutError`. The socket is closed and `connect()` can be
+   called again on the same instance.
+3. **Session expiry is reported.** When the panel ends an idle session (unsolicited `+V`), the
+   keep-alive disconnects and calls `on_disconnect` with `DMPSessionExpiredError` (a
+   `DMPConnectionError`); a command sent on an expired session raises it without reaching the panel.
+4. **The keep-alive checks the panel's answer.** `start_keepalive()` now requires `*H`; after 3
+   consecutive missing or wrong replies it disconnects and calls `on_disconnect` with
+   `DMPTimeoutError`. The interval is measured from send to send.
+5. **Internal:** the private `_ACTIVE_CONNECTIONS` set is gone. Accounts `"1"` and `"00001"` now count
+   as the same panel for the one-connection-per-panel rule. The low-level
+   `pydmp.session.transport.Transport.exchange()` is replaced by `send()` and `read_frame()`; the session
+   runs the only reader.
+6. **`DMPAuthenticationError` now requires `reason=`.** Construct it as
+   `DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)` (for example in tests that simulate a
+   refused login); `DMPAuthenticationError("rejected")` raises `TypeError`. `requires_reauth` is true
+   only for `AuthFailure.WRONG_KEY`.
+
+New in 2.0: `PanelSupervisor`, `PanelCredentials`, `Backoff`, `Availability`, `Clock` and `MonotonicClock`
+keep a panel connected for you (see [Staying connected](getting-started.md#staying-connected)). Adopt either
+the supervisor or your own reconnect loop, not both.
 
 ### Deprecated in 2.0, removed in 3.0
 

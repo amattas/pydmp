@@ -59,6 +59,37 @@ server.register_callback(lambda msg: print(parse_s3_message(msg)))
 await server.start()
 ```
 
+## Staying connected
+
+`start_keepalive()` sends `!H` every 10 seconds (send to send) and accepts only the panel's `*H`. After 3
+consecutive missing or wrong replies, the panel's `+V` (it ended an idle session) or a dropped socket, it
+disconnects the panel and then calls `on_disconnect` once with `DMPTimeoutError`, `DMPSessionExpiredError` or
+the `DMPConnectionError`. A refused login raises `DMPAuthenticationError`; ask for a new key only when
+`exc.requires_reauth` is true, and retry later for `AuthFailure.BUSY` or `NOT_ALLOWED`.
+
+`PanelSupervisor` does the reconnecting for you: after a lost connection it retries after 10, 20, 40, …
+up to 300 seconds, logs in again at once after a `+V`, stops on a wrong key or account (`AUTH_FAILED`) and
+reports every availability change.
+
+```python
+from pydmp import Availability, DMPError, DMPPanel, PanelCredentials, PanelSupervisor
+
+panel = DMPPanel()
+credentials = PanelCredentials(host="192.168.1.100", account="00001", remote_key="YOURKEY")
+
+
+def availability_changed(state: Availability, error: DMPError | None) -> None:
+    print(f"panel {state}: {error}")
+
+
+async with PanelSupervisor(panel, credentials, resync=panel.update_status) as supervisor:
+    supervisor.on_availability_change(availability_changed)
+    await panel.arm_areas([1])
+```
+
+`start()` (or entering the `async with`) connects once and raises if that fails; `stop()` (or leaving it)
+cancels any reconnect and disconnects. `resync` runs after every reconnect.
+
 ## Disconnect
 
 ```python

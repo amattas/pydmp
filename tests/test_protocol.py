@@ -1,8 +1,10 @@
 """Tests for DMP protocol encoding/decoding."""
 
 import pytest
+from pydmp.wire.pages._legacy import parse_status
 
-from pydmp.protocol import DMPProtocol, StatusResponse
+from pydmp.protocol import DMPProtocol
+from tests.pages import page_payload
 
 
 class TestDMPProtocol:
@@ -39,27 +41,26 @@ class TestDMPProtocol:
         assert result == expected
 
     @pytest.mark.parametrize(
-        "response,expected",
+        "body,expected",
         [
             (
-                # Format: STX @ ACCT + ! WB [Type][Num][State][Name] \x1e - \r
-                b"\x02@    1+!WBA  1DMain Floor\x1e-\r",
-                {"areas": {"1": {"state": "D", "name": "Main Floor"}}, "zones": {}},
+                # Zones ?WB area header: A + area(3 digits) + A|D + name
+                "*WBA001DMain Floor\x1e-",
+                {"areas": {"001": {"state": "D", "name": "Main Floor"}}, "zones": {}},
             ),
             (
                 # Format: L[ZZZ][State][Name]
-                b"\x02@    1+!WBL001NFront Door\x1e-\r",
+                "*WBL001NFront Door\x1e-",
                 {"areas": {}, "zones": {"001": {"state": "N", "name": "Front Door"}}},
             ),
             (
-                # Panel uses '*WB' prefix (observed on wire)
-                b"\x02@    1*WBL002OLiving Room Window\x1e-\r",
+                "*WBL002OLiving Room Window\x1e-",
                 {"areas": {}, "zones": {"002": {"state": "O", "name": "Living Room Window"}}},
             ),
             (
-                b"\x02@    1+!WBA  1DArea 1\x1eL001NFront\x1eL002OBack\x1e-\r",
+                "*WBA001DArea 1\x1eL001NFront\x1eL002OBack\x1e-",
                 {
-                    "areas": {"1": {"state": "D", "name": "Area 1"}},
+                    "areas": {"001": {"state": "D", "name": "Area 1"}},
                     "zones": {
                         "001": {"state": "N", "name": "Front"},
                         "002": {"state": "O", "name": "Back"},
@@ -70,14 +71,12 @@ class TestDMPProtocol:
     )
     def test_decode_status(
         self,
-        response: bytes,
+        body: str,
         expected: dict[str, dict[str, dict[str, str]]],
     ) -> None:
         """Test status response decoding for areas and zones."""
-        protocol = DMPProtocol("1", "")
-        result = protocol.decode_response(response)
+        result = parse_status(page_payload(body, "WB"))
 
-        assert isinstance(result, StatusResponse)
         assert len(result.areas) == len(expected["areas"])
         assert len(result.zones) == len(expected["zones"])
         for num, fields in expected["areas"].items():

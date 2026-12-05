@@ -51,6 +51,7 @@ from .exceptions import (
     DMPProtocolError,
     DMPSessionExpiredError,
     DMPTimeoutError,
+    DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
 from .model.results import ArmResult, FaultedZone
@@ -147,6 +148,7 @@ __all__ = [
     "DMPOutputError",
     "DMPProtocolError",
     "DMPInvalidResponseError",
+    "DMPUnsupportedFirmwareError",
     "DMPInvalidParameterError",
     # Submodules
     "const",

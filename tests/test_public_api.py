@@ -10,6 +10,7 @@ together with a ``docs/guide/migration.md`` entry.
 
 import importlib
 import inspect
+import pickle
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -80,7 +81,8 @@ def _one_zone_per_number(panel: object) -> bool:
 def _pickles_level(error: object) -> bool:
     """hass-dmp may hand errors across processes: the firmware level survives pickling."""
     assert isinstance(error, DMPUnsupportedFirmwareError)
-    return pickle.loads(pickle.dumps(error)).level == error.level
+    copy = pickle.loads(pickle.dumps(error))  # noqa: S301 - our own object
+    return isinstance(copy, DMPUnsupportedFirmwareError) and copy.level == error.level
 
 
 def _realtime_example() -> S3Message:

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from typing import TYPE_CHECKING
 
 import pytest
 
 from pydmp.exceptions import DMPUnsupportedFirmwareError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.wire.layouts import FieldSpec, LayoutTable, RowLayout
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 def _named(name: str, offset: int) -> RowLayout:

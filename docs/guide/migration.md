@@ -131,6 +131,10 @@ New in 2.0: `PanelSupervisor`, `PanelCredentials`, `Backoff`, `Availability`, `C
 keep a panel connected for you (see [Staying connected](getting-started.md#staying-connected)). Adopt either
 the supervisor or your own reconnect loop, not both.
 
+New in 2.0: `DMPUnsupportedFirmwareError` (a `DMPProtocolError`; its `level` is the panel's firmware level)
+is raised when a reply's row layout depends on the firmware and the panel's level is older than every
+layout pydmp knows.
+
 ### Areas and zones
 
 1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or

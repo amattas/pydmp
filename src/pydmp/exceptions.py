@@ -69,10 +69,10 @@ class DMPInvalidResponseError(DMPProtocolError):
 
 
 class DMPUnsupportedFirmwareError(DMPProtocolError):
-    """The panel's firmware level is older than every row layout pydmp knows for a page.
+    """No row layout pydmp knows covers the panel's firmware level for a page (older than every layout).
 
     Attributes:
-        level: The panel's firmware level.
+        level: The panel's firmware level; the message names it and nothing else.
     """
 
     def __init__(self, level: int) -> None:
@@ -83,6 +83,14 @@ class DMPUnsupportedFirmwareError(DMPProtocolError):
         """
         self.level = level
         super().__init__(f"unsupported panel firmware level {level}")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the level, not the message.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return type(self), (self.level,)
 
 
 class DMPCommandError(DMPError):

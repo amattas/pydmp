@@ -90,7 +90,8 @@ detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for
 ### Sync facade
 
 1. **`DMPTransportSync.send_command()` is removed.** Build a request from the command registry and call
-   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). The ignored
+   `transport.request(request)` (or `expect_ack`/`expect_data`, which raise on a refusal). A `?WA`, `?WB`
+   or `?WX` request holds the status cursor for that call only, as `send_command` did. The ignored
    `encrypt_user_code` and `user_code` parameters are gone: no command carries a user code on a remote-key
    session.
 2. **The modules `pydmp.panel_sync` and `pydmp.transport_sync` are removed.** Import `DMPPanelSync` and

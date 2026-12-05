@@ -1,17 +1,47 @@
 """``DMPTransportSync``: one blocking panel session over :class:`~pydmp.session.session.Session`."""
 
+import functools
 import logging
 import weakref
-from typing import Self, final
+from collections.abc import Callable, Coroutine
+from typing import Concatenate, Self, final
 
 from ..exceptions import DMPCommandError, DMPConnectionError, DMPProtocolError
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
-from ._adapter import _sync, _sync_property
+from ..wire.spec import Request
+from ._adapter import _sync_property
 from ._runner import LoopThread
 
 _LOGGER = logging.getLogger(__name__)
+
+type _SessionCall[**P, R] = Callable[Concatenate[Session, Request, P], Coroutine[object, object, R]]
+
+
+async def _held[**P, R](
+    fn: _SessionCall[P, R], session: Session, request: Request, /, *args: P.args, **kwargs: P.kwargs
+) -> R:
+    """Await ``fn``, holding the request's cursor group (``?WA``/``?WB``/``?WX``) for this one call."""
+    group = request.spec.cursor
+    if group is None:
+        return await fn(session, request, *args, **kwargs)
+    async with session.cursor(group):
+        return await fn(session, request, *args, **kwargs)
+
+
+def _one_request[**P, R](fn: _SessionCall[P, R]) -> Callable[Concatenate["DMPTransportSync", Request, P], R]:
+    """Mirror a ``Session`` request method as a blocking method that holds the request's cursor group.
+
+    A sync caller cannot hold ``Session.cursor`` across calls, so each cursor-group request holds its group
+    for that one call, as the 1.x ``send_command`` did.
+    """
+
+    @functools.wraps(fn)
+    def wrapper(self: "DMPTransportSync", request: Request, /, *args: P.args, **kwargs: P.kwargs) -> R:
+        return self._runner.run(_held(fn, self._target, request, *args, **kwargs))
+
+    return wrapper
 
 
 @final
@@ -49,12 +79,12 @@ class DMPTransportSync:
 
     is_connected = _sync_property(Session.is_connected)
     """`Session.is_connected` (a plain read on the calling thread; it works after close)."""
-    request = _sync(Session.request)
-    """Blocking `Session.request` (same arguments, result and errors)."""
-    expect_ack = _sync(Session.expect_ack)
-    """Blocking `Session.expect_ack` (same arguments, result and errors)."""
-    expect_data = _sync(Session.expect_data)
-    """Blocking `Session.expect_data` (same arguments, result and errors)."""
+    request = _one_request(Session.request)
+    """Blocking `Session.request`; a `?WA`/`?WB`/`?WX` request holds the status cursor for this call."""
+    expect_ack = _one_request(Session.expect_ack)
+    """Blocking `Session.expect_ack`; a `?WA`/`?WB`/`?WX` request holds the status cursor for this call."""
+    expect_data = _one_request(Session.expect_data)
+    """Blocking `Session.expect_data`; a `?WA`/`?WB`/`?WX` request holds the status cursor for this call."""
 
     def connect(self) -> None:
         """Open the connection and log in (``!V2``; the login reply is not checked yet); a no-op when connected.

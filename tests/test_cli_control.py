@@ -176,45 +176,64 @@ def test_cli_set_output(
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
 @pytest.mark.parametrize(
-    ("command", "reply", "exit_code", "expected"),
+    ("argv", "script", "exit_code", "expected"),
     [
-        pytest.param("set-zone-bypass", "+X", 0, {"ok": True, "action": "set-zone-bypass", "zone": 5}, id="bypass-ack"),
         pytest.param(
-            "set-zone-restore", "+Y", 0, {"ok": True, "action": "set-zone-restore", "zone": 5}, id="restore-ack"
+            ["set-zone-bypass", "5"],
+            ("!X005", "+X"),
+            0,
+            {"ok": True, "action": "set-zone-bypass", "zone": 5},
+            id="bypass-ack",
         ),
         pytest.param(
-            "set-zone-bypass",
-            "-XU",
+            ["set-zone-restore", "5"],
+            ("!Y005", "+Y"),
+            0,
+            {"ok": True, "action": "set-zone-restore", "zone": 5},
+            id="restore-ack",
+        ),
+        pytest.param(
+            ["set-zone-bypass", "5"],
+            ("!X005", "-XU"),
             EXIT_CODES[DMPZoneError],
             {"ok": False, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"},
             id="bypass-nak",
         ),
         pytest.param(
-            "set-zone-restore",
-            "-YU",
+            ["set-zone-restore", "5"],
+            ("!Y005", "-YU"),
             EXIT_CODES[DMPZoneError],
             {"ok": False, "error": "restore_zone refused by panel (-YU): Unused zone.", "code": "YU"},
             id="restore-nak",
         ),
-        pytest.param("set-zone-bypass", "+X", 0, "Zone 5 bypassed", id="bypass-ack-text"),
-        pytest.param("set-zone-restore", "+Y", 0, "Zone 5 restored", id="restore-ack-text"),
+        pytest.param(["set-zone-bypass", "5"], ("!X005", "+X"), 0, "Zone 5 bypassed", id="bypass-ack-text"),
+        pytest.param(["set-zone-restore", "5"], ("!Y005", "+Y"), 0, "Zone 5 restored", id="restore-ack-text"),
+        # Disarm !O: one command for the whole area list.
+        pytest.param(
+            ["disarm", "1,2"],
+            ("!O0102", "+O"),
+            0,
+            {"ok": True, "action": "disarm", "areas": [1, 2]},
+            id="disarm-area-list",
+        ),
     ],
 )
-def test_cli_zone_bypass_restore(
+def test_cli_control_over_fake(
     fake_panel: FakePanel,
     cli_cfg: ConfigFactory,
     *,
-    command: str,
-    reply: str,
+    argv: list[str],
+    script: tuple[str, str],
     exit_code: int,
     expected: str | dict[str, object],
 ) -> None:
     """The real panel over the fake: the reply token decides the outcome, decoded on the genuine path."""
-    fake_panel.script("!X005" if "bypass" in command else "!Y005", reply)
+    fake_panel.script(*script)
     cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
     as_json = isinstance(expected, dict)
-    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "5"] + (["--json"] if as_json else []))
-    assert res.exit_code == exit_code
+    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
+    assert res.exit_code == exit_code, res.output
+    assert fake_panel.requests[1][6:-1] == script[0].encode()
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:

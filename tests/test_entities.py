@@ -9,6 +9,7 @@ from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
     DMPInvalidParameterError,
 )
+from pydmp.model.state import AreaState, ZoneState
 from pydmp.panel import DMPPanel
 from tests.fakes import cast_panel
 
@@ -22,10 +23,10 @@ class _FakePanel:
     """Fake panel exposing the status refresh ``get_state`` uses."""
 
     def __init__(self) -> None:
-        self.updated = False
+        self.refreshed = False
 
-    async def update_status(self) -> None:
-        self.updated = True
+    async def refresh(self) -> None:
+        self.refreshed = True
 
 
 # ---------------------------------------------------------------------------
@@ -34,17 +35,22 @@ class _FakePanel:
 
 
 @pytest.mark.parametrize(
-    ("entity_cls", "valid_number", "invalid_number"),
+    ("entity_cls", "valid_number", "invalid_number", "letter", "state", "initial"),
     [
-        (Area, 1, 0),
-        (Zone, 5, 0),
-        (Output, 12, 0),
+        # Areas ?WA<aa> / Zones ?WB: the wire letter becomes the state enum; nothing is read yet.
+        (Area, 1, 0, "A", AreaState.ARMED, None),
+        (Zone, 5, 0, "X", ZoneState.BYPASSED, None),
+        (Output, 12, 0, "X", "X", "unknown"),
     ],
 )
 async def test_entity_constructor_validation_and_state_updates(
     entity_cls: EntityClass,
     valid_number: int,
     invalid_number: int,
+    *,
+    letter: str,
+    state: str,
+    initial: str | None,
 ) -> None:
     p = cast_panel(_FakePanel())
     with pytest.raises(DMPInvalidParameterError):
@@ -55,22 +61,23 @@ async def test_entity_constructor_validation_and_state_updates(
         with pytest.raises(DMPInvalidParameterError):
             Area(p, 33)
 
-    e = entity_cls(p, valid_number, name="Orig", state="D")
-    e.update_state("X", name="Updated")
-    assert e.name == "Updated"
-    assert e.state == "X"
+    assert entity_cls(p, valid_number).state == initial
+    e = entity_cls(p, valid_number, name="Orig")
+    e.update_state(letter, name="Updated")
+    assert (e.name, e.state) == ("Updated", state)
 
     if entity_cls is Output:
-        # Output has no get_state()/update_status hook; verify its own extra instead.
+        # Output has no get_state()/refresh hook; verify its own extra instead.
         assert cast("Output", e).formatted_number == "012"
         return
 
-    # Area and Zone expose get_state(), which triggers panel.update_status().
+    # Area and Zone refuse a letter the panel never sends, and get_state() triggers panel.refresh().
+    with pytest.raises(DMPInvalidParameterError):
+        e.update_state("Q")
     raw_panel = _FakePanel()
-    p2 = cast_panel(raw_panel)
-    e2 = entity_cls(p2, valid_number, name="Orig2")
+    e2 = entity_cls(cast_panel(raw_panel), valid_number, name="Orig2")
     await cast("Area | Zone", e2).get_state()
-    assert raw_panel.updated is True
+    assert raw_panel.refreshed is True
 
 
 # ---------------------------------------------------------------------------

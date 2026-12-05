@@ -13,6 +13,7 @@ import inspect
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Final
 
 import pytest
@@ -30,6 +31,7 @@ from pydmp.exceptions import (
     DMPZoneError,
 )
 from pydmp.model.results import ArmResult, FaultedZone
+from pydmp.model.snapshot import PanelSnapshot
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak
 
@@ -54,6 +56,7 @@ class ApiRow:
     bases: tuple[type, ...] = ()
     members: tuple[str, ...] = ()
     returns: tuple[tuple[str, object], ...] = ()
+    holds: tuple[Callable[[object], bool], ...] = ()
 
 
 async def _callback(*_: object) -> None:
@@ -63,6 +66,12 @@ async def _callback(*_: object) -> None:
 def _updated[E: (Zone, Area)](entity: E, letter: str) -> E:
     entity.update_state(letter)
     return entity
+
+
+def _one_zone_per_number(panel: object) -> bool:
+    """hass-dmp keeps zone references: ``zone(n)`` is get-or-create, one live instance per number."""
+    assert isinstance(panel, DMPPanel)
+    return panel.zone(1) is panel.zone(1)
 
 
 def _realtime_example() -> S3Message:
@@ -82,6 +91,7 @@ _PANEL_AWAITED: Final = frozenset(
         "disconnect",
         "start_keepalive",
         "stop_keepalive",
+        "refresh",
         "update_status",
         "get_zones",
         "get_areas",
@@ -102,9 +112,11 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("disconnect"),
             _call("start_keepalive", on_disconnect=_callback),
             _call("stop_keepalive"),
+            _call("refresh"),
             _call("update_status"),
             _call("get_zones"),
             _call("get_areas"),
+            _call("zone", 1),
             _call("arm_areas", [1, 2, 3], instant=True),
             _call("disarm_areas", [1, 2, 3]),
             _call("bypass_zone", 5),
@@ -112,9 +124,11 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("set_output", 1, "S"),
         ),
         awaited=_PANEL_AWAITED,
-        returns=(("arm_areas", ArmResult),),
-        attrs=("is_connected",),
-        values=(("_zones", {}),),
+        returns=(("arm_areas", ArmResult), ("refresh", PanelSnapshot), ("zone", Zone)),
+        attrs=("is_connected", "zones"),
+        # Migration "Entity registry": the private _zones dict is gone; zones is a read-only mapping.
+        values=(("zones", MappingProxyType({})),),
+        holds=(_one_zone_per_number,),
     ),
     ApiRow(
         "pydmp:Zone",
@@ -314,3 +328,4 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
     assert set(row.members) <= set(getattr(target, "__members__", {}))
     for member, annotation in row.returns:
         assert typing.get_type_hints(getattr(target, member))["return"] is annotation, member
+    assert all(hold(subject) for hold in row.holds)

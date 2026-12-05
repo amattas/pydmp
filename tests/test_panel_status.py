@@ -16,7 +16,7 @@ from pydmp.model.state import AreaState, ZoneState
 from pydmp.testing import FakeArea, FakeZone, Scenario
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
@@ -85,6 +85,7 @@ class ScanCase:
     sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
+    zone_first: int | None = None  # panel.zone(n), then get_zones() twice instead of refresh()
 
 
 def _scan(row_id: str, case: ScanCase, *marks: pytest.MarkDecorator) -> object:
@@ -129,12 +130,30 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
     assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
 
 
-async def _check_refresh(panel: DMPPanel, case: ScanCase) -> None:
-    """Run ``refresh()`` once and check what the case names."""
+async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
+    """``get_zones()`` after ``zone(number)`` scans once, lists only the scanned zones and then answers from cache."""
+    assert case.zones is not None
+    created = panel.zone(number)
+    zones = await panel.get_zones()
+    assert [(zone.number, zone.name, zone.state) for zone in zones] == [
+        (zone.number, zone.name, zone.state) for zone in case.zones
+    ]
+    sent = len(fake.requests)
+    assert await panel.get_zones() == zones
+    assert len(fake.requests) == sent
+    assert panel.zone(number) is created
+
+
+async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
+    """Run ``refresh()`` once (or the case's ``get_zones()`` path) and check what the case names."""
+    if case.zone_first is not None:
+        assert fake is not None
+        await _check_get_zones(panel, fake, case, case.zone_first)
+        return
     if case.error is not None:
         with pytest.raises(case.error, match="did not end within 200 pages"):
             await panel.refresh()
-        assert panel._last_snapshot is None
+        assert (panel._last_snapshot, dict(panel.areas), dict(panel.zones)) == (None, {}, {})
         return
     snapshot = await panel.refresh()
     assert panel._last_snapshot is snapshot
@@ -193,6 +212,15 @@ async def _check_refresh(panel: DMPPanel, case: ScanCase) -> None:
             ),
         ),
         _scan(
+            "get-zones-after-zone-n (hass-dmp cache: zone(n) first, then one scan; get_zones() lists the scan's zones)",
+            ScanCase(
+                Scenario(),
+                zones=_zones(*Scenario().zones),
+                sent={"?WA": ("?WA01", "?WA03"), "?WB": ("?WB**Y001", "?WB", "?WB")},
+                zone_first=5,
+            ),
+        ),
+        _scan(
             "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
@@ -208,12 +236,48 @@ async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
     panel = DMPPanel(port=panel_target.port, timeout=2.0)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
-        await _check_refresh(panel, case)
+        await _check_refresh(panel, fake, case)
     finally:
         await panel.disconnect()
     if fake is not None:
         sent = [body.decode() for body in _bodies(fake)]
         assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
+
+
+async def _identity(panel: DMPPanel) -> None:
+    assert panel.zone(5) is panel.zone(5)
+    assert panel.area(2) is panel.area(2)
+    assert panel.output(3) is panel.output(3)
+
+
+async def _read_only_mapping(panel: DMPPanel) -> None:
+    await panel.refresh()
+    with pytest.raises(TypeError):
+        panel.zones[9] = panel.zone(1)  # type: ignore[index]
+
+
+async def _in_place_update(panel: DMPPanel) -> None:
+    await panel.refresh()
+    zone, area, before = panel.zone(1), panel.area(1), panel.zones
+    panel.zone(9)  # get-or-create after the proxy was taken
+    await panel.refresh()
+    assert (panel.zone(1), panel.area(1)) == (zone, area)
+    assert (zone.state, area.state) == (ZoneState.NORMAL, AreaState.DISARMED)
+    assert (sorted(before), len(before), sorted(panel.zones)) == ([1, 2, 3], 3, [1, 2, 3, 9])
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        pytest.param(_identity, id="identity"),
+        pytest.param(_read_only_mapping, id="read-only-mapping"),
+        pytest.param(_in_place_update, id="in-place-update"),
+    ],
+)
+async def test_registry_identity(connected_panel: DMPPanel, check: Callable[[DMPPanel], Awaitable[None]]) -> None:
+    # hass-dmp keeps entity references: one live instance per number, updated in place; the mappings are
+    # read-only and copy-on-write, so a proxy a reader already holds never changes size.
+    await check(connected_panel)
 
 
 @pytest.mark.parametrize(

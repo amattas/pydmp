@@ -47,15 +47,15 @@ class Pump:
         self._pending = (spec, future)
         return future
 
+    @property
+    def owed(self) -> bool:
+        """Whether a slot is open between requests: a timed-out keep-alive's, waiting for its late reply."""
+        return self._pending is not None
+
     def mark(self, state: SessionState) -> None:
         """Record a login (``LOGGED_IN``) or logout (``OPEN``); an ended session stays ended."""
         if self.state in {SessionState.OPEN, SessionState.LOGGED_IN}:
             self.state = state
-
-    def forget(self, future: asyncio.Future[Reply]) -> None:
-        """Close the pending slot if it still holds ``future`` (a later frame is then unsolicited)."""
-        if self._pending is not None and self._pending[1] is future:
-            self._pending = None
 
     async def wait_ended(self) -> DMPConnectionError:
         """Wait until the session ends; return ``DMPSessionExpiredError`` for a ``+V``, else a connection error."""

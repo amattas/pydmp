@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import logging
+from functools import partial
 from typing import TYPE_CHECKING
 
 import pytest
@@ -25,7 +26,7 @@ from pydmp.wire.spec import CommandSpec
 from .fakes import FakeWriter, as_stream_writer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from pydmp import DMPPanel
     from pydmp.session.transport import ConnectionFactory
@@ -235,10 +236,13 @@ async def _late_keep_alive_reply(session: Session, fake: FakePanel, caplog: pyte
     assert await session.request(registry.BYPASS_ZONE.build(zone=1)) == Ack(AckCode.X)
 
 
-async def _after_keep_alive_timeout(*, late: bool) -> None:
+async def _after_keep_alive_timeout(
+    late: str | None, session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture
+) -> None:
     # Keep-alive !H: a timed-out !H leaves the session open, but its late reply (any kind: a -- counts as a
-    # keep-alive miss as well) must never answer the next request. That request first waits for it, and if it
-    # never comes the session closes with nothing sent.
+    # keep-alive miss as well) must never answer the next request. That request first waits for it; a late
+    # +V still ends the session, and if no reply comes the session closes. Either way nothing is sent.
+    del session, fake, caplog
     connect, feed, writer = _fed_connection()
     fed = Session(account="1", pacer=IntervalPacer(0), connection_factory=connect)
     await fed.open("panel", 2011, timeout=0.2)
@@ -246,31 +250,18 @@ async def _after_keep_alive_timeout(*, late: bool) -> None:
         with pytest.raises(DMPTimeoutError):
             await fed.request(registry.KEEP_ALIVE.build())
         assert fed.is_connected
-        if late:
-            asyncio.get_running_loop().call_later(0.05, feed, "--")
+        if late is not None:
+            asyncio.get_running_loop().call_later(0.05, feed, late)
+        if late == "--":
             asyncio.get_running_loop().call_later(0.1, feed, "+X")
             assert await fed.request(registry.BYPASS_ZONE.build(zone=1)) == Ack(AckCode.X)
             return
-        with pytest.raises(DMPTimeoutError):
+        with pytest.raises(DMPTimeoutError if late is None else DMPSessionExpiredError):
             await fed.request(registry.BYPASS_ZONE.build(zone=1))
         assert not fed.is_connected
         assert b"!X001" not in writer.buffer
     finally:
         await fed.close()
-
-
-async def _late_reject_after_keep_alive_timeout(
-    session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture
-) -> None:
-    del session, fake, caplog
-    await _after_keep_alive_timeout(late=True)
-
-
-async def _no_late_reply_after_keep_alive_timeout(
-    session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture
-) -> None:
-    del session, fake, caplog
-    await _after_keep_alive_timeout(late=False)
 
 
 async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
@@ -280,12 +271,14 @@ async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: py
         await session.request(_SENSOR_RESET)
 
 
-_SCRIPTED = {
+type _Action = Callable[[Session, FakePanel, pytest.LogCaptureFixture], Awaitable[None]]
+_SCRIPTED: dict[str, tuple[_Action, type[DMPConnectionError] | None]] = {
     "stray-after-reply": (_stray_after_reply, None),
     "stray-during-pacing": (_stray_during_pacing, None),
     "late-*H-while-pending": (_late_keep_alive_reply, None),
-    "late-reject-after-keep-alive-timeout": (_late_reject_after_keep_alive_timeout, None),
-    "no-late-reply-after-keep-alive-timeout": (_no_late_reply_after_keep_alive_timeout, None),
+    "late-reject-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, "--"), None),
+    "late-+V-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, "+V"), None),
+    "no-late-reply-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, None), None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
     "drop-while-sending": (_drop_while_sending, DMPConnectionError),
 }

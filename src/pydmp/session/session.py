@@ -8,15 +8,13 @@ frame, so an unsolicited ``+V`` ends the session whenever it arrives.
 """
 
 import asyncio
-import contextlib
 import logging
-from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager
 from typing import Final, final
 
 from ..exceptions import (
     DMPAuthenticationError,
     DMPConnectionError,
+    DMPError,
     DMPInvalidResponseError,
     DMPSessionExpiredError,
     DMPTimeoutError,
@@ -30,7 +28,8 @@ from ..wire.replies import (
     Reply,
     SessionClosed,
 )
-from ..wire.spec import CursorGroup, Request
+from ..wire.spec import Request
+from ._cursor import CursorLocks
 from ._expect import ExpectReplies, check_reply
 from ._pump import Pump, SessionState
 from .transport import ConnectionFactory, Pacer, Transport, log_frame
@@ -41,13 +40,13 @@ _LOGOUT: Final = registry.LOGOUT.build()
 
 
 @final
-class Session(ExpectReplies):
+class Session(ExpectReplies, CursorLocks):
     """One panel connection: open, log in, send typed requests, log out, close.
 
     A request interrupted after its frame was sent (timeout or cancellation) leaves the session closed,
-    because its late reply could otherwise be read as the next request's. The one exception is a
-    keep-alive timeout: its late reply can only be ``*H`` (routed as unsolicited) or ``+V`` (expiry), so
-    the session stays open.
+    because its late reply could otherwise be read as the next request's. A keep-alive timeout leaves it
+    open instead: the next other request first waits for that late reply (any kind), and closes the session
+    without sending if it never comes.
     """
 
     def __init__(
@@ -67,14 +66,14 @@ class Session(ExpectReplies):
         Raises:
             DMPInvalidParameterError: If the account is not 1-5 digits.
         """
+        super().__init__()
         self._account = account_field(account)
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
         self._pump: Pump | None = None
+        self._closing: asyncio.Task[None] | None = None
         self._wire = asyncio.Lock()
-        self._cursor_locks = {group: asyncio.Lock() for group in CursorGroup}
-        self._cursor_owners: dict[CursorGroup, asyncio.Task[object] | None] = dict.fromkeys(CursorGroup)
 
     @property
     def is_connected(self) -> bool:
@@ -129,10 +128,11 @@ class Session(ExpectReplies):
         request = registry.LOGIN.build(key=remote_key)
         _LOGGER.info("Logging in to account %s", self._account.strip())
         try:
-            if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
-                # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
-                await self.logout()
-            reply = await self.request(request)
+            async with self._wire:  # !V0 then !V2 back to back: nothing may reach the logged-out session
+                if self._pump is not None and self._pump.state is SessionState.LOGGED_IN:
+                    # Logout !V0: send it before logging in again on the same socket (a second !V2 gets -VB).
+                    self._logged_out(await self._exchange(_LOGOUT))
+                reply = await self._exchange(request)
         except DMPSessionExpiredError as exc:  # +V answering !V2 is a failed login, not an idle expiry
             raise DMPConnectionError("login not acknowledged: SessionClosed") from exc
         except DMPInvalidResponseError as exc:
@@ -153,19 +153,24 @@ class Session(ExpectReplies):
                 anything but ``+V``.
             DMPInvalidResponseError: If the reply answers another command.
         """
-        reply = await self.request(_LOGOUT)
+        self._logged_out(await self.request(_LOGOUT))
+
+    def _logged_out(self, reply: Reply) -> None:
         if not isinstance(reply, SessionClosed):
             raise DMPConnectionError(f"logout not acknowledged: {type(reply).__name__}")
         self._pump_mark(SessionState.OPEN)
 
     async def close(self) -> None:
-        """Close the connection; a no-op when closed (an :meth:`open` still connecting then fails)."""
+        """Close the connection; a no-op when closed (an :meth:`open` still connecting then fails).
+
+        Overlapping calls share one close, which finishes even if its caller is cancelled.
+        """
         pump, self._pump = self._pump, None
         transport, self._transport = self._transport, None
-        if pump is not None:
-            await pump.stop()
-        if transport is not None:
-            await transport.disconnect()
+        if pump is not None or transport is not None:
+            self._closing = asyncio.create_task(_shut(pump, transport), name="pydmp-session-close")
+        if self._closing is not None:
+            await asyncio.shield(self._closing)
 
     async def wait_closed(self) -> DMPConnectionError:
         """Wait until the session ends, and say why.
@@ -186,29 +191,6 @@ class Session(ExpectReplies):
         if self._pump is not None:
             self._pump.mark(state)
 
-    def cursor(self, group: CursorGroup) -> AbstractAsyncContextManager[None]:
-        """Hold a cursor group for a whole scan (docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share it).
-
-        Only the task that entered the context may send the group's commands; other tasks wait for the
-        group, while commands without a cursor (keep-alive, control) still share the wire between pages.
-
-        Args:
-            group: The cursor group.
-
-        Returns:
-            An async context manager holding the group's lock.
-        """
-        return self._hold(group)
-
-    @contextlib.asynccontextmanager
-    async def _hold(self, group: CursorGroup) -> AsyncIterator[None]:
-        async with self._cursor_locks[group]:
-            self._cursor_owners[group] = asyncio.current_task()
-            try:
-                yield
-            finally:
-                self._cursor_owners[group] = None
-
     async def request(self, request: Request) -> Reply:
         """Send one request and return its decoded reply.
 
@@ -226,36 +208,58 @@ class Session(ExpectReplies):
                 is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
             DMPTimeoutError: If no reply arrives in time (the session is then closed, except after a
-                keep-alive).
+                keep-alive), or a timed-out keep-alive's late reply never came (closed; nothing sent).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
         """
         registry.require_registered(request)
-        spec = request.spec
-        if spec.cursor is not None and self._cursor_owners[spec.cursor] is not asyncio.current_task():
-            raise RuntimeError(f"{spec.name}: send it inside session.cursor({spec.cursor.name})")
+        self._require_cursor(request.spec)
         async with self._wire:
-            await self._live()[0].pace()
-            # The reply slot opens only now: a frame that arrived while pacing answers nothing sent.
-            transport, pump = self._live()
-            frame = encode_request(self._account, request.body)
-            log_frame(">>>", frame, sensitive=spec.sensitive)
-            future = pump.expect(spec)
-            try:
-                await transport.send(frame)
-                reply = await asyncio.wait_for(future, transport.timeout)
-            except TimeoutError as exc:
-                if KeepAlive not in spec.expects:
-                    await self.close()
-                raise DMPTimeoutError("No reply from panel within the timeout") from exc
-            except asyncio.CancelledError:
+            return await self._exchange(request)
+
+    async def _exchange(self, request: Request) -> Reply:
+        """:meth:`request` after its checks, with the wire lock held."""
+        spec = request.spec
+        if KeepAlive not in spec.expects:
+            await self._settle()
+        await self._live()[0].pace()
+        # The reply slot opens only now: a frame that arrived while pacing answers nothing sent.
+        transport, pump = self._live()
+        frame = encode_request(self._account, request.body)
+        log_frame(">>>", frame, sensitive=spec.sensitive)
+        future = pump.expect(spec)
+        try:
+            await transport.send(frame)
+            reply = await asyncio.wait_for(future, transport.timeout)
+        except TimeoutError as exc:
+            if KeepAlive not in spec.expects:
                 await self.close()
-                raise
-            finally:
-                pump.forget(future)
-                if future.done() and not future.cancelled():
-                    future.exception()  # the reader failed it while send() raised: mark it retrieved
+            raise DMPTimeoutError("No reply from panel within the timeout") from exc
+        except asyncio.CancelledError:
+            await self.close()
+            raise
+        finally:  # a !H timeout leaves its slot open: the late reply goes there (see _settle)
+            if future.done() and not future.cancelled():
+                future.exception()  # the reader failed it while send() raised: mark it retrieved
         check_reply(spec, reply)
         return reply
+
+    async def _settle(self) -> None:
+        """Take the late reply a timed-out ``!H`` still owes, so it cannot answer the request about to go.
+
+        Raises:
+            DMPTimeoutError: If it does not come in time (the session is then closed; nothing is sent).
+        """
+        transport, pump = self._live()
+        if not pump.owed:
+            return
+        late = pump.expect(registry.KEEP_ALIVE)
+        try:
+            await asyncio.wait_for(late, transport.timeout)
+        except TimeoutError as exc:
+            await self.close()
+            raise DMPTimeoutError("No late reply to a timed-out keep-alive; nothing was sent") from exc
+        except DMPError:  # an undecodable late reply settles it too; a +V or EOF is reported by _live() next
+            _LOGGER.debug("Late keep-alive reply was undecodable, or the session ended")
 
     def _live(self) -> tuple[Transport, Pump]:
         """The open transport and its reader.
@@ -270,3 +274,11 @@ class Session(ExpectReplies):
         if transport is None or pump is None or pump.state is SessionState.CLOSED or not transport.is_connected:
             raise DMPConnectionError("Not connected to panel")
         return transport, pump
+
+
+async def _shut(pump: Pump | None, transport: Transport | None) -> None:
+    """Stop the reader, then close the socket (on the session's close task)."""
+    if pump is not None:
+        await pump.stop()
+    if transport is not None:
+        await transport.disconnect()

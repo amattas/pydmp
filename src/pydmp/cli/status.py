@@ -4,8 +4,8 @@ from typing import Final
 
 import click
 
+from .. import DMPPanel
 from ..const.strings import AREA_STATUS, OUTPUT_STATUS, ZONE_STATUS
-from ..panel import DMPPanel
 from ._render import Reporter, listing
 from ._runner import panel_command
 

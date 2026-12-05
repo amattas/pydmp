@@ -10,7 +10,7 @@ from typing import Concatenate
 
 import click
 
-from ..panel import DMPPanel
+from .. import DMPPanel
 from ._config import PanelSettings
 from ._render import Reporter
 

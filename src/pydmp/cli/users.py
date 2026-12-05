@@ -5,7 +5,7 @@ from typing import Final
 
 import click
 
-from ..panel import DMPPanel
+from .. import DMPPanel
 from ._render import Reporter, fmt_ddmmyy, listing
 from ._runner import panel_command
 

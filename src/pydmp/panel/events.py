@@ -10,7 +10,7 @@ from ..events.model import EventCallback, ParsedEvent, account_matches
 from ..model.types import Unsubscribe
 from ..session.keepalive import Clock, MonotonicClock
 from ..session.transport import DEFAULT_PORT
-from .users import UsersMixin
+from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def _log_refresh_failure(task: "asyncio.Task[None]") -> None:
         _LOGGER.warning("User cache refresh after a user-code change failed: %s", type(error).__name__)
 
 
-class EventsMixin(UsersMixin):
+class EventsMixin(_PanelCore):
     """Status-server attachment and :meth:`apply_event`."""
 
     def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
@@ -111,10 +111,10 @@ class EventsMixin(UsersMixin):
         if not self._status_subscriptions:
             self._cancel_user_refresh(in_flight=False)
 
-    async def disconnect(self) -> None:
-        """Disconnect from panel, first cancelling a pending ``Zu`` user refresh (see ``DMPPanel.disconnect``)."""
+    def _detach(self) -> None:
+        """Cancel a pending ``Zu`` user refresh, then forget the session (``disconnect`` or a lost keep-alive)."""
         self._cancel_user_refresh(in_flight=True)
-        await super().disconnect()
+        super()._detach()
 
     def _cancel_user_refresh(self, *, in_flight: bool) -> None:
         """Drop a trailing refresh; cancel the task if it waits for its window, or anyway when ``in_flight``."""

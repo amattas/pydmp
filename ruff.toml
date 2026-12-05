@@ -39,10 +39,8 @@ convention = "google"
 # rewrites or deletes the file; new files get no entry.
 # baseline: PR 7
 "tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
-# baseline: PR 8
-"tests/test_panel_status.py" = ["RET501"]
 # baseline: PR 9
-"src/pydmp/const/strings.py" = ["ERA001", "RUF002"]
+"src/pydmp/const/strings.py" = ["RUF002"]
 # baseline: PR 12
 "src/pydmp/crypto.py" = ["ANN204", "C901", "PLR2004", "RET504"]
 # baseline: PR 12

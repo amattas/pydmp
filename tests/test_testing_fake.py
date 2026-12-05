@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
+PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
 
 
 @pytest.mark.parametrize(
@@ -154,6 +155,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             [BANNER, SILENCE, STAR_H, b"\x02@     1+X\r\x00"],
             0,
             id="FakePanel.script: several replies answer one request in order",
+        ),
+        pytest.param(
+            replace(ONE_AREA, outputs=(FakeOutput("001", "SIREN"),)),
+            True,
+            [LOGIN, b"@    1!Q001S\r", b"@    1!Q999S\r", b"@    1!QF05S\r", b"@    1!QG01S\r", b"@    1!Q000O\r"],
+            [BANNER, PLUS_Q, MINUS_Q, PLUS_Q, MINUS_Q, PLUS_Q],
+            0,
+            id="Outputs !Q: +Q for a listed output, a favorite F01-F20 and !Q000O, else -Q [bench] open item 6",
         ),
         pytest.param(
             ONE_AREA,

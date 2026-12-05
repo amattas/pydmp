@@ -16,10 +16,12 @@ from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
 
-_ZONE_PAGES: Final = 200
-"""Page bound of one ``?WB`` scan (pages hold at most 11 records)."""
-_OUTPUT_PAGES: Final = 200
-"""Page bound of one ``?WQ`` walk: at least 10 new rows a page cover the ~650 selectors of an XR."""
+_ZONE_PAGES: Final = 999 + AREA_MAX + 2
+"""Page bound of one ``?WB`` scan: pages hold at most 11 records and about 144 bytes (Zones ?WB), so the bound
+assumes one record per page (each zone and area header), plus the 24-hour phase start and the end page."""
+_OUTPUT_PAGES: Final = 999 + 96 + 1
+"""Page bound of one ``?WQ`` walk: every page that continues the walk adds at least one of the 999 + 96
+selectors ``decode_wq_page`` accepts, so a correct walk ends within this bound."""
 
 
 def _number(item: AreaInfo | Area | Zone) -> int:
@@ -31,19 +33,36 @@ def _next_area(last: int) -> int | None:
     return last + 1 if last < AREA_MAX else None
 
 
+def _resume_area(page: ScanPage[AreaInfo]) -> int | None:
+    return page.resume
+
+
 def _selector(output: OutputInfo) -> str:
     return output.selector
 
 
 def _resend(last: str) -> str:
-    """``?WQ<last selector>``: the page restarts at that row, which the walk drops as a repeat."""
+    """``?WQ<last selector>``: the page restarts at that row, which the walk drops as a repeat.
+
+    The re-send-last paging is docs/protocol.md open item 4 **[bench]**.
+    """
     return last
 
 
-_AREA_WALK: Final = ResendWalk(key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
-"""Areas ``?WA<aa>``: every page that continues the walk adds an area, so 32 areas end it in 33 pages."""
+_AREA_WALK: Final = ResendWalk(
+    key=_number,
+    step=_next_area,
+    decode=decode_wa_page,
+    max_pages=AREA_MAX + 1,
+    resume=_resume_area,
+    end_on_repeat=False,
+)
+"""Areas ``?WA<aa>``: ``?WA<last+1>`` from the page's last new area until ``*WA--``; a page with malformed rows
+steps from its last readable ``aa``, and a page of already-listed rows or a step that repeats the request just
+sent raises. The walk is bounded at 33 pages."""
 _OUTPUT_WALK: Final = ResendWalk(key=_selector, step=_resend, decode=decode_wq_page, max_pages=_OUTPUT_PAGES)
-"""Outputs ``?WQ<sss>``: stateless, so no cursor; ends on ``*WQ---`` or a page with no new selector."""
+"""Outputs ``?WQ<sss>``: stateless, so no cursor; ends on ``*WQ---`` or a page with no new selector
+(re-send-last paging: docs/protocol.md open item 4 **[bench]**)."""
 
 
 async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, ...]:
@@ -67,7 +86,10 @@ async def _scan_areas_and_zones(session: Session) -> PanelSnapshot:
 
 
 async def _scan_outputs(session: Session) -> tuple[OutputInfo, ...]:
-    """``?WQ001``, then ``?WQ<last selector>`` with the repeated row dropped, until nothing new comes back."""
+    """``?WQ001``, then ``?WQ<last selector>`` with the repeated row dropped, until nothing new comes back.
+
+    The re-send-last paging is docs/protocol.md open item 4 **[bench]**.
+    """
     return await _collect(iter_resend_last(session, registry.OUTPUT_STATUS, 1, _OUTPUT_WALK), "?WQ")
 
 
@@ -143,7 +165,8 @@ class StatusMixin(_PanelCore):
 
         Areas come from ``?WA01``, then ``?WA<last+1>`` until ``*WA--``; zones from ``?WB**Y001``, then bare
         ``?WB`` until the empty page ``*WB-``; outputs from ``?WQ001``, then ``?WQ<last selector>`` until a
-        page brings no new output. The area and zone scans each hold the status cursor, so never call this
+        page brings no new output (docs/protocol.md open item 4 **[bench]**). Only this and
+        :meth:`get_outputs` send ``?WQ``. The area and zone scans each hold the status cursor, so never call this
         inside ``session.cursor()``. The handles are updated in one step after every scan succeeded: a
         failed or cancelled refresh changes none of them.
 
@@ -154,8 +177,10 @@ class StatusMixin(_PanelCore):
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
-            DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the ``?WB``
-                scan or ``?WQ`` walk does not end within 200 pages.
+            DMPInvalidResponseError: If a reply cannot be decoded or answers another command, a ``?WA`` page
+                of malformed rows gives no area number to go on from, a ``?WA`` page lists only areas already
+                listed, or a scan does not end within its page bound (33 ``?WA`` pages, 1033 ``?WB`` pages,
+                1096 ``?WQ`` pages).
         """
         return await self._read(outputs=True)
 
@@ -179,18 +204,20 @@ class StatusMixin(_PanelCore):
         return snapshot
 
     async def _scanned(self) -> PanelSnapshot:
-        """The last refresh on this connection; refreshes first when there has been none.
+        """The last read on this connection; reads areas and zones first (no ``?WQ``, once for concurrent callers).
 
         Raises:
             DMPConnectionError: If not connected.
         """
         self._require_session()
-        if self._last_snapshot is None:
-            return await self.refresh()
-        return self._last_snapshot
+        async with self._scan_lock:
+            if self._last_snapshot is None:
+                # The 1.x getters keep the ?WA + ?WB scope: an output-paging failure cannot fail an area/zone lookup.
+                return await self._read(outputs=False)
+            return self._last_snapshot
 
     async def get_areas(self) -> list[Area]:
-        """Get every enabled area (from ``?WA``), refreshing first if this connection has not.
+        """Get every enabled area (from ``?WA``); reads areas and zones first (no ``?WQ``) on a new connection.
 
         Returns:
             The live handles of the areas the last refresh listed, by number.
@@ -219,7 +246,7 @@ class StatusMixin(_PanelCore):
         return self._registry.area(number)
 
     async def get_zones(self) -> list[Zone]:
-        """Get every zone the panel lists, refreshing first if this connection has not.
+        """Get every zone the panel lists; reads areas and zones first (no ``?WQ``) on a new connection.
 
         Returns:
             The live handles of the zones the last refresh listed, by number.
@@ -250,6 +277,8 @@ class StatusMixin(_PanelCore):
     async def get_outputs(self) -> list[Output]:
         """Read every output the panel lists (one ``?WQ`` walk) and update their live handles.
 
+        The walk re-sends the last selector of each page (docs/protocol.md open item 4 **[bench]**).
+
         Returns:
             The live handles, in the panel's walk order (on-board, wireless, LX-Bus, then doors); ``[]``
             when the panel lists no output.
@@ -259,7 +288,7 @@ class StatusMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPSessionExpiredError: If the panel answers ``+V``.
             DMPInvalidResponseError: If a reply cannot be decoded, answers another command, or the walk does
-                not end within 200 pages.
+                not end within 1096 pages.
         """
         outputs = await _scan_outputs(self._require_session())
         self._registry.apply(PanelSnapshot(outputs=outputs))

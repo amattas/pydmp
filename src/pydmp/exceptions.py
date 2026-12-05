@@ -6,7 +6,7 @@ its Remote Link text only, never a request or reply body.
 """
 
 import functools
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 if TYPE_CHECKING:
     from .model.results import FaultedZone
@@ -53,7 +53,11 @@ class DMPAuthenticationError(DMPConnectionError):
 
 
 class DMPSessionExpiredError(DMPConnectionError):
-    """The panel answered ``+V``: the session is not (or no longer) logged in."""
+    """The panel answered ``+V``: the session is not (or no longer) logged in.
+
+    The cause is idle expiry (docs/protocol.md open item 2 **[bench]**) or a request sent before login
+    on a listener that requires it (open item 1 **[bench]**).
+    """
 
 
 class DMPTimeoutError(DMPConnectionError):
@@ -87,6 +91,10 @@ class DMPCommandError(DMPError):
         self.reply = reply
         super().__init__(self._message())
 
+    def __reduce__(self) -> tuple[type[Self], tuple[str, "Reply"]]:
+        """Rebuild from ``(command, reply)`` for pickle and copy (the message alone cannot rebuild it)."""
+        return type(self), (self.command, self.reply)
+
     def _message(self) -> str:
         return f"{self.command} failed: {type(self.reply).__name__} reply"
 
@@ -114,7 +122,7 @@ class DMPCommandNAKError(DMPCommandError):
             reply: The refusal.
         """
         self.code: NakCode = reply.code
-        self.text: str = reply.code.text
+        self.text: str = reply.code.text_for(command)
         super().__init__(command, reply)
 
     def _message(self) -> str:
@@ -130,7 +138,7 @@ class DMPAreaError(DMPCommandNAKError):
 
 
 class DMPArmRefusedError(DMPAreaError):
-    """The panel refused to arm because of faulted zones (``-CS`` / ``-CL``); nothing was armed.
+    """The panel refused to arm because of faulted zones (``-CS``: nothing was armed; ``-CL``: unconfirmed).
 
     Attributes:
         faulted_zones: The zones the panel listed (up to 5).

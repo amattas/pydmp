@@ -1,0 +1,109 @@
+"""Pure decoders of the status-scan pages ``*WB`` and ``*WA`` (docs/protocol.md "Status queries").
+
+Each takes a ``Data.payload`` (the reply body after its root, tail included) and returns one
+:class:`ScanPage`. A malformed record is counted in ``ScanPage.skipped`` and never aborts the page; only a
+page without its fixed tail raises. Nothing here logs.
+"""
+
+from dataclasses import dataclass
+from typing import Final, final
+
+from ...exceptions import DMPInvalidResponseError
+from ...model.snapshot import ZoneInfo
+from ...model.state import AreaState, ZoneState
+from ..fields import AREA_MAX
+
+RECORD_END: Final = "\x1e"
+"""Terminator of every name-carrying record ("Reply": names end in ``0x1E``)."""
+
+_WB_TAIL: Final = "-"
+_WA_TAIL: Final = "--"
+_ZONE_MAX: Final = 999
+_WB_FIXED: Final = 5  # A|L + 3 digits + status letter
+_WA_FIXED: Final = 6  # aa + s + f2 f3 f4
+_ZONE_STATES: Final = {state.value: state for state in ZoneState}
+_HEADER_STATES: Final = frozenset({AreaState.ARMED.value, AreaState.DISARMED.value})
+_WA_STATES: Final = {"N": AreaState.DISARMED, "Y": AreaState.ARMED, "B": AreaState.ARMED}
+_FLAG_SET: Final = "Y"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class ScanPage[T]:
+    """One decoded scan page.
+
+    Attributes:
+        records: The well-formed records, in page order.
+        end: The page is the scan's end signal (``*WB-``, ``*WA--``).
+        skipped: How many malformed records were dropped.
+    """
+
+    records: tuple[T, ...]
+    end: bool
+    skipped: int = 0
+
+
+def _split_records(payload: str, tail: str) -> tuple[list[str], int]:
+    """Split a page into its records; an unterminated leftover before the tail counts as one malformed record.
+
+    Raises:
+        DMPInvalidResponseError: If the page does not end in ``tail``.
+    """
+    if not payload.endswith(tail):
+        raise DMPInvalidResponseError(f"scan page without its {tail!r} tail ({len(payload)} bytes)")
+    *records, leftover = payload[: -len(tail)].split(RECORD_END)
+    return records, int(bool(leftover))
+
+
+def _number(text: str, high: int) -> int | None:
+    """``text`` as a number in 1-``high``, or ``None`` unless it is all ASCII digits."""
+    if not (text.isascii() and text.isdigit()):
+        return None
+    number = int(text)
+    return number if 1 <= number <= high else None
+
+
+def _is_area_header(record: str) -> bool:
+    """Whether ``record`` is a well-formed ``A`` + area(3) + ``A``|``D`` + name header."""
+    return (
+        record[:1] == "A"
+        and len(record) >= _WB_FIXED
+        and _number(record[1:4], AREA_MAX) is not None
+        and record[4] in _HEADER_STATES
+    )
+
+
+def _zone_record(record: str) -> ZoneInfo | None:
+    """``L`` + zone(3) + status + name as a :class:`ZoneInfo`, or ``None`` when malformed."""
+    number = _number(record[1:4], _ZONE_MAX)
+    state = _ZONE_STATES.get(record[4:5])
+    if record[:1] != "L" or len(record) < _WB_FIXED or number is None or state is None:
+        return None
+    return ZoneInfo(number=number, name=record[_WB_FIXED:].strip(), state=state)
+
+
+def decode_wb_page(payload: str) -> ScanPage[ZoneInfo]:
+    """Decode one ``*WB`` page (docs/protocol.md "Zones ``?WB``").
+
+    Area headers are consumed, not returned (areas come from ``?WA``). The page ends the scan only when it
+    is exactly ``-``; a page whose records were all malformed is not an end page.
+
+    Args:
+        payload: The ``*WB`` reply after its root.
+
+    Returns:
+        The zones, the end flag and the malformed-record count.
+
+    Raises:
+        DMPInvalidResponseError: If the page does not end in ``-``.
+    """
+    records, skipped = _split_records(payload, _WB_TAIL)
+    zones: list[ZoneInfo] = []
+    for record in records:
+        if _is_area_header(record):
+            continue
+        if (zone := _zone_record(record)) is None:
+            skipped += 1
+        else:
+            zones.append(zone)
+    return ScanPage(tuple(zones), end=payload == _WB_TAIL, skipped=skipped)

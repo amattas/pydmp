@@ -1,11 +1,11 @@
 """``*WB`` and ``*WA`` page decoding (docs/protocol.md "Zones ``?WB``", "Areas ``?WA<aa>``")."""
 
 import pytest
+
+from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import ZoneInfo
 from pydmp.model.state import ZoneState
 from pydmp.wire.pages.scans import ScanPage, decode_wb_page
-
-from pydmp.exceptions import DMPInvalidResponseError
 from tests.pages import page_payload
 
 RS = "\x1e"
@@ -72,9 +72,7 @@ def _zone(number: int, name: str, state: ZoneState) -> ZoneInfo:
         ),
         pytest.param(
             f"*WBL0x1NBAD{RS}L002ZBAD{RS}A033DBAD{RS}L000NBAD{RS}L00{RS}L003NGOOD{RS}-",
-            ScanPage(
-                records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5
-            ),
+            ScanPage(records=(_zone(3, "GOOD", ZoneState.NORMAL),), end=False, skipped=5),
             id="skip-malformed (Zones ?WB: bad digits, letter Z, area 033, zone 000, short record)",
         ),
         pytest.param(
@@ -89,9 +87,7 @@ def _zone(number: int, name: str, state: ZoneState) -> ZoneInfo:
         ),
     ],
 )
-def test_decode_wb_page(
-    body: str, expected: ScanPage[ZoneInfo] | type[Exception]
-) -> None:
+def test_decode_wb_page(body: str, expected: ScanPage[ZoneInfo] | type[Exception]) -> None:
     payload = page_payload(body, "WB")
     if isinstance(expected, type):
         with pytest.raises(expected):

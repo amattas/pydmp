@@ -93,6 +93,17 @@ class NakCode(StrEnum):
         """The human-readable reason for this refusal."""
         return _NAK_TEXT.get(self, _RIGHTS_TEXT if self in _RIGHTS_FAILURES else _GENERIC_TEXT)
 
+    def text_for(self, command: str) -> str:
+        """The reason for this refusal of ``command``, where Remote Link words it per command.
+
+        Args:
+            command: Registry name of the refused command.
+
+        Returns:
+            The per-command text (``-Q`` to ``silence_alarm``: "Unable to silence alarm."), else :attr:`text`.
+        """
+        return _NAK_TEXT_BY_COMMAND.get((command, self), self.text)
+
 
 class AuthFailure(StrEnum):
     """Login (``!V2``) refusals."""
@@ -151,6 +162,10 @@ _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
         NakCode.MB: "No room in panel for message.",
     }
 )
+_NAK_TEXT_BY_COMMAND: Final[Mapping[tuple[str, NakCode], str]] = MappingProxyType(
+    {("silence_alarm", NakCode.Q): "Unable to silence alarm."}
+)
+"""docs/protocol.md "Status tokens": ``-Q`` reads "Unable to silence alarm." when it refuses ``!Q000O``."""
 
 _AUTH_TEXT: Final[Mapping[AuthFailure, str]] = MappingProxyType(
     {

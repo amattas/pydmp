@@ -14,9 +14,10 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, Output, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
+from pydmp.model.state import OutputState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
@@ -36,6 +37,7 @@ _PANEL_COMMANDS = [
     ("get-profiles", []),
     ("get-outputs", []),
     ("sensor-reset", []),
+    ("silence-alarm", []),
     ("check-code", ["--code", "1234"]),
     ("disarm", ["1"]),
     ("set-output", ["1", "on"]),
@@ -146,6 +148,8 @@ def test_cli_help_sections() -> None:
     assert r.exit_code == 0
     assert "Panel Control" in r.output
     assert "Status & Query" in r.output
+    # Every command sits in a named section, so none falls through to "Other Commands".
+    assert "Other Commands" not in r.output
 
 
 @pytest.mark.parametrize(
@@ -246,16 +250,6 @@ class _Zone:
         return {"number": self.number, "name": self.name, "state": self.state}
 
 
-class _Output:
-    def __init__(self, n: int) -> None:
-        self.number = n
-        self.name = f"Out{n}"
-        self.state = "ON"
-
-    def to_dict(self) -> dict[str, object]:
-        return {"number": self.number, "name": self.name, "state": self.state}
-
-
 class _StatusPanel(MinimalPanel):
     async def arm_areas(self, areas: list[int], **kwargs: object) -> None:
         del areas, kwargs
@@ -280,17 +274,19 @@ class _StatusPanel(MinimalPanel):
     async def get_zones(self) -> list[_Zone]:
         return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
 
-    async def update_output_status(self) -> None:
-        return None
-
-    async def get_outputs(self) -> list[_Output]:
-        return [_Output(1), _Output(2)]
+    async def get_outputs(self) -> list[Output]:
+        panel = cast("CommandSender", self)
+        return [Output(panel, n, name=f"Out{n}", state=OutputState.STEADY) for n in (1, 2)]
 
     async def sensor_reset(self) -> None:
         return None
 
 
-_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "ON"}, {"number": 2, "name": "Out2", "state": "ON"}]
+# get-outputs --json rows are Output.to_dict() (migration: outputs, entry 7).
+_OUTPUTS_JSON = [
+    {"selector": f"{n:03d}", "number": n, "name": f"Out{n}", "state": "S", "is_on": True, "is_off": False}
+    for n in (1, 2)
+]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
 _AREAS_JSON = [
     {
@@ -308,7 +304,7 @@ _AREAS_JSON = [
     [
         pytest.param(["arm", "1,2"], "Arming areas", id="arm-text"),
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
-        pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
+        pytest.param(["get-outputs"], ("Outputs", "001", "Steady"), id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
         pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),

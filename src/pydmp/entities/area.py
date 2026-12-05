@@ -148,15 +148,17 @@ class Area:
         _LOGGER.info("Area %s disarm command sent", self.number)
 
     async def get_state(self) -> AreaState | None:
-        """Read the panel (``refresh()``) and return this area's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
         Returns:
             Current area state
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        await self.panel.refresh()
+        await self.panel._read(outputs=False)  # noqa: SLF001 - the panel's area and zone read
         return self._state
 
     def __repr__(self) -> str:

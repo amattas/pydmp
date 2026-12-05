@@ -16,6 +16,7 @@ from pydmp.wire.spec import CommandSpec
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pydmp.model.state import OutputState
     from pydmp.testing import FakePanel
 
 _KEY = "ABCD1234"
@@ -87,7 +88,7 @@ async def _area_arm_instant_str(panel: DMPPanel) -> None:
 
 async def _output_mode_x(panel: DMPPanel) -> None:
     # Outputs !Q: the panel never rejects on M; Output.set_mode keeps the documented error type.
-    await Output(panel, 1).set_mode("X")
+    await Output(panel, 1).set_mode(cast("OutputState", "X"))
 
 
 @pytest.mark.usefixtures("rate_limit_off")

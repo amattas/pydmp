@@ -1,8 +1,8 @@
 """The 1.x page parsers, moved unchanged in behaviour out of the deleted ``pydmp.protocol``.
 
-Each takes a ``Data.payload`` (the reply body after its root, tail included). PR 9 replaces the ``*WQ``
-parser and PR 12 the ``*P=``/``*U`` parsers, then this module goes (the ``*WB`` parser went in PR 8:
-:mod:`pydmp.wire.pages.scans`).
+Each takes a ``Data.payload`` (the reply body after its root, tail included). PR 12 replaces the
+``*P=``/``*U`` parsers, then this module goes (the ``*WB`` parser went in PR 8 and the ``*WQ`` parser in
+PR 9: :mod:`pydmp.wire.pages.scans`).
 """
 
 from dataclasses import dataclass
@@ -14,28 +14,11 @@ from ...profile import UserProfile
 from ...user import UserCode
 from .scans import RECORD_END
 
-_MIN_STATUS_ITEM: Final = 5
 _MIN_USER_ROW: Final = 44
 _PROFILE_NAME_AT: Final = 49
 _MORE: Final = "----"
 _FLAGS: Final = 3
 _DATE: Final = 6
-
-
-@dataclass
-class OutputStatus:
-    """One ``*WQ`` output row."""
-
-    number: str
-    mode: str  # 'O','P','S','T','W','a','t'
-    name: str
-
-
-@dataclass
-class OutputsResponse:
-    """Outputs of one ``*WQ`` page."""
-
-    outputs: dict[str, OutputStatus]
 
 
 @dataclass
@@ -54,19 +37,6 @@ class UserProfilesResponse:
     profiles: list[UserProfile]
     has_more: bool
     last_number: str | None
-
-
-def parse_outputs(payload: str) -> OutputsResponse:
-    """Parse a ``*WQ`` page: ``<sss><mode><name>`` rows.
-
-    Args:
-        payload: The ``*WQ`` reply after its root.
-
-    Returns:
-        The outputs, keyed by their selector.
-    """
-    rows = (item for item in payload.split(RECORD_END) if len(item) >= _MIN_STATUS_ITEM)
-    return OutputsResponse({row[0:3]: OutputStatus(row[0:3], row[3:4], row[4:].strip()) for row in rows})
 
 
 def _user_tail(tail: str) -> tuple[str | None, str | None, str]:

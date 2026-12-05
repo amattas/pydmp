@@ -115,6 +115,25 @@ def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violat
     return [wq_page(scenario, body[3:]) or "--"]
 
 
+_FAVORITES: Final = 20
+"""Favorites ``F01``-``F20`` (Outputs ``!Q``)."""
+
+
+def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!Q<sss><m>``: ``+Q`` for a listed output or door, a favorite and ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+
+    ``!Q000O`` and ``!QDnn`` answering ``+Q`` is docs/protocol.md open item 6 **[bench]**. The panel accepts
+    any mode letter, so the fake does too; favorites ``F01``-``F20`` answer ``+Q`` and ``Gnn`` groups ``-Q``.
+    The rule is stateless: a mode never changes what the next ``?WQ`` reads back.
+    """
+    del session, violate
+    selector, mode = body[2:-1] if len(body) == len("!Q000O") else "", body[-1:]
+    silence = selector == "000" and mode == "O"
+    listed = selector in {output.selector for output in scenario.outputs}
+    favorite = selector[:1] == "F" and selector[1:].isdigit() and 1 <= int(selector[1:]) <= _FAVORITES
+    return ["+Q" if silence or listed or favorite else "-Q"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "!V2": _login,
     "!V0": _logout,
@@ -123,4 +142,5 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "?WA": _areas,
     "?WX": _inventory,
     "?WQ": _outputs,
+    "!Q": _set_output,
 }

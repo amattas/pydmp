@@ -10,6 +10,7 @@ from enum import Enum
 
 import pytest
 
+from pydmp.model.state import OutputState
 from pydmp.wire import registry
 from pydmp.wire.framing import encode_request
 
@@ -67,6 +68,13 @@ class _ForgedKey(str):
         pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
         pytest.param("OUTPUT_STATUS", {"output": 1}, b"@    1?WQ001\r", id="outputs-001 (Outputs ?WQ<sss>)"),
         pytest.param("OUTPUT_STATUS", {"output": "D01"}, b"@    1?WQD01\r", id="outputs-door (Outputs ?WQ<sss>)"),
+        pytest.param("OUTPUT_STATUS", {"output": "D05"}, b"@    1?WQD05\r", id="outputs-door-05 (Outputs ?WQ<sss>)"),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": "005"},
+            b"@    1?WQ005\r",
+            id="outputs-resend-last (Outputs ?WQ<sss>; open item 4 [bench])",
+        ),
         # Control commands
         pytest.param(
             "ARM",
@@ -108,6 +116,22 @@ class _ForgedKey(str):
             "SET_OUTPUT", {"output": "F20", "mode": "P"}, b"@    1!QF20P\r", id="output-favorite-20 (Outputs !Q)"
         ),
         pytest.param("SET_OUTPUT", {"output": 450, "mode": "T"}, b"@    1!Q450T\r", id="output-wireless (Outputs !Q)"),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": 1, "mode": OutputState.TEMPORAL},
+            b"@    1!Q001T\r",
+            id="output-temporal (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "001", "mode": OutputState.MOMENTARY},
+            b"@    1!Q001M\r",
+            id="output-momentary (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT", {"output": "F05", "mode": "P"}, b"@    1!QF05P\r", id="output-favorite-05 (Outputs !Q)"
+        ),
+        pytest.param("SILENCE_ALARM", {}, b"@    1!Q000O\r", id="alarm-silence (Outputs !Q: !Q000O)"),
         pytest.param("SENSOR_RESET", {"selector": "001"}, b"@    1!E001\r", id="sensor-reset (Sensor reset !E001)"),
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),

@@ -7,9 +7,10 @@ This page highlights recent breaking changes that removed temporary compatibilit
 ### CLI: the hidden `output` command is removed
 
 `pydmp output <OUTPUT> on|off|pulse|toggle`, hidden and deprecated since 1.x, no longer exists. Use
-`pydmp set-output <OUTPUT> on|off|pulse|toggle` with the same arguments and `--json/-j`; its JSON result is
-unchanged (`{"ok": true, "action": "output", "output": 3, "mode": "pulse"}`). Scripts that still call
-`pydmp output` now exit with status 2 and `No such command 'output'`.
+`pydmp set-output <SELECTOR> <ACTION>` with `--json/-j`; it takes a selector and more actions, and its JSON
+`output` field is the selector string (`{"ok": true, "action": "output", "output": "003", "mode": "pulse"}`):
+see [Outputs](#outputs), entry 7. Scripts that still call `pydmp output` now exit with status 2 and
+`No such command 'output'`.
 
 ### Transport reads one frame per request
 
@@ -172,9 +173,13 @@ the supervisor or your own reconnect loop, not both.
 4. **New zone state.** `ZoneState.UNUSED` (`"-"`) is reported for a zone in the panel's fourth electrical
    state; `pydmp.const.ZONE_STATUS` names it `"Unused"`.
 5. **`update_status()` is deprecated.** Use `snapshot = await panel.refresh()`; it returns a `PanelSnapshot`
-   (frozen `AreaInfo` and `ZoneInfo` values) and updates the live entities. `update_status()` still works,
-   warns and is removed in 3.0 (see the table below). `PanelSupervisor(..., resync=panel.refresh)` is the
-   resync to use.
+   (frozen `AreaInfo`, `ZoneInfo` and `OutputInfo` values) and updates the live entities. `refresh()` is not
+   the same read: it also walks the outputs (`?WQ`), and a `?WQ` failure fails the whole call (no handle is
+   updated). `update_status()` keeps the 1.x `?WA` + `?WB` scope, still works, warns and is removed in 3.0
+   (see the table below); `await panel.area(n).get_state()` (or `zone(n)`) is the non-deprecated read with
+   that scope, and it updates every area and zone handle. `PanelSupervisor(..., resync=panel.refresh)`
+   resyncs outputs too, so a `?WQ` failure is a failed reconnect attempt (disconnect, `UNAVAILABLE`,
+   back-off); the `?WQ` re-send paging is still **[bench]** (docs/protocol.md open item 4).
 6. **Entity registry.** The private `_areas`/`_zones`/`_outputs` dicts are gone. Use `panel.zone(n)` /
    `panel.area(n)` / `panel.output(n)` (get-or-create, one instance per number, updated in place by every
    refresh) and the read-only `panel.zones` / `panel.areas` / `panel.outputs` mappings. Each read of a
@@ -190,6 +195,41 @@ the supervisor or your own reconnect loop, not both.
    zones report all of them (1.x stopped after 11 pages). A scan that does not end within 1033 pages raises
    `DMPInvalidResponseError`.
 
+### Outputs
+
+1. **Outputs are read from the panel.** `get_outputs()` no longer returns outputs 1-4 unconditionally.
+   It pages `?WQ` and returns every output the panel lists, in panel order: on-board 001-006, wireless
+   450-474 and 480-499, LX-Bus 500+, doors `D01`-`D96`. A panel with no outputs returns `[]`. It needs
+   a connection and raises `DMPConnectionError` before `connect()` (1.x returned outputs 1-4 without
+   one). Only `get_outputs()` and `refresh()` send `?WQ`; `get_areas()`/`get_zones()` on a new
+   connection, `Area.get_state()`/`Zone.get_state()` (and their deprecated `get_state_sync()` shims), the
+   CLI's `get-areas`/`get-zones` and the deprecated `update_status()` keep the 1.x `?WA` + `?WB` scope.
+   A `?WQ` failure fails `refresh()` as a whole, and with it a `PanelSupervisor` resync of `panel.refresh`.
+   The `?WQ` re-send-last paging is still **[bench]** (docs/protocol.md open item 4).
+2. **`update_output_status()` is removed.** Call `get_outputs()`, or `refresh()` and read
+   `snapshot.outputs`. `DMPPanelSync.update_output_status` is removed too.
+3. **One output state vocabulary.** `Output.state` is an `OutputState` (or `None` before the first read)
+   whose values are the panel letters: `O` off, `S` steady, `P` pulse, `T` temporal, `W` wink, `a`/`t`
+   panic alarm/test. `M` (momentary) is a command mode only; the panel reads it back as `O`. The values
+   `ON`, `OF`, `PL`, `TP`, `MO` and `"unknown"` are gone; `const.strings.OUTPUT_STATUS` is keyed by `OutputState`.
+   After an accepted `set_output()` or `set_mode()` the live handle takes the read-back letter.
+4. **Selectors.** `get_output()` (and `DMPPanelSync.get_output()`), `panel.output()` and `set_output()`
+   take an `int` 1-999 or a selector string `"001"`, `"D01"` (door) or `"F05"` (favorite, 01-20).
+   `Output.selector` is the canonical string and `Output.number` is `None` for doors and favorites. An
+   invalid selector raises `DMPInvalidParameterError`, a `ValueError` (`get_output()` raised `KeyError`
+   in 1.x). `Output.formatted_number` is removed (use
+   `Output.selector`), and `panel.outputs` is keyed by the selector string, not an `int`.
+5. **Modes are validated before sending.** `set_output()`/`set_mode()` accept `OFF`, `STEADY`, `PULSE`,
+   `MOMENTARY` and `TEMPORAL`; anything else raises `DMPInvalidParameterError`. The panel itself accepts
+   any letter. `mode` is typed `OutputState`: a letter string such as `"S"` still works at run time
+   (`OutputState` is a `StrEnum`), but a strictly type-checked caller passes `OutputState.STEADY`.
+6. **`toggle()` needs a known state.** It raises `DMPInvalidParameterError` when the state is `None` or a
+   panic state instead of turning the output on. Call `get_outputs()` first.
+7. **CLI.** `pydmp set-output` takes a selector (`1`, `001`, `D01`, `F05`) and `on`, `off`, `pulse`,
+   `momentary`, `temporal` or `toggle`. Its JSON `output` field is the selector string. `get-outputs
+   --json` rows carry `selector`, `number`, `name`, `state` (a letter), `is_on`, `is_off`. New:
+   `pydmp silence-alarm` (`!Q000O`; **[bench]**, docs/protocol.md open item 6).
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
@@ -203,23 +243,23 @@ getters return `Area`, `Zone` and `Output`, which have the same properties.
 | `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
 | `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
 | `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
-| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.refresh()` (also reads outputs), then read `.state` | 3.0 |
 | `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
 | `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
 | `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
-| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()`, then read `.state` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.refresh()` (also reads outputs), then read `.state` | 3.0 |
 | `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
-| `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(n, "S")` | 3.0 |
-| `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(n, "O")` | 3.0 |
-| `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
-| `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
-| `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
-| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` | 3.0 |
-| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` | 3.0 |
+| `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(selector, OutputState.STEADY)` | 3.0 |
+| `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(selector, OutputState.OFF)` | 3.0 |
+| `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(selector, OutputState.PULSE)` | 3.0 |
+| `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(selector, …)` with the mode chosen from `output.state` | 3.0 |
+| `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(selector, mode)` | 3.0 |
+| `DMPPanel.update_status()` (still a coroutine, returns `None`) | `DMPPanel.refresh()` (also reads outputs); the 1.x scope is `Area.get_state()` | 3.0 |
+| `DMPPanelSync.update_status()` | `DMPPanelSync.refresh()` (also reads outputs) | 3.0 |
 
-The `OutputSync` actions still update the output's local state as in 1.x. Their replacement,
-`DMPPanelSync.set_output()`, does not: call `update_output_status()` before reading `output.state` or
-`output.is_on` again.
+The `OutputSync` actions still update the output's local state as in 1.x, and so does their replacement:
+once the panel accepts `DMPPanelSync.set_output()`, the output's live handle takes the read-back state
+(`MOMENTARY` reads back `OFF`). Call `get_outputs()` or `refresh()` to read what the panel reports.
 
 `AreaSync.arm_sync()` also gains a keyword-only `instant=` in 2.0. A 1.x script keeps running, with one
 warning per deprecated call:

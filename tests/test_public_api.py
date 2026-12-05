@@ -102,6 +102,7 @@ _PANEL_AWAITED: Final = frozenset(
         "bypass_zone",
         "restore_zone",
         "set_output",
+        "silence_alarm",
     }
 )
 
@@ -124,6 +125,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("bypass_zone", 5),
             _call("restore_zone", 5),
             _call("set_output", 1, "S"),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
         ),
         awaited=_PANEL_AWAITED,
         returns=(("arm_areas", ArmResult), ("refresh", PanelSnapshot), ("zone", Zone)),
@@ -244,6 +247,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "PanelSnapshot",
             "AreaInfo",
             "ZoneInfo",
+            # 2.0 outputs (migration: outputs).
+            "OutputState",
+            "OutputInfo",
         )
     ),
     # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.
@@ -281,6 +287,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_zone", 1),
             _call("get_outputs"),
             _call("get_output", 1),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
         ),
         attrs=("is_connected",),
     ),

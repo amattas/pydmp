@@ -122,7 +122,7 @@ class DMPCommandNAKError(DMPCommandError):
             reply: The refusal.
         """
         self.code: NakCode = reply.code
-        self.text: str = reply.code.text
+        self.text: str = reply.code.text_for(command)
         super().__init__(command, reply)
 
     def _message(self) -> str:

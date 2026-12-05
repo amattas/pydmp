@@ -33,7 +33,7 @@ SECTION: Final = "### Deprecated in 2.0, removed in 3.0"
 OWNERS: Final[dict[type, Callable[[DMPPanelSync], object]]] = {
     AreaSync: lambda panel: panel.get_area(1),
     ZoneSync: lambda panel: panel.get_zone(1),
-    OutputSync: lambda panel: panel.get_output(1),
+    OutputSync: lambda panel: panel.get_outputs()[0],  # read, so toggle_sync() knows the state
     DMPPanel: lambda panel: panel._target,
     DMPPanelSync: lambda panel: panel,
 }

@@ -1,11 +1,17 @@
-"""``*WB`` and ``*WA`` page decoding (docs/protocol.md "Zones ``?WB``", "Areas ``?WA<aa>``")."""
+"""``*WB``, ``*WA`` and ``*WQ`` page decoding (docs/protocol.md "Zones ``?WB``", "Areas ``?WA<aa>``",
+"Outputs ``?WQ<sss>``")."""
 
 import pytest
 
 from pydmp.exceptions import DMPInvalidResponseError
-from pydmp.model.snapshot import AreaInfo, ZoneInfo
-from pydmp.model.state import AreaState, ZoneState
-from pydmp.wire.pages.scans import ScanPage, decode_wa_page, decode_wb_page
+from pydmp.model.snapshot import AreaInfo, OutputInfo, ZoneInfo
+from pydmp.model.state import AreaState, OutputState, ZoneState
+from pydmp.wire.pages.scans import (
+    ScanPage,
+    decode_wa_page,
+    decode_wb_page,
+    decode_wq_page,
+)
 from tests.pages import page_payload
 
 RS = "\x1e"
@@ -163,3 +169,99 @@ def test_decode_wa_page(body: str, expected: ScanPage[AreaInfo] | type[Exception
             decode_wa_page(payload)
         return
     assert decode_wa_page(payload) == expected
+
+
+def _output(selector: str, name: str, state: OutputState) -> OutputInfo:
+    number = int(selector) if selector.isdigit() else None
+    return OutputInfo(selector=selector, number=number, name=name, state=state)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param(
+            f"*WQ001SSIREN{RS}002OSTROBE{RS}---",
+            ScanPage(
+                records=(
+                    _output("001", "SIREN", OutputState.STEADY),
+                    _output("002", "STROBE", OutputState.OFF),
+                ),
+                end=False,
+            ),
+            id="named_row (Outputs ?WQ<sss>: <sss><letter><name> + 0x1E, then ---)",
+        ),
+        pytest.param(
+            f"*WQ003O{RS}450P{RS}---",
+            ScanPage(
+                records=(
+                    _output("003", "", OutputState.OFF),
+                    _output("450", "", OutputState.PULSE),
+                ),
+                end=False,
+            ),
+            id="unnamed_4char (Outputs ?WQ<sss>: unnamed outputs give 4-char rows)",
+        ),
+        pytest.param(
+            f"*WQ500SLX{RS}D01SFRONT DOOR{RS}---",
+            ScanPage(
+                records=(
+                    _output("500", "LX", OutputState.STEADY),
+                    _output("D01", "FRONT DOOR", OutputState.STEADY),
+                ),
+                end=False,
+            ),
+            id="door_dnn (Outputs ?WQ<sss>: sss is 3 digits or Dnn; a door has no number)",
+        ),
+        pytest.param(
+            f"*WQ004TBELL{RS}005WLIGHT{RS}---",
+            ScanPage(
+                records=(
+                    _output("004", "BELL", OutputState.TEMPORAL),
+                    _output("005", "LIGHT", OutputState.WINK),
+                ),
+                end=False,
+            ),
+            id="letters_t_w (Outputs ?WQ<sss>: T temporal, W wink)",
+        ),
+        pytest.param(
+            f"*WQ006aPANIC{RS}480tTEST{RS}---",
+            ScanPage(
+                records=(
+                    _output("006", "PANIC", OutputState.PANIC_ALARM),
+                    _output("480", "TEST", OutputState.PANIC_TEST),
+                ),
+                end=False,
+            ),
+            id="panic_a_t (Outputs ?WQ<sss>: a / t panic alarm / panic test)",
+        ),
+        pytest.param(
+            "*WQ---",
+            ScanPage(records=(), end=True),
+            id="empty_page (Outputs ?WQ<sss>: 0 rows + --- ends the walk)",
+        ),
+        pytest.param(
+            f"*WQ001ABOGUS{RS}F05SFAV{RS}000SX{RS}0\xb22SODD{RS}003MMOM{RS}002SGOOD{RS}---",
+            ScanPage(
+                records=(_output("002", "GOOD", OutputState.STEADY),),
+                end=False,
+                skipped=5,
+            ),
+            id=(
+                "bad_record_skipped (Outputs ?WQ<sss>: A is no output letter, F05, 000 and "
+                "a non-ASCII digit are no ?WQ selector, M is a command-only mode; the rest is kept)"
+            ),
+        ),
+        pytest.param(
+            f"*WQ001SSIREN{RS}",
+            DMPInvalidResponseError,
+            id="missing_tail_raises (Outputs ?WQ<sss>: every page ends in ---)",
+        ),
+    ],
+)
+def test_decode_wq_page(body: str, expected: ScanPage[OutputInfo] | type[Exception]) -> None:
+    payload = page_payload(body, "WQ")
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            decode_wq_page(payload)
+        return
+    assert decode_wq_page(payload) == expected

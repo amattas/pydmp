@@ -18,62 +18,64 @@ from pydmp.wire.replies import Nak
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 if TYPE_CHECKING:
+    from pydmp.model.state import OutputState
     from pydmp.testing import FakePanel
 
 # The CLI config's remote key "K", as the panel compares it (Login !V2: right-padded to 8 bytes).
 _CLI_PANEL = Scenario(key="K".ljust(8))
+# Outputs ?WQ<sss>: the default scenario's one re-send walk (001, 002, D01; then D01 repeats; re-send-last
+# paging is docs/protocol.md open item 4 [bench]).
+_DEFAULT_WQ_WALK = (b"?WQ001", b"?WQD01")
 
 
 class _Out:
-    #: The output methods run, in order; ``test_cli_set_output`` clears it.
+    #: The output calls run, in order (a mode letter or "toggle"); ``test_cli_set_output`` clears it.
     called: list[str] = []  # noqa: RUF012 -- shared on purpose, so the test sees what ran
 
-    def __init__(self, num: int) -> None:
-        self.number = num
-        self.name = f"Output {num}"
+    def __init__(self, selector: int | str) -> None:
+        self.selector = f"{selector:03d}" if isinstance(selector, int) else selector
+        self.name = f"Output {selector}"
 
-    async def turn_on(self) -> None:
-        self.called.append("turn_on")
-
-    async def turn_off(self) -> None:
-        self.called.append("turn_off")
-
-    async def pulse(self) -> None:
-        self.called.append("pulse")
+    async def set_mode(self, mode: OutputState) -> None:
+        self.called.append(mode.value)
 
     async def toggle(self) -> None:
         self.called.append("toggle")
 
 
 class _Panel(MinimalPanel):
-    """Fake panel whose outputs record the method run."""
+    """Fake panel whose outputs record the call run."""
 
-    async def get_output(self, n: int) -> _Out:
-        return _Out(n)
+    def output(self, selector: int | str) -> _Out:
+        return _Out(selector)
+
+    async def get_outputs(self) -> list[_Out]:
+        return []
 
 
 class _FailingOut(_Out):
-    async def turn_on(self) -> None:
+    async def set_mode(self, mode: OutputState) -> None:
+        del mode
         raise DMPOutputError("set_output", Nak(NakCode.Q))
 
 
 class _FailingOutputPanel(_Panel):
-    async def get_output(self, n: int) -> _Out:
-        return _FailingOut(n)
+    def output(self, selector: int | str) -> _Out:
+        return _FailingOut(selector)
 
 
 _OUTPUT_REFUSED = "set_output refused by panel (-Q): Unable to send output command."
-_OUTPUT_METHODS = {"on": "turn_on", "off": "turn_off", "pulse": "pulse", "toggle": "toggle"}
+_OUTPUT_METHODS = {"on": "S", "off": "O", "pulse": "P", "toggle": "toggle"}
 
 
 class _BadParameterPanel(_Panel):
-    async def get_output(self, n: int) -> _Out:
-        raise click.BadParameter(f"no output {n}")
+    def output(self, selector: int | str) -> _Out:
+        raise click.BadParameter(f"no output {selector}")
 
 
 class _AbortPanel(_Panel):
-    async def get_output(self, n: int) -> _Out:
-        del n
+    def output(self, selector: int | str) -> _Out:
+        del selector
         raise click.Abort
 
 
@@ -121,20 +123,20 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
 @pytest.mark.parametrize(
     ("panel", "argv", "exit_code", "expected"),
     [
-        pytest.param(_Panel, ["3", "pulse"], 0, "Setting output 3 to pulse", id="text-ok"),
-        pytest.param(_Panel, ["4", "toggle"], 0, "Setting output 4 to toggle", id="text-toggle"),
+        pytest.param(_Panel, ["3", "pulse"], 0, "Setting output 003 to pulse", id="text-ok"),
+        pytest.param(_Panel, ["4", "toggle"], 0, "Setting output 004 to toggle", id="text-toggle"),
         pytest.param(
             _Panel,
             ["1", "on", "--json"],
             0,
-            {"ok": True, "action": "output", "output": 1, "mode": "on"},
+            {"ok": True, "action": "output", "output": "001", "mode": "on"},
             id="json-ok",
         ),
         pytest.param(
             _Panel,
             ["2", "off", "--json"],
             0,
-            {"ok": True, "action": "output", "output": 2, "mode": "off"},
+            {"ok": True, "action": "output", "output": "002", "mode": "off"},
             id="json-off",
         ),
         pytest.param(
@@ -145,8 +147,10 @@ def test_cli_arm_json(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
             id="json-error",
         ),
         pytest.param(_FailingConnectPanel, ["1", "on"], 1, "boom", id="text-error"),
+        # Outputs !Q selectors: an invalid one is a usage error, before the panel is contacted (no "boom").
+        pytest.param(_FailingConnectPanel, ["Z01", "on"], 2, "Invalid value", id="bad-selector-before-connect"),
         # click's own exceptions keep click's handling: usage text and exit 2, 'Aborted!' and exit 1.
-        pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 1", id="bad-parameter"),
+        pytest.param(_BadParameterPanel, ["1", "on", "--json"], 2, "Invalid value: no output 001", id="bad-parameter"),
         pytest.param(_AbortPanel, ["1", "on", "--json"], 1, "Aborted!", id="abort"),
     ],
 )
@@ -216,6 +220,24 @@ def test_cli_set_output(
             {"ok": True, "action": "disarm", "areas": [1, 2]},
             id="disarm-area-list",
         ),
+        # Outputs !Q: a door selector and the temporal mode; the JSON output field is the selector.
+        pytest.param(
+            ["set-output", "D01", "temporal"],
+            ("!QD01T", "+Q"),
+            0,
+            {"ok": True, "action": "output", "output": "D01", "mode": "temporal"},
+            id="set-output-door-temporal",
+        ),
+        # Outputs !Q: alarm silence is !Q000O.
+        pytest.param(["silence-alarm"], ("!Q000O", "+Q"), 0, {"ok": True, "action": "silence-alarm"}, id="silence"),
+        # toggle reads the outputs once first: output 001 reads back O, so it turns on.
+        pytest.param(
+            ["set-output", "1", "toggle"],
+            ("!Q001S", "+Q"),
+            0,
+            {"ok": True, "action": "output", "output": "001", "mode": "toggle"},
+            id="set-output-toggle-reads-first",
+        ),
     ],
 )
 def test_cli_control_over_fake(
@@ -233,8 +255,21 @@ def test_cli_control_over_fake(
     as_json = isinstance(expected, dict)
     res = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv] + (["--json"] if as_json else []))
     assert res.exit_code == exit_code, res.output
-    assert fake_panel.requests[1][6:-1] == script[0].encode()
+    # The command is the first request after the login; only toggle walks ?WQ before it, and once.
+    reads = _DEFAULT_WQ_WALK if argv[-1] == "toggle" else ()
+    assert tuple(r[6:-1] for r in fake_panel.requests[1 : 2 + len(reads)]) == (*reads, script[0].encode())
     if isinstance(expected, dict):
         assert json.loads(res.output) == expected
     else:
         assert expected in res.output
+
+
+@pytest.mark.parametrize("fake_panel", [_CLI_PANEL], indirect=True)
+@pytest.mark.parametrize("command", ["get-areas", "get-zones"])
+def test_cli_status_reads_no_outputs(fake_panel: FakePanel, cli_cfg: ConfigFactory, command: str) -> None:
+    """get-areas/get-zones keep the 1.x ?WA + ?WB scope: a refused ?WQ cannot fail them."""
+    fake_panel.script("?WQ001", "--")
+    cfg = cli_cfg(host=fake_panel.host, port=fake_panel.port)
+    res = CliRunner().invoke(cli.cli, ["-c", str(cfg), command, "--json"])
+    assert res.exit_code == 0, res.output
+    assert [r for r in fake_panel.requests if r[6:9] == b"?WQ"] == []

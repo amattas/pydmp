@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
-from pydmp.exceptions import DMPConnectionError
+from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -119,8 +119,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB`` status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB"}]
+    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB``/``?WQ`` status-scan pages."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:
@@ -190,8 +190,11 @@ def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
     areas[0].arm_sync()
     state = areas[0].get_state_sync()
     zone, output = panel.get_zone(1), panel.get_output(1)
+    zone.get_state_sync()
     zone.bypass_sync()
     output.turn_on_sync()
+    with pytest.raises(DMPInvalidParameterError):  # not an output letter: a DMPError, as on the async path; unsent
+        output.set_mode_sync("x")
     shims = [(shim.number, shim.name, shim.state, repr(shim)) for shim in (areas[0], zone, output)]
     output.toggle_sync()  # 1.x local state: on, so the toggle turns it off
     same = panel.get_area(1) is areas[0]
@@ -206,6 +209,8 @@ def _legacy_script(fake: FakePanel) -> None:
     fake.script("!C01", "+C")
     fake.script("!X001", "+X")
     fake.script("!Q001S", "+Q")
+    # The 1.x get_state_sync() scope is ?WA + ?WB: a refused ?WQ cannot fail it.
+    fake.script("?WQ001", "--")
     fake.script("!Q001O", "+Q")
     with pytest.warns(DeprecationWarning, match=r"_sync\(\) is deprecated; use DMPPanelSync\.") as record:
         seen = _run_1x_script(fake)
@@ -215,15 +220,18 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            (1, "Output 1", "ON", "<OutputSync 1: Output 1 (ON)>"),
+            # Output 1 was never read (default name); turn_on_sync()'s +Q left it S.
+            (1, "Output 1", "S", "<OutputSync 1: Output 1 (S)>"),
         ],
         True,
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [
         "AreaSync.arm_sync()",
         "AreaSync.get_state_sync()",
+        "ZoneSync.get_state_sync()",
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
+        "OutputSync.set_mode_sync()",
         "OutputSync.toggle_sync()",
     ]
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]

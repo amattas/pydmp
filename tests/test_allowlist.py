@@ -111,6 +111,12 @@ class _SpoofedSelector(str):
         pytest.param(_build("LOGIN", key="ABCD123\r"), DMPInvalidParameterError, "ABCD123", id="key-control-char"),
         # "Outputs !Q": the panel never rejects on M, so the client validates it.
         pytest.param(_build("SET_OUTPUT", output=1, mode="X"), DMPInvalidParameterError, "X", id="output-mode-X"),
+        pytest.param(
+            _build("SET_OUTPUT", output=1, mode="W"), DMPInvalidParameterError, "W", id="output-mode-W-read-only"
+        ),
+        # "Outputs !Q": 000 is the alarm-silence selector, sent only as SILENCE_ALARM; Gnn groups reply -Q.
+        pytest.param(_build("SET_OUTPUT", output="000", mode="O"), DMPInvalidParameterError, "000", id="output-000"),
+        pytest.param(_build("SET_OUTPUT", output="G01", mode="S"), DMPInvalidParameterError, "G01", id="group-G01"),
         # "Arm !C": always send three flags; no other field exists.
         pytest.param(_build("ARM", areas=[1], **_NO_FLAGS), DMPInvalidParameterError, None, id="arm-missing-instant"),
         pytest.param(

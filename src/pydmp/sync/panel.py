@@ -139,8 +139,6 @@ class DMPPanelSync:
     """`DMPPanel.zones` (a plain read on the calling thread)."""
     outputs = _sync_property(DMPPanel.outputs)
     """`DMPPanel.outputs` (a plain read on the calling thread)."""
-    update_output_status = _sync(DMPPanel.update_output_status)
-    """Blocking `DMPPanel.update_output_status` (same arguments, result and errors)."""
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
     get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
     """Blocking `DMPPanel.get_areas`; in 2.x returns deprecated `AreaSync` wrappers."""
@@ -164,6 +162,8 @@ class DMPPanelSync:
     """Blocking `DMPPanel.restore_zone` (same arguments, result and errors)."""
     set_output = _sync(DMPPanel.set_output)
     """Blocking `DMPPanel.set_output` (same arguments, result and errors)."""
+    silence_alarm = _sync(DMPPanel.silence_alarm)
+    """Blocking `DMPPanel.silence_alarm` (same arguments, result and errors)."""
     sensor_reset = _sync(DMPPanel.sensor_reset)
     """Blocking `DMPPanel.sensor_reset` (same arguments, result and errors)."""
     get_user_codes = _sync(DMPPanel.get_user_codes)
@@ -173,9 +173,11 @@ class DMPPanelSync:
     check_code = _sync(DMPPanel.check_code)
     """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
 
-    @deprecated("DMPPanelSync.refresh()")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs)")
     def update_status(self) -> None:
-        """Update status of all areas and zones from panel (one :meth:`refresh`; returns ``None``).
+        """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
+
+        Returns ``None``; :meth:`refresh` also reads outputs.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.

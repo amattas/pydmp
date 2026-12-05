@@ -11,26 +11,38 @@ from ._render import Reporter
 from ._runner import panel_command
 
 
+def _parse_areas(ctx: click.Context, param: click.Parameter, value: str) -> list[int]:
+    """Parse ``AREAS`` (``"1,2,3"``; empty items are skipped) before any panel is contacted.
+
+    Raises:
+        click.BadParameter: An item is not an integer.
+    """
+    del ctx, param
+    try:
+        return [int(item) for item in value.split(",") if item.strip()]
+    except ValueError:
+        raise click.BadParameter(f"not a comma-separated list of area numbers: {value!r}") from None
+
+
 @panel_command("arm")
-@click.argument("areas", type=str)
+@click.argument("areas", type=str, callback=_parse_areas)
 @click.option("--bypass-faulted", "-b", is_flag=True, help="Bypass faulted zones")
 @click.option("--force-arm", "-f", is_flag=True, help="Force arm bad zones")
 @click.option("-i", "--instant/--no-instant", default=None, help="Remove entry/exit delays")
 async def arm(
-    panel: DMPPanel, out: Reporter, *, areas: str, bypass_faulted: bool, force_arm: bool, instant: bool | None
+    panel: DMPPanel, out: Reporter, *, areas: list[int], bypass_faulted: bool, force_arm: bool, instant: bool | None
 ) -> None:
     """Arm one or more areas, e.g. "1,2,3"."""
-    area_list = [int(a.strip()) for a in areas.split(",") if a.strip()]
-    out.progress(f"Arming areas {area_list} (bypass={bypass_faulted}, force={force_arm}, instant={instant})")
-    await panel.arm_areas(area_list, bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+    out.progress(f"Arming areas {areas} (bypass={bypass_faulted}, force={force_arm}, instant={instant})")
+    await panel.arm_areas(areas, bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
     payload = {
         "action": "arm",
-        "areas": area_list,
+        "areas": areas,
         "bypass_faulted": bypass_faulted,
         "force_arm": force_arm,
         "instant": instant,
     }
-    out.done(f"Areas {area_list} armed", payload)
+    out.done(f"Areas {areas} armed", payload)
 
 
 @panel_command("disarm")

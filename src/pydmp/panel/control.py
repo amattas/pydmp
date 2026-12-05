@@ -32,7 +32,7 @@ class ControlMixin(_PanelCore):
             The areas and whether the panel bypassed (``+CB``) or forced (``+CF``) zones.
 
         Raises:
-            DMPArmRefusedError: If faulted zones stopped the arm (``-CS``/``-CL``); nothing was armed.
+            DMPArmRefusedError: If faulted zones stopped the arm (``-CS``: nothing was armed; ``-CL``: unconfirmed).
             DMPAreaError: If the panel refuses the command (``-CA``: no valid area).
             DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
                 established, **[bench]**, docs/protocol.md open item 3).

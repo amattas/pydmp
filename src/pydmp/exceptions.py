@@ -111,7 +111,7 @@ class DMPAreaError(DMPCommandNAKError):
 
 
 class DMPArmRefusedError(DMPAreaError):
-    """The panel refused to arm because of faulted zones (``-CS`` / ``-CL``); nothing was armed.
+    """The panel refused to arm because of faulted zones (``-CS``: nothing was armed; ``-CL``: unconfirmed).
 
     Attributes:
         faulted_zones: The zones the panel listed (up to 5).

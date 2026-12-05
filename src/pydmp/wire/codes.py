@@ -102,13 +102,15 @@ class AuthFailure(StrEnum):
     NOT_ALLOWED = "VA"
     """The listener does not allow login (the session is reset)."""
     BUSY = "VB"
-    """Busy, or a session is already logged in."""
+    """Busy, or a session is already logged in (double login **[bench]**, docs/protocol.md open item 2)."""
     ACCOUNT_MISMATCH = "VU"
     """Wrong account information."""
 
 
 ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
-"""Arm refusals that list faulted zones (docs/protocol.md "Arm !C": ``-CS``/``-CL`` + rows)."""
+"""Arm refusals that list faulted zones: ``-CS`` + rows ("Arm !C"); ``-CL`` is listed with a bad-zone list
+only in Remote Link's error texts ("Status tokens"), and its row layout is assumed to match ``-CS``
+(unconfirmed)."""
 
 _GENERIC_TEXT: Final = "Refused by panel."
 _RIGHTS_TEXT: Final = "Not permitted for this session."
@@ -126,7 +128,8 @@ _RIGHTS_FAILURES: Final = frozenset(
         NakCode.VV,
     }
 )
-"""Rights-failure tokens (docs/protocol.md "Session"): they cannot occur on a ``!V2`` session."""
+"""The rights failures docs/protocol.md "Session" lists, plus ``-EV`` (meaning not established) and ``-VV``
+(checksum-mode re-auth failure, "Not for general use"); none can occur on a ``!V2`` session pydmp opens."""
 _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
     {
         NakCode.CA: "Unable to arm. Invalid area selection.",
@@ -164,12 +167,12 @@ NOT_MODELLED: Final[Mapping[str, str]] = MappingProxyType(
         "+S-": _OUTSIDE,
         "+T0": "answers !T0 (checksum mode), which is never sent",
         "+RU": "answers !RU, which is on the Do not send list",
-        "+VC": "answers an alternate login, which is never sent",
+        "+VC": "meaning not established; not sent by any allow-listed command",
         "+BC": "answers !BC (alarm cancel), not on the allow-list",
         "+BV": "answers !BV (alarm verify), not on the allow-list",
         "+Ec": "answers an !E selector outside the allow-list",
         "+Ed": "answers an !E selector outside the allow-list",
-        "+E213": "answers an !E selector outside the allow-list",
+        "+E213": "built inline by the firmware; meaning not established",
         "+EM": "?EM (get time) is not decoded yet",
         "+EI": "?EI (event history) is not decoded yet",
     }

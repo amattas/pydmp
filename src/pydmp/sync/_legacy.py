@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Concatenate, Self, final
 
 from .._compat import deprecated
 from ..entities import Area, Output, Zone
+from ..model.state import AreaState, ZoneState
 from ..panel import DMPPanel
 from ._adapter import _sync_property
 from ._runner import LoopThread
@@ -109,11 +110,11 @@ class AreaSync(_EntityShim):
         self._facade.disarm_areas([self.number])
 
     @deprecated("DMPPanelSync.update_status(), then read .state")
-    def get_state_sync(self) -> str:
+    def get_state_sync(self) -> AreaState | None:
         """Refresh the panel status and return this area's state.
 
         Returns:
-            The area state.
+            The area state (``None`` if the panel does not list the area).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
@@ -167,11 +168,11 @@ class ZoneSync(_EntityShim):
         self._facade.restore_zone(self.number)
 
     @deprecated("DMPPanelSync.update_status(), then read .state")
-    def get_state_sync(self) -> str:
+    def get_state_sync(self) -> ZoneState | None:
         """Refresh the panel status and return this zone's state.
 
         Returns:
-            The zone state.
+            The zone state (``None`` if the panel does not list the zone).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.

@@ -40,7 +40,17 @@ class ParityCase:
 
 
 PAIRS = [
-    ParityCase("panel", DMPPanel, DMPPanelSync, sync_only=frozenset({"close"})),
+    ParityCase(
+        "panel",
+        DMPPanel,
+        DMPPanelSync,
+        excluded={
+            name: "get-or-create writes the registry, which only the panel loop may do; sync callers use "
+            f"get_{name}(n) (1.x shims) or the read-only {name}s view"
+            for name in ("area", "zone", "output")
+        },
+        sync_only=frozenset({"close"}),
+    ),
     ParityCase(
         "transport",
         Session,

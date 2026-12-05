@@ -5,6 +5,8 @@ A ``StrEnum`` member is a ``str``, so ``state == "A"`` comparisons and letter-ke
 
 from enum import StrEnum, unique
 
+from ..exceptions import DMPInvalidParameterError
+
 
 @unique
 class AreaState(StrEnum):
@@ -36,3 +38,22 @@ class ZoneState(StrEnum):
     LOW_BATTERY = "L"
     MISSING = "M"
     UNUSED = "-"
+
+
+def parse_state[S: StrEnum](kind: type[S], value: S | str) -> S:
+    """Return ``value`` as a member of the state enum ``kind`` (a member, or its wire letter).
+
+    Args:
+        kind: :class:`AreaState` or :class:`ZoneState`.
+        value: A member or a wire letter, e.g. ``"X"``.
+
+    Returns:
+        The member.
+
+    Raises:
+        DMPInvalidParameterError: If ``value`` is not one of ``kind``'s letters.
+    """
+    try:
+        return kind(value)
+    except ValueError:
+        raise DMPInvalidParameterError(f"{kind.__name__}: not a panel state letter") from None

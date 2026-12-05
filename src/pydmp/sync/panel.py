@@ -102,6 +102,10 @@ class DMPPanelSync:
     start_keepalive = _sync(DMPPanel.start_keepalive)
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     refresh = _sync(DMPPanel.refresh)
+    # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
+    areas = _sync_property(DMPPanel.areas)
+    zones = _sync_property(DMPPanel.zones)
+    outputs = _sync_property(DMPPanel.outputs)
     update_status = _sync(DMPPanel.update_status)
     update_output_status = _sync(DMPPanel.update_output_status)
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.

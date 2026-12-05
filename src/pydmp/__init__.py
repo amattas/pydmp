@@ -51,6 +51,8 @@ from .exceptions import (
     DMPZoneError,
 )
 from .model.results import ArmResult, FaultedZone
+from .model.snapshot import AreaInfo, PanelSnapshot, ZoneInfo
+from .model.state import AreaState, ZoneState
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
@@ -99,6 +101,12 @@ __all__ = [
     "ZoneSync",
     "Output",
     "OutputSync",
+    # Areas and zones as the panel reports them
+    "AreaState",
+    "ZoneState",
+    "PanelSnapshot",
+    "AreaInfo",
+    "ZoneInfo",
     # Results and reply codes
     "ArmResult",
     "FaultedZone",

@@ -6,23 +6,26 @@ exposes English strings. A future enhancement could expose
 per‑locale mappings and a simple selection mechanism.
 """
 
-# Status text, split by entity to avoid ambiguity (e.g., 'S')
+from ..model.state import AreaState, ZoneState
 
-# Areas: A/D/S
-AREA_STATUS: dict[str, str] = {
-    "A": "Armed (Away)",
-    "D": "Disarmed",
-    "S": "Armed (Stay)",
+# Status text, split by entity to avoid ambiguity (e.g., 'S'); keyed by the state enums, which are the
+# wire letters, so a letter looks up the same text.
+
+# Areas: the panel reports armed or disarmed only (docs/protocol.md "Areas ?WA<aa>").
+AREA_STATUS: dict[AreaState, str] = {
+    AreaState.ARMED: "Armed",
+    AreaState.DISARMED: "Disarmed",
 }
 
-# Zones: N/O/S/X/L/M
-ZONE_STATUS: dict[str, str] = {
-    "N": "Normal",
-    "O": "Open",
-    "S": "Short",
-    "X": "Bypassed",
-    "L": "Low Battery",
-    "M": "Missing",
+# Zones: N/O/S/X/L/M and - (docs/protocol.md "Zones ?WB").
+ZONE_STATUS: dict[ZoneState, str] = {
+    ZoneState.NORMAL: "Normal",
+    ZoneState.OPEN: "Open",
+    ZoneState.SHORT: "Short",
+    ZoneState.BYPASSED: "Bypassed",
+    ZoneState.LOW_BATTERY: "Low Battery",
+    ZoneState.MISSING: "Missing",
+    ZoneState.UNUSED: "Unused",
 }
 
 

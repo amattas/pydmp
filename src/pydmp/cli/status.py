@@ -18,7 +18,7 @@ async def get_areas(panel: DMPPanel, out: Reporter) -> None:
     table = listing("Areas", "State")
     for area in areas:
         state_style = "green" if area.is_disarmed else "red"
-        state_text = AREA_STATUS.get(area.state, area.state)
+        state_text = "Unknown" if area.state is None else AREA_STATUS[area.state]
         table.add_row(str(area.number), area.name, f"[{state_style}]{state_text}[/{state_style}]")
     out.table(table, "areas", [area.to_dict() for area in areas])
 
@@ -31,11 +31,11 @@ async def get_zones(panel: DMPPanel, out: Reporter) -> None:
     table = listing("Zones", "Code", "State", "Bypassed", "Fault")
     for zone in zones:
         state_style = "green" if zone.is_normal else "red"
-        state_text = ZONE_STATUS.get(zone.state, zone.state)
+        state_text = "Unknown" if zone.state is None else ZONE_STATUS[zone.state]
         table.add_row(
             str(zone.number),
             zone.name,
-            zone.state,
+            zone.state or "",
             f"[{state_style}]{state_text}[/{state_style}]",
             "Y" if zone.is_bypassed else "",
             "Y" if zone.has_fault else "",

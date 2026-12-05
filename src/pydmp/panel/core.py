@@ -3,9 +3,10 @@
 import logging
 import threading
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 from ..crypto import DMPCrypto
+from ..entities import CommandSender, EntityRegistry
 from ..exceptions import DMPConnectionError, DMPError
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
@@ -13,7 +14,6 @@ from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 
 if TYPE_CHECKING:
-    from ..entities import Area, Output, Zone
     from ..model.snapshot import PanelSnapshot
 
 _LOGGER = logging.getLogger(__name__)
@@ -45,9 +45,8 @@ class _PanelCore:
         self._session: Session | None = None
         self._crypto: DMPCrypto | None = None
         self._active_key: tuple[str, int, str] | None = None
-        self._areas: dict[int, Area] = {}
-        self._zones: dict[int, Zone] = {}
-        self._outputs: dict[int, Output] = {}
+        # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
+        self._registry = EntityRegistry(cast("CommandSender", self))
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
 
@@ -188,7 +187,7 @@ class _PanelCore:
     def __repr__(self) -> str:
         """String representation."""
         status = "connected" if self.is_connected else "disconnected"
-        return f"<DMPPanel {status}, {len(self._areas)} areas, {len(self._zones)} zones>"
+        return f"<DMPPanel {status}, {len(self._registry.areas)} areas, {len(self._registry.zones)} zones>"
 
     def _require_session(self) -> Session:
         """Return the live session.

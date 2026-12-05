@@ -1,39 +1,39 @@
 """Zone handle."""
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
-from ..const.responses import (
-    ZONE_STATUS_BYPASSED,
-    ZONE_STATUS_LOW_BATTERY,
-    ZONE_STATUS_MISSING,
-    ZONE_STATUS_NORMAL,
-    ZONE_STATUS_OPEN,
-    ZONE_STATUS_SHORT,
-)
 from ..exceptions import DMPInvalidParameterError
+from ..model.state import ZoneState, parse_state
 
 if TYPE_CHECKING:
+    from ..model.snapshot import ZoneInfo
     from .sender import CommandSender
 
 _LOGGER = logging.getLogger(__name__)
-_ZONE_MAX = 999
+_ZONE_MAX: Final = 999
+_FAULTS: Final = frozenset({ZoneState.SHORT, ZoneState.LOW_BATTERY, ZoneState.MISSING})
 
 
 class Zone:
-    """Represents a DMP zone."""
+    """A live DMP zone: number, name and ``?WB`` status letter, plus its commands.
 
-    def __init__(self, panel: "CommandSender", number: int, name: str = "", state: str = "unknown") -> None:
+    ``state`` is ``None`` until the panel was read (``DMPPanel.refresh()``).
+    """
+
+    def __init__(
+        self, panel: "CommandSender", number: int, name: str = "", state: ZoneState | str | None = None
+    ) -> None:
         """Initialize zone.
 
         Args:
             panel: Parent panel instance
             number: Zone number (1-999)
             name: Zone name
-            state: Current zone state
+            state: Current zone state, a member or its wire letter (``None``: not read yet)
 
         Raises:
-            DMPInvalidParameterError: If the number is outside 1-999.
+            DMPInvalidParameterError: If the number is outside 1-999 or the state letter is unknown.
         """
         if not 1 <= number <= _ZONE_MAX:
             raise DMPInvalidParameterError("Zone number must be between 1 and 999")
@@ -41,53 +41,58 @@ class Zone:
         self.panel = panel
         self.number = number
         self.name = name
-        self._state = state
+        self._state = None if state is None else parse_state(ZoneState, state)
 
         _LOGGER.debug("Zone %s initialized: %s", number, name)
 
     @property
-    def state(self) -> str:
-        """Get current state."""
+    def state(self) -> ZoneState | None:
+        """The ``?WB`` status; ``None`` until the panel was read."""
         return self._state
 
-    def update_state(self, state: str, name: str | None = None) -> None:
+    def update_state(self, state: ZoneState | str, name: str | None = None) -> None:
         """Update zone state from status response.
 
         Args:
-            state: New state
+            state: New state, a member or its wire letter (``N O S X L M -``)
             name: Updated name (optional)
+
+        Raises:
+            DMPInvalidParameterError: If the state letter is unknown.
         """
-        old_state = self._state
-        self._state = state
+        old_state, self._state = self._state, parse_state(ZoneState, state)
         if name:
             self.name = name
+        if old_state != self._state:
+            _LOGGER.info("Zone %s state changed: %s → %s", self.number, old_state, self._state)
 
-        if old_state != state:
-            _LOGGER.info("Zone %s state changed: %s → %s", self.number, old_state, state)
+    def update_from(self, info: "ZoneInfo") -> None:
+        """Take the state and name of one ``?WB`` record.
+
+        Args:
+            info: The zone as the panel reported it.
+        """
+        self.update_state(info.state, info.name)
 
     @property
     def is_open(self) -> bool:
         """Check if zone is open/tripped."""
-        return self._state == ZONE_STATUS_OPEN
+        return self._state is ZoneState.OPEN
 
     @property
     def is_normal(self) -> bool:
         """Check if zone is normal (closed)."""
-        return self._state == ZONE_STATUS_NORMAL
+        return self._state is ZoneState.NORMAL
 
     @property
     def is_bypassed(self) -> bool:
         """Check if zone is bypassed."""
-        return self._state == ZONE_STATUS_BYPASSED
+        return self._state is ZoneState.BYPASSED
 
     @property
     def has_fault(self) -> bool:
-        """Check if zone has a fault."""
-        return self._state in (
-            ZONE_STATUS_SHORT,
-            ZONE_STATUS_LOW_BATTERY,
-            ZONE_STATUS_MISSING,
-        )
+        """Check if zone has a fault (short, low battery or missing)."""
+        return self._state in _FAULTS
 
     @property
     def formatted_number(self) -> str:
@@ -118,13 +123,16 @@ class Zone:
         await self.panel.restore_zone(self.number)
         _LOGGER.info("Zone %s restored", self.number)
 
-    async def get_state(self) -> str:
-        """Get current state from panel.
+    async def get_state(self) -> ZoneState | None:
+        """Read the panel (``refresh()``) and return this zone's state.
 
         Returns:
             Current zone state
+
+        Raises:
+            DMPConnectionError: If not connected, or the connection fails.
         """
-        await self.panel.update_status()
+        await self.panel.refresh()
         return self._state
 
     def __repr__(self) -> str:

@@ -1,10 +1,10 @@
 """Status scans: areas (``?WA``), zones (``?WB``), outputs (``?WQ``) and the entity lookups built on them."""
 
 import logging
-from collections.abc import AsyncIterator
-from typing import Final, cast
+from collections.abc import AsyncIterator, Mapping
+from typing import Final
 
-from ..entities import Area, CommandSender, Output, Zone
+from ..entities import Area, Output, Zone
 from ..model.snapshot import AreaInfo, PanelSnapshot
 from ..session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
 from ..wire import registry
@@ -32,8 +32,8 @@ _OUTPUT_STATE: Final = {
 }
 
 
-def _area_number(area: AreaInfo) -> int:
-    return area.number
+def _number(item: AreaInfo | Area | Zone | Output) -> int:
+    return item.number
 
 
 def _next_area(last: int) -> int | None:
@@ -41,7 +41,7 @@ def _next_area(last: int) -> int | None:
     return last + 1 if last < AREA_MAX else None
 
 
-_AREA_WALK: Final = ResendWalk(key=_area_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
+_AREA_WALK: Final = ResendWalk(key=_number, step=_next_area, decode=decode_wa_page, max_pages=AREA_MAX + 1)
 """Areas ``?WA<aa>``: every page that continues the walk adds an area, so 32 areas end it in 33 pages."""
 
 
@@ -58,19 +58,76 @@ async def _collect[T](pages: AsyncIterator[ScanPage[T]], root: str) -> tuple[T, 
 
 
 class StatusMixin(_PanelCore):
-    """Area, zone and output status."""
+    """Area, zone and output status, and the entity registry's public face.
+
+    ``refresh()`` reads the panel; ``area(n)``, ``zone(n)`` and ``output(n)`` return the one live handle per
+    number, updated in place by every refresh.
+    """
+
+    def area(self, number: int) -> Area:
+        """The live handle of area ``number`` (one instance per number, created on first use).
+
+        Args:
+            number: Area number, 1-32.
+
+        Returns:
+            The handle; its ``state`` is ``None`` until a refresh lists the area.
+
+        Raises:
+            DMPInvalidParameterError: If the number is outside 1-32.
+        """
+        return self._registry.area(number)
+
+    def zone(self, number: int) -> Zone:
+        """The live handle of zone ``number`` (one instance per number, created on first use).
+
+        Args:
+            number: Zone number, 1-999.
+
+        Returns:
+            The handle; its ``state`` is ``None`` until a refresh lists the zone.
+
+        Raises:
+            DMPInvalidParameterError: If the number is outside 1-999.
+        """
+        return self._registry.zone(number)
+
+    def output(self, number: int) -> Output:
+        """The live handle of output ``number`` (one instance per number, created on first use).
+
+        Args:
+            number: Output number, 1-999.
+
+        Returns:
+            The handle.
+
+        Raises:
+            DMPInvalidParameterError: If the number is outside 1-999.
+        """
+        return self._registry.output(number)
 
     @property
-    def _sender(self) -> CommandSender:
-        """This panel as its handles see it (``DMPPanel`` adds the commands from ``ControlMixin``)."""
-        return cast("CommandSender", self)
+    def areas(self) -> Mapping[int, Area]:
+        """Every area handle by number (read-only; a held view never changes size)."""
+        return self._registry.areas
+
+    @property
+    def zones(self) -> Mapping[int, Zone]:
+        """Every zone handle by number (read-only; a held view never changes size)."""
+        return self._registry.zones
+
+    @property
+    def outputs(self) -> Mapping[int, Output]:
+        """Every output handle by number (read-only; a held view never changes size)."""
+        return self._registry.outputs
 
     async def refresh(self) -> PanelSnapshot:
-        """Read every area and zone from the panel.
+        """Read every area and zone from the panel and update the live handles.
 
         Areas come from ``?WA01``, then ``?WA<last+1>`` until ``*WA--``; zones from ``?WB**Y001``, then bare
         ``?WB`` until the empty page ``*WB-``. The two scans run one after the other, each holding the status
-        cursor, so never call this inside ``session.cursor()``.
+        cursor, so never call this inside ``session.cursor()``. The handles are updated in one step after
+        both scans succeeded: a failed or cancelled refresh changes none of them.
 
         Returns:
             The snapshot.
@@ -87,6 +144,7 @@ class StatusMixin(_PanelCore):
         seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
         zone_pages = iter_cursor_pages(session, seed, cont, max_pages=_ZONE_PAGES, decode=decode_wb_page)
         snapshot = PanelSnapshot(areas=areas, zones=await _collect(zone_pages, "?WB"))
+        self._registry.apply(snapshot)
         self._last_snapshot = snapshot
         _LOGGER.debug("Refreshed: %d areas, %d zones", len(snapshot.areas), len(snapshot.zones))
         return snapshot
@@ -99,32 +157,30 @@ class StatusMixin(_PanelCore):
             DMPCommandError: If the panel refuses a page (``--`` or a ``-`` token).
             DMPInvalidResponseError: If a reply cannot be decoded or answers another command.
         """
-        snapshot = await self.refresh()
-        for area in snapshot.areas:
-            if area.number in self._areas:
-                self._areas[area.number].update_state(area.state, area.name)
-            else:
-                self._areas[area.number] = Area(self._sender, area.number, area.name, area.state)
-        for zone in snapshot.zones:
-            if zone.number in self._zones:
-                self._zones[zone.number].update_state(zone.state, zone.name)
-            else:
-                self._zones[zone.number] = Zone(self._sender, zone.number, zone.name, state=zone.state)
-        _LOGGER.info("Status updated: %d areas, %d zones", len(self._areas), len(self._zones))
+        await self.refresh()
+
+    async def _scanned(self) -> PanelSnapshot:
+        """The last refresh on this connection; refreshes first when there has been none.
+
+        Raises:
+            DMPConnectionError: If not connected.
+        """
+        self._require_session()
+        if self._last_snapshot is None:
+            return await self.refresh()
+        return self._last_snapshot
 
     async def get_areas(self) -> list[Area]:
-        """Get all areas (scanning the panel first if none is known).
+        """Get every enabled area (from ``?WA``), refreshing first if this connection has not.
 
         Returns:
-            List of Area objects
+            The live handles of the areas the last refresh listed, by number.
 
         Raises:
             DMPConnectionError: If not connected
         """
-        self._require_session()
-        if not self._areas:
-            await self.update_status()
-        return sorted(self._areas.values(), key=lambda a: a.number)
+        snapshot = await self._scanned()
+        return sorted((self._registry.area(info.number) for info in snapshot.areas), key=_number)
 
     async def get_area(self, number: int) -> Area:
         """Get specific area by number.
@@ -139,26 +195,21 @@ class StatusMixin(_PanelCore):
             DMPConnectionError: If not connected
             KeyError: If area not found
         """
-        self._require_session()
-        if not self._areas:
-            await self.update_status()
-        if number not in self._areas:
+        if number not in {info.number for info in (await self._scanned()).areas}:
             raise KeyError(f"Area {number} not found")
-        return self._areas[number]
+        return self._registry.area(number)
 
     async def get_zones(self) -> list[Zone]:
-        """Get all zones (scanning the panel first if none is known).
+        """Get every zone the panel lists, refreshing first if this connection has not.
 
         Returns:
-            List of Zone objects
+            The live handles of the zones the last refresh listed, by number.
 
         Raises:
             DMPConnectionError: If not connected
         """
-        self._require_session()
-        if not self._zones:
-            await self.update_status()
-        return sorted(self._zones.values(), key=lambda z: z.number)
+        snapshot = await self._scanned()
+        return sorted((self._registry.zone(info.number) for info in snapshot.zones), key=_number)
 
     async def get_zone(self, number: int) -> Zone:
         """Get specific zone by number.
@@ -173,12 +224,9 @@ class StatusMixin(_PanelCore):
             DMPConnectionError: If not connected
             KeyError: If zone not found
         """
-        self._require_session()
-        if not self._zones:
-            await self.update_status()
-        if number not in self._zones:
+        if number not in {info.number for info in (await self._scanned()).zones}:
             raise KeyError(f"Zone {number} not found")
-        return self._zones[number]
+        return self._registry.zone(number)
 
     async def get_outputs(self) -> list[Output]:
         """Get all known outputs; outputs 1-4 are created on demand.
@@ -189,9 +237,8 @@ class StatusMixin(_PanelCore):
             List of Output objects
         """
         for number in _DEFAULT_OUTPUTS:
-            if number not in self._outputs:
-                self._outputs[number] = Output(self._sender, number, f"Output {number}")
-        return sorted(self._outputs.values(), key=lambda o: o.number)
+            self._registry.output(number)
+        return sorted(self._registry.outputs.values(), key=_number)
 
     async def get_output(self, number: int) -> Output:
         """Get specific output by number (created on demand).
@@ -207,9 +254,7 @@ class StatusMixin(_PanelCore):
         """
         if not 1 <= number <= _OUTPUT_MAX:
             raise KeyError(f"Output number must be 1-999, got {number}")
-        if number not in self._outputs:
-            self._outputs[number] = Output(self._sender, number, f"Output {number}")
-        return self._outputs[number]
+        return self._registry.output(number)
 
     async def update_output_status(self) -> None:
         """Fetch output status from panel (``?WQ001``, up to 11 rows) and update known outputs.
@@ -223,9 +268,5 @@ class StatusMixin(_PanelCore):
         """
         reply = await self._require_session().expect_data(registry.OUTPUT_STATUS.build(output=1))
         for selector, out in parse_outputs(reply.payload).outputs.items():
-            if not selector.isdigit():
-                continue
-            number = int(selector)
-            if number not in self._outputs:
-                self._outputs[number] = Output(self._sender, number, out.name)
-            self._outputs[number].update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)
+            if selector.isdigit():
+                self._registry.output(int(selector)).update_state(_OUTPUT_STATE.get(out.mode, ""), out.name or None)

@@ -32,6 +32,7 @@ from pydmp.exceptions import (
 )
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.snapshot import PanelSnapshot
+from pydmp.model.state import AreaState, ZoneState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak
 
@@ -136,14 +137,14 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         calls=(_call("update_state", "X"), _call("bypass"), _call("restore")),
         awaited=frozenset({"bypass", "restore"}),
         attrs=("number", "name", "state", "is_bypassed"),
-        values=(("state", "X"), ("is_bypassed", True)),
+        values=(("state", ZoneState.BYPASSED), ("is_bypassed", True)),
     ),
     ApiRow(
         "pydmp:Area",
         make=lambda: _updated(Area(DMPPanel(), 1), "A"),
         calls=(_call("update_state", "A"),),
         attrs=("number", "name", "state"),
-        values=(("state", "A"),),
+        values=(("state", AreaState.ARMED),),
     ),
     ApiRow(
         "pydmp:DMPStatusServer",
@@ -236,6 +237,12 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "DMPInvalidResponseError",
             "DMPInvalidParameterError",
             "DMPTimeoutError",
+            # 2.0 areas and zones (migration: areas and zones).
+            "AreaState",
+            "ZoneState",
+            "PanelSnapshot",
+            "AreaInfo",
+            "ZoneInfo",
         )
     ),
     # 2.0 reconnect supervisor (session PR): constructor shape, lifecycle and availability.

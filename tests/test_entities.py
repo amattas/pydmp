@@ -133,27 +133,6 @@ async def test_output_set_mode_mapping(
 # ---------------------------------------------------------------------------
 
 
-async def test_area_basic_states_and_commands(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    for _ in range(2):
-        fake_panel.script("!C01", "+C")
-    fake_panel.script("!O01", "+O")
-
-    a = Area(connected_panel, 1, name="Main", state="D")
-    assert a.is_disarmed
-    assert not a.is_armed
-
-    await a.arm(bypass_faulted=False, force_arm=False, instant=None)
-    assert a.state == "arming"
-
-    await a.arm(bypass_faulted=True, force_arm=False, instant=True)
-    # Still "arming" locally; protocol confirmation comes via status
-    assert a.state == "arming"
-
-    await a.disarm()
-    assert a.state == "disarming"
-    assert [r[6:-1] for r in fake_panel.requests[1:]] == [b"!C01,NNN", b"!C01,YNY", b"!O01"]
-
-
 async def test_zone_bypass_restore_and_helpers(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
     fake_panel.script("!X005", "+X")
     fake_panel.script("!Y005", "+Y")

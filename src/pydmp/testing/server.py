@@ -9,30 +9,15 @@ import asyncio
 import threading
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Final, Self, final
 
 from .frames import reply, split_requests
-from .pages import EMPTY_WB, wa_page, wb_pages, wq_page
+from .rules import Session, answer
 from .scenario import Scenario
 
 _HOST: Final = "127.0.0.1"
 _CONTROL_TIMEOUT: Final = 5.0
 _READ_SIZE: Final = 4096
-
-
-@dataclass(eq=False)
-class _Session:
-    """Per-connection session state."""
-
-    writer: asyncio.StreamWriter
-    logged_in: bool = False
-    wb_pages: deque[str] | None = None
-    """Pages left in the current ``?WB`` scan; ``None`` once ``*WB-`` was sent."""
-
-
-_Bodies = list[str] | None
-_Handler = Callable[["FakePanel", _Session, str], _Bodies]
 
 
 @final
@@ -64,7 +49,7 @@ class FakePanel:
         self._violations: list[str] = []
         self._scripts: dict[str, deque[tuple[str, ...]]] = {}
         self._held = False
-        self._sessions: set[_Session] = set()
+        self._sessions: set[Session] = set()
         self._tasks: set[asyncio.Task[None]] = set()
         self._server: asyncio.Server | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -108,10 +93,12 @@ class FakePanel:
         loop, thread = self._loop, self._thread
         if loop is None or thread is None:
             return
-        asyncio.run_coroutine_threadsafe(self._shutdown(), loop).result(_CONTROL_TIMEOUT)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(_CONTROL_TIMEOUT)
-        self._loop = self._thread = None
+        try:
+            asyncio.run_coroutine_threadsafe(self._shutdown(), loop).result(_CONTROL_TIMEOUT)
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            thread.join(_CONTROL_TIMEOUT)
+            self._loop = self._thread = None
 
     def __enter__(self) -> Self:
         """Start the fake.
@@ -157,7 +144,7 @@ class FakePanel:
         def expire() -> None:
             for session in self._sessions:
                 if session.logged_in:
-                    session.logged_in = False
+                    session.reset()
                     session.writer.write(reply(self.scenario.account, "+V", nul=self._nul))
 
         self._control(expire)
@@ -217,7 +204,7 @@ class FakePanel:
         task = asyncio.current_task()
         if task is not None:
             self._tasks.add(task)
-        session = _Session(writer)
+        session = Session(writer)
         self._sessions.add(session)
         try:
             await self._read_loop(reader, session)
@@ -229,7 +216,7 @@ class FakePanel:
             if task is not None:
                 self._tasks.discard(task)
 
-    async def _read_loop(self, reader: asyncio.StreamReader, session: _Session) -> None:
+    async def _read_loop(self, reader: asyncio.StreamReader, session: Session) -> None:
         pending = b""
         while chunk := await reader.read(_READ_SIZE):
             frames, pending = split_requests(pending + chunk)
@@ -244,88 +231,19 @@ class FakePanel:
             else:
                 await self._send(session, self._answer(session, frames[0][:-1].decode("latin-1")))
 
-    async def _send(self, session: _Session, bodies: _Bodies) -> None:
+    async def _send(self, session: Session, bodies: list[str] | None) -> None:
         if self._held or not bodies:
             return
         for body in bodies:
             session.writer.write(reply(self.scenario.account, body, nul=self._nul))
         await session.writer.drain()
 
-    def _answer(self, session: _Session, text: str) -> _Bodies:
-        account = self.scenario.account.strip().zfill(5)
-        if text[:1] != "@" or text[1:6].replace(" ", "0") != account:
+    def _answer(self, session: Session, text: str) -> list[str] | None:
+        if text[:1] != "@" or text[1:6].replace(" ", "0") != self.scenario.account.strip().zfill(5):
             # Framing/Request: a V root gets -VU, anything else is dropped.
             return ["-VU"] if text[7:8] == "V" else None
         body = text[6:]
-        scripted = self._take_script(body)
-        if scripted is not None:
-            return scripted
-        if body[1:2] != "V" and not session.logged_in:
-            if self.scenario.login_required:
-                return ["+V"]
-            session.logged_in = True
-        handler = _HANDLERS.get(body[:3]) or _HANDLERS.get(body[:2])
-        return handler(self, session, body) if handler is not None else ["--"]
-
-    def _take_script(self, body: str) -> _Bodies:
         for prefix, queue in self._scripts.items():
             if queue and body.startswith(prefix):
                 return list(queue.popleft())
-        return None
-
-    def _login(self, session: _Session, body: str) -> _Bodies:
-        scenario = self.scenario
-        if not scenario.login_allowed:
-            session.logged_in = False
-            return ["-VA"]
-        if scenario.busy or (session.logged_in and scenario.login_required):
-            return ["-VB"]
-        if body[3:] != scenario.key:
-            session.logged_in = False
-            return ["-VC"]
-        session.logged_in = True
-        per_area = "".join(scenario.account.strip().zfill(5) for _ in scenario.areas)
-        return [f"+V02{scenario.account.strip().zfill(5)}{per_area}"]
-
-    def _logout(self, session: _Session, body: str) -> _Bodies:
-        del body
-        session.logged_in = False
-        return ["+V"]
-
-    def _keep_alive(self, session: _Session, body: str) -> _Bodies:
-        del session, body
-        return ["*H"]
-
-    def _zones(self, session: _Session, body: str) -> _Bodies:
-        if len(body) > 3:
-            pages = wb_pages(self.scenario, body[3:])
-            if pages is None:
-                return ["--"]
-            session.wb_pages = deque(pages)
-        if not session.wb_pages:
-            session.wb_pages = None
-            return [EMPTY_WB]
-        return [session.wb_pages.popleft()]
-
-    def _cursor_query(self, session: _Session, body: str) -> _Bodies:
-        if session.wb_pages is not None:
-            # Framing/Session: ?WA, ?WB and ?WX share per-session cursor state.
-            self._violate(f"{body[:3]} sent inside a ?WB scan (before its *WB-)")
-        page = wa_page(self.scenario, body[3:]) if body[:3] == "?WA" else None
-        return [page] if page is not None else ["--"]
-
-    def _outputs(self, session: _Session, body: str) -> _Bodies:
-        del session
-        page = wq_page(self.scenario, body[3:])
-        return [page] if page is not None else ["--"]
-
-
-_HANDLERS: Final[dict[str, _Handler]] = {
-    "!V2": FakePanel._login,
-    "!V0": FakePanel._logout,
-    "!H": FakePanel._keep_alive,
-    "?WB": FakePanel._zones,
-    "?WA": FakePanel._cursor_query,
-    "?WX": FakePanel._cursor_query,
-    "?WQ": FakePanel._outputs,
-}
+        return answer(self.scenario, session, body, self._violate)

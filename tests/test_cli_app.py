@@ -37,6 +37,7 @@ _PANEL_COMMANDS = [
     ("get-profiles", []),
     ("get-outputs", []),
     ("sensor-reset", []),
+    ("silence-alarm", []),
     ("check-code", ["--code", "1234"]),
     ("disarm", ["1"]),
     ("set-output", ["1", "on"]),

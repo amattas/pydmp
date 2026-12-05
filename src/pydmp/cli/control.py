@@ -1,12 +1,22 @@
-"""Panel control commands of the PyDMP CLI: arming, zones, outputs and sensor reset."""
+"""Panel control commands of the PyDMP CLI: arming, zones, outputs, alarm silence and sensor reset."""
 
 from typing import Final
 
 import click
 
 from .. import DMPPanel
+from ..model.state import OutputState
 from ._render import Reporter
 from ._runner import panel_command
+
+_OUTPUT_MODES: Final = {
+    "on": OutputState.STEADY,
+    "off": OutputState.OFF,
+    "pulse": OutputState.PULSE,
+    "momentary": OutputState.MOMENTARY,
+    "temporal": OutputState.TEMPORAL,
+}
+"""``set-output`` actions that send one ``!Q`` mode; ``toggle`` reads the outputs first."""
 
 
 def _parse_areas(ctx: click.Context, param: click.Parameter, value: str) -> list[int]:
@@ -71,22 +81,27 @@ async def set_zone_restore(panel: DMPPanel, out: Reporter, *, zone: int) -> None
 
 
 @panel_command("set-output")
-@click.argument("output", type=int)
-@click.argument("action", type=click.Choice(["on", "off", "pulse", "toggle"]))
-async def set_output(panel: DMPPanel, out: Reporter, *, output: int, action: str) -> None:
-    """Control an output."""
-    output_obj = await panel.get_output(output)
-    out.progress(f"Setting output {output} to {action}")
-    match action:
-        case "on":
-            await output_obj.turn_on()
-        case "off":
-            await output_obj.turn_off()
-        case "pulse":
-            await output_obj.pulse()
-        case _:
-            await output_obj.toggle()
-    out.done(f"Output {output} set to {action}", {"action": "output", "output": output, "mode": action})
+@click.argument("output", type=str)
+@click.argument("action", type=click.Choice([*_OUTPUT_MODES, "toggle"]))
+async def set_output(panel: DMPPanel, out: Reporter, *, output: str, action: str) -> None:
+    """Control an output: a number (1, 001), a door (D01) or a favorite (F05)."""
+    handle = panel.output(int(output) if output.isascii() and output.isdigit() else output)
+    out.progress(f"Setting output {handle.selector} to {action}")
+    if action == "toggle":
+        await panel.get_outputs()  # toggle needs the state the panel reads back
+        await handle.toggle()
+    else:
+        await handle.set_mode(_OUTPUT_MODES[action])
+    payload = {"action": "output", "output": handle.selector, "mode": action}
+    out.done(f"Output {handle.selector} set to {action}", payload)
+
+
+@panel_command("silence-alarm")
+async def silence_alarm(panel: DMPPanel, out: Reporter) -> None:
+    """Silence the alarm (!Q000O)."""
+    out.progress("Silencing the alarm")
+    await panel.silence_alarm()
+    out.done("Alarm silenced", {"action": "silence-alarm"})
 
 
 @panel_command("sensor-reset")
@@ -103,5 +118,6 @@ COMMANDS: Final[tuple[click.Command, ...]] = (
     set_zone_bypass,
     set_zone_restore,
     set_output,
+    silence_alarm,
     sensor_reset,
 )

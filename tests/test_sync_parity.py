@@ -156,9 +156,10 @@ def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
     zone, output = panel.get_zone(1), panel.get_output(1)
     zone.bypass_sync()
     output.turn_on_sync()
-    same = panel.get_area(1) is areas[0]
     shims = [(shim.number, shim.name, shim.state, repr(shim)) for shim in (areas[0], zone, output)]
-    seen = (state, same, shims)
+    output.toggle_sync()  # 1.x local state: on, so the toggle turns it off
+    same = panel.get_area(1) is areas[0]
+    seen = (state, same, shims, output.is_off)
     panel.disconnect()
     panel.close()
     return seen
@@ -169,6 +170,7 @@ def _legacy_script(fake: FakePanel) -> None:
     fake.script("!C01", "+C")
     fake.script("!X001", "+X")
     fake.script("!Q001S", "+Q")
+    fake.script("!Q001O", "+Q")
     with pytest.warns(DeprecationWarning, match=r"_sync\(\) is deprecated; use DMPPanelSync\.") as record:
         seen = _run_1x_script(fake)
     assert seen == (
@@ -177,16 +179,18 @@ def _legacy_script(fake: FakePanel) -> None:
         [
             (1, "PERIMETER", "D", "<AreaSync 1: PERIMETER (D)>"),
             (1, "FRONT DOOR", "N", "<ZoneSync 1: FRONT DOOR (N)>"),
-            (1, "Output 1", "unknown", "<OutputSync 1: Output 1 (unknown)>"),
+            (1, "Output 1", "ON", "<OutputSync 1: Output 1 (ON)>"),
         ],
+        True,
     )
     assert [str(w.message).partition(" is ")[0] for w in record] == [
         "AreaSync.arm_sync()",
         "AreaSync.get_state_sync()",
         "ZoneSync.bypass_sync()",
         "OutputSync.turn_on_sync()",
+        "OutputSync.toggle_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
     # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
     advertised = {
         name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation

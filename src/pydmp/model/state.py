@@ -1,9 +1,10 @@
-"""Area and zone states: ``StrEnum`` members whose values are the panel's wire letters.
+"""Area, zone and output states: ``StrEnum`` members whose values are the panel's wire letters.
 
 A ``StrEnum`` member is a ``str``, so ``state == "A"`` comparisons and letter-keyed dicts keep working.
 """
 
 from enum import StrEnum, unique
+from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 
@@ -40,11 +41,40 @@ class ZoneState(StrEnum):
     UNUSED = "-"
 
 
+@unique
+class OutputState(StrEnum):
+    """Output letter of a ``?WQ`` row, and mode of a ``!Q`` command.
+
+    docs/protocol.md "Outputs ``?WQ<sss>``" lists the read-back letters, "Outputs ``!Q``" the modes.
+    :attr:`MOMENTARY` is a command mode only: the panel reads a momentary output back as :attr:`OFF`.
+    :attr:`WINK`, :attr:`PANIC_ALARM` and :attr:`PANIC_TEST` are read only, never sent.
+    """
+
+    OFF = "O"
+    STEADY = "S"
+    PULSE = "P"
+    TEMPORAL = "T"
+    WINK = "W"
+    PANIC_ALARM = "a"
+    PANIC_TEST = "t"
+    MOMENTARY = "M"
+
+
+OUTPUT_COMMAND_MODES: Final[frozenset[OutputState]] = frozenset(
+    {OutputState.OFF, OutputState.STEADY, OutputState.PULSE, OutputState.MOMENTARY, OutputState.TEMPORAL}
+)
+"""The ``!Q`` modes ("Outputs ``!Q``": ``O S P M T``); the panel accepts any letter, so only these are sent."""
+OUTPUT_ACTIVE_STATES: Final[frozenset[OutputState]] = frozenset(
+    {OutputState.STEADY, OutputState.PULSE, OutputState.TEMPORAL, OutputState.WINK}
+)
+"""Read-back letters of an output that is on (``Output.is_on``; ``toggle()`` turns these off)."""
+
+
 def parse_state[S: StrEnum](kind: type[S], value: S | str) -> S:
     """Return ``value`` as a member of the state enum ``kind`` (a member, or its wire letter).
 
     Args:
-        kind: :class:`AreaState` or :class:`ZoneState`.
+        kind: :class:`AreaState`, :class:`ZoneState` or :class:`OutputState`.
         value: A member or a wire letter, e.g. ``"X"``.
 
     Returns:

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from typing import Final, final
 
 from ...exceptions import DMPInvalidResponseError
-from ...model.snapshot import AreaInfo, ZoneInfo
+from ...model.snapshot import AreaInfo, OutputInfo, ZoneInfo
 from ...model.state import AreaState, ZoneState
 from ..fields import AREA_MAX
 
@@ -144,3 +144,9 @@ def decode_wa_page(payload: str) -> ScanPage[AreaInfo]:
     rows, skipped = _split_records(payload, _WA_TAIL)
     areas = [area for row in rows if (area := _area_row(row)) is not None]
     return ScanPage(tuple(areas), end=payload == _WA_TAIL, skipped=skipped + len(rows) - len(areas))
+
+
+def decode_wq_page(payload: str) -> ScanPage[OutputInfo]:
+    """Decode one ``*WQ`` page (stub until the decoder lands)."""
+    del payload
+    return ScanPage((), end=False)

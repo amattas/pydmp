@@ -32,7 +32,8 @@ def panel_command(name: str, *, progress: str | None = None) -> Callable[[Comman
 
     Write the ``@click.argument``/``@click.option`` decorators below ``@panel_command(...)``: they collect on
     the body, and the command takes them in declaration order, as click's own ``command()`` does. The body's
-    docstring is the command's help.
+    docstring is the command's help. A ``click.ClickException`` or ``click.Abort`` from the body passes
+    through unchanged (a ``click.BadParameter`` exits 2); every other exception is a command failure.
 
     Args:
         name: The command name.
@@ -78,6 +79,8 @@ async def _execute(
             out.progress(progress)
         await panel.connect(settings.host, settings.account, settings.remote_key)
         await body(panel, out, **params)
+    except (click.ClickException, click.Abort):
+        raise  # click's own usage errors and aborts keep click's text and exit status
     except Exception as exc:  # noqa: BLE001 -- the one CLI failure boundary; exit status 1 via Reporter.fail
         _LOG.debug("CLI command %s failed", name, exc_info=True)
         out.fail(exc)

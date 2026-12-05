@@ -7,7 +7,14 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
+from ..exceptions import (
+    DMPCommandError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPProtocolError,
+)
+from ..session._outcome import error_for
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
@@ -16,6 +23,7 @@ from ..wire.spec import Request
 
 if TYPE_CHECKING:
     from ..entities import Area, Output, Zone
+    from .events import EventCallback, EventSource
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,6 +54,12 @@ class _PanelCore:
         self._outputs: dict[int, Output] = {}
         self._keepalive_task: asyncio.Task[None] | None = None
         self._keepalive_interval: float = 10.0
+        self._user_cache_lock = asyncio.Lock()
+        self._status_callbacks: dict[EventSource, EventCallback] = {}
+
+    async def _refresh_user_cache(self) -> None:
+        """Refresh the user-code cache (``UsersMixin`` implements it)."""
+        raise NotImplementedError
 
     @property
     def is_connected(self) -> bool:
@@ -56,7 +70,8 @@ class _PanelCore:
         """Connect to panel and log in.
 
         A login refusal (``-VC``, ``-VA``, ``-VB``, ``-VU``) is not detected yet: the session stays open,
-        as in 1.x.
+        as in 1.x. A reply that is not a login reply (``--``, ``+V``, an undecodable banner) fails the
+        connect and closes the connection.
 
         Args:
             host: Panel IP address or hostname
@@ -64,17 +79,18 @@ class _PanelCore:
             remote_key: Remote key for authentication
 
         Raises:
-            DMPConnectionError: If the connection fails, or another live panel instance holds the same
-                host, port and account.
-            DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
-                printable ASCII bytes (before any I/O).
+            DMPConnectionError: If the connection fails, the login reply is not a login reply (the decoded
+                error is the ``__cause__``; ``+V`` raises ``DMPSessionExpiredError``), or another live panel
+                instance holds the same host, port and account.
+            DMPInvalidParameterError: If the account is not 1-99999 (1-5 digits) or the remote key is not
+                at most 8 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
         """
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session = Session(account=account)
-        registry.LOGIN.build(key=remote_key)
+        session, crypto = Session(account=account), _credentials(account, remote_key)
+        await self.stop_keepalive()  # a keep-alive of a dropped session must not tick into the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         # An entry left behind by this same instance (e.g. after an unexpected socket drop) must not block
         # its own reconnect; only a registration owned by a different live instance is rejected.
@@ -85,13 +101,35 @@ class _PanelCore:
                 "Only one connection is allowed."
             )
         self._session = session
-        await session.open(host, self.port, timeout=self.timeout)
-        _LOGGER.info("Authenticating panel session")
-        await session.login(remote_key)
-        self._crypto = DMPCrypto(int(account), remote_key)
+        try:
+            await self._open_and_login(session, host, remote_key)
+        except BaseException:
+            # Never leave a half-open, not-logged-in session behind: a retry must log in again.
+            if self._session is session:
+                self._session = None
+            await session.close()
+            raise
+        self._crypto = crypto
         _ACTIVE_CONNECTIONS.add(key)
         self._active_key = key
         _LOGGER.info("Panel connected")
+
+    async def _open_and_login(self, session: Session, host: str, remote_key: str) -> None:
+        """Open ``session`` and log in; a reply that is not a login reply is a failed connection.
+
+        Raises:
+            DMPConnectionError: If the connection or the login fails (a reply that is not a login reply
+                is chained as the cause), or ``disconnect()`` ran meanwhile.
+            DMPTimeoutError: If the connection attempt or the login reply times out.
+        """
+        await session.open(host, self.port, timeout=self.timeout)
+        _LOGGER.info("Authenticating panel session")
+        try:
+            await session.login(remote_key)
+        except (DMPCommandError, DMPProtocolError) as exc:
+            raise DMPConnectionError(f"Panel login failed: {exc}") from exc
+        if self._session is not session:
+            raise DMPConnectionError("Disconnected while connecting")
 
     async def disconnect(self) -> None:
         """Disconnect from panel.
@@ -120,9 +158,9 @@ class _PanelCore:
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
         """Start periodic keep-alive (``!H``) while connected.
 
-        If a keep-alive send fails, the panel is disconnected (so ``is_connected`` becomes False and the
-        active-connection guard is released), ``on_disconnect`` is invoked with the exception, and the loop
-        ends.
+        If a keep-alive send fails, including because another request closed the session in between, the
+        panel is disconnected (so ``is_connected`` becomes False and the active-connection guard is
+        released), ``on_disconnect`` is invoked with the exception, and the loop ends.
 
         Args:
             interval: Seconds between keep-alive messages (default 10, at least 1)
@@ -132,18 +170,21 @@ class _PanelCore:
         Raises:
             DMPConnectionError: If not connected.
         """
-        self._require_session()
+        session = self._require_session()
         await self.stop_keepalive()
         self._keepalive_interval = max(1.0, float(interval))
-        self._keepalive_task = asyncio.create_task(self._keepalive_loop(on_disconnect))
+        self._keepalive_task = asyncio.create_task(self._keepalive_loop(session, on_disconnect))
 
-    async def _keepalive_loop(self, on_disconnect: DisconnectCallback | None) -> None:
+    async def _keepalive_loop(self, session: Session, on_disconnect: DisconnectCallback | None) -> None:
         _LOGGER.debug("Keep-alive loop started (%.1fs)", self._keepalive_interval)
         keep_alive = registry.KEEP_ALIVE.build()
         try:
-            while self.is_connected:
+            # Runs while ``session`` is the panel's session, not while the socket is up: a session closed
+            # underneath (desync, timeout, cancellation) fails the next !H, which disconnects and notifies.
+            # connect() and disconnect() stop this task before they replace the session.
+            while self._session is session:
                 try:
-                    await self._send_keep_alive(keep_alive)
+                    await _send_keep_alive(session, keep_alive)
                 except DMPError as e:
                     _LOGGER.warning("Keep-alive send failed, disconnecting: %s", e)
                     # Detach first so disconnect() does not cancel this task.
@@ -189,17 +230,32 @@ class _PanelCore:
             raise DMPConnectionError("Not connected to panel")
         return self._session
 
-    async def _send_keep_alive(self, request: Request) -> None:
-        """Send one ``!H``; the ``*H`` itself is not checked yet (PR 7).
 
-        Raises:
-            DMPConnectionError: If not connected or the connection fails.
-            DMPSessionExpiredError: If the panel answers ``+V`` (the session is not logged in).
-            DMPTimeoutError: If no reply arrives in time.
-            DMPInvalidResponseError: If the reply is undecodable or answers another command.
-        """
-        if isinstance(await self._require_session().request(request), SessionClosed):
-            raise DMPSessionExpiredError("keep_alive: the panel session is not logged in (+V)")
+def _credentials(account: str, remote_key: str) -> DMPCrypto:
+    """Validate the login before any I/O and return the user-code de-obfuscation key.
+
+    Raises:
+        DMPInvalidParameterError: If the account is not 1-99999 or the key cannot form a ``!V2`` body.
+    """
+    registry.LOGIN.build(key=remote_key)
+    try:
+        return DMPCrypto(int(account), remote_key)
+    except ValueError:
+        raise DMPInvalidParameterError("account must be 1-99999") from None
+
+
+async def _send_keep_alive(session: Session, request: Request) -> None:
+    """Send one ``!H`` on ``session``; the ``*H`` itself is not checked yet (PR 7).
+
+    Raises:
+        DMPConnectionError: If the session is closed or the connection fails.
+        DMPSessionExpiredError: If the panel answers ``+V`` (the session is not logged in).
+        DMPTimeoutError: If no reply arrives in time.
+        DMPInvalidResponseError: If the reply is undecodable or answers another command.
+    """
+    reply = await session.request(request)
+    if isinstance(reply, SessionClosed):
+        raise error_for(request.spec, reply) from None
 
 
 async def _notify(callback: DisconnectCallback | None, error: Exception) -> None:

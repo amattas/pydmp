@@ -1,164 +1,169 @@
+"""Frame-accurate transport (docs/protocol.md "Framing"): one request on the wire, one frame back."""
+
+from __future__ import annotations
+
 import asyncio
 import logging
-from typing import cast
 
 import pytest
 
-from pydmp.exceptions import DMPConnectionError, DMPTimeoutError
+from pydmp.exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
+from pydmp.session.transport import Transport
 from pydmp.testing import FakePanel
 from pydmp.transport import DMPTransport
+from pydmp.wire.framing import MAX_FRAME_BYTES, encode_request
 
-
-class _FakeReader(asyncio.StreamReader):
-    def __init__(self, chunks: list[bytes]) -> None:
-        super().__init__()
-        self._chunks = list(chunks)
-
-    async def read(self, n: int) -> bytes:  # type: ignore[override]
-        await asyncio.sleep(0)
-        if not self._chunks:
-            return b""
-        return self._chunks.pop(0)
-
-
-class _FakeWriter:
-    def __init__(self) -> None:
-        self.buffer = bytearray()
-        self._closed = False
-
-    def write(self, data: bytes) -> None:
-        self.buffer.extend(data)
-
-    async def drain(self) -> None:
-        await asyncio.sleep(0)
-
-    def is_closing(self) -> bool:
-        return self._closed
-
-    def close(self) -> None:
-        self._closed = True
-
-    async def wait_closed(self) -> None:
-        await asyncio.sleep(0)
-
-    def get_extra_info(self, name: str) -> object:  # for symmetry with real writer
-        del name
-        return None
-
-
-async def test_transport_connect_send_receive(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def fake_open_connection(host: str, port: int) -> tuple[_FakeReader, _FakeWriter]:
-        del host, port
-        return _FakeReader([b"part1", b"part2", b"\r", b""]), _FakeWriter()
-
-    monkeypatch.setattr(asyncio, "open_connection", fake_open_connection)
-
-    t = DMPTransport("example", 1234, timeout=1.0)
-    await t.connect()
-    assert t.is_connected
-
-    data = await t.send_and_receive(b"PING")
-    # All chunks concatenated
-    assert data.startswith(b"part1part2")
-
-    await t.disconnect()
-    assert not t.is_connected
-
-
-async def test_transport_send_without_connect_raises() -> None:
-    t = DMPTransport("example", 1234, timeout=1.0)
-    with pytest.raises(DMPConnectionError):
-        await t.send_and_receive(b"PING")
-
-
-async def test_send_raw_redacts_remote_key(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
-    async def fake_open_connection(host: str, port: int) -> tuple[_FakeReader, _FakeWriter]:
-        del host, port
-        return _FakeReader([b""]), _FakeWriter()
-
-    monkeypatch.setattr(asyncio, "open_connection", fake_open_connection)
-
-    t = DMPTransport("example", 1234, timeout=1.0)
-    await t.connect()
-    with caplog.at_level(logging.DEBUG, logger="pydmp.transport"):
-        await t._send_raw(b"@    1!V2S3CRETKEY\r")
-    logged = " ".join(r.getMessage() for r in caplog.records)
-    assert "S3CRETKEY" not in logged
-    assert "!V2<redacted>" in logged
-    # Non-sensitive frames still log their content.
-    caplog.clear()
-    with caplog.at_level(logging.DEBUG, logger="pydmp.transport"):
-        await t._send_raw(b"@    1!S\r")
-    assert "!S" in " ".join(r.getMessage() for r in caplog.records)
-    await t.disconnect()
-
-
-@pytest.mark.parametrize(
-    ("error", "expected"),
-    [
-        pytest.param(TimeoutError(), DMPTimeoutError, id="timeout"),
-        pytest.param(OSError("no route"), DMPConnectionError, id="oserror"),
-    ],
-)
-async def test_transport_connect_errors(
-    monkeypatch: pytest.MonkeyPatch, error: Exception, expected: type[DMPConnectionError]
-) -> None:
-    async def fail(host: str, port: int) -> None:
-        del host, port
-        raise error
-
-    monkeypatch.setattr(asyncio, "open_connection", fail)
-    t = DMPTransport("h", 1, timeout=0.01)
-    with pytest.raises(expected):
-        await t.connect()
-
-
-class _R:
-    async def read(self, n: int) -> bytes:
-        del n
-        # Simulate a long read that times out quickly inside this coroutine
-        await asyncio.wait_for(asyncio.sleep(10), timeout=0.01)
-        return b"data"
-
-
-async def test_receive_timeout_breaks_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    t = DMPTransport("h", 1, timeout=0.01)
-    # Install reader directly; no need to connect
-    t._reader = cast(asyncio.StreamReader, _R())
-    # Speed up rate limiting sleep
-    import pydmp.transport as tr
-
-    monkeypatch.setattr(tr, "RATE_LIMIT_SECONDS", 0)
-    data = await t._receive()
-    assert data == b""
-
+from .bench import PanelTarget
+from .fakes import FakeWriter, as_stream_writer
 
 LOGIN = b"@    1!V2ABCD1234\r"
 H = b"@    1!H\r"
 
 
 @pytest.mark.bench
-@pytest.mark.parametrize("fake_panel", [pytest.param({"nul": True}, id="nul-on")], indirect=True)
-async def test_exchange_round_trip(fake_panel: FakePanel) -> None:
+@pytest.mark.parametrize(
+    ("panel_target", "shim"),
+    [
+        pytest.param({"nul": True}, True, id="nul-on"),
+        pytest.param({"nul": False}, False, id="nul-off"),
+    ],
+    indirect=["panel_target"],
+)
+async def test_exchange_round_trip(panel_target: PanelTarget, shim: bool) -> None:  # noqa: FBT001
     # Framing/Reply: one request, exactly one frame back; the trailing NUL is not part of it.
-    transport = DMPTransport(fake_panel.host, fake_panel.port, timeout=1.0)
+    header = b"@ " + str(int(panel_target.account)).rjust(5).encode()
+    transport = DMPTransport(panel_target.host, panel_target.port, timeout=2.0)
+    send = transport.send_and_receive if shim else transport.exchange
+
+    def framed(frame: bytes) -> bytes:
+        return b"\x02" + frame + b"\r" if shim else frame
+
     await transport.connect()
     try:
-        assert (await transport.send_and_receive(LOGIN)).startswith((b"\x02@     1+V0", b"\x02@     1+V1"))
+        login = await send(encode_request(panel_target.account, "!V2" + panel_target.key.ljust(8)))
+        assert login.startswith((framed(header + b"+V0")[:-1], framed(header + b"+V1")[:-1]))
         for _ in range(2):
-            assert await transport.send_and_receive(H) == b"\x02@     1*H\r"
-        assert await transport.send_and_receive(b"@    1!V0\r") == b"\x02@     1+V\r"
+            assert await send(encode_request(panel_target.account, "!H")) == framed(header + b"*H")
+        assert await send(encode_request(panel_target.account, "!V0")) == framed(header + b"+V")
     finally:
         await transport.disconnect()
 
 
-@pytest.mark.parametrize(("control", "expected"), [pytest.param("hold", DMPTimeoutError, id="hold")])
-async def test_exchange_failures(fake_panel: FakePanel, control: str, expected: type[Exception]) -> None:
-    transport = DMPTransport(fake_panel.host, fake_panel.port, timeout=0.2)
+@pytest.mark.parametrize(
+    ("control", "expected"),
+    [
+        pytest.param("hold", DMPTimeoutError, id="hold"),
+        pytest.param("drop", DMPConnectionError, id="drop"),
+        pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
+    ],
+)
+async def test_exchange_failures(
+    fake_panel: FakePanel,
+    rate_limit_off: None,
+    control: str,
+    expected: type[Exception],
+) -> None:
+    # Fail closed: the socket is closed before raising, so a late reply is never read as the next answer.
+    transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2)
     await transport.connect()
-    await transport.send_and_receive(LOGIN)
-    getattr(fake_panel, control)()
+    await transport.exchange(LOGIN)
+    if control == "oversize":
+        fake_panel.script("!H", "*" + "X" * MAX_FRAME_BYTES)
+    else:
+        getattr(fake_panel, control)()
+    # The hold row goes through the public shim: before this PR it returned b"" on silence.
+    send = transport.send_and_receive if control == "hold" else transport.exchange
     with pytest.raises(expected) as exc_info:
-        await transport.send_and_receive(H)
+        await send(H)
     assert exc_info.type is expected
     assert not transport.is_connected
+
+
+async def test_transport_send_without_connect_raises() -> None:
+    t = Transport("example", 1234, timeout=1.0)
+    with pytest.raises(DMPConnectionError):
+        await t.exchange(b"PING")
+
+
+async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    del host, port
+    await asyncio.sleep(10)
+    raise AssertionError("not reached")
+
+
+async def _refuse(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    del host, port
+    raise OSError("no route")
+
+
+@pytest.mark.parametrize(
+    ("factory", "expected"),
+    [
+        pytest.param(_hang, DMPTimeoutError, id="hangs"),
+        pytest.param(_refuse, DMPConnectionError, id="oserror"),
+    ],
+)
+async def test_transport_connect_failures(
+    factory: object,
+    expected: type[Exception],
+) -> None:
+    transport = Transport("h", 1, timeout=0.05, connection_factory=factory)  # type: ignore[arg-type]
+    with pytest.raises(expected) as exc_info:
+        await transport.connect()
+    assert exc_info.type is expected
+    assert not transport.is_connected
+
+
+class _SplitReader(asyncio.StreamReader):
+    """Delivers a reply in fixed TCP reads: the next piece is fed only after the transport reads."""
+
+    def __init__(self, pieces: list[bytes]) -> None:
+        super().__init__()
+        self._rest = pieces[1:]
+        self.feed_data(pieces[0])
+
+    async def read(self, n: int = -1) -> bytes:
+        chunk = await super().read(n)
+        if self._rest:
+            self.feed_data(self._rest.pop(0))
+        return chunk
+
+
+P_REPLY = b"\x02@     1*P=00011A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----\r\x00"
+
+
+@pytest.mark.parametrize(
+    ("pieces", "secret", "marker"),
+    [
+        pytest.param(None, "ABCD1234", "!V2<redacted>", id="login key"),
+        pytest.param([P_REPLY[:20], P_REPLY[20:]], "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the code"),
+        pytest.param([P_REPLY[:9], P_REPLY[9:]], "1A2B3C4D5E6F", "*P=<redacted>", id="split inside the marker"),
+    ],
+)
+async def test_transport_debug_log_redacts(
+    fake_panel: FakePanel,
+    rate_limit_off: None,
+    caplog: pytest.LogCaptureFixture,
+    pieces: list[bytes] | None,
+    secret: str,
+    marker: str,
+) -> None:
+    # Frames are logged whole and redacted; raw chunks never are, so a secret split across reads cannot leak.
+    async def split(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        del host, port
+        assert pieces is not None
+        return _SplitReader(pieces), as_stream_writer(FakeWriter())
+
+    factory = None if pieces is None else split
+    transport = Transport(fake_panel.host, fake_panel.port, timeout=1.0, connection_factory=factory)
+    await transport.connect()
+    with caplog.at_level(logging.DEBUG, logger="pydmp"):
+        if pieces is None:
+            await transport.exchange(LOGIN)
+            await transport.exchange(H)
+            assert "<<< '@     1*H' (nul=True)" in caplog.text
+        else:
+            await transport.exchange(b"@    1?P=0001\r")
+    await transport.disconnect()
+    assert secret not in caplog.text
+    assert marker in caplog.text

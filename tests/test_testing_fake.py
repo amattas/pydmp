@@ -15,6 +15,8 @@ import pytest
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
 
+from .bench import PanelTarget, select_bench_target
+
 MakeFake = Callable[..., FakePanel]
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
@@ -328,3 +330,25 @@ async def test_fake_pages(
     assert replies[0].startswith(b"\x02@     1+V02")
     assert replies[1:] == [b"\x02@     1" + body + b"\r\x00" for body in expected]
     assert len(fake.take_violations()) == violations
+
+
+BENCH_ENV = {"PYDMP_BENCH_HOST": "192.0.2.10", "PYDMP_BENCH_ACCOUNT": "1", "PYDMP_BENCH_KEY": "ABCD1234"}
+
+
+@pytest.mark.parametrize(
+    ("bench", "marked", "environ", "expected"),
+    [
+        pytest.param(False, True, BENCH_ENV, None, id="env alone -> fake"),
+        pytest.param(True, False, BENCH_ENV, pytest.fail.Exception, id="--bench, unmarked test -> error"),
+        pytest.param(True, True, {}, pytest.UsageError, id="--bench without env -> usage error"),
+        pytest.param(True, True, BENCH_ENV, PanelTarget("192.0.2.10", 2011, "1", "ABCD1234"), id="all three -> XR150"),
+    ],
+)
+def test_bench_target_selection(
+    *, bench: bool, marked: bool, environ: dict[str, str], expected: PanelTarget | type[BaseException] | None
+) -> None:
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            select_bench_target(bench=bench, marked=marked, environ=environ)
+        return
+    assert select_bench_target(bench=bench, marked=marked, environ=environ) == expected

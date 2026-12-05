@@ -71,7 +71,7 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers --cov --cov-report=term-missing:skip-covered"
-markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless PYDMP_BENCH_* is set"]
+markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set"]
 
 [tool.coverage.run]
 source = ["src/pydmp"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,6 +15,16 @@ if TYPE_CHECKING:
     from pydmp.testing import FakePanel, Scenario
 
 __all__ = ["FakeReader", "FakeWriter", "MinimalPanel", "frame_with_header", "install_fake_transport", "make_user_code"]
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register ``--bench``: point ``@pytest.mark.bench`` tests at the XR150 named by ``PYDMP_BENCH_*``."""
+    parser.addoption(
+        "--bench",
+        action="store_true",
+        default=False,
+        help="run @pytest.mark.bench tests that request panel_target against the PYDMP_BENCH_* panel",
+    )
 
 
 @pytest.fixture
@@ -72,10 +83,40 @@ def make_fake_panel() -> Iterator[Callable[..., FakePanel]]:
     assert [fake.take_violations() for fake in started] == [() for _ in started]
 
 
-@pytest.fixture
-def fake_panel(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> FakePanel:
-    """One started fake panel; indirect param: a ``Scenario`` or ``{"nul": bool}``."""
+def _fake_from_param(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> FakePanel:
     param = getattr(request, "param", None)
     if isinstance(param, dict):
         return make_fake_panel(nul=param["nul"])
     return make_fake_panel(param)
+
+
+@pytest.fixture
+def fake_panel(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> FakePanel:
+    """One started fake panel; indirect param: a ``Scenario`` or ``{"nul": bool}``."""
+    return _fake_from_param(request, make_fake_panel)
+
+
+@pytest.fixture
+def rate_limit_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Disable send-to-send pacing for transports built during the test (the fake needs none)."""
+    import pydmp.session.transport
+
+    monkeypatch.setattr(pydmp.session.transport, "RATE_LIMIT_SECONDS", 0)
+
+
+@pytest.fixture
+def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> PanelTarget:
+    """The bench XR150 under ``--bench`` for ``bench``-marked tests (see ``tests/bench.py``), else a fake.
+
+    Indirect param (fake only): a ``Scenario`` or ``{"nul": bool}``. The fake runs without pacing.
+    """
+    real = select_bench_target(
+        bench=bool(request.config.getoption("--bench")),
+        marked=request.node.get_closest_marker("bench") is not None,
+        environ=os.environ,
+    )
+    if real is not None:
+        return real
+    request.getfixturevalue("rate_limit_off")
+    fake = _fake_from_param(request, make_fake_panel)
+    return PanelTarget(fake.host, fake.port, fake.scenario.account, fake.scenario.key, fake)

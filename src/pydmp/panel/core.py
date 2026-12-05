@@ -61,7 +61,8 @@ class _PanelCore:
 
         Only the panel's ``+V0``/``+V1`` banner logs in; on any failure the socket is closed before the
         error is raised, so ``connect()`` can be called again. A session that is no longer connected (dropped,
-        or ended by the panel's ``+V``) is torn down first, with its keep-alive.
+        or ended by the panel's ``+V``) is torn down first, with its keep-alive. A ``disconnect()`` while
+        connecting wins: ``connect()`` then raises ``DMPConnectionError``.
 
         Args:
             host: Panel IP address or hostname
@@ -71,8 +72,8 @@ class _PanelCore:
         Raises:
             DMPAuthenticationError: If the panel refuses the login; ``reason`` says why and
                 ``requires_reauth`` is true only for a wrong key.
-            DMPConnectionError: If the connection fails, the login reply is not a login reply, or another
-                live panel instance holds the same host, port and account.
+            DMPConnectionError: If the connection fails, the login reply is not a login reply, another
+                live panel instance holds the same host, port and account, or ``disconnect()`` ran meanwhile.
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
                 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -89,10 +90,14 @@ class _PanelCore:
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
+            if self._session is not session:
+                raise DMPConnectionError("Disconnected while connecting")
         except BaseException:
-            # Any failed login closes the socket and releases the guard, so connect() can be retried.
-            self._session = None
-            self._release()
+            # Any failed login closes the socket and releases the guard (unless a newer connection holds
+            # them), so connect() can be retried.
+            if self._session is session:
+                self._session = None
+                self._release()
             await session.close()
             raise
         self._crypto = DMPCrypto(int(account), remote_key)
@@ -133,13 +138,17 @@ class _PanelCore:
         keep-alive's) is waited for, so the old socket is closed when this returns.
         """
         await self.stop_keepalive()
+        self._detach()
+        if self._teardown is not None and not self._teardown.done():
+            await asyncio.shield(self._teardown)
+
+    def _detach(self) -> None:
+        """Forget the session and release the guard; its ``!V0`` and close run on the teardown task."""
         session, self._session, self._crypto = self._session, None, None
         self._release()
         if session is not None:
             _LOGGER.info("Disconnecting from panel")
             self._teardown = asyncio.create_task(_close(session), name="pydmp-disconnect")
-        if self._teardown is not None and not self._teardown.done():
-            await asyncio.shield(self._teardown)
 
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
         """Start the keep-alive (``!H`` every ``interval`` seconds, send to send) while connected.
@@ -148,6 +157,7 @@ class _PanelCore:
         (idle expiry) or the loss of the connection, the panel is disconnected (so ``is_connected`` is
         False and the active-connection guard is released), then ``on_disconnect`` is called once with
         ``DMPTimeoutError``, ``DMPSessionExpiredError`` or the ``DMPConnectionError``, and the loop ends.
+        The callback does not wait for the ``!V0`` to the lost session; a later ``disconnect()`` does.
 
         Args:
             interval: Seconds between keep-alive messages (default 10, at least 1)
@@ -163,7 +173,8 @@ class _PanelCore:
         async def lost(error: DMPConnectionError) -> None:
             if self._session is not session:  # connect() or disconnect() already replaced the watched session
                 return
-            await self.disconnect()
+            await self.stop_keepalive()  # inside the keep-alive task: returns at once
+            self._detach()  # a silent panel must not hold the callback back by a !V0 timeout
             if on_disconnect is not None:
                 await call_maybe_async(on_disconnect, error)
 
@@ -171,7 +182,7 @@ class _PanelCore:
         self._keepalive.start()
 
     async def stop_keepalive(self) -> None:
-        """Stop the keep-alive if it runs."""
+        """Stop the keep-alive if it runs; a ``!H`` already on the wire is waited for (up to ``timeout``)."""
         keep_alive, self._keepalive = self._keepalive, None
         if keep_alive is not None:
             await keep_alive.stop()

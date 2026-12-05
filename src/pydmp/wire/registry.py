@@ -14,9 +14,7 @@ _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
 
 # Session commands
-LOGIN: Final = CommandSpec(
-    name="login", template="!V2{key}", fields=(Key8(),), sensitive=True
-)
+LOGIN: Final = CommandSpec(name="login", template="!V2{key}", fields=(Key8(),), sensitive=True)
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
 LOGOUT: Final = CommandSpec(name="logout", template="!V0")
 """Logout ``!V0``."""
@@ -30,9 +28,7 @@ IDENTITY: Final = CommandSpec(name="identity", template="?ZX1")
 """Identity ``?ZX1``."""
 SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS")
 """System status ``?WS``."""
-INVENTORY: Final = CommandSpec(
-    name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0
-)
+INVENTORY: Final = CommandSpec(name="inventory", template="?WX", cursor=CursorGroup.STATUS, timeout=60.0)
 """Inventory ``?WX``: slow, needs a long timeout; shares the ``?WA``/``?WB`` cursor ("Session")."""
 AREA_STATUS: Final = CommandSpec(
     name="area_status",
@@ -48,9 +44,7 @@ ZONE_SCAN_START: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
-ZONE_SCAN_NEXT: Final = CommandSpec(
-    name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS
-)
+ZONE_SCAN_NEXT: Final = CommandSpec(name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS)
 """Zones ``?WB`` bare continuation."""
 OUTPUT_STATUS: Final = CommandSpec(
     name="output_status",
@@ -68,13 +62,9 @@ ARM: Final = CommandSpec(
 """Arm ``!C``: concatenated 2-digit areas, then all three flags."""
 DISARM: Final = CommandSpec(name="disarm", template="!O{areas}", fields=(_AREAS,))
 """Disarm ``!O``: the trailing comma is optional and not sent."""
-BYPASS_ZONE: Final = CommandSpec(
-    name="bypass_zone", template="!X{zone}", fields=(_ZONE,)
-)
+BYPASS_ZONE: Final = CommandSpec(name="bypass_zone", template="!X{zone}", fields=(_ZONE,))
 """Zone bypass ``!X<ZZZ>``."""
-RESTORE_ZONE: Final = CommandSpec(
-    name="restore_zone", template="!Y{zone}", fields=(_ZONE,)
-)
+RESTORE_ZONE: Final = CommandSpec(name="restore_zone", template="!Y{zone}", fields=(_ZONE,))
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
     name="set_output",
@@ -97,9 +87,7 @@ USER_CODES: Final = CommandSpec(
     sensitive=True,
 )
 """``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
-USER_PROFILES: Final = CommandSpec(
-    name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),)
-)
+USER_PROFILES: Final = CommandSpec(name="user_profiles", template="?U{profile}", fields=(Digits("profile", 3, 0, 100),))
 """``?U<NNN>`` profiles; never send above 100."""
 
 ALL_SPECS: Final[tuple[CommandSpec, ...]] = (

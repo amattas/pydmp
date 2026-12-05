@@ -25,15 +25,11 @@ def _placeholders(template: str) -> list[str]:
 
 def _registry_offenders() -> dict[str, list[str]]:
     specs = registry.ALL_SPECS
-    module_specs = [
-        value for value in vars(registry).values() if isinstance(value, CommandSpec)
-    ]
+    module_specs = [value for value in vars(registry).values() if isinstance(value, CommandSpec)]
     names = [spec.name for spec in specs]
     sensor_reset_fields = (Choice("selector", frozenset({"001"})),)
     report = {
-        "never-send prefix": [
-            s.name for s in specs if s.template.startswith(_NEVER_SEND)
-        ],
+        "never-send prefix": [s.name for s in specs if s.template.startswith(_NEVER_SEND)],
         # "Do not send": an !E selector is truncated to 8 bits, so no spec may take a free one.
         "free !E selector": [
             s.name
@@ -42,24 +38,14 @@ def _registry_offenders() -> dict[str, list[str]]:
             and not (s is registry.SENSOR_RESET and s.fields == sensor_reset_fields)
             and not (s.tier is Tier.HAZARDOUS and s.template[2:5].isdigit())
         ],
-        "placeholders != fields": [
-            s.name
-            for s in specs
-            if _placeholders(s.template) != [f.name for f in s.fields]
-        ],
+        "placeholders != fields": [s.name for s in specs if _placeholders(s.template) != [f.name for f in s.fields]],
         "duplicate names": sorted({name for name in names if names.count(name) > 1}),
-        "module spec missing from ALL_SPECS": [
-            s.name for s in module_specs if not any(s is a for a in specs)
-        ],
+        "module spec missing from ALL_SPECS": [s.name for s in module_specs if not any(s is a for a in specs)],
         "ALL_SPECS entry repeated or not module-level": [
-            s.name
-            for s in specs
-            if sum(s is m for m in module_specs) != 1 or sum(s is a for a in specs) != 1
+            s.name for s in specs if sum(s is m for m in module_specs) != 1 or sum(s is a for a in specs) != 1
         ],
         "not Tier.NORMAL": [s.name for s in specs if s.tier is not Tier.NORMAL],
-        "frame control byte": [
-            s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")
-        ],
+        "frame control byte": [s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")],
     }
     return {key: offenders for key, offenders in report.items() if offenders}
 
@@ -83,11 +69,7 @@ def _digits_fields(draw: st.DrawFn) -> Digits:
 def test_numeric_fields_are_exact_width(field: Digits, value: object) -> None:
     # Framing/Request: panel parsers read a space as 0 and do not reject non-digits, so only an exact
     # run of ASCII digits for an in-range int may ever be rendered.
-    valid = (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and field.lo <= value <= field.hi
-    )
+    valid = isinstance(value, int) and not isinstance(value, bool) and field.lo <= value <= field.hi
     if valid:
         rendered = field.render(value)
         assert len(rendered) == field.width

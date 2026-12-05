@@ -65,9 +65,7 @@ class CommandSpec:
         return Request(self, tuple(values.items()), _BUILD_TOKEN, self._render(values))
 
     def _render(self, values: Mapping[str, object]) -> str:
-        return self.template.format_map(
-            {f.name: f.render(values[f.name]) for f in self.fields}
-        )
+        return self.template.format_map({f.name: f.render(values[f.name]) for f in self.fields})
 
 
 @final

@@ -39,16 +39,10 @@ from pydmp.wire.framing import encode_request
         # Status queries
         pytest.param("VERSION", {}, b"@    1? \r", id="version (Version ? )"),
         pytest.param("IDENTITY", {}, b"@    1?ZX1\r", id="identity (Identity ?ZX1)"),
-        pytest.param(
-            "SYSTEM_STATUS", {}, b"@    1?WS\r", id="system-status (System status ?WS)"
-        ),
+        pytest.param("SYSTEM_STATUS", {}, b"@    1?WS\r", id="system-status (System status ?WS)"),
         pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
-        pytest.param(
-            "AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"
-        ),
-        pytest.param(
-            "AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"
-        ),
+        pytest.param("AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"),
+        pytest.param("AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"),
         pytest.param(
             "ZONE_SCAN_START",
             {"start": 1},
@@ -93,21 +87,15 @@ from pydmp.wire.framing import encode_request
             b"@    1!C32,NYN\r",
             id="arm-area-32-force (Arm !C)",
         ),
-        pytest.param(
-            "DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"
-        ),
+        pytest.param("DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"),
         pytest.param(
             "DISARM",
             {"areas": [1, 2]},
             b"@    1!O0102\r",
             id="disarm-two-areas (Disarm !O)",
         ),
-        pytest.param(
-            "BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"
-        ),
-        pytest.param(
-            "RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"
-        ),
+        pytest.param("BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"),
+        pytest.param("RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"),
         pytest.param(
             "SET_OUTPUT",
             {"output": 1, "mode": "S"},
@@ -153,9 +141,7 @@ from pydmp.wire.framing import encode_request
         ),
     ],
 )
-def test_command_payloads_and_lengths(
-    spec_name: str, values: dict[str, object], expected: bytes
-) -> None:
+def test_command_payloads_and_lengths(spec_name: str, values: dict[str, object], expected: bytes) -> None:
     request = getattr(registry, spec_name).build(**values)
     assert encode_request("1", request.body) == expected
     assert "body=" not in repr(request)

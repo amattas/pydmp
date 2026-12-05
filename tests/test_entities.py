@@ -5,12 +5,13 @@ from typing import TYPE_CHECKING, TypeVar, cast
 
 import pytest
 
-from pydmp import Area, AreaSync, Output, OutputSync, Zone, ZoneSync
+from pydmp import Area, Output, Zone
 from pydmp.const.events import DMPRealTimeStatusEvent
 from pydmp.exceptions import (
     DMPInvalidParameterError,
 )
 from pydmp.panel import DMPPanel
+from pydmp.panel_sync import AreaSync, OutputSync, ZoneSync
 from tests.fakes import cast_panel
 
 if TYPE_CHECKING:

@@ -52,11 +52,11 @@ from .exceptions import (
 )
 from .model.results import ArmResult, FaultedZone
 from .panel import DMPPanel
-from .panel_sync import AreaSync, OutputSync, ZoneSync
 from .session.transport import DEFAULT_PORT
 from .status_parser import ParsedEvent, parse_s3_message
 from .status_server import DMPStatusServer, S3Message
 from .sync import DMPPanelSync
+from .sync._legacy import AreaSync, OutputSync, ZoneSync
 from .transport_sync import DMPTransportSync
 from .wire.codes import AuthFailure, NakCode
 

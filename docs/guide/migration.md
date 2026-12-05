@@ -86,6 +86,31 @@ itself was removed later in 2.0 (see "Typed replies and errors").
 The panel login is unchanged in this release: a refused login (`-VC`, `-VA`, `-VB`, `-VU`) is still not
 detected by `connect()`; a later 2.0 release raises `DMPAuthenticationError` for it.
 
+### Deprecated in 2.0, removed in 3.0
+
+These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
+your call that names the replacement. They are removed in 3.0. Run your code with
+`python -W error::DeprecationWarning` (or read pytest's warning summary) to find every use. Reading
+properties (`area.state`, `zone.is_bypassed`, `output.is_on`, …) is not deprecated: from 3.0 the same
+getters return `Area`, `Zone` and `Output`, which have the same properties.
+
+| 1.x (deprecated in 2.0) | Replacement | Removed in |
+|---|---|---|
+| `AreaSync` (constructing it) | `Area` with `DMPPanelSync.arm_areas()`/`disarm_areas()` | 3.0 |
+| `AreaSync.arm_sync()` | `DMPPanelSync.arm_areas([n])` (`bypass_faulted=`, `force_arm=`, `instant=` as keywords) | 3.0 |
+| `AreaSync.disarm_sync()` | `DMPPanelSync.disarm_areas([n])` | 3.0 |
+| `AreaSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `ZoneSync` (constructing it) | `Zone` with `DMPPanelSync.bypass_zone()`/`restore_zone()` | 3.0 |
+| `ZoneSync.bypass_sync()` | `DMPPanelSync.bypass_zone(n)` | 3.0 |
+| `ZoneSync.restore_sync()` | `DMPPanelSync.restore_zone(n)` | 3.0 |
+| `ZoneSync.get_state_sync()` | `DMPPanelSync.update_status()`, then read `.state` | 3.0 |
+| `OutputSync` (constructing it) | `Output` with `DMPPanelSync.set_output()` | 3.0 |
+| `OutputSync.turn_on_sync()` | `DMPPanelSync.set_output(n, "S")` | 3.0 |
+| `OutputSync.turn_off_sync()` | `DMPPanelSync.set_output(n, "O")` | 3.0 |
+| `OutputSync.pulse_sync()` | `DMPPanelSync.set_output(n, "P")` | 3.0 |
+| `OutputSync.toggle_sync()` | `DMPPanelSync.set_output(n, …)` with the mode chosen from `output.is_on` | 3.0 |
+| `OutputSync.set_mode_sync()` (added in 2.0 to close a 1.x gap, deprecated on arrival) | `DMPPanelSync.set_output(n, mode)` | 3.0 |
+
 ## Removed Aliases
 
 - `DMPConnection` - use `DMPPanel` (or `DMPTransportSync` for one raw session)

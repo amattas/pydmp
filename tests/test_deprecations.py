@@ -18,16 +18,14 @@ import pytest
 import pydmp
 from pydmp import AreaSync, DMPPanelSync, OutputSync, ZoneSync
 from pydmp._compat import Deprecation, iter_deprecated
-from pydmp.sync._legacy import _EntityShim
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
+    from pydmp.sync._legacy import _EntityShim
     from pydmp.testing import FakePanel
 
-MIGRATION: Final = (
-    Path(__file__).resolve().parents[1] / "docs" / "guide" / "migration.md"
-)
+MIGRATION: Final = Path(__file__).resolve().parents[1] / "docs" / "guide" / "migration.md"
 SECTION: Final = "### Deprecated in 2.0, removed in 3.0"
 
 # Owner class -> how to get a live instance from a connected facade.
@@ -50,9 +48,7 @@ REPLIES: Final = (
 
 def _table() -> dict[str, str]:
     """First-cell member name -> second cell without backticks, from the migration guide's deprecation table."""
-    section = (
-        MIGRATION.read_text(encoding="utf-8").partition(SECTION)[2].partition("\n#")[0]
-    )
+    section = MIGRATION.read_text(encoding="utf-8").partition(SECTION)[2].partition("\n#")[0]
     rows = {}
     for line in section.splitlines():
         if match := re.match(r"\|\s*`([^`]+)`[^|]*\|([^|]*)\|", line):
@@ -72,20 +68,14 @@ def _resolve(display: str) -> tuple[object, type]:
     return (vars(owner)[member] if member else owner), owner
 
 
-def _call(
-    member: object, owner: type, instance: _EntityShim, legacy: DMPPanelSync
-) -> None:
+def _call(member: object, owner: type, instance: _EntityShim, legacy: DMPPanelSync) -> None:
     """Call the deprecated member once, here (the warning must name this file)."""
     if member is owner:
         owner(instance._target, legacy)
         return
     name = getattr(member, "__name__", "")
     bound = getattr(instance, name)
-    required = [
-        p.name
-        for p in inspect.signature(bound).parameters.values()
-        if p.default is p.empty
-    ]
+    required = [p.name for p in inspect.signature(bound).parameters.values() if p.default is p.empty]
     bound(**{param: SAMPLE_ARGS[param] for param in required})
 
 
@@ -105,27 +95,19 @@ def legacy(fake_panel: FakePanel, rate_limit_off: None) -> Iterator[DMPPanelSync
 def test_deprecated_members_warn(legacy: DMPPanelSync, display: str) -> None:
     member, owner = _resolve(display)
     deprecation = vars(member).get("__pydmp_deprecated__")
-    assert isinstance(
-        deprecation, Deprecation
-    ), f"{display}: listed in the migration guide but not deprecated"
+    assert isinstance(deprecation, Deprecation), f"{display}: listed in the migration guide but not deprecated"
     assert owner in OWNERS, f"{display}: add an OWNERS entry for {owner.__name__}"
     instance = OWNERS[owner](legacy)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         _call(member, owner, instance, legacy)
     found = [w for w in caught if issubclass(w.category, DeprecationWarning)]
-    assert [(str(w.message), w.filename) for w in found] == [
-        (deprecation.message, __file__)
-    ]
-    assert deprecation.replacement in _table().get(
-        deprecation.display, ""
-    ), "migration table row missing or drifted"
+    assert [(str(w.message), w.filename) for w in found] == [(deprecation.message, __file__)]
+    assert deprecation.replacement in _table().get(deprecation.display, ""), "migration table row missing or drifted"
     if member is owner:
         undecorated = [
             name
             for name, value in vars(owner).items()
-            if not name.startswith("_")
-            and callable(value)
-            and "__pydmp_deprecated__" not in vars(value)
+            if not name.startswith("_") and callable(value) and "__pydmp_deprecated__" not in vars(value)
         ]
         assert not undecorated, f"public method without a deprecation: {undecorated}"

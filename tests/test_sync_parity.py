@@ -123,28 +123,36 @@ def _panel_keepalive(fake: FakePanel) -> None:
         panel.close()
 
 
+def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:
+    """The 1.x README sync script verbatim (host, port and key aside), plus one zone and one output call."""
+    panel = DMPPanelSync(port=fake.port)
+    panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+    areas = panel.get_areas()
+    areas[0].arm_sync()
+    state = areas[0].get_state_sync()
+    panel.get_zone(1).bypass_sync()
+    panel.get_output(1).turn_on_sync()
+    same = panel.get_area(1) is areas[0]
+    seen = (state, same, areas[0].number, areas[0].name, repr(areas[0]))
+    panel.disconnect()
+    panel.close()
+    return seen
+
+
 def _legacy_script(fake: FakePanel) -> None:
-    """The 1.x README sync script (D19), plus one zone and one output call, on the deprecated shims."""
+    """D19: a 1.x sync script runs unchanged on the deprecated shims, one warning per deprecated call."""
     fake.script("!C01", "+C")
     fake.script("!X001", "+X")
     fake.script("!Q001S", "+Q")
-    with pytest.warns(DeprecationWarning):
-        panel = DMPPanelSync(port=fake.port)
-        panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
-        areas = panel.get_areas()
-        areas[0].arm_sync()
-        state = areas[0].get_state_sync()
-        panel.get_zone(1).bypass_sync()
-        panel.get_output(1).turn_on_sync()
-        assert panel.get_area(1) is areas[0]
-        assert (areas[0].number, areas[0].name, repr(areas[0])) == (
-            1,
-            "PERIMETER",
-            "<AreaSync 1: PERIMETER (D)>",
-        )
-        panel.disconnect()
-    panel.close()
-    assert state == "D"
+    with pytest.warns(DeprecationWarning, match=r"_sync\(\) is deprecated; use DMPPanelSync\.") as record:
+        seen = _run_1x_script(fake)
+    assert seen == ("D", True, 1, "PERIMETER", "<AreaSync 1: PERIMETER (D)>")
+    assert [str(w.message).partition(" is ")[0] for w in record] == [
+        "AreaSync.arm_sync()",
+        "AreaSync.get_state_sync()",
+        "ZoneSync.bypass_sync()",
+        "OutputSync.turn_on_sync()",
+    ]
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
 
 

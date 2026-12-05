@@ -6,11 +6,12 @@ from typing import Self, final
 from ..panel import DMPPanel
 from ..session.transport import DEFAULT_PORT
 from ._adapter import _sync, _sync_property
+from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
 from ._runner import LoopThread
 
 
-async def _build(port: int, timeout: float) -> DMPPanel:  # noqa: ASYNC109 - DMPPanel's connection setting
-    return DMPPanel(port, timeout)
+async def _build(port: int, reply_timeout: float) -> DMPPanel:
+    return DMPPanel(port, reply_timeout)
 
 
 @final
@@ -36,6 +37,7 @@ class DMPPanelSync:
         """
         self._runner = LoopThread()
         self._target = self._runner.run(_build(port, timeout))
+        self._shims: dict[int, _EntityShim] = {}
         weakref.finalize(self, self._runner.close)
 
     connect = _sync(DMPPanel.connect)
@@ -45,12 +47,13 @@ class DMPPanelSync:
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     update_status = _sync(DMPPanel.update_status)
     update_output_status = _sync(DMPPanel.update_output_status)
-    get_areas = _sync(DMPPanel.get_areas)
-    get_area = _sync(DMPPanel.get_area)
-    get_zones = _sync(DMPPanel.get_zones)
-    get_zone = _sync(DMPPanel.get_zone)
-    get_outputs = _sync(DMPPanel.get_outputs)
-    get_output = _sync(DMPPanel.get_output)
+    # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
+    get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
+    get_area = _shim_one(DMPPanel.get_area, AreaSync)
+    get_zones = _shim_list(DMPPanel.get_zones, ZoneSync)
+    get_zone = _shim_one(DMPPanel.get_zone, ZoneSync)
+    get_outputs = _shim_list(DMPPanel.get_outputs, OutputSync)
+    get_output = _shim_one(DMPPanel.get_output, OutputSync)
     arm_areas = _sync(DMPPanel.arm_areas)
     disarm_areas = _sync(DMPPanel.disarm_areas)
     bypass_zone = _sync(DMPPanel.bypass_zone)

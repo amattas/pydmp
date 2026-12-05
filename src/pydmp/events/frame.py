@@ -23,7 +23,7 @@ _NAK: Final = b"\x15"
 _POLY: Final = 0xA001
 _CRC_END: Final = 5  # STX + 4 hex digits
 _ACCOUNT: Final = slice(7, 12)  # after STX, CRC4 and two spaces
-_HEADER: Final = 12
+_HEADER: Final = _ACCOUNT.stop
 _HEX: Final = frozenset(b"0123456789abcdefABCDEF")
 _ACCOUNT_CHARS: Final = frozenset(b"0123456789 ")
 _MINUTES_SIGNS: Final = (b"&", b"/")
@@ -91,7 +91,7 @@ def parse_frame(line: bytes) -> S3Frame:
         len(line) < _HEADER
         or line[0] != _STX
         or not set(line[1:_CRC_END]) <= _HEX
-        or line[_CRC_END:7] != b"  "
+        or line[_CRC_END : _ACCOUNT.start] != b"  "
         or not set(account) <= _ACCOUNT_CHARS
         or not account.strip()
     ):

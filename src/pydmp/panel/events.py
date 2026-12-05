@@ -82,12 +82,9 @@ class EventsMixin(UsersMixin):
         loop = asyncio.get_running_loop()
 
         def deliver(event: ParsedEvent) -> None:
-            if loop.is_closed():
-                _LOGGER.debug("Serial 3 event dropped: the panel's event loop is closed")
-                return
             try:
                 loop.call_soon_threadsafe(self._on_status_event, event)
-            except RuntimeError:  # the loop closed after the check
+            except RuntimeError:  # the panel's loop is closed (call_soon_threadsafe refuses)
                 _LOGGER.debug("Serial 3 event dropped: the panel's event loop is closed")
 
         self._status_subscriptions[server] = server.subscribe(deliver)

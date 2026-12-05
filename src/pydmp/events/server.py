@@ -115,7 +115,7 @@ class DMPStatusServer:
     async def stop(self) -> None:
         """Stop listening, close every panel connection and the worker (idempotent).
 
-        Events still queued are dropped; the panel resends what it did not see acknowledged.
+        Events still queued are dropped: they were already acknowledged, so the panel does not resend them.
         """
         server, self._server = self._server, None
         if server is None:

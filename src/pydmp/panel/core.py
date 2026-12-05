@@ -1,18 +1,15 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
-import asyncio
-import inspect
 import logging
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Self
 
 from ..crypto import DMPCrypto
-from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
+from ..exceptions import DMPConnectionError, DMPError
+from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
 from ..session.transport import DEFAULT_PORT
 from ..wire import registry
-from ..wire.replies import SessionClosed
-from ..wire.spec import Request
 
 if TYPE_CHECKING:
     from ..entities import Area, Output, Zone
@@ -44,8 +41,7 @@ class _PanelCore:
         self._areas: dict[int, Area] = {}
         self._zones: dict[int, Zone] = {}
         self._outputs: dict[int, Output] = {}
-        self._keepalive_task: asyncio.Task[None] | None = None
-        self._keepalive_interval: float = 10.0
+        self._keepalive: KeepAlive | None = None
 
     @property
     def is_connected(self) -> bool:
@@ -123,53 +119,37 @@ class _PanelCore:
             await session.close()
 
     async def start_keepalive(self, interval: float = 10.0, on_disconnect: DisconnectCallback | None = None) -> None:
-        """Start periodic keep-alive (``!H``) while connected.
+        """Start the keep-alive (``!H`` every ``interval`` seconds, send to send) while connected.
 
-        If a keep-alive send fails, the panel is disconnected (so ``is_connected`` becomes False and the
-        active-connection guard is released), ``on_disconnect`` is invoked with the exception, and the loop
-        ends.
+        Only ``*H`` counts as an answer. After 3 consecutive missing or wrong replies, the panel's ``+V``
+        (idle expiry) or the loss of the connection, the panel is disconnected (so ``is_connected`` is
+        False and the active-connection guard is released), then ``on_disconnect`` is called once with
+        ``DMPTimeoutError``, ``DMPSessionExpiredError`` or the ``DMPConnectionError``, and the loop ends.
 
         Args:
             interval: Seconds between keep-alive messages (default 10, at least 1)
-            on_disconnect: Optional sync or async callback called with the send error after the panel has
+            on_disconnect: Optional sync or async callback called with the error after the panel has
                 been disconnected. Exceptions raised by the callback are logged and swallowed.
 
         Raises:
             DMPConnectionError: If not connected.
         """
-        self._require_session()
+        session = self._require_session()
         await self.stop_keepalive()
-        self._keepalive_interval = max(1.0, float(interval))
-        self._keepalive_task = asyncio.create_task(self._keepalive_loop(on_disconnect))
 
-    async def _keepalive_loop(self, on_disconnect: DisconnectCallback | None) -> None:
-        _LOGGER.debug("Keep-alive loop started (%.1fs)", self._keepalive_interval)
-        keep_alive = registry.KEEP_ALIVE.build()
-        try:
-            while True:
-                try:
-                    await self._send_keep_alive(keep_alive)
-                except DMPError as e:
-                    _LOGGER.warning("Keep-alive send failed, disconnecting: %s", e)
-                    # Detach first so disconnect() does not cancel this task.
-                    self._keepalive_task = None
-                    await self.disconnect()
-                    await _notify(on_disconnect, e)
-                    return
-                await asyncio.sleep(self._keepalive_interval)
-        finally:
-            _LOGGER.debug("Keep-alive loop stopped")
+        async def lost(error: DMPConnectionError) -> None:
+            await self.disconnect()
+            if on_disconnect is not None:
+                await call_maybe_async(on_disconnect, error)
+
+        self._keepalive = KeepAlive(session, interval=interval, on_lost=lost)
+        self._keepalive.start()
 
     async def stop_keepalive(self) -> None:
-        """Stop periodic keep-alive if running."""
-        task = self._keepalive_task
-        self._keepalive_task = None
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                _LOGGER.debug("Keep-alive task cancelled")
+        """Stop the keep-alive if it runs."""
+        keep_alive, self._keepalive = self._keepalive, None
+        if keep_alive is not None:
+            await keep_alive.stop()
 
     async def __aenter__(self) -> Self:
         """Async context manager entry (the panel is not connected by it)."""
@@ -193,27 +173,3 @@ class _PanelCore:
         if self._session is None or not self._session.is_connected:
             raise DMPConnectionError("Not connected to panel")
         return self._session
-
-    async def _send_keep_alive(self, request: Request) -> None:
-        """Send one ``!H``; the ``*H`` itself is not checked yet (PR 7).
-
-        Raises:
-            DMPConnectionError: If not connected or the connection fails.
-            DMPSessionExpiredError: If the panel answers ``+V`` (the session is not logged in).
-            DMPTimeoutError: If no reply arrives in time.
-            DMPInvalidResponseError: If the reply is undecodable or answers another command.
-        """
-        if isinstance(await self._require_session().request(request), SessionClosed):
-            raise DMPSessionExpiredError("keep_alive: the panel session is not logged in (+V)")
-
-
-async def _notify(callback: DisconnectCallback | None, error: Exception) -> None:
-    """Call the user's ``on_disconnect`` callback; its own errors are logged, never raised."""
-    if callback is None:
-        return
-    try:
-        result = callback(error)
-        if inspect.isawaitable(result):
-            await result
-    except Exception:
-        _LOGGER.exception("Keep-alive on_disconnect callback failed")

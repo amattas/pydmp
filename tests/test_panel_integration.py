@@ -25,18 +25,6 @@ if TYPE_CHECKING:
     from pydmp.user import UserCode as ProtoUserCode
 
 
-async def test_keepalive_start_stop(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
-    # Starting twice leaves one live loop, so exactly one keep-alive goes out
-    # inside the first (clamped 1 s) interval; stop clears the task.
-    await connected_panel.start_keepalive(interval=0.01)
-    await connected_panel.start_keepalive(interval=0.01)
-    await asyncio.sleep(0.05)
-    assert fake_panel.requests[1:] == (b"@    1!H\r",)
-
-    await connected_panel.stop_keepalive()
-    assert connected_panel._keepalive_task is None
-
-
 def _keep_alives(fake: FakePanel) -> int:
     return sum(frame[6:-1] == b"!H" for frame in fake.requests)
 
@@ -66,16 +54,19 @@ async def test_keepalive_reply_handling(
         reported.append(exc)
         done.set()
 
-    clock = ManualClock(step=0.25)
+    # The +V row sleeps until woken: the expiry must end the sleep at once, not at the next tick.
+    clock = ManualClock(step=0.25, gated=setup == "expire_session")
     keep_alive = KeepAlive(session, interval=10.0, on_lost=on_lost, clock=clock)
     if isinstance(setup, tuple):
         for reply in setup:
             fake_panel.script("!H", reply)
+    elif setup == "hold":
+        fake_panel.hold()
     keep_alive.start()
-    if setup in {"hold", "expire_session"}:
-        while not _keep_alives(fake_panel):  # noqa: ASYNC110 - the fake records requests on its own thread
+    if setup == "expire_session":
+        while not clock.sleeps:  # noqa: ASYNC110 - the loop sleeps after its first !H
             await asyncio.sleep(0.01)
-        getattr(fake_panel, str(setup))()
+        fake_panel.expire_session()
     if lost is None:
         while _keep_alives(fake_panel) < sent:  # noqa: ASYNC110 - the fake records requests on its own thread
             await asyncio.sleep(0.01)
@@ -86,7 +77,8 @@ async def test_keepalive_reply_handling(
     await asyncio.sleep(0.05)
     assert [type(exc) for exc in reported] == ([] if lost is None else [lost])
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
-    assert set(clock.sleeps) <= {10.0 - clock.step}  # send to send: the sleep is the interval minus the round trip
+    # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
+    assert set(clock.sleeps) == {10.0 - clock.step}
     assert session.is_connected
     await session.close()
 

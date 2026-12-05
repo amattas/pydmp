@@ -181,11 +181,14 @@ def parse_user_codes(payload: str, crypto: DMPCrypto) -> UserCodesResponse:
         The user codes, whether the page ended in ``----`` and the last user number.
 
     Raises:
-        DMPInvalidResponseError: If a row cannot be de-obfuscated.
+        DMPInvalidResponseError: If a row cannot be de-obfuscated; the message gives the row's offset in
+            ``payload`` and never its content.
     """
     users: list[UserCode] = []
     has_more = False
+    offset = 0
     for item in payload.split(RECORD_END):
+        start, offset = offset, offset + len(item) + len(RECORD_END)
         if not item:
             continue
         if item.startswith(_MORE):
@@ -193,8 +196,9 @@ def parse_user_codes(payload: str, crypto: DMPCrypto) -> UserCodesResponse:
             continue
         try:
             plain = crypto.decrypt_string(item)
-        except ValueError as e:
-            raise DMPInvalidResponseError(f"Malformed user code data: {e}") from e
+        except ValueError:
+            # The row is obfuscated secret material: the message names its offset only.
+            raise DMPInvalidResponseError(f"malformed *P= row at offset {start}") from None
         if len(plain) >= _MIN_USER_ROW:
             users.append(_user_code(plain))
     return UserCodesResponse(users=users, has_more=has_more, last_number=users[-1].number if users else None)

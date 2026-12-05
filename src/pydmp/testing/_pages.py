@@ -60,30 +60,13 @@ def wb_pages(scenario: Scenario, args: str) -> list[str] | None:
         return None
     if not start or not is_zone_number(start):
         return []
-    zones = sorted(
-        (zone for zone in scenario.zones if zone.number >= start),
-        key=lambda zone: zone.number,
-    )
-    groups = (
-        [[_zone_record(zone) for zone in zones if zone.zone_type in ZONE_TYPES_24H]]
-        if args[2:3] == "Y"
-        else []
-    )
+    zones = sorted((zone for zone in scenario.zones if zone.number >= start), key=lambda zone: zone.number)
+    groups = [[_zone_record(zone) for zone in zones if zone.zone_type in ZONE_TYPES_24H]] if args[2:3] == "Y" else []
     for area in sorted(scenario.areas, key=lambda area: area.number):
-        listed = [
-            zone
-            for zone in zones
-            if zone.area == area.number and zone.zone_type not in ZONE_TYPES_24H
-        ]
+        listed = [zone for zone in zones if zone.area == area.number and zone.zone_type not in ZONE_TYPES_24H]
         if listed and area_filter in {None, area.number}:
-            groups.append(
-                [_area_header(area), *(_zone_record(zone) for zone in listed)]
-            )
-    return [
-        page("WB", group[i : i + _WB_RECORDS], "-")
-        for group in groups
-        for i in range(0, len(group), _WB_RECORDS)
-    ]
+            groups.append([_area_header(area), *(_zone_record(zone) for zone in listed)])
+    return [page("WB", group[i : i + _WB_RECORDS], "-") for group in groups for i in range(0, len(group), _WB_RECORDS)]
 
 
 def wa_page(scenario: Scenario, args: str) -> str | None:
@@ -99,18 +82,13 @@ def wa_page(scenario: Scenario, args: str) -> str | None:
     start = fixed_digits(args, 2)
     if start is None:
         return None
-    areas = sorted(
-        (area for area in scenario.areas if area.number >= start),
-        key=lambda area: area.number,
-    )
+    areas = sorted((area for area in scenario.areas if area.number >= start), key=lambda area: area.number)
     return page("WA", (_area_row(area) for area in areas[:_WA_ROWS]), "--")
 
 
 def _area_row(area: FakeArea) -> str:
     status = ("B" if area.burglary else "Y") if area.armed else "N"
-    flags = "".join(
-        "Y" if flag else "-" for flag in (area.alarm, area.schedule, area.late)
-    )
+    flags = "".join("Y" if flag else "-" for flag in (area.alarm, area.schedule, area.late))
     return f"{area.number:02d}{status}{flags}{area.name}"
 
 
@@ -130,18 +108,12 @@ def wq_page(scenario: Scenario, args: str) -> str | None:
     start = selector_key(args)
     if start is None:
         return None
-    outputs = sorted(
-        (output for output in scenario.outputs if _walk_key(output) >= start),
-        key=_walk_key,
-    )
+    outputs = sorted((output for output in scenario.outputs if _walk_key(output) >= start), key=_walk_key)
     return page("WQ", (_output_row(output) for output in outputs[:_WQ_ROWS]), "---")
 
 
 def _walk_key(output: FakeOutput) -> tuple[int, int]:
-    return selector_key(output.selector) or (
-        0,
-        0,
-    )  # never None: FakeOutput validated the selector
+    return selector_key(output.selector) or (0, 0)  # never None: FakeOutput validated the selector
 
 
 def _output_row(output: FakeOutput) -> str:
@@ -160,11 +132,7 @@ def version_reply(scenario: Scenario) -> str:
         The reply body.
     """
     built = f"{scenario.build_date:%m/%d/%y}"
-    return page(
-        " ",
-        (),
-        f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ",
-    )
+    return page(" ", (), f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ")
 
 
 def identity_reply(scenario: Scenario) -> str:
@@ -190,6 +158,4 @@ def inventory_reply(scenario: Scenario) -> str:
     """
     users, first, second = scenario.inventory
     areas, zones = len(scenario.areas), len(scenario.zones)
-    return page(
-        "WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}"
-    )
+    return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")

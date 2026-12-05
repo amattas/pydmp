@@ -42,14 +42,8 @@ def is_zone_number(number: int) -> bool:
     Returns:
         True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
     """
-    keypad_bus = (
-        1 <= number // 10 <= _KEYPAD_DEVICES and 1 <= number % 10 <= _ZONES_PER_KEYPAD
-    )
-    return (
-        1 <= number <= _ONBOARD_ZONES
-        or keypad_bus
-        or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
-    )
+    keypad_bus = 1 <= number // 10 <= _KEYPAD_DEVICES and 1 <= number % 10 <= _ZONES_PER_KEYPAD
+    return 1 <= number <= _ONBOARD_ZONES or keypad_bus or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
 
 
 def _check_range(what: str, number: int, low: int, high: int) -> None:
@@ -88,9 +82,7 @@ def fixed_digits(text: str, width: int) -> int | None:
     Returns:
         The number, or ``None`` when ``text`` is not exactly ``width`` ASCII digits.
     """
-    return (
-        int(text) if len(text) == width and text.isascii() and text.isdigit() else None
-    )
+    return int(text) if len(text) == width and text.isascii() and text.isdigit() else None
 
 
 def selector_key(selector: str) -> tuple[int, int] | None:
@@ -167,16 +159,10 @@ class FakeZone:
     def __post_init__(self) -> None:
         """Validate the zone."""
         if not is_zone_number(self.number):
-            raise ValueError(
-                f"zone number {self.number} is not on-board, keypad-bus or LX-Bus"
-            )
+            raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
         _check_range("zone area", self.area, 1, 32)
         _check_name(self.name)
-        if (
-            self.zone_type not in ZONE_TYPES
-            or len(self.status) != 1
-            or self.status not in ZONE_STATUSES
-        ):
+        if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:
             raise ValueError("unknown zone type or status")
 
 
@@ -217,11 +203,7 @@ DEFAULT_ZONES: Final = (
     FakeZone(2, "BACK DOOR", area=1),
     FakeZone(3, "HALL MOTION", area=2),
 )
-DEFAULT_OUTPUTS: Final = (
-    FakeOutput("001", "SIREN"),
-    FakeOutput("002", "STROBE"),
-    FakeOutput("D01", "STRIKE"),
-)
+DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
 
 
 @dataclass(frozen=True)
@@ -278,22 +260,14 @@ class Scenario:
     def __post_init__(self) -> None:
         """Validate the scenario."""
         digits = self.account.strip(" ")
-        if not (
-            1 <= len(digits) <= _ACCOUNT_DIGITS
-            and digits.isascii()
-            and digits.isdigit()
-        ):
+        if not (1 <= len(digits) <= _ACCOUNT_DIGITS and digits.isascii() and digits.isdigit()):
             raise ValueError("account must be 1-5 digits")
-        if len(self.key) != _KEY_BYTES or not all(
-            " " <= char <= "~" for char in self.key
-        ):
+        if len(self.key) != _KEY_BYTES or not all(" " <= char <= "~" for char in self.key):
             raise ValueError("key must be exactly 8 printable ASCII characters")
         _check_unique("area", [area.number for area in self.areas])
         _check_unique("zone", [zone.number for zone in self.zones])
         _check_unique("output", [output.selector for output in self.outputs])
-        if not {zone.area for zone in self.zones} <= {
-            area.number for area in self.areas
-        }:
+        if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
         self._check_reports()
 
@@ -301,22 +275,14 @@ class Scenario:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""
         _check_range("firmware", self.firmware, 0, 999)
         _check_range("data_version", self.data_version, 0, 999)
-        if len(self.model) != _MODEL_CHARS or not all(
-            " " <= char <= "~" for char in self.model
-        ):
+        if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
             raise ValueError("model must be 4 printable ASCII characters")
         _check_hex("mac", self.mac, _MAC_DIGITS)
         _check_hex("serial", self.serial, _SERIAL_DIGITS)
         if len(self.system) != _WS_CHARS or not set(self.system) <= _WS_LETTERS:
             raise ValueError("system must be 14 characters of N, R, T and -")
-        if any(
-            char != "-"
-            for position, char in enumerate(self.system)
-            if position not in _WS_ITEMS
-        ):
-            raise ValueError(
-                "system positions other than 3, 5, 6, 8, 9, 11 and 13 are always -"
-            )
+        if any(char != "-" for position, char in enumerate(self.system) if position not in _WS_ITEMS):
+            raise ValueError("system positions other than 3, 5, 6, 8, 9, 11 and 13 are always -")
         if len(self.inventory) != len(_WX_WIDTHS):
             raise ValueError("inventory must be 3 counts")
         for count, width in zip(self.inventory, _WX_WIDTHS, strict=True):

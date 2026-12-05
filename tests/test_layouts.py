@@ -41,35 +41,18 @@ _PROFILES = LayoutTable(
 )
 # ?P=<NNNN> user codes: 4-digit user number, name at offset 53 (v191+); the oldest layout pydmp would know
 # starts at firmware 103 (10-character code below it).
-_P12 = RowLayout(
-    name="user-code-12",
-    length=53,
-    fields=(FieldSpec(name="number", start=0, width=4),),
-    named=True,
-)
-_USER_CODES = LayoutTable(
-    name="user_codes", entries=((range(103, 214), _P12),), build=_name
-)
+_P12 = RowLayout(name="user-code-12", length=53, fields=(FieldSpec(name="number", start=0, width=4),), named=True)
+_USER_CODES = LayoutTable(name="user_codes", entries=((range(103, 214), _P12),), build=_name)
 
 
 @pytest.mark.parametrize(
     ("table", "level", "expected"),
     [
-        pytest.param(
-            _PROFILES, 171, _U49, id="171-offset-49 (?U<NNN> profiles: <= 171)"
-        ),
-        pytest.param(
-            _PROFILES, 172, _U52, id="172-offset-52 (?U<NNN> profiles: 172-201)"
-        ),
-        pytest.param(
-            _PROFILES, 201, _U52, id="201-offset-52 (?U<NNN> profiles: 172-201)"
-        ),
-        pytest.param(
-            _PROFILES, 202, _U64, id="202-offset-64 (?U<NNN> profiles: > 201)"
-        ),
-        pytest.param(
-            _PROFILES, 999, _U64, id="beyond-newest-is-newest (?U<NNN> profiles)"
-        ),
+        pytest.param(_PROFILES, 171, _U49, id="171-offset-49 (?U<NNN> profiles: <= 171)"),
+        pytest.param(_PROFILES, 172, _U52, id="172-offset-52 (?U<NNN> profiles: 172-201)"),
+        pytest.param(_PROFILES, 201, _U52, id="201-offset-52 (?U<NNN> profiles: 172-201)"),
+        pytest.param(_PROFILES, 202, _U64, id="202-offset-64 (?U<NNN> profiles: > 201)"),
+        pytest.param(_PROFILES, 999, _U64, id="beyond-newest-is-newest (?U<NNN> profiles)"),
         pytest.param(
             _USER_CODES,
             102,
@@ -78,9 +61,7 @@ _USER_CODES = LayoutTable(
         ),
     ],
 )
-def test_layout_select(
-    table: LayoutTable[str], level: int, expected: RowLayout | None
-) -> None:
+def test_layout_select(table: LayoutTable[str], level: int, expected: RowLayout | None) -> None:
     firmware = FirmwareLevel(level)
     if expected is None:
         with pytest.raises(DMPUnsupportedFirmwareError) as raised:
@@ -96,49 +77,29 @@ def test_layout_select(
 @pytest.mark.parametrize(
     "declare",
     [
+        pytest.param(lambda: LayoutTable(name="t", entries=(), build=_name), id="no-entries"),
         pytest.param(
-            lambda: LayoutTable(name="t", entries=(), build=_name), id="no-entries"
-        ),
-        pytest.param(
-            lambda: LayoutTable(
-                name="t",
-                entries=((range(202, 214), _U64), (range(172, 202), _U52)),
-                build=_name,
-            ),
+            lambda: LayoutTable(name="t", entries=((range(202, 214), _U64), (range(172, 202), _U52)), build=_name),
             id="newest-first (select() would take the oldest as newest)",
         ),
         pytest.param(
-            lambda: LayoutTable(
-                name="t",
-                entries=((range(172, 172), _U52), (range(202, 214), _U64)),
-                build=_name,
-            ),
+            lambda: LayoutTable(name="t", entries=((range(172, 172), _U52), (range(202, 214), _U64)), build=_name),
             id="empty-range",
         ),
         pytest.param(
-            lambda: RowLayout(
-                name="r", length=4, fields=(FieldSpec(name="x", start=2, width=5),)
-            ),
+            lambda: RowLayout(name="r", length=4, fields=(FieldSpec(name="x", start=2, width=5),)),
             id="field-past-length (would be silently truncated)",
         ),
         pytest.param(
             lambda: RowLayout(
                 name="r",
                 length=4,
-                fields=(
-                    FieldSpec(name="a", start=0, width=2),
-                    FieldSpec(name="a", start=2, width=2),
-                ),
+                fields=(FieldSpec(name="a", start=0, width=2), FieldSpec(name="a", start=2, width=2)),
             ),
             id="duplicate-field (the later slice would overwrite the earlier)",
         ),
         pytest.param(
-            lambda: RowLayout(
-                name="r",
-                length=2,
-                fields=(FieldSpec(name="name", start=0, width=2),),
-                named=True,
-            ),
+            lambda: RowLayout(name="r", length=2, fields=(FieldSpec(name="name", start=0, width=2),), named=True),
             id="name-field-in-named-layout (the 0x1E tail would overwrite it)",
         ),
     ],

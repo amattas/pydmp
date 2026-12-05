@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
+from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
 from pydmp.status_server import S3Message
@@ -187,6 +187,19 @@ def _legacy_script(fake: FakePanel) -> None:
         "OutputSync.turn_on_sync()",
     ]
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
+    # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
+    advertised = {
+        name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation
+        for name in ("get_areas", "get_area", "get_zones", "get_zone", "get_outputs", "get_output")
+    }
+    assert advertised == {
+        "get_areas": list[AreaSync],
+        "get_area": AreaSync,
+        "get_zones": list[ZoneSync],
+        "get_zone": ZoneSync,
+        "get_outputs": list[OutputSync],
+        "get_output": OutputSync,
+    }
 
 
 class _ListenerDouble:

@@ -94,6 +94,7 @@ class DMPStatusServer:
         self._host, self._port = host, port
         self._queue_size, self._max_connections, self._idle_timeout = queue_size, max_connections, idle_timeout
         self._server: asyncio.Server | None = None
+        self._lifecycle = asyncio.Lock()  # start()/stop() overlap: one bind, one worker
         self._queue: asyncio.Queue[S3Message] = asyncio.Queue(queue_size)
         self._worker: asyncio.Task[None] | None = None
         self._writers: set[asyncio.StreamWriter] = set()
@@ -118,16 +119,17 @@ class DMPStatusServer:
         return port
 
     async def start(self) -> None:
-        """Bind and start accepting panel connections (a no-op while started).
+        """Bind and start accepting panel connections (a no-op while started, or while another call starts it).
 
         Raises:
             OSError: If the address cannot be bound.
         """
-        if self._server is not None:
-            return
-        self._server = await asyncio.start_server(self._handle_client, self._host, self._port)
-        self._queue = asyncio.Queue(self._queue_size)
-        self._worker = asyncio.create_task(self._work(self._queue), name="pydmp-s3-dispatch")
+        async with self._lifecycle:
+            if self._server is not None:
+                return
+            self._server = await asyncio.start_server(self._handle_client, self._host, self._port)
+            self._queue = asyncio.Queue(self._queue_size)
+            self._worker = asyncio.create_task(self._work(self._queue), name="pydmp-s3-dispatch")
         _LOGGER.info("Serial 3 listener on %s:%d", self._host, self.port)
 
     async def stop(self) -> None:
@@ -138,17 +140,18 @@ class DMPStatusServer:
         acknowledged once the worker is gone. Connections are aborted, not flushed: a peer that does not read
         its ACKs cannot hold the stop up.
         """
-        server, self._server = self._server, None
-        if server is None:
-            return
-        server.close()
-        for writer in list(self._writers):
-            writer.transport.abort()
-        worker, self._worker = self._worker, None
-        if worker is not None:
-            worker.cancel()
-            await asyncio.wait([worker])
-        await server.wait_closed()
+        async with self._lifecycle:
+            server, self._server = self._server, None
+            if server is None:
+                return
+            server.close()
+            for writer in list(self._writers):
+                writer.transport.abort()
+            worker, self._worker = self._worker, None
+            if worker is not None:
+                worker.cancel()
+                await asyncio.wait([worker])
+            await server.wait_closed()
         _LOGGER.info("Serial 3 listener stopped")
 
     def subscribe(self, callback: EventCallback) -> Unsubscribe:

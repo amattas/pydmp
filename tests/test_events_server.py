@@ -328,13 +328,18 @@ async def test_stop_does_not_wait_for_a_peer_that_never_reads() -> None:
         await server.stop()
 
 
+def _dispatch_workers() -> int:
+    return len([task for task in asyncio.all_tasks() if task.get_name() == "pydmp-s3-dispatch"])
+
+
 async def test_start_stop_idempotence() -> None:
     srv = DMPStatusServer(host="127.0.0.1", port=0)
+    # Overlapping starts bind once (no second, leaked listener and worker), and a later start is a no-op.
+    await asyncio.gather(srv.start(), srv.start())
     await srv.start()
-    # Second start is no-op
-    await srv.start()
-    assert srv.port != 0
+    assert (srv.port != 0, _dispatch_workers()) == (True, 1)
     await srv.stop()
+    assert _dispatch_workers() == 0
     # Second stop is no-op and should not raise
     await srv.stop()
     assert srv.port == 0  # stopped: the configured port

@@ -29,11 +29,12 @@ def _next_start(page: UserCodesResponse | UserProfilesResponse, start: int, last
     """The next page's start number, or ``None`` when the walk is done (1.x continuation rule).
 
     The walk ends at the top of the range (``last_allowed``), and on a page whose last number is below
-    its start (a corrupt reply), so it never walks backwards.
+    its start or is not ASCII digits (a corrupt reply), so it never walks backwards.
     """
-    if not (page.has_more and page.last_number and page.last_number.isdigit()):
+    digits = page.last_number
+    if not (page.has_more and digits and digits.isascii() and digits.isdigit()):
         return None
-    last = int(page.last_number)
+    last = int(digits)
     if not start <= last < last_allowed:
         return None
     return last + 1

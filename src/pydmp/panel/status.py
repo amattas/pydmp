@@ -185,7 +185,7 @@ class StatusMixin(_PanelCore):
         """
         reply = await self._require_session().expect_data(registry.OUTPUT_STATUS.build(output=1))
         for selector, out in parse_outputs(reply.payload).outputs.items():
-            if not selector.isdigit():
+            if not (selector.isascii() and selector.isdigit()):
                 continue
             number = int(selector)
             if number not in self._outputs:

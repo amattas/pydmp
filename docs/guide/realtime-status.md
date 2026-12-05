@@ -71,7 +71,7 @@ The listener answers before anything is dispatched:
 Events wait in a bounded queue (`queue_size=256`); when it is full the oldest event is dropped and one WARNING
 is logged per overflow. At most `max_connections` (8) panel connections are served at once, a line longer than
 1024 bytes closes its connection, and a connection that sends no valid frame for `idle_timeout`
-seconds (300) is closed; the panel reconnects for its next event. Each limit must be at least 1 (`idle_timeout`
+seconds (300) is closed; the panel is expected to reconnect for its next event **[bench]**. Each limit must be at least 1 (`idle_timeout`
 above 0), or the constructor raises `DMPInvalidParameterError`. Whether the panel keeps an idle connection
 open is not yet confirmed on a real panel **[bench]**. The junk WARNINGs (bad CRC, not a frame, over-long
 line) and the refused-connection WARNING are logged at most once a minute per kind, across connections, and at

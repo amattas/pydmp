@@ -177,7 +177,7 @@ the supervisor or your own reconnect loop, not both.
    full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its
    traceback and the other callbacks still run. At most `max_connections` (default 8) panel connections are
    accepted at once, and a connection that sends no valid frame for `idle_timeout` seconds (default 300)
-   is closed; the panel reconnects for its next event. A limit below 1 (or `idle_timeout` not above 0)
+   is closed; the panel is expected to reconnect for its next event **[bench]**. A limit below 1 (or `idle_timeout` not above 0)
    raises `DMPInvalidParameterError`. Serial 3 frames are not authenticated (the CRC only
    detects corruption): restrict the listener with firewall rules or bind it to the interface facing the
    panel.

@@ -40,9 +40,7 @@ def test_transport_sync_connect_disconnect(fake_panel: FakePanel) -> None:
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-def test_sync_disconnect_exception_path_and_context_manager(
-    fake_panel: FakePanel,
-) -> None:
+def test_sync_disconnect_exception_path_and_context_manager(fake_panel: FakePanel) -> None:
     t = DMPTransportSync(fake_panel.host, "1", "ABCD1234", port=fake_panel.port)
 
     # The logout of a never-connected session fails; disconnect swallows it.

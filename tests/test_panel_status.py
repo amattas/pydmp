@@ -105,16 +105,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
 }
-_LOCAL_METHODS = frozenset(
-    {
-        "connect",
-        "disconnect",
-        "stop_keepalive",
-        "get_outputs",
-        "get_output",
-        "check_code",
-    }
-)
+_LOCAL_METHODS = frozenset({"connect", "disconnect", "stop_keepalive", "get_outputs", "get_output", "check_code"})
 
 
 def _io_coroutines() -> list[str]:

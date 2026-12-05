@@ -33,7 +33,7 @@ async def _session(fake: FakePanel, *, reply_timeout: float = 1.0, login: bool =
 
 
 async def _wait_for_request(fake: FakePanel, count: int) -> None:
-    while len(fake.requests) < count:
+    while len(fake.requests) < count:  # noqa: ASYNC110 - the fake records requests on its own thread
         await asyncio.sleep(0.01)
 
 

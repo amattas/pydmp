@@ -286,6 +286,10 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         pytest.param(
             lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
         ),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 989), "LLL", id="Realtime events: LLL is 3 digits"),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 988), None, id="Realtime events: LLL 999 fits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=100_000), "min5", id="Realtime events: min5 is 5 digits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=-1), "min5", id="Realtime events: min5 is not negative"),
     ],
 )
 def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:

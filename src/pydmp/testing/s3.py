@@ -19,6 +19,8 @@ _NAMED: Final = ("z ", "a ", "u ", "v ")
 _LENGTH_FIELD: Final = "\\000\\"
 _CRC_FLIP: Final = 0xFFFF
 _CHUNK_GAP: Final = 0.01
+_MAX_LENGTH: Final = 999  # LLL: 3 digits
+_MAX_MINUTES: Final = 99999  # min5: 5 digits
 QUIET: Final = 0.1
 """Seconds without a byte after which :meth:`S3Client.send` stops waiting for replies."""
 
@@ -49,9 +51,14 @@ def s3_body(event: str, *subs: str, pad_names: bool = False) -> str:
 
     Returns:
         The body, as the panel writes it after ``&<min5>``.
+
+    Raises:
+        ValueError: If ``LLL`` would exceed 999 (3 digits); build a deliberately invalid body by hand.
     """
     tail = "".join(f"{_padded(sub) if pad_names else sub}\\" for sub in subs)
     length = len(event) + len(_LENGTH_FIELD) + len(tail) + len(_CR)
+    if length > _MAX_LENGTH:
+        raise ValueError(f"LLL {length} does not fit 3 digits")
     return f"{event}\\{length:03d}\\{tail}"
 
 
@@ -77,7 +84,12 @@ def s3_frame(
     Returns:
         ``STX CRC4 SP SP acct5 SP <sign><min5> body CR``; the CRC covers every byte after the CRC field,
         CR excluded. Text is encoded as Latin-1, one byte per character.
+
+    Raises:
+        ValueError: If ``minutes_ago`` is outside 0-99999 (``min5`` is 5 digits).
     """
+    if not 0 <= minutes_ago <= _MAX_MINUTES:
+        raise ValueError(f"min5 is 5 digits: {minutes_ago} is outside 0-{_MAX_MINUTES}")
     span = f"  {account} {sign}{minutes_ago:05d}{body}".encode("latin-1")
     crc = crc16_arc(span) ^ (_CRC_FLIP if corrupt_crc else 0)
     digits = f"{crc:04x}" if lower_hex else f"{crc:04X}"

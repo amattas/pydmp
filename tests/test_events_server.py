@@ -91,7 +91,7 @@ FRAME_CASES = {
     "over-long-line-closes": FrameCase(((b"\x02" + b"7" * 1_000_000, ()),), closed=True, warnings=1, connections=2),
     # A complete line over MAX_FRAME (its CR in a later read) is refused too, valid CRC or not: no ACK, no dispatch.
     "over-long-complete-line-closes": FrameCase(
-        ((s3_frame(s3_body("Za", "z " + "1" * 4400)), (1000,)),), closed=True, warnings=1
+        ((s3_frame("Za\\999\\z " + "1" * 4400 + "\\"), (1000,)),), closed=True, warnings=1
     ),
     "connection-cap": FrameCase(((b"", ()),), closed=True, warnings=1, max_connections=8, other_connections=8),
     "idle-timeout-closes": FrameCase(((REFERENCE_S3_FRAME[:20], ()),), closed=True, idle_timeout=0.2),

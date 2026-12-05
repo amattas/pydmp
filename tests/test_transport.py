@@ -107,7 +107,7 @@ async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...],
         if script:
             fake_panel.script(*script)
         if concurrent:
-            replies = await asyncio.gather(transport.exchange(H), transport.exchange(H))
+            replies = list(await asyncio.gather(transport.exchange(H), transport.exchange(H)))
         else:
             replies = [await transport.exchange(H), await transport.exchange(H)]
         assert replies == [b"@     1*H", b"@     1*H"]

@@ -9,7 +9,7 @@ import pytest
 from pydmp.testing import Scenario
 from pydmp.transport_sync import DMPTransportSync
 from pydmp.wire import registry
-from pydmp.wire.replies import KeepAlive
+from pydmp.wire.replies import Data, KeepAlive
 
 if TYPE_CHECKING:
     from pydmp.testing import FakePanel
@@ -27,6 +27,11 @@ def test_transport_sync_connect_disconnect(fake_panel: FakePanel) -> None:
     # A command goes out framed for the account; its reply comes back typed.
     assert t.send_command(registry.KEEP_ALIVE.build()) == KeepAlive()
     assert fake_panel.requests[-1] == b"@    1!H\r"
+    # Zones ?WB: a cursor-group request takes its group for that one request.
+    reply = t.send_command(registry.ZONE_SCAN_START.build(start=1))
+    assert isinstance(reply, Data)
+    assert reply.root == "WB"
+    assert fake_panel.requests[-1] == b"@    1?WB**Y001\r"
 
     t.disconnect()
     # DISCONNECT should be sent
@@ -35,7 +40,9 @@ def test_transport_sync_connect_disconnect(fake_panel: FakePanel) -> None:
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-def test_sync_disconnect_exception_path_and_context_manager(fake_panel: FakePanel) -> None:
+def test_sync_disconnect_exception_path_and_context_manager(
+    fake_panel: FakePanel,
+) -> None:
     t = DMPTransportSync(fake_panel.host, "1", "ABCD1234", port=fake_panel.port)
 
     # The logout of a never-connected session fails; disconnect swallows it.

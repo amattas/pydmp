@@ -16,6 +16,8 @@ reference or here):
 - The idle-expiry unsolicited ``+V`` and ``-VB`` on a second ``!V2`` are unconfirmed (open item 2):
   ``FakePanel.expire_session()``; after an implicit login (``login_required=False``) a second ``!V2``
   answers ``+V0…`` instead of ``-VB``.
+- A ``!V2`` key longer than 8 bytes is answered ``-VC``; the reference states only an 8-byte compare,
+  so a real panel may ignore the extra bytes (unconfirmed).
 - Two requests in one read: the reference gives no reply; the fake records a violation and answers one
   ``--``.
 

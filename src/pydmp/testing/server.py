@@ -120,12 +120,20 @@ class FakePanel:
 
         Returns:
             The started fake.
+
+        Raises:
+            RuntimeError: If the server thread does not come up within 5 s.
+            OSError: If the socket cannot be bound.
         """
         self.start()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        """Stop the fake."""
+        """Stop the fake.
+
+        Raises:
+            TimeoutError: If the server loop does not shut down within 5 s.
+        """
         self.stop()
 
     def script(self, prefix: str, *replies: str) -> None:

@@ -12,6 +12,7 @@ from .core import _PanelCore
 _LOGGER = logging.getLogger(__name__)
 
 _SCAN_CONTINUATIONS: Final = 10
+_END_PAGE: Final = "-"  # the payload of *WB-
 _OUTPUT_MAX: Final = 999
 _DEFAULT_OUTPUTS: Final = range(1, 5)
 # ?WQ letter -> the Output state 1.x reports (Outputs ?WQ<sss>).
@@ -36,7 +37,9 @@ class StatusMixin(_PanelCore):
         return cast("CommandSender", self)
 
     async def update_status(self) -> None:
-        """Update status of all areas and zones from panel (``?WB**Y001`` then 10 bare ``?WB``).
+        """Update status of all areas and zones from panel (``?WB**Y001`` then up to 10 bare ``?WB``).
+
+        The scan stops at the end page ``*WB-``, the only end-of-list signal (docs/protocol.md "Zones ?WB").
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -50,7 +53,10 @@ class StatusMixin(_PanelCore):
         zones: dict[str, ZoneStatus] = {}
         async with session.cursor(CursorGroup.STATUS):
             for request in requests:
-                page = parse_status((await session.expect_data(request)).payload)
+                payload = (await session.expect_data(request)).payload
+                if payload == _END_PAGE:
+                    break
+                page = parse_status(payload)
                 areas.update(page.areas)
                 zones.update(page.zones)
         for area in areas.values():

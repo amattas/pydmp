@@ -9,8 +9,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import DMPPanel, DMPPanelSync
+from pydmp import DMPPanel, DMPPanelSync, DMPTransportSync
 from pydmp.model.results import ArmResult
+from pydmp.session.session import Session
+from pydmp.testing import Scenario
+from pydmp.wire import registry
+from pydmp.wire.codes import AckCode
+from pydmp.wire.replies import Ack
 from tests.fakes import wait_until
 
 if TYPE_CHECKING:
@@ -38,6 +43,16 @@ PAIRS = [
         DMPPanelSync,
         excluded={"attach_status_server": "Task 4", "detach_status_server": "Task 4"},
         sync_only=frozenset({"close"}),
+    ),
+    ParityCase(
+        "transport",
+        Session,
+        DMPTransportSync,
+        aliases={"open": "connect", "login": "connect", "logout": "disconnect"},
+        excluded={
+            "cursor": "an asyncio.Lock context manager cannot span sync calls",
+            "__init__": "1.x constructor binds host, key and port",
+        },
     ),
 ]
 
@@ -156,14 +171,31 @@ def _legacy_script(fake: FakePanel) -> None:
     assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!V0"]
 
 
+def _transport_request(fake: FakePanel) -> None:
+    fake.script("!E001", "+E")
+    idle = DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port)
+    idle.disconnect()  # never connected: the failed logout is logged, not raised
+    idle.close()
+    with DMPTransportSync(fake.host, fake.scenario.account, "TESTKEY", port=fake.port, timeout=2.0) as transport:
+        # Login !V2: the key goes out as exactly 8 bytes, right-padded with spaces.
+        assert fake.requests == (b"@    1!V2TESTKEY \r",)
+        assert transport.is_connected
+        reply = transport.request(registry.SENSOR_RESET.build(selector="001"))
+    assert reply == Ack(AckCode.E)
+    assert not transport.is_connected
+    assert fake.requests[1:] == (b"@    1!E001\r", b"@    1!V0\r")
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    "scenario",
+    ("scenario", "fake_panel"),
     [
-        pytest.param(_panel_control, id="panel-control"),
-        pytest.param(_panel_keepalive, id="panel-keepalive"),
-        pytest.param(_legacy_script, id="legacy-script"),
+        pytest.param(_panel_control, None, id="panel-control"),
+        pytest.param(_panel_keepalive, None, id="panel-keepalive"),
+        pytest.param(_legacy_script, None, id="legacy-script"),
+        pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),
     ],
+    indirect=["fake_panel"],
 )
 def test_sync_facade_over_fake(fake_panel: FakePanel, scenario: Callable[[FakePanel], None]) -> None:
     scenario(fake_panel)

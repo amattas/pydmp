@@ -18,8 +18,11 @@ _CRYPTO = DMPCrypto(1, "ABCD1234")
 )
 def test_decode_user_codes_malformed_raises_invalid_response(bad_item: str) -> None:
     payload = page_payload(f"*P={bad_item}\x1e----", "P=")
-    with pytest.raises(DMPInvalidResponseError):
+    with pytest.raises(DMPInvalidResponseError) as caught:
         parse_user_codes(payload, _CRYPTO)
+    # The obfuscated row must not reach the message (it is logged and shown to users): a fixed text.
+    assert str(caught.value) == "malformed *P= row at offset 0"
+    assert caught.value.__cause__ is None
 
 
 def test_usercode_repr_hides_code_and_pin() -> None:

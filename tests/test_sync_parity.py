@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import inspect
 import threading
+import weakref
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -149,9 +151,20 @@ def _panel_keepalive(fake: FakePanel) -> None:
 def _panel_close_releases(fake: FakePanel) -> None:
     # close() without disconnect() logs out and frees (host, port, account) for the next connection.
     _panel(fake).close()
+    # A facade dropped without close() after a getter (shims cached) is finalized by refcount on the
+    # dropping thread, not left to a cyclic GC pass that may fire on any thread.
+    dropped = _panel(fake)
+    dropped.get_area(1)
+    gone = weakref.ref(dropped)
+    gc.disable()
+    try:
+        del dropped
+        assert gone() is None
+    finally:
+        gc.enable()
     with _panel(fake) as panel:
         assert panel.is_connected
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!V0", b"!V2ABCD1234", b"!V0"]
+    assert [body for body in _bodies(fake) if body.startswith(b"!V")] == [b"!V2ABCD1234", b"!V0"] * 3
 
 
 def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:

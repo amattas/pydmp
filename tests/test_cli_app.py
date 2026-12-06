@@ -5,7 +5,7 @@ import logging
 import os
 import runpy
 import sys
-from datetime import date
+from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -18,7 +18,7 @@ import pydmp.cli as cli
 from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
-from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
+from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
 from pydmp.model.state import OutputState, SystemItemState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
@@ -48,6 +48,10 @@ _PANEL_COMMANDS = [
     ("system", ["identity"]),
     ("system", ["status"]),
     ("system", ["inventory"]),
+    ("door-access", ["1"]),
+    ("keypad-message", ["1", "hi"]),
+    ("get-clock", []),
+    ("set-clock", ["--time", "2026-12-06T00:05:09"]),
 ]
 
 
@@ -283,6 +287,7 @@ _IDENTITY = PanelIdentity(
 )
 _SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
 _INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
+_CLOCK = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
 
 
 class _StatusPanel(MinimalPanel):
@@ -325,6 +330,15 @@ class _StatusPanel(MinimalPanel):
     async def get_inventory(self) -> Inventory:
         return _INVENTORY
 
+    async def door_access(self, door: int) -> None:
+        del door
+
+    async def keypad_message(self, keypad: int, text: str) -> None:
+        del keypad, text
+
+    async def get_clock(self) -> PanelClock:
+        return _CLOCK
+
 
 _OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
@@ -361,6 +375,9 @@ _AREAS_JSON = [
         pytest.param(
             ["system", "inventory", "--json"], {"ok": True, "inventory": _INVENTORY.to_dict()}, id="inventory-json"
         ),
+        pytest.param(["door-access", "1"], "Door 1 access granted", id="door-access-text"),
+        pytest.param(["keypad-message", "1", "hi"], "Message sent to keypad 1", id="keypad-message-text"),
+        pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
     ],
 )
 def test_cli_command_success(

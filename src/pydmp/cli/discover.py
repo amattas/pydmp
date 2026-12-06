@@ -4,6 +4,7 @@ It needs no config file and no panel session (it does not connect), so it is not
 """
 
 import asyncio
+import ipaddress
 from typing import Final
 
 import click
@@ -24,10 +25,14 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     del ctx, param
     if value is None:
         return None
-    host, _, port = value.partition(":")
-    number = int(port) if port.isdecimal() else (0 if port else _SDDP_PORT)
-    if not host or not 0 < number < 65536:  # noqa: PLR2004 - the UDP port range
-        raise click.BadParameter("expected HOST or HOST:PORT with PORT 1-65535")
+    host, colon, port = value.partition(":")
+    number = int(port) if port.isdecimal() else (0 if port or colon else _SDDP_PORT)
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        number = 0
+    if not 0 < number < 65536:  # noqa: PLR2004 - the UDP port range
+        raise click.BadParameter("expected IPv4 HOST or HOST:PORT with PORT 1-65535")
     return host, number
 
 

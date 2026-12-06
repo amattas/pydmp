@@ -27,6 +27,8 @@ if TYPE_CHECKING:
         pytest.param(["--json", "--bind", "192.0.2.1"], 19, id="unbindable-bind-json"),
         # A bad --target is a usage error (exit 2), not a traceback.
         pytest.param(["--json", "--target", "127.0.0.1:70000"], 2, id="target-port-out-of-range"),
+        pytest.param(["--json", "--target", "localhost"], 2, id="target-not-ipv4"),
+        pytest.param(["--json", "--target", "127.0.0.1:"], 2, id="target-empty-port"),
     ],
 )
 def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[str], exit_code: int) -> None:

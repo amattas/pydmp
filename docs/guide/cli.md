@@ -106,7 +106,8 @@ never connects to a panel. The text form is a table:
 With `--json` it prints `{"ok": true, "panels": [{"host": …, "mac": …, "model": …, "sddp_type": …, "max_age":
 …, "last_seen": …}]}`. When nothing answers within `--timeout` seconds it prints `No panels found` (`{"ok":
 true, "panels": []}`) and exits 0. `--bind` picks the local address (and multicast interface) on a host with
-several interfaces. `--target` sends the search to one address instead of the multicast group; whether a panel
+several interfaces. `--target` sends the search to one IPv4 address (port 1902 unless `:PORT` is given) instead of
+the multicast group; a host name or a bad port is a usage error (exit 2). Whether a panel
 answers a unicast search is **[bench]** (unconfirmed). A socket that cannot be set up exits 19.
 
 ### Realtime Status Listener

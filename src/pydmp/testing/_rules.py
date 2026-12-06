@@ -21,9 +21,11 @@ from ._pages import (
     wq_page,
 )
 from .frames import page
-from .scenario import Scenario
+from .scenario import Scenario, fixed_digits
 
 Violate = Callable[[str], None]
+
+_LAST_PROFILE: Final = 100
 
 
 @dataclass(eq=False)
@@ -130,16 +132,23 @@ def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violat
     return [wq_page(scenario, body[3:]) or "--"]
 
 
-def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!Q<sss><m>``: ``+Q`` for a listed output or door and for ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+_FAVORITES: Final = 20
+"""Favorites ``F01``-``F20`` (Outputs ``!Q``)."""
 
-    The panel accepts any mode letter, so the fake does too; favorites and groups are not modelled.
+
+def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!Q<sss><m>``: ``+Q`` for a listed output or door, a favorite and ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+
+    ``!Q000O`` and ``!QDnn`` answering ``+Q`` is docs/protocol.md open item 6 **[bench]**. The panel accepts
+    any mode letter, so the fake does too; favorites ``F01``-``F20`` answer ``+Q`` and ``Gnn`` groups ``-Q``.
+    The rule is stateless: a mode never changes what the next ``?WQ`` reads back.
     """
     del session, violate
-    selector, mode = body[2:-1], body[-1:]
+    selector, mode = body[2:-1] if len(body) == len("!Q000O") else "", body[-1:]
     silence = selector == "000" and mode == "O"
-    listed = len(body) == len("!Q000O") and selector in {output.selector for output in scenario.outputs}
-    return ["+Q" if silence or listed else "-Q"]
+    listed = selector in {output.selector for output in scenario.outputs}
+    favorite = selector[:1] == "F" and selector[1:].isdigit() and 1 <= int(selector[1:]) <= _FAVORITES
+    return ["+Q" if silence or listed or favorite else "-Q"]
 
 
 def _version(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
@@ -158,7 +167,10 @@ def _users(scenario: Scenario, session: Connection, body: str, violate: Violate)
 
 
 def _profiles(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    del session, violate
+    del session
+    selector = fixed_digits(body[2:], 3)
+    if selector is not None and selector > _LAST_PROFILE:
+        violate(f"{body} above 100 (never send above 100)")
     return [profile_page(scenario, body[2:]) or "--"]
 
 

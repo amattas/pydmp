@@ -1,9 +1,11 @@
-"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member."""
+"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member; ``discover_sync``."""
 
 import weakref
 from typing import Self, final
 
 from .._compat import deprecated
+from ..discovery.scanner import discover
+from ..discovery.sddp import SDDP_GROUP, SDDP_PORT, DiscoveredPanel
 from ..events.model import ParsedEvent
 from ..panel import DMPPanel
 from ..panel.events import EventSource
@@ -156,3 +158,30 @@ class DMPPanelSync:
     def __repr__(self) -> str:
         """String representation."""
         return f"<DMPPanelSync {self._target!r}>"
+
+
+def discover_sync(
+    *,
+    timeout: float = 3.0,
+    bind: str = "0.0.0.0",  # noqa: S104 - a search must reach every interface by default  # nosec B104
+    target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
+) -> list[DiscoveredPanel]:
+    """Blocking :func:`~pydmp.discover`, on a private loop thread (works inside a running event loop too).
+
+    Args:
+        timeout: Seconds to collect replies.
+        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
+        target: Where the search goes: the SDDP group, or one panel's address (unicast is **[bench]**).
+
+    Returns:
+        The panels found, sorted by MAC; ``[]`` when nothing answers.
+
+    Raises:
+        DMPDiscoveryError: If the socket cannot be created, configured or bound, or the search cannot be sent.
+        DMPTimeoutError: If the search outlives ``timeout`` by more than 2 seconds.
+    """
+    runner = LoopThread(name="pydmp-discover")
+    try:
+        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=timeout + 2.0)
+    finally:
+        runner.close()

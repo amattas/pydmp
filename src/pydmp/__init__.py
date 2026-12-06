@@ -31,6 +31,7 @@ from importlib.metadata import version as _dist_version
 
 from . import _log as _log
 from . import const, exceptions
+from .discovery import DiscoveredPanel, SddpListener, discover
 from .entities import Area, Output, Zone
 from .events.model import ParsedEvent, S3Message, account_matches
 from .events.parser import parse_s3_message
@@ -71,7 +72,7 @@ from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from .session.transport import DEFAULT_PORT
-from .sync import DMPPanelSync, DMPStatusServerSync, DMPTransportSync
+from .sync import DMPPanelSync, DMPStatusServerSync, DMPTransportSync, discover_sync
 from .sync._legacy import AreaSync, OutputSync, ZoneSync
 from .wire.codes import AuthFailure, NakCode
 
@@ -142,6 +143,11 @@ __all__ = [
     "Availability",
     "Clock",
     "MonotonicClock",
+    # Finding panels on the network (SDDP)
+    "discover",
+    "discover_sync",
+    "SddpListener",
+    "DiscoveredPanel",
     # Low-level API (advanced use)
     "DMPTransportSync",
     "DMPStatusServer",

@@ -1,5 +1,6 @@
-"""Panel discovery over SDDP (docs/protocol.md "Discovery (SDDP)")."""
+"""Panel discovery over SDDP (docs/protocol.md "Discovery (SDDP)"): ``discover()`` and ``SddpListener``."""
 
-from .sddp import SDDP_GROUP, SDDP_PORT, DiscoveredPanel
+from .scanner import SddpListener, discover
+from .sddp import SDDP_GROUP, SDDP_PORT, ChangeKind, DiscoveredPanel, DiscoveryChange
 
-__all__ = ["SDDP_GROUP", "SDDP_PORT", "DiscoveredPanel"]
+__all__ = ["SDDP_GROUP", "SDDP_PORT", "ChangeKind", "DiscoveredPanel", "DiscoveryChange", "SddpListener", "discover"]

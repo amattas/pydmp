@@ -14,7 +14,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanelSync, discover_sync
-from pydmp.discovery.scanner import SddpListener, _collect, discover
+from pydmp.discovery.listener import SddpListener
+from pydmp.discovery.scanner import _collect, discover
 from pydmp.discovery.sddp import (
     MAX_PANELS,
     SDDP_GROUP,
@@ -293,11 +294,34 @@ async def _reenter(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClo
         await listener.__aenter__()
     fake.notify(listener.address)
     first = await _next(listener)
+    consumer = asyncio.ensure_future(_drain(listener))  # a background consumer waiting across the restart
+    await asyncio.sleep(0)
     await listener.__aexit__(None, None, None)
     await listener.__aenter__()  # a fresh session: no stale panels, changes or end of iteration
     stale = dict(listener.panels)
     fake.notify(listener.address)
-    return [first, stale, await _next(listener)]
+    return [first, stale, await _next(listener), await consumer]
+
+
+async def _drain(listener: SddpListener) -> list[DiscoveryChange]:
+    async with asyncio.timeout(1.0):
+        return [change async for change in listener]
+
+
+async def _enter_twice_at_once(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del fake, clock
+    await listener.__aexit__(None, None, None)
+    entered = await asyncio.gather(listener.__aenter__(), listener.__aenter__(), return_exceptions=True)
+    return [result is listener or type(result) for result in entered]
+
+
+async def _clock_fails(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    clock.fail = RuntimeError("clock broke")  # the next expiry wait fails, as a broken injected Clock would
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    with pytest.raises(StopAsyncIteration):  # the iteration ends instead of hanging
+        await _next(listener)
+    return [joined]
 
 
 _LOOP_PANEL = _panel(host=LOOPBACK)
@@ -337,11 +361,15 @@ _LOOP_PANEL = _panel(host=LOOPBACK)
         pytest.param(_garbage_ignored, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="garbage-ignored"),
         # A cancelled exit still closes the socket and ends a waiting consumer's iteration.
         pytest.param(_exit_cancelled, [True, [StopAsyncIteration]], id="exit-cancelled"),
+        # A consumer waiting across exit and re-entry ends; the new session still yields its changes.
         pytest.param(
             _reenter,
-            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), {}, DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)],
+            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), {}, DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), []],
             id="reenter",
         ),
+        pytest.param(_enter_twice_at_once, [True, RuntimeError], id="enter-twice-at-once"),
+        # A failing tracking task (here the injected clock) ends the iteration rather than hanging it.
+        pytest.param(_clock_fails, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="clock-fails"),
     ],
 )
 async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expected: list[object]) -> None:
@@ -377,10 +405,28 @@ async def test_listener_table_full_warns_once(caplog: pytest.LogCaptureFixture) 
     assert [r.levelno for r in caplog.records if "table full" in r.getMessage()] == [logging.WARNING]
 
 
-async def test_listener_port_out_of_range() -> None:
-    with pytest.raises(DMPDiscoveryError, match=r"bind 127\.0\.0\.1:70000"):
-        async with SddpListener(bind=LOOPBACK, port=70000, group=None):
+@pytest.mark.parametrize(
+    ("bind", "port", "match"),
+    [
+        pytest.param(LOOPBACK, 70000, r"bind 127\.0\.0\.1:70000", id="port-out-of-range"),
+        # A host name is refused, not resolved by a blocking lookup on the event loop (as discover() does).
+        pytest.param("localhost", 0, r"localhost", id="host-name"),
+    ],
+)
+async def test_listener_bad_bind(bind: str, port: int, match: str) -> None:
+    with pytest.raises(DMPDiscoveryError, match=match):
+        async with SddpListener(bind=bind, port=port, group=None):
             pass
+
+
+async def test_group_listener_ignores_unicast() -> None:
+    # Bound to the group (POSIX), the listener hears only datagrams sent to the group: a unicast NOTIFY from
+    # a routed host, or on another interface, never reaches it.
+    async with SddpListener(bind=LOOPBACK, port=0, clock=ManualClock(gated=True)) as listener:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            sender.sendto(_loopback_notify(MAC), (LOOPBACK, listener.address[1]))
+        await asyncio.sleep(0.1)
+        assert dict(listener.panels) == {}
 
 
 _EVIDENCE = Path(__file__).resolve().parents[1] / "panel" / "validation" / "bench" / "sddp"

@@ -102,7 +102,9 @@ lowercase.
 ## Security
 
 Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. The listener
-binds port 1902 on every local address, so a routed host that can reach that port can do the same. pydmp takes
+binds the group address, so it hears only datagrams sent to the group, not unicast from a routed host; on
+Windows, which cannot bind a multicast address, it binds port 1902 on every local address, so a routed host
+that can reach that port can announce a MAC too. pydmp takes
 `host` from the datagram's source and requires the echoed `Tran` on search replies, but that does not prove
 the sender is the panel. A search that hears one MAC from two addresses leaves it out of the result rather
 than pick either. Connecting sends the remote key in clear text, so a host change for a configured
@@ -127,7 +129,11 @@ logs datagram contents (only the sender, the length and why a datagram was dropp
 
 `discover()`, `discover_sync()` and entering `SddpListener` raise `DMPDiscoveryError` (a `DMPError`) when the
 socket cannot be created, bound, joined to the group or sent on; the message names the step and the address.
-A malformed or foreign datagram never raises and never ends a search or a listener.
+A malformed or foreign datagram never raises and never ends a search or a listener. A listener whose tracking
+fails (for example a custom clock that raises) logs the error and ends its iteration.
+
+`discover_sync()` also raises `DMPTimeoutError` (a `DMPConnectionError`) if the search has not finished 2 s
+after `timeout`, for example because the host stalled; catch `DMPError` to handle both.
 
 ## Command line
 

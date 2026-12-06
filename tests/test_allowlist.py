@@ -108,11 +108,12 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         ),
         # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
         pytest.param(lambda: Request(registry.LOGOUT, (), object()), TypeError, None, id="request-direct-construction"),
-        # ``body`` is init=False: replace() rejects it with ValueError before Python 3.14 and TypeError since.
+        # ``body`` is init=False: replace() rejects it with ValueError before Python 3.13 and TypeError since;
+        # the message ("... declared with init=False ...") is the same on every version.
         pytest.param(
             lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
             (ValueError, TypeError),
-            None,
+            "init=False",
             id="request-replace-body",
         ),
         pytest.param(
@@ -130,6 +131,9 @@ def test_allowlist_rejects(
         attempt()
     if raises is TypeError:
         assert "CommandSpec.build" in str(exc_info.value)
+    if isinstance(raises, tuple):  # the type varies by Python version; the message pins the reason
+        assert probe is not None
+        assert probe in str(exc_info.value)
     if raises is DMPInvalidParameterError:
         assert isinstance(exc_info.value, ValueError)
         assert probe is None or probe not in str(exc_info.value)

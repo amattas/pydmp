@@ -12,6 +12,7 @@ from ..model.users import UserCode, UserProfile
 
 _MAX_NAME: Final = 32
 _UPPER_HEX: Final = frozenset("0123456789ABCDEF")
+_FILL: Final = "F"
 _MAC_DIGITS: Final = 12
 _SERIAL_DIGITS: Final = 8
 _MODEL_CHARS: Final = 4
@@ -256,6 +257,8 @@ def _check_users(users: tuple[UserCode, ...], profiles: tuple[UserProfile, ...],
         _check_name(user.name)
         if len(user.code) > code_digits or len(user.pin) > _PIN_DIGITS or not set(user.code + user.pin) <= _UPPER_HEX:
             raise ValueError(f"user code and PIN are at most {code_digits} and 6 uppercase hex digits")
+        if user.code.endswith(_FILL) or user.pin.endswith(_FILL):
+            raise ValueError("a user code or PIN cannot end in the fill digit F (unused digits are sent as F)")
         if len(user.profiles) > _PROFILE_SLOTS or not all(0 <= number < _NO_PROFILE for number in user.profiles):
             raise ValueError("a user has at most 4 profiles, each 0-254")
     for profile in profiles:

@@ -41,7 +41,8 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | Module | Responsibility |
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
-| `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
+| `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler`; `sensitive_scope()`/`in_sensitive_scope()` (contextvar) |
+| `safety.py` | Tiers (D3/D3a): `@hazardous(spec)` gate on `allow_hazardous`, `@sensitive` log scope, `refuse_unless_allowed` (also called by `Session.request`), `iter_tiered`/`TieredMember`, `tier_of`, `is_sensitive` |
 | `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`, `NumberedPage`/`decode_numbered_page`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX` decoders), `pages/users` and `pages/profiles` (`?P=`/`?U` rows by firmware level) |
 | `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
 | `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |

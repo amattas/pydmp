@@ -22,6 +22,7 @@ Global options:
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
 - `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
+- `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`)
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
 
@@ -70,7 +71,7 @@ Sends `!E001`.
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process.
+Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process. Codes and PINs are printed as `****` (also in `check-code --json`) unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
 
 ### System
 ```bash

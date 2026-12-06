@@ -243,7 +243,16 @@ New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel
    The new exception `DMPHazardousDisabledError` is a `DMPError` exported from `pydmp`; its `command` attribute
    names the refused command. `Session.request` and `DMPTransportSync.request` accept only command-registry
    specs: a hand-built `CommandSpec`, or a copy of a registry spec, raises `DMPInvalidParameterError`. No 1.x
-   method is hazardous, so existing code is unaffected.
+   method is hazardous, so existing code is unaffected. See [Safety](safety.md); the CLI equivalent is the
+   global `--allow-hazardous` flag, and a refusal exits with its own code (18), never 2.
+2. **CLI hides secrets by default.** `pydmp get-users` and `pydmp check-code` print user codes and PINs as
+   `****` in table and `--json` output. Pass the global flag `--show-secrets` (`pydmp --show-secrets
+   get-users`) to print them.
+3. **DEBUG wire logging redacts more.** `!P=`/`!U` request bodies are now replaced by the redaction marker, as
+   the `!V2` key and the `*P=`, `*U`, `*ZZ`, `*ZI` and `*Zn` payloads already are. During `get_user_codes()`,
+   `get_user_profiles()` and `check_code()`, for every secret-bearing command (`!V2`, `?P=`, `?U`) and for a
+   frame no request owns, only the command root and frame length are logged (`>>> ?P= [14 bytes,
+   sensitive]`). Anything that parsed pydmp's DEBUG output must stop relying on these payloads.
 
 ### Deprecated in 2.0, removed in 3.0
 

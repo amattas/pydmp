@@ -146,6 +146,12 @@ New in 2.0: `DMPUnsupportedFirmwareError` (a `DMPProtocolError`; its `level` is 
 is raised when a reply's row layout depends on the firmware and the panel's level is older than every
 layout pydmp knows.
 
+New in 2.0: panel discovery: `pydmp.discover()`, `discover_sync()`, `SddpListener` and `DiscoveredPanel` find
+Ethernet-connected panels on the local network over SDDP; match a result to a configured panel with
+`DiscoveredPanel.mac == panel.identity.mac`. Socket failures raise the new `DMPDiscoveryError` (a `DMPError`
+exported from `pydmp`); the CLI adds `pydmp discover` (exit code 19 for that error). See
+[Discovery](discovery.md).
+
 ### Areas and zones
 
 1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or

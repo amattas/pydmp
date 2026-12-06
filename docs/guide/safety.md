@@ -63,8 +63,10 @@ The table below is generated from the code: a test fails if it drifts.
 
 ## Never sent
 
-These commands have no spec in pydmp's command registry, so no API, CLI verb or hand-built request can put
-them on the wire. The list follows the protocol reference's [Do not send](../protocol.md#do-not-send) section:
+These commands have no spec in pydmp's command registry, so `DMPPanel`, `DMPPanelSync`, `Session`,
+`DMPTransportSync` and the CLI cannot send them (`Session.request` refuses any request whose spec is not a
+registry spec). `pydmp.session.transport.Transport` is the raw socket layer below `Session` and is not
+gated: do not use it directly. The list follows the protocol reference's [Do not send](../protocol.md#do-not-send) section:
 
 - any `=` command (programming writes, including the remote key, lockout code, network settings, feature
   keys and MAC/serial);

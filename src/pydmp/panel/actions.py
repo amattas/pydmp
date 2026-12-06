@@ -41,6 +41,8 @@ class ActionsMixin(_PanelCore):
     async def door_access(self, door: int) -> None:
         """Grant access at a door: ``!J<NN>`` (docs/protocol.md "Door access ``!J<NN>``").
 
+        The ``+J`` and ``-JA`` replies are unconfirmed on a real panel (open item 6 **[bench]**).
+
         Args:
             door: Door number 1-96 (01..the panel's device count, or 17-96); ``0`` is never sent.
 
@@ -58,7 +60,8 @@ class ActionsMixin(_PanelCore):
 
         The text is sent upper-case and space-padded to 16 characters, after its unpadded length ``LL``. The
         panel replies ``+M`` for a keypad number above its device count too, with no effect, so a ``None``
-        return does not prove the message was shown (docs/protocol.md "Keypad message ``!M<NN><LL><text>``").
+        return does not prove the message was shown (docs/protocol.md "Keypad message ``!M<NN><LL><text>``";
+        ``+M`` is open item 6 **[bench]**).
 
         Args:
             keypad: Keypad number 1-16 (the printer ``00`` and the service destination are not offered).

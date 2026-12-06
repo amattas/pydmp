@@ -300,9 +300,10 @@ class Scenario:
         users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
             (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
         profiles: The ``?U`` profiles, rendered at ``firmware``.
-        clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged.
+        clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged (open
+            item 6 **[bench]**).
         device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
-            others ``-JA`` (Door access ``!J<NN>``).
+            others ``-JA`` (Door access ``!J<NN>``; open item 6 **[bench]**).
 
     Raises:
         ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.

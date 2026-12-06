@@ -26,11 +26,15 @@ reference or here):
   so a real panel may ignore the extra bytes (unconfirmed).
 - Two requests in one read: the reference gives no reply; the fake records a violation and answers one
   ``--``.
+- ``!J`` answers ``+J`` for doors 01..device count and 17-96, else ``-JA``; ``!M`` answers ``+M`` for any
+  keypad but ``00``; ``!D`` always answers ``+D`` and leaves the ``?EM`` clock unchanged. These replies and
+  the ``!D`` + ``?EM`` round trip are unconfirmed (open item 6 **[bench]**).
 
 Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``? ``, ``?ZX1``, ``?WA``, ``?WB``, ``?WQ``, ``?WS``,
-``?WX``, ``!Q``, ``?P=`` and ``?U`` answers the generic reject ``--``, where a real panel answers it (use
-``FakePanel.script`` for those). ``?P=`` and ``?U`` pages hold at most 2 rows (the page budget's practical
-result), and profile 000 is listed only when the scenario has it.
+``?WX``, ``!Q``, ``!J``, ``!M``, ``?EMS0000000001`` (the clock read), ``!D``, ``?P=`` and ``?U`` answers the generic
+reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those); that includes every other
+``?EM`` argument (event windows) and ``?EI``. ``?P=`` and ``?U`` pages hold at most 2 rows (the page budget's
+practical result), and profile 000 is listed only when the scenario has it.
 
 Example:
     >>> with FakePanel(Scenario(key="ABCD1234")) as fake:  # doctest: +SKIP

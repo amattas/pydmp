@@ -21,10 +21,10 @@ class HazardousMixin(_PanelCore):
     async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
         """Set the panel clock: ``!D<hh><mm><ss><MM><DD><YY><w><zz>`` (docs/protocol.md "Set time ``!D``").
 
-        The panel answers ``+D`` to every ``!D``, valid or not, so every field is checked here and a ``None``
-        return proves nothing: read the clock back with :meth:`get_clock` to confirm it. The weekday is
-        computed from ``when`` (Sunday = 1). With no ``offset_code``, the panel's current one is read first
-        (one ``?EM`` round trip) and echoed, so ``when`` is written unchanged.
+        The panel answers ``+D`` to every ``!D``, valid or not (open item 6 **[bench]**), so every field is
+        checked here and a ``None`` return proves nothing: read the clock back with :meth:`get_clock` to
+        confirm it. The weekday is computed from ``when`` (Sunday = 1). With no ``offset_code``, the panel's
+        current one is read first (one ``?EM`` round trip) and echoed, so ``when`` is written unchanged.
 
         Args:
             when: Panel-local wall time, naive (no ``tzinfo``), year 2000-2099; seconds are sent, microseconds

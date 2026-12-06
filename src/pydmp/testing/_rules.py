@@ -147,7 +147,7 @@ def _set_output(scenario: Scenario, session: Connection, body: str, violate: Vio
 
 
 def _door_access(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!J<NN>``: ``+J`` for doors 01..device count and 17-96, else ``-JA`` (Door access ``!J<NN>``).
+    """``!J<NN>``: ``+J`` for doors 01..device count and 17-96, else ``-JA`` (Door access; open item 6 **[bench]**).
 
     ``!J00`` is a violation: the panel writes outside its door table and still replies ``+J``.
     """
@@ -161,7 +161,7 @@ def _door_access(scenario: Scenario, session: Connection, body: str, violate: Vi
 
 
 def _keypad_message(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!M<NN><LL><text>``: ``-MC`` for printer ``00``, else ``+M`` (any keypad number; Keypad message)."""
+    """``!M<NN><LL><text>``: ``-MC`` for printer ``00``, else ``+M`` (any keypad; open item 6 **[bench]**)."""
     del scenario, session, violate
     return ["-MC" if body[2:4] == "00" else "+M"]
 
@@ -169,7 +169,8 @@ def _keypad_message(scenario: Scenario, session: Connection, body: str, violate:
 def _get_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     """``?EMS0000000001``: ``+EM`` + count ``00000`` + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time ``?EM``).
 
-    Event windows (any other ``?EM`` argument) are not modelled: ``--``.
+    Event windows (any other ``?EM`` argument) are not modelled: ``--``. The clock read is the ``!D`` + ``?EM``
+    round trip's second half (open item 6 **[bench]**).
     """
     del session, violate
     clock = scenario.clock
@@ -178,7 +179,7 @@ def _get_time(scenario: Scenario, session: Connection, body: str, violate: Viola
 
 
 def _set_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!D…``: always ``+D``, even for a malformed body, and the clock is not changed (Set time ``!D``)."""
+    """``!D…``: always ``+D``, even for a malformed body, and the clock is not changed (open item 6 **[bench]**)."""
     del scenario, session, body, violate
     return ["+D"]
 

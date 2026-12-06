@@ -73,6 +73,9 @@ pydmp get-profiles [--json|-j]
 ```
 Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process. Codes and PINs are printed as `****` (also in `check-code --json`) unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
 
+`pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
+`--code <value>` is visible in the process list and shell history.
+
 ### System
 ```bash
 pydmp system identity [--json|-j]

@@ -1,0 +1,67 @@
+"""The ``discover`` command of the PyDMP CLI: find panels on the local network over SDDP.
+
+It needs no config file and no panel session (it does not connect), so it is not a ``panel_command``.
+"""
+
+import asyncio
+from typing import Final
+
+import click
+from rich.table import Table
+
+from .. import DMPError, discover
+from ._render import Reporter
+from ._runner import exit_code_for, failure_text
+
+_SDDP_PORT: Final = 1902
+"""docs/protocol.md "Discovery (SDDP)": the port a unicast ``--target`` gets when it names none."""
+
+
+def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tuple[str, int] | None:
+    """Parse ``HOST[:PORT]``; ``None`` keeps the multicast group."""
+    del ctx, param
+    if value is None:
+        return None
+    host, _, port = value.partition(":")
+    if not host or (port and not port.isdecimal()):
+        raise click.BadParameter("expected HOST or HOST:PORT")
+    return host, int(port or _SDDP_PORT)
+
+
+@click.command("discover")
+@click.option("--timeout", "-t", default=3.0, show_default=True, type=float, help="Seconds to collect replies")
+@click.option(
+    "--bind",
+    "-b",
+    default="0.0.0.0",  # noqa: S104 - a search must reach every interface by default  # nosec B104
+    show_default=True,
+    help="Local address to send from (the multicast interface on a multi-homed host)",
+)
+@click.option(
+    "--target",
+    callback=_target,
+    help="Send the search unicast to HOST[:PORT] instead of the multicast group (unconfirmed on real panels)",
+)
+@click.option("--json", "-j", "as_json", is_flag=True, help="Output JSON instead of text")
+def discover_command(*, timeout: float, bind: str, target: tuple[str, int] | None, as_json: bool) -> None:
+    """Find DMP panels on the local network (SDDP: Ethernet panels on the same network segment)."""
+    out = Reporter(as_json=as_json)
+    search = (
+        discover(timeout=timeout, bind=bind) if target is None else discover(timeout=timeout, bind=bind, target=target)
+    )
+    try:
+        panels = asyncio.run(search)
+    except DMPError as exc:
+        out.fail(exc, exit_code=exit_code_for(exc), text=failure_text(exc))
+    if not panels:
+        out.done("No panels found", {"panels": []}, style="yellow")
+        return
+    table = Table(title="DMP panels")
+    for header in ("Host", "MAC", "Model", "Type", "Max-Age"):
+        table.add_column(header)
+    for panel in panels:
+        table.add_row(panel.host, panel.mac, panel.model, panel.sddp_type, str(panel.max_age))
+    out.table(table, "panels", [panel.to_dict() for panel in panels])
+
+
+COMMANDS: Final[tuple[click.Command, ...]] = (discover_command,)

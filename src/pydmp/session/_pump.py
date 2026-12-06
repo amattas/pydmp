@@ -157,4 +157,5 @@ class Pump:
 
     def _reader_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:
-            self._end(SessionState.CLOSED, DMPConnectionError(f"Session reader failed: {exc!r}"))
+            # The type only: an unexpected error may quote the frame it failed on, and frames carry secrets.
+            self._end(SessionState.CLOSED, DMPConnectionError(f"Session reader failed: {type(exc).__name__}"))

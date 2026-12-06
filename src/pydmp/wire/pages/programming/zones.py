@@ -10,7 +10,7 @@ from ....model.programming import ZoneProgramming, ZoneType
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout
 from ...replies import Data
-from ._rows import areas, convert, decode_page, flag, number, raw
+from ._rows import areas, convert, decode_page, flag, number, positive, raw
 
 _STOP: Final = 600
 _OUTPUT_ACTION: Final = (("act_msg", 1), ("out_num", 3), ("out_act", 1))
@@ -75,7 +75,7 @@ _ROOTS: Final = ("ZL", "Zl")
 
 def _zone(fields: Mapping[str, str]) -> ZoneProgramming:
     return ZoneProgramming(
-        number=convert(fields, "ZL", "number", number),
+        number=convert(fields, "ZL", "number", positive),
         name=fields["name"],
         zone_type=convert(fields, "ZL", "type", ZoneType),
         area=convert(fields, "ZL", "area_list", number),

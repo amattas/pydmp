@@ -9,12 +9,15 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector
+from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request
 
 _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
+_KEYPAD_TEXT: Final = 16
+"""Keypad text width, and the keypad-bus capacity (docs/protocol.md "Panel prerequisites and limits")."""
+_KEYPAD: Final = Digits("keypad", 2, 1, _KEYPAD_TEXT)
 _ACK: Final = frozenset({Ack})
 _DATA: Final = frozenset({Data})
 
@@ -123,6 +126,30 @@ SENSOR_RESET: Final = CommandSpec(
     reply_codes=_codes("E"),
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
+DOOR_ACCESS: Final = CommandSpec(
+    name="door_access",
+    template="!J{door}",
+    fields=(Digits("door", 2, 1, 96),),
+    expects=_ACK,
+    reply_codes=_codes("J"),
+)
+"""Door access ``!J<NN>``: 2-digit door 01-96; ``!J00`` writes outside the door table, so it is unrepresentable."""
+KEYPAD_MESSAGE: Final = CommandSpec(
+    name="keypad_message",
+    template="!M{keypad}{length}{text}",
+    fields=(_KEYPAD, Digits("length", 2, 1, _KEYPAD_TEXT), Text("text", _KEYPAD_TEXT, forbidden="^")),
+    expects=_ACK,
+    reply_codes=_codes("M"),
+)
+"""Keypad message ``!M<NN><LL><text>``: keypad 01-16, ``LL`` the unpadded length, text upper-case padded to 16."""
+KEYPAD_CLEAR: Final = CommandSpec(
+    name="keypad_clear",
+    template="!M{keypad}01^" + " " * (_KEYPAD_TEXT - 1),
+    fields=(_KEYPAD,),
+    expects=_ACK,
+    reply_codes=_codes("M"),
+)
+"""Keypad message: ``^`` + 15 spaces clears the keypad's message (``LL`` ``01``, as Remote Link sends it)."""
 
 # User codes and profiles
 USER_CODES: Final = CommandSpec(
@@ -144,6 +171,16 @@ USER_PROFILES: Final = CommandSpec(
 )
 """``?U<NNN>`` profiles; never send above 100."""
 
+# Panel clock
+GET_CLOCK: Final = CommandSpec(
+    name="get_clock",
+    template="?EMS0000000001",
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EM"),
+)
+"""Get time ``?EMS0000000001``: a pure clock read; it re-opens the session's event window, so it holds HISTORY."""
+
 ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     LOGIN,
     LOGOUT,
@@ -163,8 +200,12 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     SET_OUTPUT,
     SILENCE_ALARM,
     SENSOR_RESET,
+    DOOR_ACCESS,
+    KEYPAD_MESSAGE,
+    KEYPAD_CLEAR,
     USER_CODES,
     USER_PROFILES,
+    GET_CLOCK,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""
 REGISTERED_SPEC_IDS: Final[frozenset[int]] = frozenset(map(id, ALL_SPECS))

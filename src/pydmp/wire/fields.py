@@ -45,6 +45,11 @@ def _reject(name: str, constraint: str) -> DMPInvalidParameterError:
     return DMPInvalidParameterError(f"{name}: {constraint}")
 
 
+def _printable(text: str) -> bool:
+    """Whether every character is printable ASCII (0x20-0x7E): no CR, LF, STX or NUL can end or restart a frame."""
+    return all(" " <= char <= "~" for char in text)
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Digits:
@@ -236,6 +241,46 @@ class Key8:
         key = value.rstrip(" ")
         if len(key) > _KEY_BYTES:
             raise _reject(self.name, f"must be at most {_KEY_BYTES} characters")
-        if not all(" " <= char <= "~" for char in key):
+        if not _printable(key):
             raise _reject(self.name, "must be printable ASCII")
         return key.ljust(_KEY_BYTES)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Text:
+    """Caller text of a fixed width, space-padded (docs/protocol.md "Keypad message ``!M<NN><LL><text>``").
+
+    The text is checked for printable ASCII (0x20-0x7E) before anything else, so a CR, LF, STX or NUL never
+    reaches the frame ("Framing" > "Request") and no non-ASCII character reaches ``upper()`` (which can
+    lengthen it).
+
+    Attributes:
+        name: Template placeholder.
+        width: Exact number of characters sent.
+        upper: Upper-case the text.
+        forbidden: Characters refused even though printable (``^`` is the keypad clear sentinel).
+    """
+
+    name: str
+    width: int
+    _: KW_ONLY
+    upper: bool = True
+    forbidden: str = ""
+
+    def render(self, value: object) -> str:
+        """Render a ``str`` of at most ``width`` printable ASCII characters, upper-cased and right-padded with spaces.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``str``, holds a character outside 0x20-0x7E or in
+                ``forbidden``, or is longer than ``width``.
+        """
+        if not isinstance(value, str):
+            raise _reject(self.name, "must be a str")
+        if not _printable(value):
+            raise _reject(self.name, "must be printable ASCII")
+        if set(value) & set(self.forbidden):
+            raise _reject(self.name, f"must not contain {' '.join(sorted(set(self.forbidden)))}")
+        if len(value) > self.width:
+            raise _reject(self.name, f"must be at most {self.width} characters")
+        return (value.upper() if self.upper else value).ljust(self.width)

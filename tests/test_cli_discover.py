@@ -29,6 +29,7 @@ if TYPE_CHECKING:
         pytest.param(["--json", "--target", "127.0.0.1:70000"], 2, id="target-port-out-of-range"),
         pytest.param(["--json", "--target", "localhost"], 2, id="target-not-ipv4"),
         pytest.param(["--json", "--target", "127.0.0.1:"], 2, id="target-empty-port"),
+        pytest.param(["--json", "--timeout", "nan"], 2, id="timeout-nan"),
     ],
 )
 def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[str], exit_code: int) -> None:
@@ -38,7 +39,8 @@ def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[s
     result = CliRunner().invoke(cli.cli, argv)
     assert result.exit_code == exit_code, result.output
     if exit_code == 2:  # click's usage-error status
-        assert "PORT 1-65535" in result.output
+        assert {"--target": "PORT 1-65535", "--timeout": "finite number"}[extra[1]] in result.output
+
     elif exit_code:
         error = json.loads(result.output)
         assert error["ok"] is False

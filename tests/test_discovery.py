@@ -9,7 +9,7 @@ import re
 import socket
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
@@ -151,49 +151,65 @@ def _second_panel_reply(tran: bytes | None) -> bytes:
     return reply if tran is None else reply.replace(b'c5aa"\r\n', b'c5aa"\r\nTran: ' + tran + b"\r\n")
 
 
+class _Search(NamedTuple):
+    """The ``discover()`` arguments a row varies besides ``target``."""
+
+    bind: str = LOOPBACK
+    timeout: float = 0.2
+
+
 @pytest.mark.parametrize(
-    ("arrange", "bind", "expected"),
+    ("arrange", "search", "expected"),
     [
         # Active search: the reply's source port is not the port the SEARCH went to; no source-port filter.
-        pytest.param(lambda _: None, LOOPBACK, [_panel(host=LOOPBACK)], id="ignores-source-port"),
+        pytest.param(lambda _: None, _Search(), [_panel(host=LOOPBACK)], id="ignores-source-port"),
         # Tran is echoed when the request carried one: a reply with another Tran was not for our search.
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(b"1000000000")),
-            LOOPBACK,
+            _Search(),
             [_panel(host=LOOPBACK)],
             id="foreign-tran-dropped",
         ),
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(None)),
-            LOOPBACK,
+            _Search(),
             [_panel(host=LOOPBACK)],
             id="missing-tran-dropped",
         ),
-        pytest.param(lambda fake: fake.script_reply(), LOOPBACK, [_panel(host=LOOPBACK)], id="duplicate-replies"),
-        pytest.param(lambda fake: fake.hold(), LOOPBACK, [], id="silence"),
-        # TEST-NET-1 is assigned to no local interface: bind fails.
-        pytest.param(lambda _: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
+        pytest.param(lambda fake: fake.script_reply(), _Search(), [_panel(host=LOOPBACK)], id="duplicate-replies"),
+        pytest.param(lambda fake: fake.hold(), _Search(), [], id="silence"),
+        # Error rows give the DMPDiscoveryError message. TEST-NET-1 is assigned to no local interface.
+        pytest.param(lambda _: None, _Search("192.0.2.1"), r"192\.0\.2\.1 failed", id="unbindable-bind"),
         # arrange returns the target when it is not the fake's address: an IPv4 address and a port 1-65535
         # (a name would block the loop on DNS).
-        pytest.param(lambda _: (LOOPBACK, 70000), LOOPBACK, DMPDiscoveryError, id="target-port-out-of-range"),
-        pytest.param(lambda _: ("localhost", 1902), LOOPBACK, DMPDiscoveryError, id="target-not-ipv4"),
+        pytest.param(lambda _: (LOOPBACK, 70000), _Search(), r"target port 70000", id="target-port-out-of-range"),
+        pytest.param(
+            lambda _: ("localhost", 1902), _Search(), r"target 'localhost' is not an IPv4", id="target-not-ipv4"
+        ),
+        # A NaN deadline never fires: the search would hang with its socket open.
+        pytest.param(
+            lambda _: None, _Search(timeout=float("nan")), r"timeout nan is not a finite number", id="timeout-nan"
+        ),
     ],
 )
 async def test_active_search_outcomes(
     fake_sddp: FakeSddpPanel,
     arrange: Callable[[FakeSddpPanel], tuple[str, int] | None],
-    bind: str,
-    expected: list[DiscoveredPanel] | type[Exception],
+    search: _Search,
+    expected: list[DiscoveredPanel] | str,
 ) -> None:
     target = arrange(fake_sddp) or fake_sddp.address
     started = time.monotonic()
-    if isinstance(expected, type):
-        with pytest.raises(expected):
-            await discover(timeout=0.2, bind=bind, target=target)
+    if isinstance(expected, str):
+        with pytest.raises(DMPDiscoveryError, match=expected):
+            async with asyncio.timeout(1.0):  # refused up front, never a hang
+                await discover(timeout=search.timeout, bind=search.bind, target=target)
+        with pytest.raises(DMPDiscoveryError, match=expected):  # the blocking form refuses the same way
+            discover_sync(timeout=search.timeout, bind=search.bind, target=target)
         assert fake_sddp.requests == ()
         return
-    assert await discover(timeout=0.2, bind=bind, target=target) == expected
-    assert time.monotonic() - started < 0.2 + 0.5
+    assert await discover(timeout=search.timeout, bind=search.bind, target=target) == expected
+    assert time.monotonic() - started < search.timeout + 0.5
     assert len(fake_sddp.requests) == 1
     assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
     assert fake_sddp.address[1] not in fake_sddp.reply_ports

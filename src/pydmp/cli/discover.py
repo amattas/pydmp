@@ -5,6 +5,7 @@ It needs no config file and no panel session (it does not connect), so it is not
 
 import asyncio
 import ipaddress
+import math
 from typing import Final
 
 import click
@@ -33,6 +34,14 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     return host, number
 
 
+def _timeout(ctx: click.Context, param: click.Parameter, value: float) -> float:
+    """Refuse ``nan`` and ``inf``, which click's ``float`` accepts (a NaN search would never end)."""
+    del ctx, param
+    if not math.isfinite(value):
+        raise click.BadParameter("expected a finite number of seconds")
+    return value
+
+
 @click.command("discover")
 @click.option(
     "--timeout",
@@ -40,6 +49,7 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     default=3.0,
     show_default=True,
     type=float,
+    callback=_timeout,
     help="Seconds to collect replies",
 )
 @click.option(

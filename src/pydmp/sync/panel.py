@@ -1,5 +1,6 @@
 """``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member; ``discover_sync``."""
 
+import math
 import weakref
 from typing import Self, final
 
@@ -178,11 +179,15 @@ def discover_sync(
         The panels found, sorted by MAC; ``[]`` when nothing answers.
 
     Raises:
-        DMPDiscoveryError: If the socket cannot be created, configured or bound, or the search cannot be sent.
+        DMPDiscoveryError: As :func:`~pydmp.discover`: a non-finite ``timeout``, a bad ``target``, or the socket
+            cannot be created, configured or bound, or the search cannot be sent.
         DMPTimeoutError: If the search outlives ``timeout`` by more than 2 seconds.
     """
+    # A non-finite timeout gets no wall-clock limit here: discover() refuses it before opening a socket.
+    limit = timeout + 2.0 if math.isfinite(timeout) else None
     runner = LoopThread(name="pydmp-discover")
     try:
-        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=timeout + 2.0)
+        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=limit)
+
     finally:
         runner.close()

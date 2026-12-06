@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import ipaddress
 import logging
+import math
 import secrets
 import socket
 import time
@@ -58,7 +59,7 @@ async def discover(
     the result (logged as a warning) rather than taking either.
 
     Args:
-        timeout: Seconds to collect replies.
+        timeout: Seconds to collect replies, a finite number (NaN would never expire).
         bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
         target: Where the search goes, an IPv4 address and a port ``1..65535``: the SDDP group, or one panel's
             address (whether a panel answers a unicast ``SEARCH`` is **[bench]**). A host name is refused: it
@@ -68,10 +69,13 @@ async def discover(
         The panels found (one per MAC, at most ``MAX_PANELS``), sorted by MAC; ``[]`` when nothing answers.
 
     Raises:
-        DMPDiscoveryError: If ``target`` is not an IPv4 address and port, the socket cannot be created,
-            configured or bound, or the search cannot be sent.
+        DMPDiscoveryError: If ``timeout`` is not finite, ``target`` is not an IPv4 address and port, the
+            socket cannot be created, configured or bound, or the search cannot be sent.
     """
+    if not math.isfinite(timeout):
+        raise DMPDiscoveryError(f"SDDP search: timeout {timeout!r} is not a finite number")
     _check_target(target)
+
     tran = str(secrets.randbelow(10**9))
     sock = _open_search_socket(bind)
     try:

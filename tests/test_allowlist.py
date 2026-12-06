@@ -206,8 +206,12 @@ def _text_property(data: st.DataObject) -> None:
     value = data.draw(
         st.one_of(st.text(_PRINTABLE, max_size=width + 2), st.text(max_size=width + 2), st.integers(), st.none())
     )
-    printable = isinstance(value, str) and all(" " <= char <= "~" for char in value)
-    if printable and len(value) <= width and not set(value) & set(forbidden):
+    if (
+        isinstance(value, str)
+        and all(" " <= char <= "~" for char in value)
+        and len(value) <= width
+        and not set(value) & set(forbidden)
+    ):
         rendered = field.render(value)
         assert len(rendered) == width
         assert all(" " <= char <= "~" for char in rendered)

@@ -1,4 +1,4 @@
-"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+"""``?WB``, ``?WA``, ``?WQ``, ``?P=`` and ``?U`` pagers of the fake panel (docs/protocol.md).
 
 Interpretations where the reference is approximate or unconfirmed:
 
@@ -11,11 +11,15 @@ Interpretations where the reference is approximate or unconfirmed:
   bound.
 - ``?WQ`` re-sent with the last selector restarts at that selector, so its first row repeats (open
   item 4 **[bench]**).
+- ``?U`` above 100 is a client violation; the fake truncates the selector to 8 bits and lists nothing for
+  101-255 (the panel's reply is not in the reference).
 """
 
 from typing import Final
 
+from ..model.users import UserProfile
 from .frames import page
+from .obfuscation import render_user_row
 from .scenario import (
     ZONE_TYPES_24H,
     FakeArea,
@@ -33,6 +37,23 @@ EMPTY_WB: Final = page("WB", (), "-")
 _WB_RECORDS: Final = 11
 _WA_ROWS: Final = 10
 _WQ_ROWS: Final = 11
+_NUMBERED_ROWS: Final = 2
+_LAST_PROFILE: Final = 100
+_AUDIT_ABOVE: Final = 171
+_DOORS_ABOVE: Final = 201
+_PROFILE_ZERO: Final = UserProfile(
+    number=0,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(0,) * 8,
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(1, 1, 1, 1),
+    name="",
+)
+"""Profile 000's all-zero record as the panel prints it: ``00`` schedules and a zero door byte as device 001."""
 
 
 def _zone_record(zone: FakeZone) -> str:
@@ -159,3 +180,71 @@ def inventory_reply(scenario: Scenario) -> str:
     users, first, second = scenario.inventory
     areas, zones = len(scenario.areas), len(scenario.zones)
     return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")
+
+
+def user_page(scenario: Scenario, args: str) -> str | None:
+    """Render ``?P=<NNNN>``: up to 2 users from ``NNNN`` inclusive, obfuscated, + the ``----`` fill.
+
+    At most 2 rows per page (docs/protocol.md "``?P=<NNNN>`` user codes": 0..2 rows).
+
+    Args:
+        scenario: Panel state.
+        args: The arguments after ``?P``.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is not ``=`` + 4 digits.
+    """
+    start = fixed_digits(args[1:], 4) if args[:1] == "=" else None
+    if start is None:
+        return None
+    users = sorted((user for user in scenario.users if user.number >= start), key=lambda user: user.number)
+    account, level = int(scenario.account_digits), scenario.firmware
+    rows = (render_user_row(user, level=level, account=account, key=scenario.key) for user in users[:_NUMBERED_ROWS])
+    return page("P=", rows, "----")
+
+
+def profile_page(scenario: Scenario, args: str) -> str | None:
+    """Render ``?U<NNN>``: up to 2 profiles from ``NNN`` (truncated to 8 bits) inclusive + the ``----`` fill.
+
+    A selector whose 8-bit truncation is above 100 gets the empty page. Profile 000 is always listed, as the
+    scenario's profile 0 or else the all-zero record (docs/protocol.md "``?U<NNN>`` profiles").
+
+    Args:
+        scenario: Panel state.
+        args: The arguments after ``?U``.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is not 3 digits.
+    """
+    start = fixed_digits(args, 3)
+    if start is None:
+        return None
+    start &= 0xFF
+    numbers = {profile.number for profile in scenario.profiles}
+    every = (*scenario.profiles, *(() if 0 in numbers else (_PROFILE_ZERO,)))
+    listed = (profile for profile in every if start <= profile.number and start <= _LAST_PROFILE)
+    profiles = sorted(listed, key=lambda profile: profile.number)
+    return page("U", (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]), "----")
+
+
+def _mask(areas: tuple[int, ...]) -> str:
+    """Areas as 8 hex digits, least-significant nibble first, each nibble's bits reversed.
+
+    Bit ``a-1`` is area ``a`` (the bit order is open item 5 **[bench]**).
+    """
+    value = sum(1 << (area - 1) for area in areas)
+    nibbles = ((value >> (4 * digit)) & 0xF for digit in range(8))
+    return "".join(f"{int(f'{nibble:04b}'[::-1], 2):X}" for nibble in nibbles)
+
+
+def _profile_row(profile: UserProfile, level: int) -> str:
+    """One ``?U`` row: audit days above level 171, private doors above 201 (docs/protocol.md "?U<NNN>")."""
+    menu = "".join(f"{option:02X}" for option in profile.menu_options)
+    schedules = "".join(f"{schedule:02d}" for schedule in profile.schedules).ljust(16, "-")
+    audit = f"{profile.inactive_audit_days or 0:03d}" if level > _AUDIT_ABOVE else ""
+    doors = "".join(f"{door:03d}" for door in profile.private_doors or ()).ljust(12, "0")
+    return (
+        f"{profile.number:03d}{_mask(profile.arm_disarm_areas)}{_mask(profile.access_areas)}"
+        f"{profile.output_group:03d}{menu}{schedules}{profile.rearm_delay:03d}{audit}"
+        f"{doors if level > _DOORS_ABOVE else ''}{profile.name}"
+    )

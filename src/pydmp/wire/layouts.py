@@ -7,6 +7,7 @@ panel's level, so no code branches on a level. A level newer than the newest ran
 raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure and never log payloads.
 """
 
+import contextlib
 import itertools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -14,11 +15,13 @@ from typing import Final, final
 
 from ..exceptions import DMPInvalidResponseError, DMPUnsupportedFirmwareError
 from ..model.snapshot import FirmwareLevel
+from .replies import Data
 
 NEWEST_VERIFIED_LEVEL: Final = 213
 """The newest firmware level the reference proves (docs/protocol.md "Sources and confidence": XR150 v213)."""
 
 _RECORD_END: Final = "\x1e"
+_FILL: Final = "----"
 
 
 @final
@@ -173,3 +176,58 @@ class LayoutTable[T]:
             DMPInvalidResponseError: If the row does not fit the layout or a field is malformed.
         """
         return decode_row(text, self.select(level), self.build)
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class NumberedPage[T]:
+    """One decoded page of a numbered query (``?P=``, ``?U``), paged by ``<last + 1>``.
+
+    Attributes:
+        records: The well-formed rows, in page order.
+        last_number: The clear number of the page's last row, malformed or not (so a skipped row still
+            advances the pager); ``None`` when the page has no row.
+        skipped: How many malformed rows were dropped.
+    """
+
+    records: tuple[T, ...]
+    last_number: int | None
+    skipped: int = 0
+
+
+def decode_numbered_page[T](data: Data, root: str, *, number_width: int, decode: Callable[[str], T]) -> NumberedPage[T]:
+    """Split a ``*P=``/``*U`` page into rows and decode each (docs/protocol.md "User codes and profiles").
+
+    Every reply ends in the ``----`` fill, with or without rows; it never means "more". A row ``decode`` rejects
+    is counted in ``skipped``, and its clear number (the first ``number_width`` digits) still sets
+    ``last_number``, so the pager advances past it. Pure: nothing is logged.
+
+    Args:
+        data: The reply.
+        root: The data root the reply must carry (``"P="`` or ``"U"``).
+        number_width: Width of the clear number that starts every row.
+        decode: Decodes one row (without its ``0x1E``); raises ``DMPInvalidResponseError`` when malformed.
+
+    Returns:
+        The page.
+
+    Raises:
+        DMPInvalidResponseError: If the root differs, the page does not end in ``----``, or it has rows and none
+            starts with a number.
+        DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
+    """
+    if data.root != root:
+        raise DMPInvalidResponseError(f"*{root} page: a reply with another root")
+    *rows, tail = data.payload.split(_RECORD_END)
+    if tail != _FILL:
+        raise DMPInvalidResponseError(f"*{root} page without its {_FILL} fill")
+    records: list[T] = []
+    last: int | None = None
+    for row in rows:
+        if (number := row[:number_width]).isascii() and number.isdigit() and len(number) == number_width:
+            last = int(number)
+        with contextlib.suppress(DMPInvalidResponseError):
+            records.append(decode(row))
+    if rows and last is None:
+        raise DMPInvalidResponseError(f"*{root} page: no row starts with a number")
+    return NumberedPage(records=tuple(records), last_number=last, skipped=len(rows) - len(records))

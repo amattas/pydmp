@@ -22,9 +22,7 @@ MAX_FUNCTION_LINES: Final = 50
 
 # Exempt item -> (number of the PR that removes it, line ceiling).
 MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
-FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {
-    "src/pydmp/crypto.py::DMPCrypto.encrypt_string": (12, 65),
-}
+FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
 
 
 def _sources() -> Iterator[tuple[str, str]]:

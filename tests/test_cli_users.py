@@ -1,37 +1,36 @@
 """User verbs: get-users, get-profiles and check-code."""
 
 import json
-from dataclasses import asdict
 
 import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.profile import UserProfile
-from pydmp.user import UserCode
+from pydmp.model.users import UserCode, UserProfile
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, make_user_code
 
 _USER = UserCode(
-    number="0001",
+    number=1,
     code="1234",
     pin="",
-    profiles=("001", "002", "003", "004"),
-    temp_date="010125",
-    exp_date="0900",
+    profiles=(1, 2),
+    expiration_date="310125",
     start_date="010125",
-    end_date="310125",
-    flags="YYN",
     active=True,
+    send_code_to_locks=True,
     temporary=False,
     name="USER",
 )
 _PROFILE = UserProfile(
-    number="001",
-    areas_mask="C3000000",
-    access_areas_mask="C3000000",
-    output_group="001",
-    menu_options="MENUOPTS",
-    rearm_delay="005",
+    number=1,
+    arm_disarm_areas=(1, 2, 5, 32),
+    access_areas=(1, 2),
+    output_group=1,
+    menu_options=(0xFF, 0x0F, 0x00, 0x01),
+    schedules=(3,),
+    rearm_delay=5,
+    inactive_audit_days=30,
+    private_doors=(2,),
     name="ADMIN",
 )
 
@@ -51,8 +50,9 @@ class _UsersPanel(MinimalPanel):
 @pytest.mark.parametrize(
     ("command", "expected_text", "record"),
     [
-        ("get-users", "Users", _USER),
-        ("get-profiles", "Profiles", _PROFILE),
+        # Named fields: assigned profiles, the send-to-locks flag, dates as sent (their format is not established).
+        ("get-users", ("Users", "1,2", "Locks", "310125"), _USER),
+        ("get-profiles", ("Profiles", "1,2,5,32", "Schedules", "Doors", "Audit"), _PROFILE),
     ],
 )
 @pytest.mark.parametrize("as_json", [False, True])
@@ -61,20 +61,21 @@ def test_cli_get_users_profiles(
     cli_cfg: ConfigFactory,
     *,
     command: str,
-    expected_text: str,
+    expected_text: tuple[str, ...],
     record: UserCode | UserProfile,
     as_json: bool,
 ) -> None:
     cli_panel(_UsersPanel)
     cfg = cli_cfg()
     args = ["-c", str(cfg), command] + (["--json"] if as_json else [])
-    res = CliRunner().invoke(cli.cli, args)
+    res = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert res.exit_code == 0
     if as_json:
         key = command.removeprefix("get-")
-        assert json.loads(res.output) == json.loads(json.dumps({"ok": True, key: [asdict(record)]}))
+        expected = {"ok": True, key: [record.to_dict(include_secrets=True)]}
+        assert json.loads(res.output) == json.loads(json.dumps(expected))
     else:
-        assert expected_text in res.output
+        assert all(text in res.output for text in expected_text), res.output
 
 
 @pytest.mark.parametrize(
@@ -89,10 +90,10 @@ def test_cli_check_code(cli_panel: CliPanel, cli_cfg: ConfigFactory, code: str, 
     cli_panel(_UsersPanel)
     cfg = cli_cfg()
     args = ["-c", str(cfg), "check-code", "--code", code] + (["--json"] if as_json else [])
-    res = CliRunner().invoke(cli.cli, args)
+    res = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert res.exit_code == 0
     if as_json:
-        user = asdict(make_user_code()) if found else None
+        user = make_user_code().to_dict(include_secrets=True) if found else None
         assert json.loads(res.output) == json.loads(json.dumps({"ok": True, "found": found, "user": user}))
     else:
         assert ("Match" in res.output) if found else ("No match" in res.output)

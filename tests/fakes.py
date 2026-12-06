@@ -8,7 +8,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
-from pydmp.user import UserCode
+from pydmp.model.users import UserCode
 
 if TYPE_CHECKING:
     from pydmp.panel import DMPPanel
@@ -96,7 +96,7 @@ def cast_panel(fake: object) -> DMPPanel:
 def make_user_code(
     code: str = "1234",
     pin: str = "",
-    number: str = "0001",
+    number: int = 1,
     name: str = "USER",
 ) -> UserCode:
     """Build a UserCode with sensible defaults."""
@@ -104,9 +104,12 @@ def make_user_code(
         number=number,
         code=code,
         pin=pin,
-        profiles=("001", "002", "003", "004"),
-        temp_date="010125",
-        exp_date="0900",
+        profiles=(1, 2, 3, 4),
+        expiration_date="010125",
+        start_date=None,
+        active=None,
+        send_code_to_locks=None,
+        temporary=None,
         name=name,
     )
 

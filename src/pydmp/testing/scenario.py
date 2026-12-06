@@ -8,8 +8,11 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Final
 
+from ..model.users import UserCode, UserProfile
+
 _MAX_NAME: Final = 32
 _UPPER_HEX: Final = frozenset("0123456789ABCDEF")
+_FILL: Final = "F"
 _MAC_DIGITS: Final = 12
 _SERIAL_DIGITS: Final = 8
 _MODEL_CHARS: Final = 4
@@ -24,6 +27,18 @@ _KEYPAD_DEVICES: Final = 16
 _ZONES_PER_KEYPAD: Final = 4
 _LX_BUS_FIRST: Final = 500
 _LX_BUS_LAST: Final = 999
+_CODE_DIGITS: Final = 12
+_LEGACY_CODE_DIGITS: Final = 10  # below firmware 103 (docs/protocol.md layout table)
+_LEGACY_CODE_BELOW: Final = 103
+_MAX_AREA: Final = 32
+_SCHEDULE_SLOTS: Final = 8
+_DOOR_SLOTS: Final = 4
+_MAX_BYTE: Final = 0xFF
+_MAX_SCHEDULE: Final = 99
+_MAX_TRIPLET: Final = 999
+_PIN_DIGITS: Final = 6
+_PROFILE_SLOTS: Final = 4
+_NO_PROFILE: Final = 255
 
 
 def _check_name(name: str) -> None:
@@ -204,6 +219,68 @@ DEFAULT_ZONES: Final = (
     FakeZone(3, "HALL MOTION", area=2),
 )
 DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
+TEST_USER: Final = UserCode(
+    number=1,
+    code="1234",
+    pin="56",
+    profiles=(1,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="TEST USER",
+)
+"""The dedicated test user (the bench panel's is named by ``PYDMP_BENCH_TEST_USER``/``_CODE``/``_PIN``)."""
+DEFAULT_PROFILES: Final = (
+    UserProfile(
+        number=1,
+        arm_disarm_areas=(1, 2),
+        access_areas=(1, 2),
+        output_group=0,
+        menu_options=(0xFF, 0xFF, 0x0F, 0x00),
+        schedules=(),
+        rearm_delay=0,
+        inactive_audit_days=0,
+        private_doors=(),
+        name="MASTER",
+    ),
+)
+
+
+def _check_users(users: tuple[UserCode, ...], profiles: tuple[UserProfile, ...], firmware: int) -> None:
+    """Validate ``?P=`` users (at ``firmware``) and ``?U`` profiles against the reference's ranges and widths."""
+    _check_unique("user", [user.number for user in users])
+    _check_unique("profile", [profile.number for profile in profiles])
+    code_digits = _LEGACY_CODE_DIGITS if firmware < _LEGACY_CODE_BELOW else _CODE_DIGITS
+    for user in users:
+        _check_range("user", user.number, 0, 9999)
+        _check_name(user.name)
+        if len(user.code) > code_digits or len(user.pin) > _PIN_DIGITS or not set(user.code + user.pin) <= _UPPER_HEX:
+            raise ValueError(f"user code and PIN are at most {code_digits} and 6 uppercase hex digits")
+        if user.code.endswith(_FILL) or user.pin.endswith(_FILL):
+            raise ValueError("a user code or PIN cannot end in the fill digit F (unused digits are sent as F)")
+        if len(user.profiles) > _PROFILE_SLOTS or not all(0 <= number < _NO_PROFILE for number in user.profiles):
+            raise ValueError("a user has at most 4 profiles, each 0-254")
+    for profile in profiles:
+        _check_profile(profile)
+
+
+def _check_profile(profile: UserProfile) -> None:
+    """Validate one ``?U`` profile against the row's fields (docs/protocol.md "``?U<NNN>`` profiles")."""
+    _check_range("profile", profile.number, 0, 100)
+    _check_name(profile.name)
+    if not all(1 <= area <= _MAX_AREA for area in (*profile.arm_disarm_areas, *profile.access_areas)):
+        raise ValueError("profile areas must be 1-32")
+    if not all(0 <= option <= _MAX_BYTE for option in profile.menu_options):
+        raise ValueError("menu options are 2 hex digits each")
+    schedules = profile.schedules
+    if len(schedules) > _SCHEDULE_SLOTS or not all(0 <= schedule <= _MAX_SCHEDULE for schedule in schedules):
+        raise ValueError("a profile has at most 8 schedules, each 2 digits")
+    doors = profile.private_doors or ()
+    triplets = (profile.output_group, profile.rearm_delay, profile.inactive_audit_days or 0, *doors)
+    if len(doors) > _DOOR_SLOTS or not all(0 <= value <= _MAX_TRIPLET for value in triplets):
+        raise ValueError("output group, re-arm delay, audit days and at most 4 private doors are 3 digits each")
 
 
 @dataclass(frozen=True)
@@ -235,6 +312,9 @@ class Scenario:
         inventory: The ``?WX`` counts the scenario does not model: users and the two unlabelled counts (4, 3
             and 3 digits). The areas and zones counts are always ``len(areas)`` and ``len(zones)`` (counts of
             programmed objects, docs/protocol.md "Inventory ``?WX``").
+        users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
+            (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
+        profiles: The ``?U`` profiles, rendered at ``firmware``.
 
     Raises:
         ValueError: If the account, key, object numbers or identity fields are invalid.
@@ -256,6 +336,8 @@ class Scenario:
     serial: str = "00035FE1"
     system: str = "---N-NN-NN-N-N"
     inventory: tuple[int, int, int] = (0, 0, 0)
+    users: tuple[UserCode, ...] = (TEST_USER,)
+    profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -270,6 +352,7 @@ class Scenario:
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
         self._check_reports()
+        _check_users(self.users, self.profiles, self.firmware)
 
     def _check_reports(self) -> None:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""

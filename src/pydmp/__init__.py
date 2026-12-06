@@ -28,7 +28,6 @@ from importlib.metadata import version as _dist_version
 
 from . import _log as _log
 from . import const, exceptions
-from .crypto import DMPCrypto
 from .entities import Area, Output, Zone
 from .events.model import ParsedEvent, S3Message, account_matches
 from .events.parser import parse_s3_message
@@ -62,6 +61,7 @@ from .model.snapshot import (
     ZoneInfo,
 )
 from .model.state import AreaState, OutputState, SystemItemState, ZoneState
+from .model.users import UserCode, UserProfile
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
 from .session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
@@ -121,6 +121,9 @@ __all__ = [
     "SystemStatus",
     "SystemItemState",
     "Inventory",
+    # User codes and profiles
+    "UserCode",
+    "UserProfile",
     # Results and reply codes
     "ArmResult",
     "FaultedZone",
@@ -142,7 +145,6 @@ __all__ = [
     "ParsedEvent",
     "parse_s3_message",
     "account_matches",
-    "DMPCrypto",
     # Exceptions
     "DMPError",
     "DMPConnectionError",

@@ -287,6 +287,23 @@ layout pydmp knows.
 New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel.apply_event()` /
 `DMPPanelSync.apply_event()` and `account_matches()`. See [Realtime Status](realtime-status.md).
 
+### User codes and profiles
+
+1. `UserCode` and `UserProfile` are frozen and exported from `pydmp`. `pydmp.user` and `pydmp.profile` are
+   removed. `UserCode.number` is an `int`; `profiles` lists assigned profile numbers; `temp_date`, `exp_date`,
+   `end_date` and `flags` are replaced by `expiration_date`, `start_date`, `active`, `send_code_to_locks` and
+   `temporary`. `UserProfile` masks are decoded to `arm_disarm_areas` and `access_areas` (area numbers), and it
+   gains `schedules`, `inactive_audit_days` and `private_doors`.
+2. `DMPCrypto` is removed, including `encrypt_user_code()`: no command carries a user code on a remote-key
+   session. User rows are deobfuscated inside `get_user_codes()`.
+3. `get_user_codes()`/`get_user_profiles()` now read every populated record and raise
+   `DMPCommandRejectedError` when the panel rejects a page (`--`), `DMPCommandNAKError` on a NAK token and
+   `DMPInvalidResponseError` on an unexpected reply, instead of returning a partial list.
+4. `check_code()` raises the underlying `DMPError` when it cannot refresh the user cache; it used to return
+   `None`. `connect()` and `disconnect()` now empty the cache, so after `disconnect()` it raises
+   `DMPConnectionError` instead of answering from the previous connection's users.
+5. CLI: `get-users`, `get-profiles` and `check-code --json` use the new field names.
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at
@@ -360,7 +377,3 @@ with FakePanel() as fake:
     panel = DMPPanel(port=fake.port)
     await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
 ```
-
-## Notes on Legacy Fields
-
-The user code model (`UserCode`) still includes `temp_date` and `exp_date` as legacy fields for clarity, in addition to the clarified `start_date` and `end_date`. These are not aliases and remain available.

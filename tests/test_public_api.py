@@ -298,6 +298,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "PanelIdentity",
             "SystemStatus",
             "Inventory",
+            # 2.0 user codes and profiles (migration: user codes and profiles).
+            "UserCode",
+            "UserProfile",
         )
     ),
     ApiRow("pydmp:SystemItemState", members=("NORMAL", "TROUBLE")),

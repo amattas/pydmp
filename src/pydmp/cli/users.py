@@ -1,52 +1,82 @@
 """User code and profile commands of the PyDMP CLI."""
 
-from dataclasses import asdict
+from collections.abc import Iterable
 from typing import Final
 
 import click
 
 from .. import DMPPanel
-from ._render import Reporter, fmt_ddmmyy, listing
+from ._render import Reporter, listing
 from ._runner import panel_command
 
 _FLAG: Final[dict[bool | None, str]] = {True: "Y", False: "N", None: ""}
 
 
+def _numbers(numbers: Iterable[int] | None) -> str:
+    """Comma-separated numbers; empty for none (or a field the panel's firmware does not send)."""
+    return ",".join(str(number) for number in numbers or ())
+
+
 @panel_command("get-users")
 async def get_users(panel: DMPPanel, out: Reporter) -> None:
-    """List panel user codes (decrypted)."""
+    """List panel user codes (deobfuscated; codes and PINs are shown)."""
     users = await panel.get_user_codes()
-    table = listing("Users", "Code", "PIN", "Start", "End", "Active", "Temporary")
+    table = listing(
+        "Users",
+        "Code",
+        "PIN",
+        "Profiles",
+        "Expires",
+        "Starts",
+        "Active",
+        "Locks",
+        "Temporary",
+    )
     for user in users:
         table.add_row(
-            user.number,
-            user.name or "",
+            f"{user.number:04d}",
+            user.name,
             user.code,
             user.pin,
-            fmt_ddmmyy(user.start_date),
-            fmt_ddmmyy(user.end_date),
+            _numbers(user.profiles),
+            user.expiration_date or "",
+            user.start_date or "",
             _FLAG[user.active],
+            _FLAG[user.send_code_to_locks],
             _FLAG[user.temporary],
         )
-    out.table(table, "users", [asdict(user) for user in users])
+    out.table(table, "users", [user.to_dict(include_secrets=True) for user in users])
 
 
 @panel_command("get-profiles")
 async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
     """List user profiles."""
     profiles = await panel.get_user_profiles()
-    table = listing("Profiles", "Output Group", "Areas", "Access Areas", "Menu", "Rearm")
+    table = listing(
+        "Profiles",
+        "Areas",
+        "Access Areas",
+        "Output Group",
+        "Menu",
+        "Schedules",
+        "Rearm",
+        "Audit",
+        "Doors",
+    )
     for profile in profiles:
         table.add_row(
-            profile.number,
-            profile.name or "",
-            profile.output_group,
-            profile.areas_mask,
-            profile.access_areas_mask,
-            profile.menu_options,
-            profile.rearm_delay,
+            f"{profile.number:03d}",
+            profile.name,
+            _numbers(profile.arm_disarm_areas),
+            _numbers(profile.access_areas),
+            str(profile.output_group),
+            " ".join(f"{option:02X}" for option in profile.menu_options),
+            _numbers(profile.schedules),
+            str(profile.rearm_delay),
+            "" if profile.inactive_audit_days is None else str(profile.inactive_audit_days),
+            _numbers(profile.private_doors),
         )
-    out.table(table, "profiles", [asdict(profile) for profile in profiles])
+    out.table(table, "profiles", [profile.to_dict() for profile in profiles])
 
 
 @panel_command("check-code")
@@ -67,7 +97,10 @@ async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
 async def check_code(panel: DMPPanel, out: Reporter, *, code: str, include_pin: bool) -> None:
     """Check if a code or PIN exists in the panel."""
     user = await panel.check_code(code, include_pin=include_pin)
-    payload = {"found": user is not None, "user": asdict(user) if user is not None else None}
+    payload = {
+        "found": user is not None,
+        "user": user.to_dict(include_secrets=True) if user is not None else None,
+    }
     if user is None:
         out.done("No match", payload, style="red")
     else:

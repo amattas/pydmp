@@ -26,6 +26,7 @@ from pydmp.exceptions import (
 )
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire.codes import NakCode
 from tests.fakes import CONNECT_FRAMES
 
@@ -119,6 +120,14 @@ async def _area_disarm_state(panel: DMPPanel) -> object:
     return area.state
 
 
+def _users(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_user_codes()
+
+
+def _profiles(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_user_profiles()
+
+
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
 
 
@@ -197,6 +206,17 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             {"code": NakCode.Q, "text": "Unable to silence alarm."},
             None,
             id="silence_nak",
+        ),
+        # User codes and profiles: a rejected page raises (no partial list); a foreign root is a desync.
+        pytest.param(_profiles, ("?U000", "--"), DMPCommandRejectedError, {}, None, id="?U -> -- (get_user_profiles)"),
+        pytest.param(_users, ("?P=0000", "*U----"), DMPInvalidResponseError, {}, None, id="?P= -> foreign *U"),
+        pytest.param(
+            _users,
+            ("?P=0000", "*P=" + KAT_ROWS[1].row),
+            DMPInvalidResponseError,
+            {},
+            None,
+            id="?P= page without its ---- fill",
         ),
         pytest.param(
             _silence_and_door,

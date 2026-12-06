@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+import os
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
@@ -18,6 +20,8 @@ from pydmp.panel.status import _AREA_WALK, _ZONE_PAGES
 from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
+from pydmp.testing.obfuscation import render_user_row
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
 from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page, decode_wq_page
 from tests.fakes import CONNECT_FRAMES
@@ -26,6 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Awaitable, Callable
 
     from pydmp.model.snapshot import PanelSnapshot
+    from pydmp.model.users import UserCode, UserProfile
     from pydmp.session.session import Session
     from pydmp.testing import FakePanel
     from pydmp.wire.pages.scans import ScanPage
@@ -91,6 +96,69 @@ _SHORT_WQ_PAGES = tuple(
     (f"?WQ{n:03}", f"*WQ{n:03}O\x1e" + (f"{n + 1:03}O\x1e" if n < 211 else "") + "---") for n in range(1, 212)
 )
 _WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "500", "501", "D01", "D17", "D18")
+
+
+type Read = Callable[[DMPPanel, FakePanel | None], Awaitable[None]]
+
+
+def _users(*numbers: int) -> tuple[UserCode, ...]:
+    return tuple(replace(TEST_USER, number=number, name=f"USER {number}") for number in numbers)
+
+
+def _profiles(*numbers: int) -> tuple[UserProfile, ...]:
+    return tuple(replace(DEFAULT_PROFILES[0], number=number, name=f"PROFILE {number}") for number in numbers)
+
+
+# Profile 000 is always listed, as the all-zero record: "00" schedules, and each zero door byte is device 001 [F].
+_PROFILE_ZERO = replace(
+    DEFAULT_PROFILES[0],
+    number=0,
+    name="",
+    arm_disarm_areas=(),
+    access_areas=(),
+    menu_options=(0, 0, 0, 0),
+    schedules=(0,) * 8,
+    private_doors=(1, 1, 1, 1),
+)
+
+
+def _reads(method: str, expected: tuple[object, ...]) -> Read:
+    """A read that calls ``panel.<method>()`` and expects exactly ``expected``."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        assert await getattr(panel, method)() == list(expected)
+
+    return read
+
+
+async def _has_test_user(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """The dedicated test user decodes to its programmed code and PIN (bench item 5; values never printed)."""
+    if fake is None:
+        number = int(os.environ["PYDMP_BENCH_TEST_USER"])
+        code, pin = os.environ["PYDMP_BENCH_TEST_USER_CODE"], os.environ["PYDMP_BENCH_TEST_USER_PIN"]
+    else:
+        number, code, pin = TEST_USER.number, TEST_USER.code, TEST_USER.pin
+    found = {user.number: (user.code, user.pin) for user in await panel.get_user_codes()}.get(number)
+    matches = found == (code, pin)
+    assert matches, "the test user is missing or decodes to other values"
+
+
+# ?P=0000 scripted: one good row, then a row whose secret block is not hex (counted, number 5 still advances).
+_SKIP_PAGE = (
+    "*P=" + render_user_row(TEST_USER, level=213, account=1, key="ABCD1234") + "\x1e0005" + "Z" * 49 + "\x1e----"
+)
+
+
+async def _users_raise_invalid(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError):
+        await panel.get_user_codes()
+
+
+def _user_page(number: int) -> str:
+    """A scripted ``*P=`` page holding only user ``number`` (the test user's fields)."""
+    return "*P=" + render_user_row(replace(TEST_USER, number=number), level=213, account=1, key="ABCD1234") + "\x1e----"
 
 
 def _as_dict(
@@ -176,6 +244,8 @@ class ScanCase:
     inventory: Inventory | None = None  # refresh() and get_inventory() run concurrently
     delay: tuple[str, float] | None = None  # the fake answers requests with this prefix late
     timeout: float = 2.0  # the panel's (session default) reply timeout
+    read: Read | None = None  # instead of refresh(): reads and asserts its own result
+    warning: str | None = None  # the one WARNING the run must log
     outputs_first: bool = False  # get_outputs() instead of refresh()
 
 
@@ -284,14 +354,23 @@ async def _check_get_outputs(panel: DMPPanel, case: ScanCase) -> None:
     assert all(panel.output(o.selector) is o for o in got)
 
 
-async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
-    """Run ``refresh()`` once (or the case's ``get_zones()``/``get_outputs()`` path) and check what it names."""
-    if case.zone_first is not None:
+async def _check_other_path(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> bool:
+    """Run the case's own ``read``, ``get_zones()`` or ``get_outputs()`` path, if it names one."""
+    if case.read is not None:
+        await case.read(panel, fake)
+    elif case.zone_first is not None:
         assert fake is not None
         await _check_get_zones(panel, fake, case, case.zone_first)
-        return
-    if case.outputs_first:
+    elif case.outputs_first:
         await _check_get_outputs(panel, case)
+    else:
+        return False
+    return True
+
+
+async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
+    """Run ``refresh()`` once (or the case's own read path) and check what the case names."""
+    if await _check_other_path(panel, fake, case):
         return
     if case.error is not None:
         with pytest.raises(case.error, match=case.match):
@@ -522,10 +601,58 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),
+        _scan(
+            "users-pages (?P=<NNNN>: ?P=<last+1> until a page has no row; ---- is fill)",
+            ScanCase(
+                Scenario(users=_users(1, 2, 3, 10)),
+                read=_reads("get_user_codes", _users(1, 2, 3, 10)),
+                sent={"?P=": ("?P=0000", "?P=0003", "?P=0011")},
+            ),
+        ),
+        _scan(
+            "users-bound-9999 (?P=<NNNN>: last = 9999 ends the loop; ?P=10000 is never sent)",
+            ScanCase(
+                Scenario(users=_users(9998, 9999)),
+                read=_reads("get_user_codes", _users(9998, 9999)),
+                sent={"?P=": ("?P=0000",)},
+            ),
+        ),
+        _scan(
+            "profiles-bound-100 (?U<NNN>: profile 000 always listed; profile 100 read; last >= 100 ends the loop)",
+            ScanCase(
+                Scenario(profiles=_profiles(1, 99, 100)),
+                read=_reads("get_user_profiles", (_PROFILE_ZERO, *_profiles(1, 99, 100))),
+                sent={"?U": ("?U000", "?U002")},
+            ),
+        ),
+        _scan(
+            "users-skip-logged (a malformed row is skipped and counted in one WARNING without row text)",
+            ScanCase(
+                Scenario(),
+                read=_reads("get_user_codes", (TEST_USER,)),
+                sent={"?P=": ("?P=0000", "?P=0006")},
+                scripts=(("?P=0000", _SKIP_PAGE),),
+                warning="*P= scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "users-pager-backwards (?P=<NNNN>: a page whose last row is before its start raises, never loops)",
+            ScanCase(
+                Scenario(),
+                read=_users_raise_invalid,
+                sent={"?P=": ("?P=0000", "?P=0006")},
+                scripts=(("?P=0000", _user_page(5)), ("?P=0006", _user_page(1))),
+            ),
+        ),
+        _scan(
+            "users-bench-test-user (bench item 5: the dedicated test user decodes to its programmed code and PIN)",
+            ScanCase(Scenario(), read=_has_test_user),
+            pytest.mark.bench,
+        ),
     ],
     indirect=["panel_target"],
 )
-async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
+async def test_panel_scan(caplog: pytest.LogCaptureFixture, panel_target: PanelTarget, case: ScanCase) -> None:
     fake = panel_target.fake
     for prefix, reply in case.scripts:
         assert fake is not None
@@ -542,6 +669,11 @@ async def test_panel_scan(panel_target: PanelTarget, case: ScanCase) -> None:
     if fake is not None:
         sent = [body.decode() for body in _bodies(fake)]
         assert {root: tuple(body for body in sent if body.startswith(root)) for root in case.sent} == case.sent
+
+    if case.warning is not None:
+        warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+        assert warnings == [case.warning]
+        assert "ZZZZ" not in caplog.text  # no row text reaches the log
 
 
 def _mixed_cursor_scan(session: Session) -> AsyncIterator[object]:
@@ -686,8 +818,7 @@ async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: D
 
 
 # Every public coroutine of DMPPanel that talks to the panel, with call arguments. The others need no
-# connection: connect, disconnect and stop_keepalive manage it; get_output creates a handle locally;
-# check_code answers from its cache and reads a failed refresh as "not found".
+# connection: connect, disconnect and stop_keepalive manage it; get_output creates a handle locally.
 _IO_METHODS: dict[str, tuple[object, ...]] = {
     "refresh": (),
     "update_status": (),
@@ -708,6 +839,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "sensor_reset": (),
     "get_user_codes": (),
     "get_user_profiles": (),
+    "check_code": ("1234",),  # an empty cache is read first
 }
 _LOCAL_METHODS = frozenset(
     {
@@ -715,7 +847,6 @@ _LOCAL_METHODS = frozenset(
         "disconnect",
         "stop_keepalive",
         "get_output",
-        "check_code",
     }
 )
 

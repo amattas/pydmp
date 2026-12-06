@@ -5,9 +5,9 @@ import contextlib
 import logging
 import threading
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, ClassVar, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Final, Self, cast
 
-from ..crypto import DMPCrypto
+from ..crypto import key_term
 from ..entities import CommandSender, EntityRegistry
 from ..exceptions import (
     DMPCommandError,
@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from ..model.snapshot import PanelSnapshot
 
 _LOGGER = logging.getLogger(__name__)
+
+_LAST_ACCOUNT: Final = 99999
 
 type DisconnectCallback = Callable[[Exception], Awaitable[None] | None]
 """Called with the keep-alive error after the panel has been disconnected."""
@@ -84,7 +86,9 @@ class _PanelCore:
         self.port = port
         self.timeout = timeout
         self._session: Session | None = None
-        self._crypto: DMPCrypto | None = None
+        # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
+        self._account_number = 0
+        self._key_term: int | None = None
         self._active_key: tuple[str, int, str] | None = None
         self._login_account: str | None = None  # the last successful login's; kept across disconnects
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
@@ -147,10 +151,11 @@ class _PanelCore:
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session, crypto = Session(account=account), _credentials(account, remote_key)
+        session, (account_number, term) = Session(account=account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
-        self._last_snapshot = self._identity = None
+        self._identity = None
+        self._reset_connection_state()
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
@@ -158,18 +163,17 @@ class _PanelCore:
             await session.login(remote_key)
             identity = await _load_identity(session)
         except BaseException:
-            # Any failed login closes the socket and releases the guard (unless a newer connection holds
-            # them), so connect() can be retried.
+            # A failed login closes the socket and frees the guard (unless a newer connection holds them): retryable.
             if self._session is session:
                 self._session = None
                 self._release()
             await session.close()
             raise
-        if self._session is not session:  # disconnect() (or a newer connect()) ran meanwhile
+        if self._session is not session:  # disconnect() (or a newer connect()) ran meanwhile: install nothing
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
-        self._identity, self._crypto = identity, crypto
-        self._login_account = account
+        self._identity, self._login_account = identity, account
+        self._account_number, self._key_term = account_number, term  # the ?P= seed inputs, never the key
         _LOGGER.info("Panel connected")
 
     def _claim(self, key: tuple[str, int, str]) -> None:
@@ -191,6 +195,16 @@ class _PanelCore:
                 self._active.discard(self._active_key)
             self._active.add(key)
             self._active_key = key
+
+    def _reset_connection_state(self) -> None:
+        """Forget what belongs to one connection: the ``?P=`` seed term and the last snapshot.
+
+        Called by ``connect()`` before the new session is installed and whenever the session is detached
+        (``disconnect()`` or a lost keep-alive), so nothing read or derived on one connection is used on the next.
+        Mixins that keep such state extend it.
+        """
+        self._key_term = None
+        self._last_snapshot = None
 
     def _release(self) -> None:
         with self._active_lock:
@@ -215,8 +229,8 @@ class _PanelCore:
 
     def _detach(self) -> None:
         """Forget the session and release the guard; its ``!V0`` and close run on the teardown task."""
-        session, self._session, self._crypto = self._session, None, None
-        self._last_snapshot = None
+        session, self._session = self._session, None
+        self._reset_connection_state()
         self._release()
         if session is not None:
             _LOGGER.info("Disconnecting from panel")
@@ -291,17 +305,20 @@ class _PanelCore:
         return session  # an expired session raises DMPSessionExpiredError from its request, sending nothing
 
 
-def _credentials(account: str, remote_key: str) -> DMPCrypto:
-    """Validate the login before any I/O and return the user-code de-obfuscation key.
+def _credentials(account: str, remote_key: str) -> tuple[int, int]:
+    """Validate the login before any I/O and return the ``?P=`` seed inputs: account number and key term.
 
     Raises:
         DMPInvalidParameterError: If the account is not 1-99999 or the key cannot form a ``!V2`` body.
     """
-    registry.LOGIN.build(key=remote_key)
+    key8 = registry.LOGIN.build(key=remote_key).body[len("!V2") :]
     try:
-        return DMPCrypto(int(account), remote_key)
+        number = int(account)
     except ValueError:
-        raise DMPInvalidParameterError("account must be 1-99999") from None
+        number = 0
+    if not 1 <= number <= _LAST_ACCOUNT:
+        raise DMPInvalidParameterError("account must be 1-99999")
+    return number, key_term(key8)
 
 
 async def _close(session: Session) -> None:

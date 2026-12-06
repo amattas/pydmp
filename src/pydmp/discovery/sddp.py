@@ -4,6 +4,7 @@ Pure: no I/O, no clock and no logging; every function takes the untrusted datagr
 instead of raising.
 """
 
+import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Final, final
@@ -20,6 +21,15 @@ MAX_AGE_CAP: Final = 1800
 """Longest ``Max-Age`` honoured, in seconds."""
 MAX_PANELS: Final = 64
 """Most panels tracked at once."""
+
+NOTIFY_ALIVE: Final = "NOTIFY ALIVE SDDP/1.0"
+"""Start line of an advertisement."""
+SEARCH_OK: Final = "SDDP/1.0 200 OK"
+"""Start line of a search reply."""
+_START_LINES: Final = frozenset({NOTIFY_ALIVE, SEARCH_OK})
+_TYPE_PREFIX: Final = "dmp:security"
+_MAC_DIGITS: Final = 12
+_HEX: Final = frozenset("0123456789abcdef")
 
 
 @final
@@ -57,22 +67,67 @@ class DiscoveredPanel:
     max_age: int
     last_seen: float = field(compare=False)
 
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a discovery carries no secret.
+
+        Returns:
+            The fields.
+        """
+        del include_secrets
+        return {
+            "host": self.host,
+            "mac": self.mac,
+            "model": self.model,
+            "sddp_type": self.sddp_type,
+            "max_age": self.max_age,
+            "last_seen": self.last_seen,
+        }
+
 
 def parse_sddp(datagram: bytes) -> SddpMessage | None:
-    """Parse one SDDP datagram.
+    """Parse one SDDP datagram: CRLF or LF line ends, any header-name case, quoted or bare values.
 
     Args:
         datagram: The untrusted datagram.
 
     Returns:
-        The message, or ``None`` for anything that is not a well-formed ``NOTIFY ALIVE`` or ``200 OK``.
+        The message, or ``None`` for anything that is not a well-formed ``NOTIFY ALIVE`` or ``200 OK``
+        (over :data:`MAX_DATAGRAM` bytes, not ASCII, another start line, or a header line without ``:``).
     """
-    del datagram
-    return None
+    if len(datagram) > MAX_DATAGRAM:
+        return None
+    try:
+        text = datagram.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    start, *lines = (line.removesuffix("\r") for line in text.split("\n"))
+    if start not in _START_LINES:
+        return None
+    headers = _headers(lines)
+    return None if headers is None else SddpMessage(start_line=start, headers=headers)
+
+
+def _headers(lines: list[str]) -> dict[str, str] | None:
+    """Collect ``Name: value`` lines (blank lines skipped); ``None`` when one has no colon."""
+    headers: dict[str, str] = {}
+    for line in filter(None, lines):
+        name, colon, value = line.partition(":")
+        if not colon:
+            return None
+        value = value.strip()
+        quoted = len(value) > 1 and value[0] == value[-1] == '"'
+        headers.setdefault(name.strip().lower(), value[1:-1] if quoted else value)
+    return headers
 
 
 def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> DiscoveredPanel | None:
     """Map a parsed message to the DMP panel it announces.
+
+    The model and MAC come from ``Host`` (``<prefix>-<12 hex MAC>``), never from ``Type`` (which model a
+    ``Type`` names is **[bench]**). ``host`` is ``source``: a ``From`` header must agree with it.
 
     Args:
         msg: The parsed message.
@@ -80,7 +135,52 @@ def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> Disc
         seen_at: When it arrived (monotonic seconds).
 
     Returns:
-        The panel, or ``None`` when the message is not a DMP security panel's.
+        The panel, or ``None`` when the message is not a DMP security panel's, its ``Host`` is malformed,
+        or its ``From`` disagrees with ``source``.
     """
-    del msg, source, seen_at
-    return None
+    headers = msg.headers
+    sddp_type = headers.get("type", "")
+    kind = sddp_type.lower()
+    if headers.get("manufacturer", "").upper() != "DMP" or not (
+        kind == _TYPE_PREFIX or kind.startswith(_TYPE_PREFIX + ":")
+    ):
+        return None
+    host = _split_host(headers.get("host", ""))
+    if host is None or not _from_matches(headers.get("from"), source):
+        return None
+    model, mac = host
+    return DiscoveredPanel(
+        host=source,
+        mac=mac,
+        model=model,
+        sddp_type=sddp_type,
+        max_age=_max_age(headers.get("max-age")),
+        last_seen=seen_at,
+    )
+
+
+def _split_host(value: str) -> tuple[str, str] | None:
+    """Split ``xr150-<12 hex>`` into the upper-cased model and the lower-cased MAC."""
+    prefix, dash, mac = value.rpartition("-")
+    mac = mac.lower()
+    if not dash or not prefix.isalnum() or len(mac) != _MAC_DIGITS or not set(mac) <= _HEX:
+        return None
+    return prefix.upper(), mac
+
+
+def _from_matches(value: str | None, source: str) -> bool:
+    """Whether ``From`` (``<ip>:1902``) is absent or names ``source``."""
+    if value is None:
+        return True
+    address = value.rpartition(":")[0] or value
+    try:
+        return ipaddress.ip_address(address) == ipaddress.ip_address(source)
+    except ValueError:
+        return False
+
+
+def _max_age(value: str | None) -> int:
+    """``Max-Age`` clamped to ``1..MAX_AGE_CAP``; :data:`DEFAULT_MAX_AGE` when absent or not a number."""
+    if value is None or not value.isdecimal():
+        return DEFAULT_MAX_AGE
+    return min(max(int(value), 1), MAX_AGE_CAP)

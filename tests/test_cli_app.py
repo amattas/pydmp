@@ -52,6 +52,10 @@ _PANEL_COMMANDS = [
     ("keypad-message", ["1", "hi"]),
     ("get-clock", []),
     ("set-clock", ["--time", "2026-12-06T00:05:09"]),
+    ("program", ["zones"]),
+    ("program", ["areas"]),
+    ("program", ["outputs"]),
+    ("program", ["devices"]),
 ]
 
 

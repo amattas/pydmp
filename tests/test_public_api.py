@@ -472,7 +472,7 @@ SIGNATURE_TYPE_EXEMPT: Final = {
     "pydmp.panel.events.EventSource": "structural Protocol for attach_status_server; callers pass a DMPStatusServer",
     "pydmp.entities.sender.CommandSender": "structural Protocol for the entity constructors; callers pass a DMPPanel",
     "pydmp.events.model.EventCallback": "alias of a callback signature; callers pass a function",
-    "pydmp.events.model.MessageCallback": "alias of the deprecated register_callback signature; callers pass a function",
+    "pydmp.events.model.MessageCallback": "alias of the register_callback signature; callers pass a function",
     "pydmp.panel.core.DisconnectCallback": "alias of the on_disconnect signature; callers pass a function",
     "pydmp.session.supervisor.AvailabilityCallback": "alias of the availability signature; callers pass a function",
     "pydmp.wire.fields.Field": "structural Protocol inside CommandSpec; callers build requests with CommandSpec.build",

@@ -148,7 +148,8 @@ layout pydmp knows.
 
 New in 2.0: panel discovery: `pydmp.discover()`, `discover_sync()`, `SddpListener` and `DiscoveredPanel` find
 Ethernet-connected panels on the local network over SDDP; match a result to a configured panel with
-`DiscoveredPanel.mac == panel.identity.mac`. Iterating an `SddpListener` yields
+`DiscoveredPanel.mac == panel.identity.mac`. A `DiscoveredPanel` is hashable and equal to another when `host`,
+`mac`, `model` and `sddp_type` are (`max_age` and `last_seen` are left out). Iterating an `SddpListener` yields
 `pydmp.discovery.DiscoveryChange` values (`kind`, `panel`) whose `kind` is a `pydmp.discovery.ChangeKind`
 (`JOINED`, `CHANGED`, `EXPIRED`); `listener.address` is the bound address and `pydmp.discovery.SDDP_GROUP` /
 `SDDP_PORT` are the multicast group and port. Socket failures raise the new `DMPDiscoveryError` (a `DMPError`

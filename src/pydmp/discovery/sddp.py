@@ -47,7 +47,10 @@ class SddpMessage:
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DiscoveredPanel:
-    """A DMP panel found over SDDP; hashable, and equal when every field but ``last_seen`` is.
+    """A DMP panel found over SDDP; hashable, and equal when ``host``, ``mac``, ``model`` and ``sddp_type`` are.
+
+    ``max_age`` and ``last_seen`` are left out of equality and hashing, as the listener leaves them out of
+    ``CHANGED``: a re-announcement with a new ``Max-Age`` is the same panel, refreshed.
 
     Attributes:
         host: The IP address the datagram came from.
@@ -62,7 +65,7 @@ class DiscoveredPanel:
     mac: str
     model: str
     sddp_type: str
-    max_age: int
+    max_age: int = field(compare=False)
     last_seen: float = field(compare=False)
 
     def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:

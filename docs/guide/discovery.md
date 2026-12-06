@@ -86,11 +86,12 @@ blocking code uses `discover_sync()`.
 | `mac` | The MAC from `Host`, 12 lowercase hex digits |
 | `model` | The `Host` prefix, upper-cased, for example `XR150` |
 | `sddp_type` | The `Type` value as sent, for example `dmp:security:XR150` |
-| `max_age` | Seconds the announcement stays valid (1 to 1800) |
+| `max_age` | Seconds the announcement stays valid (1 to 1800; not part of equality or hashing) |
 | `last_seen` | When it was last seen, on the listener's monotonic clock (not part of equality or hashing) |
 
-`DiscoveredPanel` is frozen and hashable. `mac` is the same MAC the panel reports through `?ZX1`, so a
-discovery matches a configured panel by `DiscoveredPanel.mac == panel.identity.mac`.
+`DiscoveredPanel` is frozen and hashable; two discoveries are equal when `host`, `mac`, `model` and
+`sddp_type` are, the rule by which the listener reports `CHANGED`. `mac` is the same MAC the panel reports
+through `?ZX1`, so a discovery matches a configured panel by `DiscoveredPanel.mac == panel.identity.mac`.
 
 `DiscoveredPanel.model` comes from the SDDP `Host` prefix (for example `XR150`), and `PanelIdentity.model` is
 the `? ` token (for example `X150`); they are different strings for the same panel. Match panels by `mac` only.

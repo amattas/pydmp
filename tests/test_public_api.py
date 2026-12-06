@@ -106,13 +106,13 @@ _LAN_ADDRESS: Final = "192.168.1.10"
 _SDDP_TARGET: Final = ("239.255.255.250", 1902)
 
 
-def _discovered_panel(*, last_seen: float) -> object:
+def _discovered_panel(*, last_seen: float, max_age: int = 90) -> object:
     return importlib.import_module("pydmp").DiscoveredPanel(
         host="192.168.1.50",
         mac="000b9402c5a9",
         model="XR150",
         sddp_type="dmp:security:XR150",
-        max_age=90,
+        max_age=max_age,
         last_seen=last_seen,
     )
 
@@ -127,9 +127,12 @@ def _address_is_a_property(listener: object) -> bool:
     return isinstance(inspect.getattr_static(type(listener), "address"), property)
 
 
-def _hashable_without_last_seen(panel: object) -> bool:
-    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` says."""
-    later = _discovered_panel(last_seen=2.0)
+def _hashable_without_refresh_fields(panel: object) -> bool:
+    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` and ``max_age`` say.
+
+    The same rule as the listener's: a new ``Max-Age`` alone is a refresh, never ``CHANGED``.
+    """
+    later = _discovered_panel(last_seen=2.0, max_age=60)
     return panel == later and hash(panel) == hash(later)
 
 
@@ -402,7 +405,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         calls=(_call("to_dict"),),
         attrs=("host", "mac", "model", "sddp_type", "max_age", "last_seen"),
         values=(("mac", "000b9402c5a9"), ("model", "XR150")),
-        holds=(_hashable_without_last_seen,),
+        holds=(_hashable_without_refresh_fields,),
     ),
     ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
     ApiRow("pydmp:Clock"),

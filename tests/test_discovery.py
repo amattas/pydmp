@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import itertools
 import logging
 import re
@@ -138,7 +139,9 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
     ],
 )
 def test_parse_sddp(datagram: bytes, expected: DiscoveredPanel | None) -> None:
-    assert _discovered(datagram) == expected
+    found = _discovered(datagram)
+    # Every field, max_age included: equality leaves it out.
+    assert (found and dataclasses.astuple(found)) == (expected and dataclasses.astuple(expected))
 
 
 LOOPBACK = "127.0.0.1"

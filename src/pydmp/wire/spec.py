@@ -4,7 +4,7 @@ A :class:`CommandSpec` describes one command pydmp may send; :meth:`CommandSpec.
 obtain a :class:`Request`, whose ``body`` is rendered by the spec's field validators.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Final, final
@@ -49,6 +49,9 @@ class CommandSpec:
             ``SessionClosed``, which may answer any command).
         reply_codes: The ``Ack`` codes or ``Data`` roots that answer it; another code or root is a
             reply to a different request (``+X`` answering ``!C`` is a desync).
+        check: Cross-field validator run on the rendered fields after each passed its own check; it
+            raises ``DMPInvalidParameterError`` (``"<field>: <constraint>"``) for a combination the panel
+            would accept but mis-apply.
     """
 
     name: str
@@ -60,6 +63,7 @@ class CommandSpec:
     timeout: float | None = None
     expects: frozenset[type[Reply]] = frozenset()
     reply_codes: frozenset[str] = frozenset()
+    check: Callable[[Mapping[str, str]], None] | None = None
 
     def build(self, **values: object) -> "Request":
         """Validate ``values`` and build the request.
@@ -82,12 +86,12 @@ class CommandSpec:
             raise DMPInvalidParameterError(f"{self.name}: missing {', '.join(missing)}")
         if unknown := sorted(set(values) - set(names)):
             raise DMPInvalidParameterError(f"{self.name}: unknown {', '.join(unknown)}")
-        rendered = {}
-        for f in self.fields:
-            try:
-                rendered[f.name] = f.render(values[f.name])
-            except DMPInvalidParameterError as exc:
-                raise DMPInvalidParameterError(f"{self.name}.{exc}") from exc
+        try:
+            rendered = {f.name: f.render(values[f.name]) for f in self.fields}
+            if self.check is not None:
+                self.check(rendered)
+        except DMPInvalidParameterError as exc:
+            raise DMPInvalidParameterError(f"{self.name}.{exc}") from exc
         return self.template.format_map(rendered)
 
 

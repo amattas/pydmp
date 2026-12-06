@@ -241,11 +241,7 @@ def test_publish_deploys_release_aliases_with_alias_updates(
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: True)
     monkeypatch.setattr(publish_versioned_docs, "_reset_publish_branch", lambda _: None)
     monkeypatch.setattr(publish_versioned_docs, "generate_api_reference", lambda _: None)
-    monkeypatch.setattr(
-        publish_versioned_docs,
-        "prepare_release",
-        lambda _release, path: path / "z.toml",
-    )
+    monkeypatch.setattr(publish_versioned_docs, "prepare_release", lambda _release, path: path / "z.toml")
     monkeypatch.setattr(publish_versioned_docs, "_mike", mike)
 
     publish_versioned_docs.publish("docs-version-test", "origin", push=False)

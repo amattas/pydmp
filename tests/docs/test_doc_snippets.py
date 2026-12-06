@@ -22,15 +22,8 @@ from pydmp._compat import iter_deprecated
 from tests.test_public_api import IMPORT_POINTS, _exported
 
 ROOT: Final = Path(__file__).resolve().parents[2]
-DOCS: Final = (
-    ROOT / "README.md",
-    ROOT / "docs" / "index.md",
-    *sorted((ROOT / "docs" / "guide").glob("*.md")),
-)
-FENCE: Final = re.compile(
-    r"^(?P<indent>[ \t]*)```python(?P<info>[^\n]*)\n(?P<body>.*?)^(?P=indent)```",
-    re.M | re.S,
-)
+DOCS: Final = (ROOT / "README.md", ROOT / "docs" / "index.md", *sorted((ROOT / "docs" / "guide").glob("*.md")))
+FENCE: Final = re.compile(r"^(?P<indent>[ \t]*)```python(?P<info>[^\n]*)\n(?P<body>.*?)^(?P=indent)```", re.M | re.S)
 # Public import points for examples: the signature-type points plus the documented test double.
 EXAMPLE_POINTS: Final = (*IMPORT_POINTS, "pydmp.testing")
 
@@ -79,26 +72,16 @@ def _call_problems(node: ast.Call, modules: set[str]) -> list[str]:
 
 
 def _fence_problems(source: str) -> list[str]:
-    tree = compile(
-        source,
-        "<fence>",
-        "exec",
-        flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT,
-    )
-    modules: set[str] = set()
-    problems: list[str] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import | ast.ImportFrom):
-            problems += _import_problems(node, modules)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            problems += _call_problems(node, modules)
+    tree = compile(source, "<fence>", "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
+    nodes = list(ast.walk(tree))
+    modules: set[str] = set()  # filled by the imports, read by the calls
+    problems = [p for n in nodes if isinstance(n, ast.Import | ast.ImportFrom) for p in _import_problems(n, modules)]
+    problems += [p for n in nodes if isinstance(n, ast.Call) for p in _call_problems(n, modules)]
     return problems
 
 
 @pytest.mark.parametrize(
-    "path",
-    [pytest.param(path, id=path.relative_to(ROOT).as_posix()) for path in DOCS if _fences(path)],
+    "path", [pytest.param(path, id=path.relative_to(ROOT).as_posix()) for path in DOCS if _fences(path)]
 )
 def test_doc_python_fences_use_public_api(path: Path) -> None:
     problems = {f"fence {n}": found for n, fence in enumerate(_fences(path), 1) if (found := _fence_problems(fence))}

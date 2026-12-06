@@ -11,6 +11,7 @@ together with a ``docs/guide/migration.md`` entry.
 import importlib
 import inspect
 import pickle
+import pkgutil
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from typing import Final
 
 import pytest
 
+import pydmp
 from pydmp import Area, DMPPanel, S3Message, Zone, parse_s3_message
 from pydmp.const.events import DMPEventType
 from pydmp.exceptions import (
@@ -518,20 +520,14 @@ def _annotated_members(obj: object) -> typing.Iterator[tuple[str, object]]:
 
 def _resolution_namespace() -> dict[str, object]:
     """Names imported only under ``TYPE_CHECKING``, resolved from the one pydmp module that defines each."""
-    import pkgutil
-
-    import pydmp
-
-    found: dict[str, set[int]] = {}
-    namespace: dict[str, object] = {}
+    defined: dict[str, list[object]] = {}
     for info in pkgutil.walk_packages(pydmp.__path__, "pydmp."):
-        if ".cli" in info.name:
+        if ".cli" in info.name:  # the optional click extra; no public signature names a CLI type
             continue
         for name, value in vars(importlib.import_module(info.name)).items():
             if isinstance(value, type | typing.TypeAliasType) and value.__module__ == info.name:
-                found.setdefault(name, set()).add(id(value))
-                namespace[name] = value
-    return {name: value for name, value in namespace.items() if len(found[name]) == 1}
+                defined.setdefault(name, []).append(value)
+    return {name: values[0] for name, values in defined.items() if len(values) == 1}
 
 
 def _signature_types(annotated: object, namespace: dict[str, object]) -> typing.Iterator[Named]:

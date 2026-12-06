@@ -104,9 +104,7 @@ def _runtime_version() -> str:
             ) from exc
         if not isinstance(version, str):
             # One error type for every unreadable version, whatever the cause.
-            raise RuntimeError(  # noqa: TRY004
-                f"{pyproject} does not define a string project.version"
-            ) from None
+            raise RuntimeError(f"{pyproject} does not define a string project.version") from None  # noqa: TRY004
         return version
 
 

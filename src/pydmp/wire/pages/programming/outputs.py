@@ -3,9 +3,15 @@
 One 14-character fixed part on every firmware level: :data:`OUTPUT_LAYOUTS`.
 """
 
+from collections.abc import Mapping
 from typing import Final
 
+from ....model.programming import OutputProgramming
+from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, fixed_layout
+from ...replies import Data
+from ..scans import ScanPage
+from ._rows import convert, decode_page, number, raw
 
 OUTPUT_LAYOUTS: Final = LayoutTable(
     name="outputs",
@@ -25,3 +31,34 @@ OUTPUT_LAYOUTS: Final = LayoutTable(
     build=dict[str, str],
 )
 """``?Zi`` row layout (levels 600 and above use it too)."""
+
+
+def _output(fields: Mapping[str, str]) -> OutputProgramming:
+    return OutputProgramming(
+        number=convert(fields, "Zi", "number", number),
+        name=fields["name"],
+        serial=fields["serial_num"],
+        fields=raw(fields),
+    )
+
+
+def decode_output_page(payload: str, *, level: FirmwareLevel) -> ScanPage[OutputProgramming]:
+    """Decode one ``*Zi`` reply: rows from the requested output, then a ``-`` fill.
+
+    The page has no end signal (the walk stops when a re-sent page brings no new output, docs/protocol.md
+    "``?Zi<NNN>`` outputs", inferred), so ``end`` is always false.
+
+    Args:
+        payload: The ``*Zi`` reply after its root.
+        level: The panel's firmware level, which selects the layout.
+
+    Returns:
+        The page; a malformed row (short, non-digit number) is counted in ``skipped``.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the page does not end in a ``-`` fill, or it has rows and none starts with
+            a number.
+    """
+    page = decode_page(Data("Zi", payload), "Zi", level=level, layouts=OUTPUT_LAYOUTS, build=_output)
+    return ScanPage(page.records, end=False, skipped=page.skipped)

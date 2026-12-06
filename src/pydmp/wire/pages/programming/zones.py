@@ -3,9 +3,14 @@
 Fixed width 82 (firmware < 109), 83, 85, 86, 87, 88, then 98 (213 and later): :data:`ZONE_LAYOUTS`.
 """
 
+from collections.abc import Mapping
 from typing import Final
 
-from ...layouts import LayoutTable, fixed_layout
+from ....model.programming import ZoneProgramming, ZoneType
+from ....model.snapshot import FirmwareLevel
+from ...layouts import LayoutTable, NumberedPage, fixed_layout
+from ...replies import Data
+from ._rows import areas, convert, decode_page, flag, number, raw
 
 _STOP: Final = 600
 _OUTPUT_ACTION: Final = (("act_msg", 1), ("out_num", 3), ("out_act", 1))
@@ -64,3 +69,37 @@ ZONE_LAYOUTS: Final = LayoutTable(
     build=dict[str, str],
 )
 """``?ZL``/``?Zl`` row layouts by firmware level (Remote Link's ranges; levels 600 and above use the newest)."""
+
+_ROOTS: Final = ("ZL", "Zl")
+
+
+def _zone(fields: Mapping[str, str]) -> ZoneProgramming:
+    return ZoneProgramming(
+        number=convert(fields, "ZL", "number", number),
+        name=fields["name"],
+        zone_type=convert(fields, "ZL", "type", ZoneType),
+        area=convert(fields, "ZL", "area_list", number),
+        armed_areas=convert(fields, "ZL", "armd_areas", areas),
+        wireless=flag(fields["wireless"]),
+        wireless_serial=fields["serial_no"],
+        fields=raw(fields),
+    )
+
+
+def decode_zone_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[ZoneProgramming]:
+    """Decode one ``*ZL`` (one zone) or ``*Zl`` (up to 2 zones, then ``---``) reply.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout (once per page).
+
+    Returns:
+        The page; a malformed row (short, non-digit number or area, unknown type code, bad area mask) is
+        counted in ``skipped`` and its number still sets ``last_number``.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``*ZL``/``*Zl`` page ending in a ``-`` fill.
+    """
+    root = data.root if data.root in _ROOTS else _ROOTS[-1]
+    return decode_page(data, root, level=level, layouts=ZONE_LAYOUTS, build=_zone)

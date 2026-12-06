@@ -4,9 +4,14 @@ Fixed width 23 (firmware 100-180), 24, 24, 27, then 28 (202 and later): :data:`A
 the two-man-rule flag below 182 and the dual-authority letter from 182.
 """
 
+from collections.abc import Mapping
 from typing import Final
 
-from ...layouts import LayoutTable, fixed_layout
+from ....model.programming import AreaProgramming, BadZones, DualAuthority
+from ....model.snapshot import FirmwareLevel
+from ...layouts import LayoutTable, NumberedPage, fixed_layout
+from ...replies import Data
+from ._rows import convert, decode_page, number, raw
 
 _STOP: Final = 600
 _HEAD: Final = (
@@ -36,3 +41,37 @@ AREA_LAYOUTS: Final = LayoutTable(
     build=dict[str, str],
 )
 """``?Za`` row layouts by firmware level (none below 100; levels 600 and above use the newest)."""
+
+
+def _dual_authority(fields: Mapping[str, str]) -> DualAuthority | None:
+    return convert(fields, "Za", "dual_auth", DualAuthority) if "dual_auth" in fields else None
+
+
+def _area(fields: Mapping[str, str]) -> AreaProgramming:
+    return AreaProgramming(
+        number=convert(fields, "Za", "number", number),
+        name=fields["name"],
+        account=fields["acct_num"],
+        bad_zones=convert(fields, "Za", "bad_zn", BadZones),
+        dual_authority=_dual_authority(fields),
+        late_arm_delay=convert(fields, "Za", "latearmdly", number),
+        fields=raw(fields),
+    )
+
+
+def decode_area_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[AreaProgramming]:
+    """Decode one ``*Za`` reply: up to 6 areas, then ``--``.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout (once per page).
+
+    Returns:
+        The page; a malformed row (short, non-digit number or delay, unknown bad-zones or dual-authority
+        letter) is counted in ``skipped`` and its number still sets ``last_number``.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If ``level`` is below 100 (no ``?Za`` layout).
+        DMPInvalidResponseError: If the reply is not a ``*Za`` page ending in a ``-`` fill.
+    """
+    return decode_page(data, "Za", level=level, layouts=AREA_LAYOUTS, build=_area)

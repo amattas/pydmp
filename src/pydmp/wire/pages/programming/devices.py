@@ -3,9 +3,14 @@
 Fixed width 50 (firmware < 202), 51, then 52 (211 and later): :data:`DEVICE_LAYOUTS`.
 """
 
+from collections.abc import Mapping
 from typing import Final
 
-from ...layouts import LayoutTable, fixed_layout
+from ....model.programming import DeviceProgramming
+from ....model.snapshot import FirmwareLevel
+from ...layouts import LayoutTable, NumberedPage, fixed_layout
+from ...replies import Data
+from ._rows import areas, convert, decode_page, number, raw
 
 _STOP: Final = 600
 _BASE: Final = (
@@ -41,3 +46,32 @@ DEVICE_LAYOUTS: Final = LayoutTable(
     build=dict[str, str],
 )
 """``?ZF`` row layouts by firmware level (levels 600 and above use the newest)."""
+
+
+def _device(fields: Mapping[str, str]) -> DeviceProgramming:
+    return DeviceProgramming(
+        number=convert(fields, "ZF", "number", number),
+        name=fields["name"],
+        access_areas=convert(fields, "ZF", "acc_areas", areas),
+        egress_areas=convert(fields, "ZF", "egr_areas", areas),
+        serial=fields["serial_num"],
+        fields=raw(fields),
+    )
+
+
+def decode_device_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[DeviceProgramming]:
+    """Decode one ``*ZF`` reply: up to 4 devices, then ``--``.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout (once per page).
+
+    Returns:
+        The page; a malformed row (short, non-digit number, bad area mask) is counted in ``skipped`` and its
+        number still sets ``last_number``.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``*ZF`` page ending in a ``-`` fill.
+    """
+    return decode_page(data, "ZF", level=level, layouts=DEVICE_LAYOUTS, build=_device)

@@ -1,8 +1,21 @@
-"""Programming page rows (``?ZL``/``?Zl``, ``?Za``, ``?Zi``, ``?ZF``) by firmware level."""
+"""Programming page rows (``?ZL``/``?Zl``, ``?Za``, ``?Zi``, ``?ZF``) by firmware level.
 
-from .areas import AREA_LAYOUTS
-from .devices import DEVICE_LAYOUTS
-from .outputs import OUTPUT_LAYOUTS
-from .zones import ZONE_LAYOUTS
+docs/protocol.md "Programming pages ``?Z…``". Pure: the decoders never log, and a malformed row is counted
+in the page's ``skipped``, not raised.
+"""
 
-__all__ = ["AREA_LAYOUTS", "DEVICE_LAYOUTS", "OUTPUT_LAYOUTS", "ZONE_LAYOUTS"]
+from .areas import AREA_LAYOUTS, decode_area_page
+from .devices import DEVICE_LAYOUTS, decode_device_page
+from .outputs import OUTPUT_LAYOUTS, decode_output_page
+from .zones import ZONE_LAYOUTS, decode_zone_page
+
+__all__ = [
+    "AREA_LAYOUTS",
+    "DEVICE_LAYOUTS",
+    "OUTPUT_LAYOUTS",
+    "ZONE_LAYOUTS",
+    "decode_area_page",
+    "decode_device_page",
+    "decode_output_page",
+    "decode_zone_page",
+]

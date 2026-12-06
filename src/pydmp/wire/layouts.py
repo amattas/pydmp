@@ -192,32 +192,42 @@ class NumberedPage[T]:
     skipped: int = 0
 
 
-def decode_numbered_page[T](data: Data, root: str, *, number_width: int, decode: Callable[[str], T]) -> NumberedPage[T]:
-    """Split a ``*P=``/``*U`` page into rows and decode each (docs/protocol.md "User codes and profiles").
+def decode_numbered_page[T](
+    data: Data,
+    root: str,
+    *,
+    number_width: int,
+    decode: Callable[[str], T],
+    fill: str | None = _FILL,
+) -> NumberedPage[T]:
+    """Split a numbered page (``*P=``, ``*U``, ``*Z…``) into rows and decode each.
 
-    Every reply ends in the ``----`` fill, with or without rows; it never means "more". A row ``decode`` rejects
-    is counted in ``skipped``, and its clear number (the first ``number_width`` digits) still sets
-    ``last_number``, so the pager advances past it. Pure: nothing is logged.
+    The reply ends in its ``-`` fill, with or without rows; it never means "more" (docs/protocol.md "User codes
+    and profiles", "Programming pages"). A row ``decode`` rejects is counted in ``skipped``, and its clear number
+    (the first ``number_width`` digits) still sets ``last_number``, so the pager advances past it. Pure:
+    nothing is logged.
 
     Args:
         data: The reply.
-        root: The data root the reply must carry (``"P="`` or ``"U"``).
+        root: The data root the reply must carry (e.g. ``"P="``, ``"U"``, ``"Za"``).
         number_width: Width of the clear number that starts every row.
         decode: Decodes one row (without its ``0x1E``); raises ``DMPInvalidResponseError`` when malformed.
+        fill: The exact fill after the last row (``----`` by default); ``None`` accepts any run of ``-``,
+            including none.
 
     Returns:
         The page.
 
     Raises:
-        DMPInvalidResponseError: If the root differs, the page does not end in ``----``, or it has rows and none
-            starts with a number.
+        DMPInvalidResponseError: If the root differs, the page does not end in its fill, or it has rows and
+            none starts with a number.
         DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
     """
     if data.root != root:
         raise DMPInvalidResponseError(f"*{root} page: a reply with another root")
     *rows, tail = data.payload.split(_RECORD_END)
-    if tail != _FILL:
-        raise DMPInvalidResponseError(f"*{root} page without its {_FILL} fill")
+    if (tail != fill) if fill is not None else bool(tail.strip("-")):
+        raise DMPInvalidResponseError(f"*{root} page without its {fill or '-'} fill")
     records: list[T] = []
     last: int | None = None
     for row in rows:

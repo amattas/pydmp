@@ -288,6 +288,11 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
             id="?P=<NNNN> layout: a 10-digit code below firmware 103",
         ),
         pytest.param(
+            lambda: Scenario(users=(replace(TEST_USER, code="12F"),)),
+            "fill digit F",
+            id="?P=<NNNN> obfuscation: unused code and PIN digits are F, so a value cannot end in F",
+        ),
+        pytest.param(
             lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], access_areas=(33,)),)),
             "areas must be 1-32",
             id="?U<NNN>: masks hold areas 1-32",

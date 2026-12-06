@@ -8,6 +8,7 @@ import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final, final
 
 SDDP_GROUP: Final = "239.255.255.250"
@@ -111,6 +112,61 @@ class DiscoveryChange:
 
     kind: ChangeKind
     panel: DiscoveredPanel
+
+
+class PanelTable:
+    """The panels announced so far, by MAC, with their ``Max-Age`` deadlines; pure (times are passed in)."""
+
+    def __init__(self) -> None:
+        """Create an empty table."""
+        self._panels: dict[str, DiscoveredPanel] = {}
+
+    @property
+    def panels(self) -> Mapping[str, DiscoveredPanel]:
+        """The tracked panels by MAC (a read-only live view)."""
+        return MappingProxyType(self._panels)
+
+    def __len__(self) -> int:
+        """Return the number of tracked panels."""
+        return len(self._panels)
+
+    def observe(self, panel: DiscoveredPanel) -> DiscoveryChange | None:
+        """Record an announcement.
+
+        Args:
+            panel: The announced panel.
+
+        Returns:
+            ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's fields differ, else ``None`` (a refresh:
+            only ``last_seen`` moves).
+        """
+        known = self._panels.get(panel.mac)
+        self._panels[panel.mac] = panel
+        if known is None:
+            return DiscoveryChange(ChangeKind.JOINED, panel)
+        return None if known == panel else DiscoveryChange(ChangeKind.CHANGED, panel)
+
+    def expire(self, now: float) -> list[DiscoveryChange]:
+        """Remove every panel whose deadline is at or before ``now``.
+
+        Args:
+            now: The current time on the clock ``last_seen`` uses.
+
+        Returns:
+            One ``EXPIRED`` change per removed panel.
+        """
+        gone = [panel for panel in self._panels.values() if _deadline(panel) <= now]
+        for panel in gone:
+            del self._panels[panel.mac]
+        return [DiscoveryChange(ChangeKind.EXPIRED, panel) for panel in gone]
+
+    def next_deadline(self) -> float | None:
+        """Return the earliest deadline, or ``None`` when the table is empty."""
+        return min(map(_deadline, self._panels.values()), default=None)
+
+
+def _deadline(panel: DiscoveredPanel) -> float:
+    return panel.last_seen + panel.max_age
 
 
 def parse_sddp(datagram: bytes) -> SddpMessage | None:

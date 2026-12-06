@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -75,13 +75,16 @@ class ManualClock:
         moved, self._moved = self._moved, asyncio.Event()
         moved.set()
 
-    async def sleep(self, seconds: float) -> None:
+    def sleep(self, seconds: float) -> Coroutine[object, object, None]:
+        # Not ``async def``: a gated deadline counts from the call, not from when the sleep task first runs.
         self.sleeps.append(seconds)
-        if self.gated:
-            deadline = self.now + seconds
-            while self.now < deadline:
-                await self._moved.wait()
-            return
+        return self._until(self.now + seconds) if self.gated else self._step(seconds)
+
+    async def _until(self, deadline: float) -> None:
+        while self.now < deadline:
+            await self._moved.wait()
+
+    async def _step(self, seconds: float) -> None:
         self.now += seconds
         await asyncio.sleep(0)
 

@@ -1,4 +1,4 @@
-"""SDDP discovery on the network (docs/protocol.md "Discovery (SDDP)"): active ``SEARCH``.
+"""SDDP discovery on the network (docs/protocol.md "Discovery (SDDP)"): active ``SEARCH``, passive listener.
 
 Datagrams are untrusted: they are never logged, only their sender, length and why one was dropped.
 """
@@ -13,14 +13,16 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Final, Self, final, override
 
 from ..exceptions import DMPDiscoveryError
-from ..session.keepalive import Clock
+from ..session.keepalive import Clock, MonotonicClock
 from .sddp import (
     MAX_PANELS,
+    NOTIFY_ALIVE,
     SDDP_GROUP,
     SDDP_PORT,
     SEARCH_OK,
     DiscoveredPanel,
     DiscoveryChange,
+    PanelTable,
     build_search,
     panel_from_message,
     parse_sddp,
@@ -32,6 +34,7 @@ MULTICAST_TTL: Final = 32
 """Multicast TTL of a ``SEARCH``, the panel's own."""
 _ANY: Final = "0.0.0.0"  # noqa: S104 - the wildcard compared against, not bound here  # nosec B104
 _RECEIVE_QUEUE: Final = 256
+_CHANGE_QUEUE: Final = 256
 
 type _Step = tuple[str, Callable[[socket.socket], object]]
 type _Datagram = tuple[bytes, str]
@@ -83,6 +86,23 @@ def _open_search_socket(bind: str) -> socket.socket:
         steps.append(iface)
     steps.append((f"bind {bind}", lambda s: s.bind((bind, 0))))
     return _open_socket("SDDP search", steps)
+
+
+def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socket:
+    if group is None:
+        return _open_socket("SDDP listener", [(f"bind {bind}:{port}", lambda s: s.bind((bind, port)))])
+    steps: list[_Step] = [("SO_REUSEADDR", lambda s: s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1))]
+    if hasattr(socket, "SO_REUSEPORT"):  # shares 1902 with a Control4 controller or a second listener
+        steps.append(("SO_REUSEPORT", lambda s: s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)))
+    steps.append((f"bind port {port}", lambda s: s.bind(("", port))))
+    membership = (
+        f"IP_ADD_MEMBERSHIP {group} on {bind}",
+        lambda s: s.setsockopt(
+            socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + socket.inet_aton(bind)
+        ),
+    )
+    steps.append(membership)
+    return _open_socket("SDDP listener", steps)
 
 
 async def _endpoint(sock: socket.socket) -> tuple[asyncio.DatagramTransport, _DatagramQueue]:
@@ -161,7 +181,17 @@ def _search_reply(data: bytes, source: str, tran: str) -> DiscoveredPanel | None
 
 @final
 class SddpListener:
-    """Stub."""
+    """Track DMP panels from their ``NOTIFY ALIVE`` announcements; iterate the changes.
+
+    Use as ``async with SddpListener() as listener: async for change in listener: ...``. A panel joins on its
+    first announcement and expires ``Max-Age`` seconds after its last one (the panel never announces that it
+    leaves); a known MAC that announces a different host, model or type is ``CHANGED``. SDDP is
+    unauthenticated: a ``CHANGED`` host is a claim any host on the LAN can make, so confirm it before
+    sending a panel's remote key to the new address.
+
+    Changes wait in a queue of 256; when it is full the oldest is dropped (logged once). There is no sync
+    counterpart: use :func:`~pydmp.discover_sync` from blocking code.
+    """
 
     def __init__(
         self,
@@ -171,38 +201,130 @@ class SddpListener:
         group: str | None = SDDP_GROUP,
         clock: Clock | None = None,
     ) -> None:
-        """Stub."""
-        self._bind, self._port, self._group, self._clock = bind, port, group, clock
+        """Create a closed listener.
+
+        Args:
+            bind: Interface address that joins ``group``; with ``group=None``, the address bound.
+            port: UDP port (``0`` picks a free one, for tests).
+            group: Multicast group joined, or ``None`` to join nothing and bind ``(bind, port)``.
+            clock: Time source for ``last_seen`` and expiry; default :class:`~pydmp.MonotonicClock`.
+        """
+        self._bind, self._port, self._group = bind, port, group
+        self._clock: Clock = clock or MonotonicClock()
+        self._table = PanelTable()
+        self._changes: asyncio.Queue[DiscoveryChange | None] = asyncio.Queue(_CHANGE_QUEUE)
         self._transport: asyncio.DatagramTransport | None = None
+        self._task: asyncio.Task[None] | None = None
+        self._overflowed = False
 
     @property
     def address(self) -> tuple[str, int]:
-        """Stub."""
+        """The bound address, valid inside the ``async with`` block.
+
+        Raises:
+            RuntimeError: Outside the ``async with`` block.
+        """
         if self._transport is None:
-            raise RuntimeError("not open")
+            raise RuntimeError("SddpListener is not open")
         host, port = self._transport.get_extra_info("sockname")
         return str(host), int(port)
 
     @property
     def panels(self) -> Mapping[str, DiscoveredPanel]:
-        """Stub."""
-        return {}
+        """The panels tracked now, by MAC (a read-only live view)."""
+        return self._table.panels
 
     async def __aenter__(self) -> Self:
-        """Stub."""
-        sock = _open_socket("SDDP listener", [(f"bind {self._bind}", lambda s: s.bind((self._bind, self._port)))])
-        self._transport, _ = await _endpoint(sock)
+        """Open the socket (join the group) and start tracking.
+
+        Returns:
+            This listener.
+
+        Raises:
+            DMPDiscoveryError: If the socket cannot be created, bound or joined to the group.
+        """
+        transport, protocol = await _endpoint(_open_listen_socket(self._bind, self._port, self._group))
+        self._transport = transport
+        self._task = asyncio.create_task(self._run(protocol.queue), name="pydmp-sddp-listener")
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        """Stub."""
+        """Stop tracking, close the socket and end the iteration."""
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+            await asyncio.wait([task])
         if self._transport is not None:
             self._transport.close()
+            self._transport = None
+        self._publish(None)
 
     def __aiter__(self) -> Self:
-        """Stub."""
+        """Return this listener.
+
+        Returns:
+            This listener.
+        """
         return self
 
     async def __anext__(self) -> DiscoveryChange:
-        """Stub."""
-        raise StopAsyncIteration
+        """Wait for the next change.
+
+        Returns:
+            The change.
+
+        Raises:
+            StopAsyncIteration: Once the listener is closed (or was never opened).
+        """
+        if self._task is None:
+            raise StopAsyncIteration
+        change = await self._changes.get()
+        if change is None:
+            self._changes.put_nowait(None)  # every later call ends too
+            raise StopAsyncIteration
+        return change
+
+    async def _run(self, datagrams: asyncio.Queue[_Datagram]) -> None:
+        """Handle each datagram; expire on every wake, a datagram's or the next deadline's."""
+        while True:
+            datagram = await self._next_datagram(datagrams)
+            if datagram is not None:
+                self._receive(*datagram)
+            for change in self._table.expire(self._clock.monotonic()):
+                self._publish(change)
+
+    async def _next_datagram(self, datagrams: asyncio.Queue[_Datagram]) -> _Datagram | None:
+        """Return the next datagram, or ``None`` when the next expiry deadline comes first (no busy-wait)."""
+        deadline = self._table.next_deadline()
+        if deadline is None:
+            return await datagrams.get()
+        receive = asyncio.ensure_future(datagrams.get())
+        sleep = asyncio.ensure_future(self._clock.sleep(max(0.0, deadline - self._clock.monotonic())))
+        try:
+            await asyncio.wait((receive, sleep), return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            receive.cancel()
+            sleep.cancel()
+        return receive.result() if receive.done() and not receive.cancelled() else None
+
+    def _receive(self, data: bytes, source: str) -> None:
+        msg = parse_sddp(data)
+        panel = None
+        if msg is not None and msg.start_line == NOTIFY_ALIVE:
+            panel = panel_from_message(msg, source=source, seen_at=self._clock.monotonic())
+        if panel is None:
+            _LOGGER.debug("SDDP datagram from %s (%d bytes) dropped: not a DMP panel's announcement", source, len(data))
+            return
+        change = self._table.observe(panel)
+        if change is not None:
+            self._publish(change)
+
+    def _publish(self, change: DiscoveryChange | None) -> None:
+        if change is not None:
+            _LOGGER.debug("SDDP panel %s %s at %s", change.panel.mac, change.kind, change.panel.host)
+        if self._changes.full():
+            self._changes.get_nowait()
+            if not self._overflowed:
+                self._overflowed = True
+                _LOGGER.warning("SDDP change queue full: dropping the oldest changes")
+        self._changes.put_nowait(change)

@@ -5,6 +5,7 @@ resolve, every call on a pydmp module the fence imports must name a member of th
 called on a value (anything but an imported module) must be a public member a pydmp class of the 2.0 surface
 defines. Nothing may name a member ``pydmp._compat.deprecated`` marks.
 Fences titled ``1.x`` (the migration guide's "before" snippets) are skipped.
+The README is also PyPI's long description, so every link in it is an absolute URL.
 """
 
 import ast
@@ -120,3 +121,9 @@ def test_fence_check_flags(fence: str, problem: str | None) -> None:
 def test_doc_python_fences_use_public_api(path: Path) -> None:
     problems = {f"fence {n}": found for n, fence in enumerate(_fences(path), 1) if (found := _fence_problems(fence))}
     assert not problems, problems
+
+
+def test_readme_links_are_absolute() -> None:
+    """README.md is the PyPI long description, where a relative link resolves under pypi.org and 404s."""
+    relative = re.findall(r"\]\((?!https?://|#)([^)\s]+)\)", (ROOT / "README.md").read_text(encoding="utf-8"))
+    assert not relative, relative

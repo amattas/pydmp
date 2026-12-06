@@ -72,6 +72,24 @@ pydmp sensor-reset [--json|-j]
 ```
 Sends `!E001`.
 
+### Doors, Keypads & Clock
+```bash
+pydmp door-access <DOOR> [--json|-j]
+pydmp keypad-message <KEYPAD> <TEXT> [--json|-j]
+pydmp get-clock [--json|-j]
+pydmp --allow-hazardous set-clock [--time YYYY-MM-DDTHH:MM:SS] [--offset-code N] [--json|-j]
+```
+`door-access` sends `!J<NN>` for a door 1-96. `keypad-message` shows up to 16 characters (sent upper-case) on
+keypad 1-16; `""` clears the message. The panel answers `+M` for a keypad that is not installed too, so success
+does not prove the message was shown (**[bench]**, protocol reference open item 6). `get-clock` reads the panel
+clock (`?EM`); with `--json` it prints `{"ok": true, "clock": {"local_time": ..., "weekday": ..., "offset_code":
+...}}`.
+
+`set-clock` is hazardous: without the global `--allow-hazardous` flag it exits with code 18 without sending `?EM`
+or `!D` ([Safety](safety.md)). `--time` is the panel-local wall time (default: this computer's local time);
+`--offset-code` (0-23) defaults to the panel's current code, read first. The panel answers `+D` to every `!D`
+(**[bench]**, open item 6), so check the result with `pydmp get-clock`.
+
 ### Users & Profiles
 ```bash
 pydmp get-users [--json|-j]

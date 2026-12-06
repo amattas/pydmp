@@ -97,6 +97,40 @@ reply's last two counts, whose meaning the reference does not name). It is slow 
 slot, so it waits up to 60 s) and holds the status cursor it shares with the area and zone scans, so a
 concurrent `refresh()` waits for it: read it on demand, not on every poll.
 
+## Doors, keypad messages and the panel clock
+
+```python
+await panel.door_access(1)  # !J01: momentary access at door 1
+await panel.keypad_message(1, "Back at 5")  # !M: shown upper-case on keypad 1
+await panel.keypad_message(1, "")  # clear keypad 1's message
+
+clock = await panel.get_clock()  # ?EMS0000000001
+print(clock.local_time, clock.weekday, clock.offset_code)
+# 2026-12-04 14:30:05 6 5
+```
+
+`door_access()` takes a door 1-96 (never `00`); the panel answers `-JA`, raised as `DMPCommandNAKError`, for a
+door it does not have. `keypad_message()` takes a keypad 1-16 and up to 16 printable ASCII characters without
+`^` (the panel's clear marker); the panel answers `+M` even for a keypad that is not installed, so success does
+not prove the message was shown. The `+J`, `-JA` and `+M` replies are **[bench]** (protocol reference open
+item 6).
+
+`get_clock()` returns a `PanelClock`: the panel's naive local wall time (it has no time zone), the weekday it
+stores (1-7, Sunday = 1) and its hour-offset code. Setting the clock is hazardous (see [Safety](safety.md)):
+
+```python
+from datetime import datetime
+
+panel = DMPPanel(allow_hazardous=True)
+await panel.connect(host, "1", "ABCD1234")
+await panel.set_clock(datetime(2026, 12, 6, 13, 5, 9))  # panel-local wall time, naive, 2000-2099
+print(await panel.get_clock())  # read it back: +D proves nothing
+```
+
+`set_clock()` computes the weekday from the date and, without `offset_code=`, reads the panel's offset code
+first and sends it back unchanged. Every field is checked before anything is sent, because the panel answers
+`+D` to every `!D`, even one it ignored (**[bench]**, open item 6): confirm the change with `get_clock()`.
+
 ## Realtime Status
 
 Use the realtime S3 server to receive events as they happen. See the [Realtime Status (S3)](realtime-status.md) guide for details.

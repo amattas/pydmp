@@ -355,6 +355,7 @@ Usable only on a user-code (`!V30`) session. **[F]**
 ```
 - `hh`: `01`–`11` AM, `12` midnight, `92` noon, `81`–`91` = 1–11 PM.
 - `w`: 1–7, Sunday = 1. `zz`: hour-offset code 00–23 — echo the `zz` from `?EM` for no shift.
+- Year = 2000 + `YY` (in `!D` and in the `?EM` reply's `MMDDYY`). **[F]**
 - Always replies `+D`, even when a non-digit made it a no-op. No range checks. **[F+L]**
 
 ### Get time / event history `?EM` `?EI`

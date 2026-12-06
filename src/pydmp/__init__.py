@@ -67,6 +67,7 @@ from .model.snapshot import (
     ZoneInfo,
 )
 from .model.state import AreaState, OutputState, SystemItemState, ZoneState
+from .model.types import Unsubscribe
 from .model.users import UserCode, UserProfile
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
@@ -89,7 +90,9 @@ def _runtime_version() -> str:
 
         pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
         try:
-            version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["version"]
+            version = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"][
+                "version"
+            ]
         except (OSError, tomllib.TOMLDecodeError, KeyError) as exc:
             raise RuntimeError(
                 f"Cannot determine pydmp version: package metadata is unavailable and "
@@ -97,7 +100,9 @@ def _runtime_version() -> str:
                 f"or pip install -e .) or run from a complete source checkout."
             ) from exc
         if not isinstance(version, str):
-            raise RuntimeError(f"{pyproject} does not define a string project.version") from None
+            raise RuntimeError(
+                f"{pyproject} does not define a string project.version"
+            ) from None
         return version
 
 
@@ -156,6 +161,7 @@ __all__ = [
     "ParsedEvent",
     "parse_s3_message",
     "account_matches",
+    "Unsubscribe",
     # Exceptions
     "DMPError",
     "DMPConnectionError",

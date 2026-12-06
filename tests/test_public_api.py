@@ -459,14 +459,23 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
 
 
 # Where a caller may import a type that a public signature names (§2 of the docs-rc plan). A module without
-# ``__all__`` contributes the public names it defines itself.
-IMPORT_POINTS: Final = ("pydmp", "pydmp.exceptions", "pydmp.const", "pydmp.events", "pydmp.discovery", "pydmp.safety")
+# ``__all__`` contributes the public names it defines itself. ``pydmp.wire.replies``, ``pydmp.wire.codes`` and
+# ``pydmp.wire.spec`` are the low-level paths the migration guide names (``Nak`` for command errors, the typed
+# replies and the ``Request`` of ``DMPTransportSync.request``).
+IMPORT_POINTS: Final = (
+    *("pydmp", "pydmp.exceptions", "pydmp.const", "pydmp.events", "pydmp.discovery", "pydmp.safety"),
+    *("pydmp.wire.replies", "pydmp.wire.codes", "pydmp.wire.spec"),
+)
 # pydmp types that appear in a public signature but need not be importable, one reason each.
 SIGNATURE_TYPE_EXEMPT: Final = {
     "pydmp.session.supervisor.SupervisedPanel": "structural Protocol; callers pass a DMPPanel",
     "pydmp.panel.events.EventSource": "structural Protocol for attach_status_server; callers pass a DMPStatusServer",
+    "pydmp.entities.sender.CommandSender": "structural Protocol for the entity constructors; callers pass a DMPPanel",
     "pydmp.events.model.EventCallback": "alias of a callback signature; callers pass a function",
-    "pydmp.wire.spec.Tier": "only on TieredMember.tier, read for docs generation; not in the hass-dmp contract",
+    "pydmp.events.model.MessageCallback": "alias of the deprecated register_callback signature; callers pass a function",
+    "pydmp.panel.core.DisconnectCallback": "alias of the on_disconnect signature; callers pass a function",
+    "pydmp.session.supervisor.AvailabilityCallback": "alias of the availability signature; callers pass a function",
+    "pydmp.wire.fields.Field": "structural Protocol inside CommandSpec; callers build requests with CommandSpec.build",
 }
 
 
@@ -543,9 +552,11 @@ def test_public_signatures_name_only_exported_types() -> None:
         for member, annotated in _annotated_members(obj):
             for found in _signature_types(annotated, namespace):
                 key = f"{found.__module__}.{found.__qualname__ if isinstance(found, type) else found.__name__}"
-                if id(found) not in reachable and key not in SIGNATURE_TYPE_EXEMPT:
+                if id(found) not in reachable:
                     unreachable.setdefault(key, set()).add(f"{name}{member}")
-    assert not unreachable, {key: sorted(used) for key, used in sorted(unreachable.items())}
+    assert set(SIGNATURE_TYPE_EXEMPT) <= set(unreachable), "stale exemption"
+    missing = {key: sorted(used) for key, used in sorted(unreachable.items()) if key not in SIGNATURE_TYPE_EXEMPT}
+    assert not missing, missing
 
 
 @pytest.mark.parametrize("row", [pytest.param(row, id=row.path) for row in CONTRACT])

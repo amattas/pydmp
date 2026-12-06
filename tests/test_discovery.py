@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import re
+import time
+from typing import TYPE_CHECKING
+
 import pytest
 
+from pydmp.discovery.scanner import discover
 from pydmp.discovery.sddp import DiscoveredPanel, panel_from_message, parse_sddp
+from pydmp.exceptions import DMPDiscoveryError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from pydmp.testing import FakeSddpPanel
 
 PANEL_IP = "192.168.1.50"
 MAC = "000b9402c5a9"
@@ -23,12 +34,12 @@ NOTIFY = (
 )
 
 
-def _panel(*, max_age: int = 90) -> DiscoveredPanel:
+def _panel(*, host: str = PANEL_IP, max_age: int = 90, model: str = "XR150") -> DiscoveredPanel:
     return DiscoveredPanel(
-        host=PANEL_IP,
+        host=host,
         mac=MAC,
-        model="XR150",
-        sddp_type="dmp:security:XR150",
+        model=model,
+        sddp_type=f"dmp:security:{model}",
         max_age=max_age,
         last_seen=5.0,
     )
@@ -101,3 +112,58 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
 )
 def test_parse_sddp(datagram: bytes, expected: DiscoveredPanel | None) -> None:
     assert _discovered(datagram) == expected
+
+
+LOOPBACK = "127.0.0.1"
+OTHER_MAC = b"000b9402c5aa"
+
+
+def _second_panel_reply(tran: bytes | None) -> bytes:
+    """A second panel's 200 OK from the loopback fake's address, carrying ``tran`` (none when ``None``)."""
+    reply = NOTIFY.replace(b"NOTIFY ALIVE SDDP/1.0", b"SDDP/1.0 200 OK").replace(PANEL_IP.encode(), LOOPBACK.encode())
+    reply = reply.replace(MAC.encode(), OTHER_MAC)
+    return reply if tran is None else reply.replace(b'c5aa"\r\n', b'c5aa"\r\nTran: ' + tran + b"\r\n")
+
+
+@pytest.mark.parametrize(
+    ("arrange", "bind", "expected"),
+    [
+        # Active search: the reply's source port is not the port the SEARCH went to; no source-port filter.
+        pytest.param(lambda fake: None, "0.0.0.0", [_panel(host=LOOPBACK)], id="ignores-source-port"),
+        # Tran is echoed when the request carried one: a reply with another Tran was not for our search.
+        pytest.param(
+            lambda fake: fake.script_reply(_second_panel_reply(b"1000000000")),
+            "0.0.0.0",
+            [_panel(host=LOOPBACK)],
+            id="foreign-tran-dropped",
+        ),
+        pytest.param(
+            lambda fake: fake.script_reply(_second_panel_reply(None)),
+            "0.0.0.0",
+            [_panel(host=LOOPBACK)],
+            id="missing-tran-dropped",
+        ),
+        pytest.param(lambda fake: fake.script_reply(), "0.0.0.0", [_panel(host=LOOPBACK)], id="duplicate-replies"),
+        pytest.param(lambda fake: fake.hold(), "0.0.0.0", [], id="silence"),
+        # TEST-NET-1 is assigned to no local interface: bind fails.
+        pytest.param(lambda fake: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
+    ],
+)
+async def test_active_search_outcomes(
+    fake_sddp: FakeSddpPanel,
+    arrange: Callable[[FakeSddpPanel], None],
+    bind: str,
+    expected: list[DiscoveredPanel] | type[Exception],
+) -> None:
+    arrange(fake_sddp)
+    started = time.monotonic()
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            await discover(timeout=0.2, bind=bind, target=fake_sddp.address)
+        assert fake_sddp.requests == ()
+        return
+    assert await discover(timeout=0.2, bind=bind, target=fake_sddp.address) == expected
+    assert time.monotonic() - started < 0.2 + 0.5
+    assert len(fake_sddp.requests) == 1
+    assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
+    assert fake_sddp.address[1] not in fake_sddp.reply_ports

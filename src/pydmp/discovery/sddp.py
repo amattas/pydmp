@@ -184,3 +184,16 @@ def _max_age(value: str | None) -> int:
     if value is None or not value.isdecimal():
         return DEFAULT_MAX_AGE
     return min(max(int(value), 1), MAX_AGE_CAP)
+
+
+def build_search(tran: str) -> bytes:
+    """Build the ``SEARCH dmp:security SDDP/1.0`` datagram carrying ``Tran: <tran>``.
+
+    Args:
+        tran: The transaction id the panel echoes.
+
+    Returns:
+        The datagram.
+    """
+    del tran
+    return b""

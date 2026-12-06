@@ -449,7 +449,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "profiles-bound-100 (?U<NNN>: profile 000 is always listed; profile 100 is read; last >= 100 ends the loop)",
+            "profiles-bound-100 (?U<NNN>: profile 000 always listed; profile 100 read; last >= 100 ends the loop)",
             ScanCase(
                 Scenario(profiles=_profiles(1, 99, 100)),
                 read=_reads("get_user_profiles", (_PROFILE_ZERO, *_profiles(1, 99, 100))),

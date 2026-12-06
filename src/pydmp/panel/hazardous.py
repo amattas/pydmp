@@ -2,6 +2,7 @@
 
 import logging
 from datetime import datetime
+from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..safety import hazardous
@@ -10,8 +11,7 @@ from .actions import read_clock
 from .core import _PanelCore
 
 _LOGGER = logging.getLogger(__name__)
-_CENTURY = 2000
-_YEARS = range(_CENTURY, _CENTURY + 100)  # !D sends YY; the panel reads it as 2000 + YY
+_YEARS: Final = range(2000, 2100)  # !D sends YY; the panel reads it as 2000 + YY
 
 
 class HazardousMixin(_PanelCore):

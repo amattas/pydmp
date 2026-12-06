@@ -69,7 +69,8 @@ Sends `!E001`.
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process.
+Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated and
+shown in clear (also by `check-code`). See [Encryption & User Data](encryption.md).
 
 ### System
 ```bash

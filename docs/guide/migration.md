@@ -231,7 +231,8 @@ New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel
    `DMPCommandRejectedError` when the panel rejects a page (`--`), `DMPCommandNAKError` on a NAK token and
    `DMPInvalidResponseError` on an unexpected reply, instead of returning a partial list.
 4. `check_code()` raises the underlying `DMPError` when it cannot refresh the user cache; it used to return
-   `None`.
+   `None`. `connect()` and `disconnect()` now empty the cache, so after `disconnect()` it raises
+   `DMPConnectionError` instead of answering from the previous connection's users.
 5. CLI: `get-users`, `get-profiles` and `check-code --json` use the new field names.
 
 ### Deprecated in 2.0, removed in 3.0

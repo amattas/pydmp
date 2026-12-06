@@ -145,7 +145,7 @@ async def iter_numbered_rows[T](
     limit: int,
     decode: Callable[[Data], NumberedPage[T]],
 ) -> AsyncIterator[NumberedPage[T]]:
-    """Walk a numbered query by re-sending it from ``<last + 1>`` (``?P=<NNNN>``, ``?U<NNN>``, ``?EI<NNNNN>``).
+    """Walk a numbered query by re-sending it from ``<last + 1>`` (``?P=<NNNN>``, ``?U<NNN>``).
 
     One request at a time ("Framing": never pipeline), each answered before the next is built; the spec's
     cursor group, if any, is held for the whole walk. The walk stops after a page with no row or whose last

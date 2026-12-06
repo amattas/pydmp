@@ -169,7 +169,7 @@ def inventory_reply(scenario: Scenario) -> str:
 def user_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?P=<NNNN>``: up to 2 users from ``NNNN`` inclusive, obfuscated, + the ``----`` fill.
 
-    The panel's 150-byte page budget is modelled as its practical result: at most 2 rows.
+    At most 2 rows per page (docs/protocol.md "``?P=<NNNN>`` user codes": 0..2 rows).
 
     Args:
         scenario: Panel state.

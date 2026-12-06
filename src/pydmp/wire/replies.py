@@ -20,6 +20,8 @@ _LOGGER = logging.getLogger(__name__)
 
 DATA_ROOTS: Final = ("WB", "WA", "WQ", "WS", "WX", "ZX1", "P=", "U", " ")
 """Roots of the ``*`` data replies pydmp decodes (the version reply's root is a space)."""
+_EM_HEADER: Final = "+EM"
+"""The ``?EM`` reply, built inline as a ``+`` token with a data payload ("Status tokens"); decoded as ``Data("EM")``."""
 
 _FAULT_CHUNK: Final = 19  # zzz + 16-character name ("Arm !C": -CS + rows)
 _ZONE_DIGITS: Final = 3
@@ -62,7 +64,7 @@ class Data:
     """A ``*`` data reply.
 
     Attributes:
-        root: The reply root from :data:`DATA_ROOTS`, e.g. ``"WB"``.
+        root: The reply root from :data:`DATA_ROOTS`, e.g. ``"WB"``, or ``"EM"`` for the ``+EM`` get-time header.
         payload: Everything after the root, tail included; never shown in ``repr``.
     """
 
@@ -144,6 +146,8 @@ def _status(body: str) -> Reply:
         return SessionClosed()
     if body[:2] == "+V" and body[2:3] in _LOGIN_FLAGS:
         return _login(body)
+    if body.startswith(_EM_HEADER):
+        return Data("EM", body[len(_EM_HEADER) :])
     if token in AckCode:
         return Ack(AckCode(token))
     raise _invalid("status", body)

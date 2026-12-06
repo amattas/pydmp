@@ -161,6 +161,7 @@ SPECIAL_TOKENS: Final[Mapping[str, str]] = MappingProxyType(
         "*H": "KeepAlive: keep-alive reply",
         "+V": "SessionClosed: logout reply, or the session is not logged in",
         "+V0": "LoginAccepted: the +V0…/+V1… login banner",
+        "+EM": "Data: the ?EM get-time header, root EM (not Ack +E)",
     }
 )
 """Tokens ``pydmp.wire.replies.decode_reply`` decodes to a reply kind of their own."""
@@ -181,7 +182,6 @@ NOT_MODELLED: Final[Mapping[str, str]] = MappingProxyType(
         "+Ec": "answers an !E selector outside the allow-list",
         "+Ed": "answers an !E selector outside the allow-list",
         "+E213": "answers an !E selector outside the allow-list",
-        "+EM": "?EM (get time) is not decoded yet",
         "+EI": "?EI (event history) is not decoded yet",
     }
 )

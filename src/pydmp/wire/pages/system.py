@@ -1,18 +1,18 @@
-"""System pages: version ``? ``, identity ``?ZX1``, system status ``?WS`` and inventory ``?WX``.
+"""System pages: version ``? ``, identity ``?ZX1``, system status ``?WS``, inventory ``?WX`` and the ``?EM`` clock.
 
-docs/protocol.md "Status queries". Each reply is one fixed-width row declared as a
-:class:`~pydmp.wire.layouts.RowLayout` and decoded through :func:`~pydmp.wire.layouts.decode_row`; a malformed
-reply raises ``DMPInvalidResponseError`` and never yields a value. Positions the reference marks "always
+docs/protocol.md "Status queries" and "Get time / event history ``?EM`` ``?EI``". Each reply is one fixed-width row
+declared as a :class:`~pydmp.wire.layouts.RowLayout` and decoded through :func:`~pydmp.wire.layouts.decode_row`; a
+malformed reply raises ``DMPInvalidResponseError`` and never yields a value. Positions the reference marks "always
 ``-``" (``?WS`` 0-2, 4, 7, 10, 12) and the ``?WX`` ``000`` filler are not read, so a harmless variation there
 cannot fail a refresh. Pure: nothing is logged.
 """
 
 from collections.abc import Callable, Mapping
-from datetime import date
+from datetime import date, datetime, time
 from typing import Final
 
 from ...exceptions import DMPInvalidResponseError
-from ...model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
+from ...model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
 from ...model.state import SystemItemState
 from ..layouts import FieldSpec, RowLayout, decode_row
 from ..replies import Data
@@ -63,6 +63,22 @@ WX_ROW: Final = RowLayout(
     ),
 )
 """``*WX`` + ``1`` + areas(2) + zones(3) + users(4) + count(3) + ``000`` + count(3)."""
+EM_ROW: Final = RowLayout(
+    name="get_time",
+    length=20,
+    fields=(
+        FieldSpec(name="count", start=0, width=5),
+        FieldSpec(name="hour", start=5, width=2),
+        FieldSpec(name="minute", start=7, width=2),
+        FieldSpec(name="second", start=9, width=2),
+        FieldSpec(name="month", start=11, width=2),
+        FieldSpec(name="day", start=13, width=2),
+        FieldSpec(name="year", start=15, width=2),
+        FieldSpec(name="weekday", start=17, width=1),
+        FieldSpec(name="offset_code", start=18, width=2),
+    ),
+)
+"""``+EM`` + count(5) + ``HHMMSS`` (24-hour) + ``MMDDYY`` + ``w`` + ``zz``; a trailing ``-`` fill is dropped first."""
 
 _LETTERS: Final[Mapping[str, SystemItemState | None]] = {
     "N": SystemItemState.NORMAL,
@@ -73,6 +89,8 @@ _LETTERS: Final[Mapping[str, SystemItemState | None]] = {
 """``?WS`` letters: ``N`` or ``R`` normal, ``T`` trouble, ``-`` not used."""
 _HEX_DIGITS: Final = frozenset("0123456789ABCDEFabcdef")
 _CENTURY: Final = 2000
+_WEEKDAYS: Final = range(1, 8)
+_OFFSET_CODES: Final = range(24)
 
 
 def _count(text: str) -> int:
@@ -154,6 +172,16 @@ def _inventory(fields: Mapping[str, str]) -> Inventory:
     )
 
 
+def _em_header(fields: Mapping[str, str]) -> tuple[int, PanelClock]:
+    weekday, offset_code = _count(fields["weekday"]), _count(fields["offset_code"])
+    if weekday not in _WEEKDAYS or offset_code not in _OFFSET_CODES:
+        raise ValueError("weekday or offset code out of range")
+    day = date(_CENTURY + _count(fields["year"]), _count(fields["month"]), _count(fields["day"]))
+    clock = time(_count(fields["hour"]), _count(fields["minute"]), _count(fields["second"]))
+    local_time = datetime.combine(day, clock)
+    return _count(fields["count"]), PanelClock(local_time=local_time, weekday=weekday, offset_code=offset_code)
+
+
 def build_identity(version: Data, zx1: Data) -> PanelIdentity:
     """Combine the version and identity replies into the panel's identity.
 
@@ -200,3 +228,20 @@ def decode_inventory(data: Data) -> Inventory:
         DMPInvalidResponseError: If the reply is not 19 characters after ``*WX`` or a count is not decimal.
     """
     return _decode(data, "WX", WX_ROW, _inventory)
+
+
+def decode_em_header(data: Data) -> tuple[int, PanelClock]:
+    """Decode the ``+EM`` header that answers ``?EM`` (docs/protocol.md "Get time / event history ``?EM`` ``?EI``").
+
+    Args:
+        data: The reply (root ``EM``).
+
+    Returns:
+        The record count of the event window (0 for the pure clock read ``?EMS0000000001``) and the panel clock;
+        the year is 2000 + ``YY``.
+
+    Raises:
+        DMPInvalidResponseError: If the root differs, the header is not 20 characters after any trailing ``-``
+            fill, a field is not decimal, or the date, time, weekday (1-7) or offset code (0-23) is out of range.
+    """
+    return _decode(Data(data.root, data.payload.rstrip("-")), "EM", EM_ROW, _em_header)

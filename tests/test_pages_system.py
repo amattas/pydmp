@@ -10,10 +10,10 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp.exceptions import DMPInvalidResponseError
-from pydmp.wire.pages import system
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
 from pydmp.model.state import SystemItemState
 from pydmp.testing.frames import reply
+from pydmp.wire.pages import system
 from pydmp.wire.pages.system import (
     build_identity,
     decode_inventory,
@@ -122,7 +122,7 @@ def _em_header(data: Data) -> tuple[int, dict[str, object]]:
         pytest.param(
             "+EM00000143005120426605",
             _em_header,
-            (0, {"local_time": datetime(2026, 12, 4, 14, 30, 5), "weekday": 6, "offset_code": 5}),
+            (0, {"local_time": datetime.fromisoformat("2026-12-04T14:30:05"), "weekday": 6, "offset_code": 5}),
             id="em-clock (Get time / event history ?EM ?EI: count 0, 24-hour HHMMSS, MMDDYY, w, zz)",
         ),
     ],

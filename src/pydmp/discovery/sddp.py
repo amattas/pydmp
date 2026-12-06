@@ -189,11 +189,13 @@ def _max_age(value: str | None) -> int:
 def build_search(tran: str) -> bytes:
     """Build the ``SEARCH dmp:security SDDP/1.0`` datagram carrying ``Tran: <tran>``.
 
+    The target ``dmp:security`` matches every DMP panel's ``Type`` by prefix; CRLF line ends, nothing after
+    the ``Tran`` line.
+
     Args:
-        tran: The transaction id the panel echoes.
+        tran: The transaction id the panel echoes (digits).
 
     Returns:
         The datagram.
     """
-    del tran
-    return b""
+    return f"SEARCH {_TYPE_PREFIX} SDDP/1.0\r\nTran: {tran}\r\n".encode("ascii")

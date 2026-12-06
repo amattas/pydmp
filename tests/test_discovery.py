@@ -129,24 +129,24 @@ def _second_panel_reply(tran: bytes | None) -> bytes:
     ("arrange", "bind", "expected"),
     [
         # Active search: the reply's source port is not the port the SEARCH went to; no source-port filter.
-        pytest.param(lambda fake: None, "0.0.0.0", [_panel(host=LOOPBACK)], id="ignores-source-port"),
+        pytest.param(lambda _: None, LOOPBACK, [_panel(host=LOOPBACK)], id="ignores-source-port"),
         # Tran is echoed when the request carried one: a reply with another Tran was not for our search.
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(b"1000000000")),
-            "0.0.0.0",
+            LOOPBACK,
             [_panel(host=LOOPBACK)],
             id="foreign-tran-dropped",
         ),
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(None)),
-            "0.0.0.0",
+            LOOPBACK,
             [_panel(host=LOOPBACK)],
             id="missing-tran-dropped",
         ),
-        pytest.param(lambda fake: fake.script_reply(), "0.0.0.0", [_panel(host=LOOPBACK)], id="duplicate-replies"),
-        pytest.param(lambda fake: fake.hold(), "0.0.0.0", [], id="silence"),
+        pytest.param(lambda fake: fake.script_reply(), LOOPBACK, [_panel(host=LOOPBACK)], id="duplicate-replies"),
+        pytest.param(lambda fake: fake.hold(), LOOPBACK, [], id="silence"),
         # TEST-NET-1 is assigned to no local interface: bind fails.
-        pytest.param(lambda fake: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
+        pytest.param(lambda _: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
     ],
 )
 async def test_active_search_outcomes(

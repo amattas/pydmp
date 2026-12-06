@@ -3,15 +3,27 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import re
 import socket
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
 
+from pydmp import DMPPanelSync, discover_sync
 from pydmp.discovery.scanner import SddpListener, discover
-from pydmp.discovery.sddp import ChangeKind, DiscoveredPanel, DiscoveryChange, panel_from_message, parse_sddp
+from pydmp.discovery.sddp import (
+    SDDP_GROUP,
+    SDDP_PORT,
+    ChangeKind,
+    DiscoveredPanel,
+    DiscoveryChange,
+    build_search,
+    panel_from_message,
+    parse_sddp,
+)
 from pydmp.exceptions import DMPDiscoveryError
 from tests.fakes import ManualClock
 
@@ -19,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
     from pydmp.testing import FakeSddpPanel
+    from tests.bench import PanelTarget
 
 PANEL_IP = "192.168.1.50"
 MAC = "000b9402c5a9"
@@ -257,3 +270,61 @@ async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expect
         assert await script(listener, fake_sddp, clock) == expected
     with pytest.raises(StopAsyncIteration):
         await _next(listener)
+
+
+_EVIDENCE = Path(__file__).resolve().parents[1] / "panel" / "validation" / "bench" / "sddp"
+type _Captured = list[tuple[float, str, bytes]]
+
+
+def _capture(seconds: float, *, search_to: tuple[str, int] | None) -> _Captured:
+    """Raw datagrams for ``seconds``: a SEARCH sent to ``search_to``, or (``None``) the group joined on 1902."""
+    captured: _Captured = []
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        if search_to is None:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("", SDDP_PORT))
+            membership = socket.inet_aton(SDDP_GROUP) + socket.inet_aton("0.0.0.0")  # noqa: S104 - any interface
+            sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
+        else:
+            sock.bind(("", 0))
+            sock.sendto(build_search("1"), search_to)
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
+            sock.settimeout(left)
+            try:
+                data, (source, port) = sock.recvfrom(2048)
+            except TimeoutError:
+                break
+            captured.append((time.monotonic(), f"{source}:{port}", data))
+    return captured
+
+
+def _record(row: str, captured: _Captured) -> None:
+    """Keep the raw datagrams with their times as bench evidence (gitignored ``panel/``)."""
+    _EVIDENCE.mkdir(parents=True, exist_ok=True)
+    (_EVIDENCE / f"{row}.txt").write_text("".join(f"{at:.3f} {source} {data!r}\n" for at, source, data in captured))
+
+
+@pytest.mark.bench
+@pytest.mark.parametrize("row", ["search-matches-identity", "notify-interval", "unicast-search"])
+def test_bench_sddp_capture(panel_target: PanelTarget, row: str) -> None:
+    # Discovery (SDDP) "Needs a capture [bench]": the Type an XR150 sends, MAC case in Host, the re-send
+    # interval, and whether a unicast SEARCH is answered. Run on the panel's L2 segment (host networking).
+    if panel_target.fake is not None:
+        pytest.skip("bench item 9: needs --bench and the XR150 on this network segment")
+    host = panel_target.host
+    if row == "notify-interval":
+        captured = _capture(150, search_to=None)
+        _record(row, captured)
+        sent = [at for at, source, data in captured if source.startswith(f"{host}:") and data.startswith(b"NOTIFY")]
+        assert len(sent) >= 2
+        assert all(50 <= later - earlier <= 70 for earlier, later in itertools.pairwise(sent))
+        return
+    captured = _capture(5, search_to=(SDDP_GROUP if row == "search-matches-identity" else host, SDDP_PORT))
+    _record(row, captured)
+    assert all(source.startswith(f"{host}:") for _, source, _ in captured)
+    if row == "search-matches-identity":
+        with DMPPanelSync(port=panel_target.port) as panel:
+            panel.connect(host, panel_target.account, panel_target.key)
+            mac = panel.identity.mac
+        assert [found.host for found in discover_sync(timeout=5) if found.mac == mac] == [host]

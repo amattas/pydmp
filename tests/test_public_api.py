@@ -15,7 +15,7 @@ import pkgutil
 import typing
 from collections.abc import Callable
 from dataclasses import dataclass
-from types import MappingProxyType
+from types import MappingProxyType, ModuleType
 from typing import Final
 
 import pytest
@@ -460,12 +460,12 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
 )
 
 
-# Where a caller may import a type that a public signature names (§2 of the docs-rc plan). A module without
-# ``__all__`` contributes the public names it defines itself. ``pydmp.wire.replies``, ``pydmp.wire.codes`` and
-# ``pydmp.wire.spec`` are the low-level paths the migration guide names (``Nak`` for command errors, the typed
-# replies and the ``Request`` of ``DMPTransportSync.request``).
+# Where a caller may import a type that a public signature names: only a module's ``__all__`` counts, never
+# membership in its namespace. ``pydmp.wire.replies``, ``pydmp.wire.codes`` and ``pydmp.wire.spec`` are the
+# low-level paths the migration guide names (``Nak`` for command errors, the typed replies and the ``Request``
+# of ``DMPTransportSync.request``). ``pydmp.events`` imports nothing, so it is no import point.
 IMPORT_POINTS: Final = (
-    *("pydmp", "pydmp.exceptions", "pydmp.const", "pydmp.events", "pydmp.discovery", "pydmp.safety"),
+    *("pydmp", "pydmp.exceptions", "pydmp.const", "pydmp.discovery", "pydmp.safety"),
     *("pydmp.wire.replies", "pydmp.wire.codes", "pydmp.wire.spec"),
 )
 # pydmp types that appear in a public signature but need not be importable, one reason each.
@@ -481,12 +481,10 @@ SIGNATURE_TYPE_EXEMPT: Final = {
 }
 
 
-def _exported(module: object) -> dict[str, object]:
-    """The names a caller imports from ``module``: its ``__all__``, else the public names it defines."""
+def _exported(module: ModuleType) -> dict[str, object]:
+    """The names a caller imports from ``module``: its ``__all__``, which an import point must declare."""
     names = getattr(module, "__all__", None)
-    if names is None:
-        own = getattr(module, "__name__", "")
-        names = [n for n, v in vars(module).items() if not n.startswith("_") and getattr(v, "__module__", "") == own]
+    assert names is not None, f"import point {module.__name__} has no __all__"
     return {name: getattr(module, name) for name in names}
 
 

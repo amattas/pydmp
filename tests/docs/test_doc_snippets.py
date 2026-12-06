@@ -1,14 +1,16 @@
 """The Python examples in the README and the guide use only the public, non-deprecated 2.0 API.
 
 Each ```` ```python ```` fence must compile (top-level ``await`` allowed), every ``import`` from pydmp must
-resolve, and every method called on a value (anything but a module the fence imports) must be a public
-member of a class the 2.0 surface exports. Nothing may name a member ``pydmp._compat.deprecated`` marks.
+resolve, every call on a pydmp module the fence imports must name a member of that module, and every method
+called on a value (anything but an imported module) must be a public member a pydmp class of the 2.0 surface
+defines. Nothing may name a member ``pydmp._compat.deprecated`` marks.
 Fences titled ``1.x`` (the migration guide's "before" snippets) are skipped.
 """
 
 import ast
 import functools
 import importlib
+import importlib.util
 import inspect
 import re
 import textwrap
@@ -41,40 +43,54 @@ def _deprecated_names() -> frozenset[str]:
 
 @functools.cache
 def _public_members() -> frozenset[str]:
-    """Every public member name of every class an example may import."""
+    """Every public member name a pydmp class an example may import defines (not one inherited from builtins)."""
     objects = [obj for point in EXAMPLE_POINTS for obj in _exported(importlib.import_module(point)).values()]
-    return frozenset(name for obj in objects if inspect.isclass(obj) for name in dir(obj) if not name.startswith("_"))
+    classes = {k for obj in objects if inspect.isclass(obj) for k in obj.__mro__ if k.__module__.startswith("pydmp")}
+    return frozenset(name for k in classes for name in vars(k) if not name.startswith("_"))
 
 
-def _import_problems(node: ast.Import | ast.ImportFrom, modules: set[str]) -> list[str]:
-    """Check one import; record the names it binds to modules in ``modules``."""
+def _import_problems(node: ast.Import | ast.ImportFrom, modules: dict[str, str | None]) -> list[str]:
+    """Check one import; map each name it binds to a module to that pydmp module, or None outside pydmp."""
     if isinstance(node, ast.Import):
-        modules.update((alias.asname or alias.name).partition(".")[0] for alias in node.names)
+        for alias in node.names:
+            bound = alias.asname or alias.name.partition(".")[0]
+            module = alias.name if alias.asname else bound
+            modules[bound] = module if module.startswith("pydmp") else None
         return []
     if not (node.module or "").startswith("pydmp"):
-        modules.update(alias.asname or alias.name for alias in node.names)
+        modules.update(dict.fromkeys((alias.asname or alias.name for alias in node.names), None))
         return []
     source = importlib.import_module(node.module or "")
+    for alias in node.names:
+        submodule = f"{source.__name__}.{alias.name}"
+        if hasattr(source, "__path__") and importlib.util.find_spec(submodule):
+            importlib.import_module(submodule)  # ``from pydmp import testing`` binds a submodule
+        if inspect.ismodule(member := getattr(source, alias.name, None)):
+            modules[alias.asname or alias.name] = member.__name__
     problems = [f"{node.module} has no {a.name}" for a in node.names if not hasattr(source, a.name)]
     problems += [f"imports deprecated {a.name}" for a in node.names if a.name in _deprecated_names()]
     return problems
 
 
-def _call_problems(node: ast.Call, modules: set[str]) -> list[str]:
+def _call_problems(node: ast.Call, modules: dict[str, str | None]) -> list[str]:
     func = node.func
     if isinstance(func, ast.Name):
         return [f"calls deprecated {func.id}()"] if func.id in _deprecated_names() else []
-    if not isinstance(func, ast.Attribute) or (isinstance(func.value, ast.Name) and func.value.id in modules):
+    if not isinstance(func, ast.Attribute):
         return []
     if func.attr in _deprecated_names():
         return [f"calls deprecated .{func.attr}()"]
+    if isinstance(func.value, ast.Name) and func.value.id in modules:
+        module = modules[func.value.id]
+        missing = module is not None and not hasattr(importlib.import_module(module), func.attr)
+        return [f"{module} has no {func.attr}"] if missing else []
     return [] if func.attr in _public_members() else [f"calls .{func.attr}(), not a public 2.0 member"]
 
 
 def _fence_problems(source: str) -> list[str]:
     tree = compile(source, "<fence>", "exec", flags=ast.PyCF_ONLY_AST | ast.PyCF_ALLOW_TOP_LEVEL_AWAIT)
     nodes = list(ast.walk(tree))
-    modules: set[str] = set()  # filled by the imports, read by the calls
+    modules: dict[str, str | None] = {}  # filled by the imports, read by the calls
     problems = [p for n in nodes if isinstance(n, ast.Import | ast.ImportFrom) for p in _import_problems(n, modules)]
     problems += [p for n in nodes if isinstance(n, ast.Call) for p in _call_problems(n, modules)]
     return problems

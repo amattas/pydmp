@@ -21,6 +21,8 @@ Global options:
 - `--config, -c PATH` - path to YAML file (default: `config.yaml`)
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
+- `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
+- `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`)
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
 
@@ -76,8 +78,12 @@ Sends `!E001`.
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated and
-shown in clear (also by `check-code`). See [Encryption & User Data](encryption.md).
+Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated.
+See [Encryption & User Data](encryption.md). Codes and PINs are printed as `****` (also in `check-code --json`)
+unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
+
+`pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
+`--code <value>` is visible in the process list and shell history.
 
 ### System
 ```bash
@@ -150,6 +156,7 @@ pydmp listen --json --duration 10 | jq
 | 15 | `DMPOutputError` |
 | 16 | `DMPInvalidParameterError` |
 | 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
+| 18 | `DMPHazardousDisabledError`: a hazardous command was refused before anything was sent; the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
 
 The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
 renumbered; new exception classes get new codes.

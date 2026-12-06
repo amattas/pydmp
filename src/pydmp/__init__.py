@@ -41,6 +41,7 @@ from .exceptions import (
     DMPCommandRejectedError,
     DMPConnectionError,
     DMPError,
+    DMPHazardousDisabledError,
     DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPOutputError,
@@ -162,6 +163,7 @@ __all__ = [
     "DMPInvalidResponseError",
     "DMPUnsupportedFirmwareError",
     "DMPInvalidParameterError",
+    "DMPHazardousDisabledError",
     # Submodules
     "const",
     "exceptions",

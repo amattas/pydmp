@@ -158,6 +158,32 @@ class DMPInvalidParameterError(DMPError, ValueError):
     """Invalid parameter provided; also a ``ValueError``."""
 
 
+class DMPHazardousDisabledError(DMPError):
+    """A hazardous command was refused before anything was sent: the panel was built without ``allow_hazardous``.
+
+    Attributes:
+        command: Registry name of the refused command; the message names it and nothing else (never an
+            argument or a body).
+    """
+
+    def __init__(self, command: str) -> None:
+        """Create the error.
+
+        Args:
+            command: Registry name of the refused command.
+        """
+        self.command = command
+        super().__init__(f"{command} is hazardous; construct the panel with allow_hazardous=True")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the command name, not the message.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return type(self), (self.command,)
+
+
 class DMPAreaError(DMPCommandNAKError):
     """The panel refused an area command (arm or disarm)."""
 

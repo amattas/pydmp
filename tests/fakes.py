@@ -117,9 +117,10 @@ def make_user_code(
 class MinimalPanel:
     """Minimal no-op DMPPanel-compatible fake for CLI tests."""
 
-    def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         self.port = port
         self.timeout = timeout
+        self.allow_hazardous = allow_hazardous
 
     async def connect(self, host: str, account_number: str, remote_key: str) -> None:
         del host, account_number, remote_key

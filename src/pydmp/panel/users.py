@@ -8,6 +8,7 @@ from typing import Final, override
 
 from ..exceptions import DMPConnectionError
 from ..model.users import UserCode, UserProfile
+from ..safety import sensitive
 from ..session.paging import iter_numbered_rows
 from ..session.session import Session
 from ..wire import registry
@@ -63,6 +64,7 @@ class UsersMixin(_PanelCore):
             raise DMPConnectionError("Not connected to panel")
         return session, term
 
+    @sensitive
     async def get_user_codes(self) -> list[UserCode]:
         """Read every populated user (``?P=0000``, then ``?P=<last+1>`` up to user 9999), deobfuscated.
 
@@ -85,6 +87,7 @@ class UsersMixin(_PanelCore):
         )
         return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
 
+    @sensitive
     async def get_user_profiles(self) -> list[UserProfile]:
         """Read every populated profile (``?U000``, then ``?U<last+1>`` up to profile 100).
 
@@ -129,6 +132,7 @@ class UsersMixin(_PanelCore):
             user = self._user_cache_by_pin.get(code)
         return user
 
+    @sensitive
     async def check_code(
         self, code: str, *, include_pin: bool = True, refresh_if_missing: bool = True
     ) -> UserCode | None:

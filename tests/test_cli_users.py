@@ -48,11 +48,15 @@ class _UsersPanel(MinimalPanel):
 
 
 @pytest.mark.parametrize(
-    ("command", "expected_text", "record"),
+    ("argv", "expected_text", "record"),
     [
         # Named fields: assigned profiles, the send-to-locks flag, dates as sent (their format is not established).
-        ("get-users", ("Users", "1,2", "Locks", "310125"), _USER),
-        ("get-profiles", ("Profiles", "1,2,5,32", "Schedules", "Doors", "Audit"), _PROFILE),
+        # Codes and PINs read **** unless the global --show-secrets is given.
+        pytest.param(("get-users",), ("Users", "1,2", "Locks", "310125", "****"), _USER.redacted(), id="users"),
+        pytest.param(("--show-secrets", "get-users"), ("Users", _USER.code), _USER, id="users-show-secrets"),
+        pytest.param(
+            ("get-profiles",), ("Profiles", "1,2,5,32", "Schedules", "Doors", "Audit"), _PROFILE, id="profiles"
+        ),
     ],
 )
 @pytest.mark.parametrize("as_json", [False, True])
@@ -60,18 +64,19 @@ def test_cli_get_users_profiles(
     cli_panel: CliPanel,
     cli_cfg: ConfigFactory,
     *,
-    command: str,
+    argv: tuple[str, ...],
     expected_text: tuple[str, ...],
     record: UserCode | UserProfile,
     as_json: bool,
 ) -> None:
     cli_panel(_UsersPanel)
     cfg = cli_cfg()
-    args = ["-c", str(cfg), command] + (["--json"] if as_json else [])
+    args = ["-c", str(cfg), *argv] + (["--json"] if as_json else [])
     res = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert res.exit_code == 0
+    assert (_USER.code in res.output) == (record is _USER)
     if as_json:
-        key = command.removeprefix("get-")
+        key = argv[-1].removeprefix("get-")
         expected = {"ok": True, key: [record.to_dict(include_secrets=True)]}
         assert json.loads(res.output) == json.loads(json.dumps(expected))
     else:
@@ -93,7 +98,8 @@ def test_cli_check_code(cli_panel: CliPanel, cli_cfg: ConfigFactory, code: str, 
     res = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert res.exit_code == 0
     if as_json:
-        user = make_user_code().to_dict(include_secrets=True) if found else None
+        # The match's code and PIN are masked, as in get-users.
+        user = make_user_code().redacted().to_dict(include_secrets=True) if found else None
         assert json.loads(res.output) == json.loads(json.dumps({"ok": True, "found": found, "user": user}))
     else:
         assert ("Match" in res.output) if found else ("No match" in res.output)

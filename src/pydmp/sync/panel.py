@@ -15,8 +15,8 @@ from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _s
 from ._runner import LoopThread
 
 
-async def _build(port: int, reply_timeout: float) -> DMPPanel:
-    return DMPPanel(port, reply_timeout)
+async def _build(port: int, reply_timeout: float, *, allow_hazardous: bool) -> DMPPanel:
+    return DMPPanel(port, reply_timeout, allow_hazardous=allow_hazardous)
 
 
 def _teardown(runner: LoopThread, panel: DMPPanel, listeners: set[EventSource]) -> None:
@@ -44,15 +44,23 @@ class DMPPanelSync:
     _runner: LoopThread
     _target: DMPPanel
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Start the loop thread and create the panel on it.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md); fixed for the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool (the loop thread is stopped first).
         """
         self._runner = LoopThread()
-        self._target = self._runner.run(_build(port, timeout))
+        try:
+            self._target = self._runner.run(_build(port, timeout, allow_hazardous=allow_hazardous))
+        except BaseException:
+            self._runner.close()
+            raise
         self._shims: dict[int, _EntityShim] = {}
         self._listeners: set[EventSource] = set()
         weakref.finalize(self, _teardown, self._runner, self._target, self._listeners)
@@ -63,6 +71,8 @@ class DMPPanelSync:
     """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
     """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
+    allow_hazardous = _sync_property(DMPPanel.allow_hazardous)
+    """`DMPPanel.allow_hazardous` (a plain read on the calling thread; it works after close)."""
     identity = _sync_property(DMPPanel.identity)
     """`DMPPanel.identity` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)

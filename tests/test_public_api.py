@@ -29,6 +29,7 @@ from pydmp.exceptions import (
     DMPCommandNAKError,
     DMPConnectionError,
     DMPError,
+    DMPHazardousDisabledError,
     DMPProtocolError,
     DMPUnsupportedFirmwareError,
     DMPZoneError,
@@ -127,6 +128,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         "pydmp:DMPPanel",
         make=lambda: DMPPanel(port=2011),
         calls=(
+            # Migration "Hazardous commands need an explicit opt-in": keyword-only, default off.
+            _call("", port=2011, allow_hazardous=True),
             _call("connect", "h", "1", "k"),
             _call("disconnect"),
             _call("start_keepalive", on_disconnect=_callback),
@@ -153,9 +156,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         ),
         awaited=_PANEL_AWAITED,
         returns=(("arm_areas", ArmResult), ("refresh", PanelSnapshot), ("zone", Zone)),
-        attrs=("is_connected", "zones"),
+        attrs=("is_connected", "zones", "allow_hazardous"),
         # Migration "Entity registry": the private _zones dict is gone; zones is a read-only mapping.
-        values=(("zones", MappingProxyType({})),),
+        values=(("zones", MappingProxyType({})), ("allow_hazardous", False)),
         holds=(_one_zone_per_number, _identity_is_a_property),
     ),
     ApiRow(
@@ -255,6 +258,13 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         bases=(DMPAreaError,),
     ),
     ApiRow("pydmp.exceptions:DMPSessionExpiredError", bases=(DMPConnectionError,)),
+    # Migration "Hazardous commands need an explicit opt-in": the refusal names the command only.
+    ApiRow(
+        "pydmp:DMPHazardousDisabledError",
+        make=lambda: DMPHazardousDisabledError("set_clock"),
+        values=(("command", "set_clock"),),
+        bases=(DMPError,),
+    ),
     # Migration "Panel identity": a page older than every known row layout.
     ApiRow(
         "pydmp:DMPUnsupportedFirmwareError",
@@ -330,6 +340,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         "pydmp:DMPPanelSync",
         calls=(
             _call("", port=2011),
+            _call("", port=2011, allow_hazardous=True),
             _call("connect", "h", "1", "k"),
             _call("disconnect"),
             _call("update_status"),

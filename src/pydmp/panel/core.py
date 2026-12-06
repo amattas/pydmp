@@ -76,15 +76,23 @@ class _PanelCore:
     _active: ClassVar[set[tuple[str, int, str]]] = set()
     _active_lock: ClassVar[threading.Lock] = threading.Lock()
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (``@hazardous`` methods; docs/guide/safety.md); fixed for
+                the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool.
         """
+        if not isinstance(allow_hazardous, bool):  # a truthy "0" from a config file must not open the gate
+            raise DMPInvalidParameterError("allow_hazardous: must be a bool")
         self.port = port
         self.timeout = timeout
+        self._allow_hazardous = allow_hazardous
         self._session: Session | None = None
         # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
         self._account_number = 0
@@ -109,6 +117,11 @@ class _PanelCore:
     def is_connected(self) -> bool:
         """Check if connected to panel (False once the panel ended the session with ``+V``)."""
         return self._session is not None and self._session.is_connected
+
+    @property
+    def allow_hazardous(self) -> bool:
+        """Whether hazardous commands may be sent (the constructor's ``allow_hazardous``; read-only)."""
+        return self._allow_hazardous
 
     @property
     def identity(self) -> PanelIdentity:
@@ -151,7 +164,7 @@ class _PanelCore:
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session, (account_number, term) = Session(account=account), _credentials(account, remote_key)
+        session, (account_number, term) = self._new_session(account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._identity = None
@@ -175,6 +188,10 @@ class _PanelCore:
         self._identity, self._login_account = identity, account
         self._account_number, self._key_term = account_number, term  # the ?P= seed inputs, never the key
         _LOGGER.info("Panel connected")
+
+    def _new_session(self, account: str) -> Session:
+        """A closed session for ``account`` that carries this panel's ``allow_hazardous``."""
+        return Session(account=account, allow_hazardous=self._allow_hazardous)
 
     def _claim(self, key: tuple[str, int, str]) -> None:
         """Register this instance for ``key``.

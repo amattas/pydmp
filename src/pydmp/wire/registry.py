@@ -163,6 +163,7 @@ USER_PROFILES: Final = CommandSpec(
     name="user_profiles",
     template="?U{profile}",
     fields=(Digits("profile", 3, 0, 100),),
+    sensitive=True,
     expects=_DATA,
     reply_codes=_codes("U"),
 )
@@ -191,6 +192,8 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     USER_PROFILES,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""
+REGISTERED_SPEC_IDS: Final[frozenset[int]] = frozenset(map(id, ALL_SPECS))
+"""``id()`` of every :data:`ALL_SPECS` member: membership is identity, so a hand-built or value-equal copy fails."""
 
 
 def require_registered(request: Request) -> str:
@@ -209,7 +212,7 @@ def require_registered(request: Request) -> str:
         DMPInvalidParameterError: If its spec is not a registry spec (by identity), its values are
             invalid, or its stored body does not match its values.
     """
-    if not any(request.spec is spec for spec in ALL_SPECS):
+    if id(request.spec) not in REGISTERED_SPEC_IDS:
         raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")
     body = request.spec._render(dict(request.values))  # noqa: SLF001 - the wire package's send gate
     if body != request.body:

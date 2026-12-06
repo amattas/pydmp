@@ -163,22 +163,26 @@ def _second_panel_reply(tran: bytes | None) -> bytes:
         pytest.param(lambda fake: fake.hold(), LOOPBACK, [], id="silence"),
         # TEST-NET-1 is assigned to no local interface: bind fails.
         pytest.param(lambda _: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
+        # arrange returns the target when it is not the fake's address: an IPv4 address and a port 1-65535
+        # (a name would block the loop on DNS).
+        pytest.param(lambda _: (LOOPBACK, 70000), LOOPBACK, DMPDiscoveryError, id="target-port-out-of-range"),
+        pytest.param(lambda _: ("localhost", 1902), LOOPBACK, DMPDiscoveryError, id="target-not-ipv4"),
     ],
 )
 async def test_active_search_outcomes(
     fake_sddp: FakeSddpPanel,
-    arrange: Callable[[FakeSddpPanel], None],
+    arrange: Callable[[FakeSddpPanel], tuple[str, int] | None],
     bind: str,
     expected: list[DiscoveredPanel] | type[Exception],
 ) -> None:
-    arrange(fake_sddp)
+    target = arrange(fake_sddp) or fake_sddp.address
     started = time.monotonic()
     if isinstance(expected, type):
         with pytest.raises(expected):
-            await discover(timeout=0.2, bind=bind, target=fake_sddp.address)
+            await discover(timeout=0.2, bind=bind, target=target)
         assert fake_sddp.requests == ()
         return
-    assert await discover(timeout=0.2, bind=bind, target=fake_sddp.address) == expected
+    assert await discover(timeout=0.2, bind=bind, target=target) == expected
     assert time.monotonic() - started < 0.2 + 0.5
     assert len(fake_sddp.requests) == 1
     assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
@@ -270,6 +274,12 @@ async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expect
         assert await script(listener, fake_sddp, clock) == expected
     with pytest.raises(StopAsyncIteration):
         await _next(listener)
+
+
+async def test_listener_port_out_of_range() -> None:
+    with pytest.raises(DMPDiscoveryError, match=r"bind 127\.0\.0\.1:70000"):
+        async with SddpListener(bind=LOOPBACK, port=70000, group=None):
+            pass
 
 
 _EVIDENCE = Path(__file__).resolve().parents[1] / "panel" / "validation" / "bench" / "sddp"

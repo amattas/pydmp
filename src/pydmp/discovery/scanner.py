@@ -5,6 +5,7 @@ Datagrams are untrusted: they are never logged, only their sender, length and wh
 
 import asyncio
 import contextlib
+import ipaddress
 import logging
 import secrets
 import socket
@@ -60,7 +61,10 @@ class _DatagramQueue(asyncio.DatagramProtocol):
 
 
 def _open_socket(what: str, steps: Sequence[_Step]) -> socket.socket:
-    """Create a UDP socket and run each named setup step on it, mapping ``OSError`` to ``DMPDiscoveryError``."""
+    """Create a UDP socket and run each named setup step on it; a failing step raises ``DMPDiscoveryError``.
+
+    ``OverflowError`` is a step failure too: ``bind`` raises it for a port outside ``0..65535``.
+    """
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     except OSError as exc:
@@ -68,7 +72,7 @@ def _open_socket(what: str, steps: Sequence[_Step]) -> socket.socket:
     for name, step in steps:
         try:
             step(sock)
-        except OSError as exc:
+        except (OSError, OverflowError) as exc:
             sock.close()
             raise DMPDiscoveryError(f"{what}: {name} failed: {exc}") from exc
     return sock
@@ -132,16 +136,19 @@ async def discover(
     Args:
         timeout: Seconds to collect replies.
         bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
-        target: Where the search goes: the SDDP group, or one panel's address (whether a panel answers a
-            unicast ``SEARCH`` is **[bench]**).
+        target: Where the search goes, an IPv4 address and a port ``1..65535``: the SDDP group, or one panel's
+            address (whether a panel answers a unicast ``SEARCH`` is **[bench]**). A host name is refused: it
+            would be resolved by a blocking lookup on the event loop.
 
     Returns:
         The panels found (one per MAC, the last reply wins, at most ``MAX_PANELS``), sorted by MAC; ``[]``
         when nothing answers.
 
     Raises:
-        DMPDiscoveryError: If the socket cannot be created, configured or bound, or the search cannot be sent.
+        DMPDiscoveryError: If ``target`` is not an IPv4 address and port, the socket cannot be created,
+            configured or bound, or the search cannot be sent.
     """
+    _check_target(target)
     tran = str(secrets.randbelow(10**9))
     sock = _open_search_socket(bind)
     try:
@@ -154,6 +161,17 @@ async def discover(
         return await _collect(protocol.queue, tran, timeout)
     finally:
         transport.close()
+
+
+def _check_target(target: tuple[str, int]) -> None:
+    """Refuse a ``target`` that is not an IPv4 address and a port ``1..65535``, before any socket exists."""
+    host, port = target
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError as exc:
+        raise DMPDiscoveryError(f"SDDP search: target {host!r} is not an IPv4 address") from exc
+    if not 0 < port < 65536:  # noqa: PLR2004 - the UDP port range
+        raise DMPDiscoveryError(f"SDDP search: target port {port} is not in 1-65535")
 
 
 async def _collect(queue: asyncio.Queue[_Datagram], tran: str, seconds: float) -> list[DiscoveredPanel]:

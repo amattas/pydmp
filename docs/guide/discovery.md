@@ -37,7 +37,7 @@ panels = discover_sync(timeout=3.0)
 
 On a host with more than one network interface, pass `bind="<local IPv4 address>"` to send from, and listen
 on, the interface that faces the panels. `target=("<panel IP>", 1902)` sends the search to one panel instead
-of the group; whether a panel answers a unicast `SEARCH` is **[bench]** (not yet confirmed on a real panel).
+of the group (an IPv4 address: a host name raises `DMPDiscoveryError`); whether a panel answers a unicast `SEARCH` is **[bench]** (not yet confirmed on a real panel).
 
 The panel answers from the requester's port number, not from 1902, so pydmp does not filter replies on their
 source port. A reply that does not echo the search's `Tran` is dropped.

@@ -23,6 +23,8 @@ if TYPE_CHECKING:
         pytest.param(["--json"], 0, id="json"),
         # DMPDiscoveryError has its own exit status and the CLI's JSON error shape.
         pytest.param(["--json", "--bind", "192.0.2.1"], 19, id="unbindable-bind-json"),
+        # A bad --target is a usage error (exit 2), not a traceback.
+        pytest.param(["--json", "--target", "127.0.0.1:70000"], 2, id="target-port-out-of-range"),
     ],
 )
 def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[str], exit_code: int) -> None:
@@ -31,7 +33,9 @@ def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[s
     argv = ["-c", str(tmp_path / "absent.yaml"), "discover", "--target", f"{host}:{port}", "--timeout", "0.2", *extra]
     result = CliRunner().invoke(cli.cli, argv)
     assert result.exit_code == exit_code, result.output
-    if exit_code:
+    if exit_code == 2:  # click's usage-error status
+        assert "PORT 1-65535" in result.output
+    elif exit_code:
         error = json.loads(result.output)
         assert error["ok"] is False
         assert "192.0.2.1" in error["error"]

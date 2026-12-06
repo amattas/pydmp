@@ -24,13 +24,21 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     if value is None:
         return None
     host, _, port = value.partition(":")
-    if not host or (port and not port.isdecimal()):
-        raise click.BadParameter("expected HOST or HOST:PORT")
-    return host, int(port or _SDDP_PORT)
+    number = int(port) if port.isdecimal() else (0 if port else _SDDP_PORT)
+    if not host or not 0 < number < 65536:  # noqa: PLR2004 - the UDP port range
+        raise click.BadParameter("expected HOST or HOST:PORT with PORT 1-65535")
+    return host, number
 
 
 @click.command("discover")
-@click.option("--timeout", "-t", default=3.0, show_default=True, type=float, help="Seconds to collect replies")
+@click.option(
+    "--timeout",
+    "-t",
+    default=3.0,
+    show_default=True,
+    type=float,
+    help="Seconds to collect replies",
+)
 @click.option(
     "--bind",
     "-b",
@@ -41,7 +49,7 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
 @click.option(
     "--target",
     callback=_target,
-    help="Send the search unicast to HOST[:PORT] instead of the multicast group (unconfirmed on real panels)",
+    help="Send the search unicast to HOST[:PORT], an IPv4 address, not the multicast group (unconfirmed on panels)",
 )
 @click.option("--json", "-j", "as_json", is_flag=True, help="Output JSON instead of text")
 def discover_command(*, timeout: float, bind: str, target: tuple[str, int] | None, as_json: bool) -> None:

@@ -4,8 +4,9 @@ import weakref
 from typing import Self, final
 
 from .._compat import deprecated
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
 from ..discovery.scanner import discover
-from ..discovery.sddp import SDDP_GROUP, SDDP_PORT, DiscoveredPanel
+from ..discovery.sddp import DiscoveredPanel
 from ..events.model import ParsedEvent
 from ..panel import DMPPanel
 from ..panel.events import EventSource
@@ -163,7 +164,7 @@ class DMPPanelSync:
 def discover_sync(
     *,
     timeout: float = 3.0,
-    bind: str = "0.0.0.0",  # noqa: S104 - a search must reach every interface by default  # nosec B104
+    bind: str = ALL_INTERFACES,
     target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
 ) -> list[DiscoveredPanel]:
     """Blocking :func:`~pydmp.discover`, on a private loop thread (works inside a running event loop too).

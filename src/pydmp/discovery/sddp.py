@@ -11,10 +11,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, final
 
-SDDP_GROUP: Final = "239.255.255.250"
-"""The SDDP multicast group."""
-SDDP_PORT: Final = 1902
-"""The SDDP UDP port."""
 MAX_DATAGRAM: Final = 512
 """Longest datagram read; longer ones are dropped, as the panel drops them."""
 DEFAULT_MAX_AGE: Final = 90

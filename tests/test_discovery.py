@@ -14,12 +14,11 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanelSync, discover_sync
+from pydmp.discovery import SDDP_GROUP, SDDP_PORT
 from pydmp.discovery.listener import SddpListener
 from pydmp.discovery.scanner import _collect, discover
 from pydmp.discovery.sddp import (
     MAX_PANELS,
-    SDDP_GROUP,
-    SDDP_PORT,
     ChangeKind,
     DiscoveredPanel,
     DiscoveryChange,

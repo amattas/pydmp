@@ -10,13 +10,12 @@ import sys
 from collections.abc import Mapping
 from typing import Final, Self, final
 
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
 from ..session.keepalive import Clock, MonotonicClock
 from ._udp import Datagram, Step, endpoint, open_socket
 from .sddp import (
     MAX_PANELS,
     NOTIFY_ALIVE,
-    SDDP_GROUP,
-    SDDP_PORT,
     DiscoveredPanel,
     DiscoveryChange,
     PanelTable,
@@ -79,7 +78,7 @@ class SddpListener:
     def __init__(
         self,
         *,
-        bind: str = "0.0.0.0",  # noqa: S104 - a listener must hear every interface by default  # nosec B104
+        bind: str = ALL_INTERFACES,
         port: int = SDDP_PORT,
         group: str | None = SDDP_GROUP,
         clock: Clock | None = None,

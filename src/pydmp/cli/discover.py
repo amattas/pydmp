@@ -12,12 +12,9 @@ from rich.table import Table
 from rich.text import Text
 
 from .. import DMPError, discover
+from ..const.sddp import ALL_INTERFACES, SDDP_PORT
 from ._render import Reporter
 from ._runner import exit_code_for, failure_text
-
-_ALL_INTERFACES: Final = "0.0.0.0"  # noqa: S104 - a search must reach every interface by default  # nosec B104
-_SDDP_PORT: Final = 1902
-"""docs/protocol.md "Discovery (SDDP)": the port a unicast ``--target`` gets when it names none."""
 
 
 def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tuple[str, int] | None:
@@ -26,7 +23,7 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     if value is None:
         return None
     host, colon, port = value.partition(":")
-    number = int(port) if port.isdecimal() else (0 if port or colon else _SDDP_PORT)
+    number = int(port) if port.isdecimal() else (0 if port or colon else SDDP_PORT)
     try:
         ipaddress.IPv4Address(host)
     except ValueError:
@@ -48,7 +45,7 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
 @click.option(
     "--bind",
     "-b",
-    default=_ALL_INTERFACES,
+    default=ALL_INTERFACES,
     show_default=True,
     help="Local address to send from (the multicast interface on a multi-homed host)",
 )

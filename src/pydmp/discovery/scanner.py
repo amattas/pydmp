@@ -12,11 +12,10 @@ import socket
 import time
 from typing import Final
 
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
 from ..exceptions import DMPDiscoveryError
 from ._udp import Datagram, Step, endpoint, open_socket
 from .sddp import (
-    SDDP_GROUP,
-    SDDP_PORT,
     SEARCH_OK,
     DiscoveredPanel,
     PanelTable,
@@ -29,14 +28,13 @@ _LOGGER = logging.getLogger(__name__)
 
 MULTICAST_TTL: Final = 32
 """Multicast TTL of a ``SEARCH``, the panel's own."""
-_ANY: Final = "0.0.0.0"  # noqa: S104 - the wildcard compared against, not bound here  # nosec B104
 
 
 def _open_search_socket(bind: str) -> socket.socket:
     steps: list[Step] = [
         ("IP_MULTICAST_TTL", lambda s: s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, MULTICAST_TTL))
     ]
-    if bind != _ANY:
+    if bind != ALL_INTERFACES:
         iface = (
             f"IP_MULTICAST_IF {bind}",
             lambda s: s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(bind)),
@@ -49,7 +47,7 @@ def _open_search_socket(bind: str) -> socket.socket:
 async def discover(
     *,
     timeout: float = 3.0,  # noqa: ASYNC109 - the search duration is the API
-    bind: str = "0.0.0.0",  # noqa: S104 - a search must reach every interface by default  # nosec B104
+    bind: str = ALL_INTERFACES,
     target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
 ) -> list[DiscoveredPanel]:
     """Search for DMP panels: send one ``SEARCH`` and collect ``200 OK`` replies for ``timeout`` seconds.

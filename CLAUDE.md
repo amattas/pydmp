@@ -142,9 +142,11 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
 - Structural gates (`LEGACY_MODULES` and the `tests/` ruff baseline may only shrink; the tests assert exact
   equality):
   - `tests/test_code_size.py`: no exemptions; any module > 400 or function > 50 lines fails.
-    `test_src_ruff_baseline_is_empty` rejects any `ruff.toml` per-file-ignore that reaches `src/` (path,
-    glob, basename, `!` negation or `extend-per-file-ignores`) outside `POLICY_SRC_IGNORES`; a policy ignore
-    adds its entry (with reason) in the same commit as its `ruff.toml` line.
+    `test_src_ruff_baseline_is_empty` rejects a `ruff.toml` per-file-ignore that reaches `src/` (path,
+    glob, basename, `!` negation, `{a,b}` braces, `extend-per-file-ignores`, under `[lint]` or the
+    deprecated top level) outside `POLICY_SRC_IGNORES`, an `exclude`/`extend-exclude` entry matching `src/`,
+    `extend = …`, a root `.ruff.toml` and any ruff config file under `src/`; a policy ignore adds its entry
+    (with reason) in the same commit as its `ruff.toml` line.
   - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;
     `front` and `testing` see public names only); not-yet-layered modules sit in `LEGACY_MODULES`.
   - `tests/test_public_api.py`: hass-dmp's and the 1.x sync script's import paths and call shapes. A row

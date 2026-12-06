@@ -3,8 +3,10 @@
 Every module under ``src/pydmp``, ``scripts`` and ``fuzz`` stays within ``MAX_MODULE_LINES`` lines and
 every function or method within ``MAX_FUNCTION_LINES`` lines (``def`` line to ``end_lineno``, decorators
 excluded). There is no exemption list: an oversize item fails the gate. ``ruff.toml`` may carry per-file
-ignores that reach ``src/`` (by path, glob, basename, negation or the ``extend-`` table) only for the policy
-codes in ``POLICY_SRC_IGNORES``.
+ignores that reach ``src/`` (by path, glob, basename, negation, brace alternation, the ``extend-`` table,
+under ``[lint]`` or the deprecated top level) only for the policy codes in ``POLICY_SRC_IGNORES``; it may
+not exclude ``src/`` files or ``extend`` another config, and no ``.ruff.toml`` at the root or ruff config
+under ``src/`` may exist.
 """
 
 import ast
@@ -13,7 +15,7 @@ import tomllib
 from collections.abc import Callable, Iterator, Mapping
 from fnmatch import fnmatch
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 
@@ -33,9 +35,7 @@ def _sources() -> Iterator[tuple[str, str]]:
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.py")):
             if "__pycache__" not in path.parts:
-                yield path.relative_to(ROOT).as_posix(), path.read_text(
-                    encoding="utf-8"
-                )
+                yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
 
 
 def _function_lengths(node: ast.AST, prefix: str) -> Iterator[tuple[str, int]]:
@@ -76,31 +76,60 @@ def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
 
 
 def _applies_to_src(pattern: str) -> bool:
-    # Ruff matches a per-file-ignore pattern against the path and the basename, and ``!`` negates it (so a
-    # negated pattern covers ``src/``). ``fnmatch``'s ``*`` also crosses ``/``, which errs towards flagging.
-    if pattern.startswith("!"):
+    # Ruff matches an ignore or exclude pattern against the path and the basename (exclude also against
+    # directories), and ``!`` negates it (so a negated pattern covers ``src/``). ``fnmatch`` cannot expand
+    # globset's ``{a,b}`` alternation, so a brace pattern is flagged; ``*`` also crosses ``/``. Both err
+    # towards flagging.
+    if pattern.startswith("!") or "{" in pattern:
         return True
     pattern = pattern.removeprefix("./")
     return any(
-        fnmatch(path.relative_to(ROOT).as_posix(), pattern)
-        or fnmatch(path.name, pattern)
-        for path in (ROOT / "src").rglob("*.py")
+        fnmatch(path.relative_to(ROOT).as_posix(), pattern) or fnmatch(path.name, pattern)
+        for path in (ROOT / "src", *(ROOT / "src").rglob("*"))
+        if "__pycache__" not in path.parts
+    )
+
+
+def _config_tables(config: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    # Ruff still honours the deprecated top-level linter keys (it only warns), so both levels are read.
+    return config, config.get("lint", {})
+
+
+def _shadowing_configs() -> list[str]:
+    # A root ``.ruff.toml`` takes precedence over ``ruff.toml``; a config under ``src/`` governs its subtree.
+    found = [".ruff.toml"] if (ROOT / ".ruff.toml").exists() else []
+    return found + sorted(
+        path.relative_to(ROOT).as_posix()
+        for name in ("ruff.toml", ".ruff.toml", "pyproject.toml")
+        for path in (ROOT / "src").rglob(name)
     )
 
 
 def test_src_ruff_baseline_is_empty() -> None:
-    lint = tomllib.loads(RUFF_TOML.read_text(encoding="utf-8"))["lint"]
+    assert not (shadowing := _shadowing_configs()), f"src baseline not empty: unchecked configs {shadowing}"
+    config = tomllib.loads(RUFF_TOML.read_text(encoding="utf-8"))
+    assert "extend" not in config, "src baseline not empty: ruff.toml extends an unchecked config"
+    tables = _config_tables(config)
     ignores = [
-        *lint.get("per-file-ignores", {}).items(),
-        *lint.get("extend-per-file-ignores", {}).items(),
+        item
+        for table in tables
+        for name in ("per-file-ignores", "extend-per-file-ignores")
+        for item in table.get(name, {}).items()
     ]
     debt = {
         key: sorted(extra)
         for key, codes in ignores
-        if _applies_to_src(key)
-        and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
+        if _applies_to_src(key) and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
     }
     assert not debt, f"src baseline not empty: {debt}"
+    excluded = [
+        pattern
+        for table in tables
+        for name in ("exclude", "extend-exclude")
+        for pattern in table.get(name, [])
+        if _applies_to_src(pattern)
+    ]
+    assert not excluded, f"src baseline not empty: excluded from ruff {excluded}"
 
 
 _IGNORE: Final = ' = ["C901"]'
@@ -121,9 +150,7 @@ _IGNORE: Final = ' = ["C901"]'
             f'"**/panel/core.py"{_IGNORE}',
             id="glob",
         ),
-        pytest.param(
-            "ruff.toml", "[lint.per-file-ignores]", f'"core.py"{_IGNORE}', id="basename"
-        ),
+        pytest.param("ruff.toml", "[lint.per-file-ignores]", f'"core.py"{_IGNORE}', id="basename"),
         pytest.param(
             "ruff.toml",
             "[lint.per-file-ignores]",
@@ -155,9 +182,7 @@ _IGNORE: Final = ' = ["C901"]'
             id="top-level-extend-table",
         ),
         pytest.param("ruff.toml", "", 'exclude = ["src"]', id="exclude-dir"),
-        pytest.param(
-            "ruff.toml", "", 'extend-exclude = ["core.py"]', id="extend-exclude"
-        ),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["core.py"]', id="extend-exclude"),
         pytest.param(
             "ruff.toml",
             "[lint]",
@@ -171,7 +196,12 @@ _IGNORE: Final = ' = ["C901"]'
     ],
 )
 def test_src_ruff_baseline_guard_sees_every_form(
-    file: str, header: str, line: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    file: str,
+    header: str,
+    line: str,
+    *,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     (tmp_path / "src/pydmp/panel").mkdir(parents=True)
     (tmp_path / "src/pydmp/panel/core.py").touch()

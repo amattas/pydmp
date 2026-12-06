@@ -9,13 +9,14 @@ send or read failure closes the socket before it is raised.
 import asyncio
 import contextlib
 import logging
+import re
 from collections import deque
 from collections.abc import Awaitable
 from typing import Final, Protocol, Self, final
 
 from ..exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
 from ..wire.framing import FrameReader
-from ..wire.redact import REDACTED, redact
+from ..wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,8 +26,10 @@ RATE_LIMIT_SECONDS: Final = 0.3
 """Default send-to-send spacing (``IntervalPacer``)."""
 
 _READ_SIZE: Final = 4096
-_ROOT_CHARS: Final = 3
-_HEADER_CHARS: Final = " 0123456789"  # the account field (and the reply's space) after "@"
+# An optional "@ AAAAA" (reply) or "@AAAAA" (request) header, then a class character and up to two root
+# characters. Matched on the redacted text, so a secret marker keeps its root and loses its payload.
+_ROOT: Final = re.compile(r"(?:@ ?[ 0-9]{5})?([!?*+=-](?:[A-Za-z][A-Za-z0-9=]?)?)")
+_NO_ROOT: Final = "<no root>"
 
 __all__ = [
     "DEFAULT_PORT",
@@ -40,9 +43,9 @@ __all__ = [
 
 
 def _root(frame: bytes) -> str:
-    """The command root of a whole frame: up to 3 characters after ``@`` and the account, cut at a redaction."""
-    body = redact(frame[1:]).lstrip(_HEADER_CHARS)
-    return body.partition(REDACTED)[0][:_ROOT_CHARS].rstrip("\r")
+    """The command root of a whole frame (e.g. ``*P=``), or ``<no root>``; no other frame text is shown."""
+    match = _ROOT.match(redact(frame))
+    return match.group(1) if match else _NO_ROOT
 
 
 def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:

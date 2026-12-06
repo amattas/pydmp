@@ -16,36 +16,41 @@ Before diving in, here are a few key principles that shape how PyDMP works:
 from pydmp import DMPPanel
 
 panel = DMPPanel()
-await panel.connect(host="192.168.1.100", account="00001", remote_key="YOURKEY")
-snapshot = await panel.refresh()  # connect() is side-effect free; refresh() reads every area and zone
+await panel.connect(host="192.168.1.100", account="1", remote_key="YOURKEY")
+snapshot = await panel.refresh()  # reads every area (?WA), zone (?WB), output (?WQ) and the system status (?WS)
 
 areas = await panel.get_areas()  # List[Area]: every enabled area, state AreaState.ARMED or DISARMED
 zones = await panel.get_zones()  # List[Zone]: every zone the panel lists
+outs = await panel.get_outputs()  # List[Output]: every output the panel lists (?WQ), in panel order
 front = panel.zone(1)  # the one live Zone for number 1, updated in place by every refresh()
-outs = await panel.get_outputs()  # List[Output] (1..4 are created on demand)
 ```
+
+The account may be given as `"1"` or `"00001"`: it is sent as 5 characters, right-justified, and the panel reads
+a space as `0`.
 
 ## Arm/Disarm
 
 ```python
-# Arm single area
-await areas[0].arm(bypass_faulted=False, force_arm=False, instant=None)
-await areas[0].disarm()
-
-# Arm multiple areas in one command
-await panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
+# One command arms or disarms every listed area
+result = await panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
+print(result.areas, result.bypassed, result.forced)  # ArmResult
 await panel.disarm_areas([1, 2])
 ```
+
+`arm_areas()` always sends three flags (bypass, force, instant). A refusal because of faulted zones raises
+`DMPArmRefusedError` with `faulted_zones`; any other refusal raises a `DMPAreaError`.
 
 ## Zones and Outputs
 
 ```python
-z = await panel.get_zone(1)
-await z.bypass()
-await z.restore()
+from pydmp import OutputState
 
-o = await panel.get_output(1)
-await o.pulse()
+await panel.bypass_zone(1)
+await panel.restore_zone(1)
+
+await panel.set_output(1, OutputState.PULSE)  # 3-digit output, "D01" door or "F05" favorite
+await panel.output("D01").turn_on()  # the same through the live Output handle
+await panel.silence_alarm()
 ```
 
 ## Panel identity and system status

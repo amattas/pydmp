@@ -56,9 +56,15 @@ Sends `!X` or `!Y` for a 3-digit zone number (e.g., `005`).
 
 ### Outputs
 ```bash
-pydmp set-output <OUTPUT> on|off|pulse|toggle [--json|-j]
+pydmp set-output <OUTPUT> on|off|pulse|momentary|temporal|toggle [--json|-j]
+pydmp silence-alarm [--json|-j]
+pydmp get-outputs [--json|-j]
 ```
-Controls a 3-digit output (`!Q001S`, `!Q001O`, `!Q001P`). Toggle flips between on and off.
+`OUTPUT` is an output number (`1` or `001`), a door (`D01`) or a favorite (`F01`-`F20`). `on`, `off`, `pulse`,
+`momentary` and `temporal` send one `!Q` mode (`S`, `O`, `P`, `M`, `T`, e.g. `!QD01P`); `toggle` reads the outputs
+first and turns an off output on (steady) or an active one off. The JSON `output` field is the selector string.
+`silence-alarm` sends `!Q000O`. `get-outputs --json` rows carry `selector`, `number`, `name`, `state` (the
+panel's letter), `is_on` and `is_off`.
 
 ### Sensor Reset
 ```bash

@@ -62,6 +62,17 @@ class UsersMixin(_PanelCore):
         self._user_cache_by_code, self._user_cache_by_pin = {}, {}
         self._user_cache_loaded = False
 
+    def _require_ready(self) -> tuple[Session, int]:
+        """Return the live session and the ``?P=`` seed term once ``connect()`` has finished (identity read).
+
+        Raises:
+            DMPConnectionError: If not connected, or a ``connect()`` is still logging in or reading the identity.
+        """
+        session, term = self._require_session(), self._key_term
+        if term is None:
+            raise DMPConnectionError("Not connected to panel")
+        return session, term
+
     async def get_user_codes(self) -> list[UserCode]:
         """Read every populated user (``?P=0000``, then ``?P=<last+1>`` up to user 9999), deobfuscated.
 
@@ -69,20 +80,18 @@ class UsersMixin(_PanelCore):
             The users, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
-            DMPConnectionError: If not connected or the connection fails.
+            DMPConnectionError: If not connected, connect() has not finished, or the connection fails.
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*P=`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
-        if self._key_term is None:
-            raise DMPConnectionError("Not connected to panel")
+        session, term = self._require_ready()
         decode = functools.partial(
             decode_user_page,
             level=self.identity.firmware_level,
             account=self._account_number,
-            key_term=self._key_term,
+            key_term=term,
         )
         return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
 
@@ -93,20 +102,29 @@ class UsersMixin(_PanelCore):
             The profiles, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
-            DMPConnectionError: If not connected or the connection fails.
+            DMPConnectionError: If not connected, connect() has not finished, or the connection fails.
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*U`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
+        session, _ = self._require_ready()
         decode = functools.partial(decode_profile_page, level=self.identity.firmware_level)
         return await _scan(session, registry.USER_PROFILES, _LAST_PROFILE, decode)
 
     async def _refresh_user_cache(self) -> None:
-        """Refresh internal user code cache from panel."""
+        """Refresh internal user code cache from panel.
+
+        Raises:
+            DMPConnectionError: If the connection the users were read on is no longer the panel's (a
+                ``disconnect()`` or reconnect ran during the read); the cache stays
+                as that call left it.
+        """
         async with self._user_cache_lock:
+            session = self._session
             users = await self.get_user_codes()
+            if self._session is not session:
+                raise DMPConnectionError("Not connected to panel")
             # Build the replacement maps fully, then swap the references atomically so a concurrent
             # check_code() never observes a partially-populated (or emptied) cache.
             self._user_cache_by_code, self._user_cache_by_pin = (

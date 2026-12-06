@@ -12,7 +12,7 @@ _CLI_DEPENDENCIES: Final = frozenset({"click", "rich", "yaml"})
 try:
     import click
 
-    from . import control, events, status, system, users
+    from . import control, discover, events, status, system, users
     from ._config import ConfigError, ConfigNotFoundError, load_settings
     from ._render import SectionedGroup
     from ._runner import CliState
@@ -33,6 +33,7 @@ class _PydmpGroup(SectionedGroup):
         ("Outputs", ("set-output", "silence-alarm")),
         ("Realtime", ("listen",)),
         ("System", ("system",)),
+        ("Discovery", ("discover",)),
     )
 
 
@@ -41,7 +42,7 @@ class _PydmpGroup(SectionedGroup):
 @click.option(
     "--config",
     "-c",
-    # Not required to exist: 'listen' runs without a config file.
+    # Not required to exist: 'listen' and 'discover' run without a config file.
     type=click.Path(path_type=Path),
     default="config.yaml",
     help="Configuration file path",
@@ -70,7 +71,14 @@ def cli(
     )
 
 
-for _command in (*control.COMMANDS, *status.COMMANDS, *users.COMMANDS, *events.COMMANDS, *system.COMMANDS):
+for _command in (
+    *control.COMMANDS,
+    *status.COMMANDS,
+    *users.COMMANDS,
+    *events.COMMANDS,
+    *system.COMMANDS,
+    *discover.COMMANDS,
+):
     cli.add_command(_command)
 
 

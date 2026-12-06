@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pydmp import DMPPanel
-    from pydmp.testing import FakePanel, Scenario
+    from pydmp.testing import FakePanel, FakeSddpPanel, Scenario
 
 __all__ = ["FakeWriter", "ManualClock", "MinimalPanel", "make_user_code"]
 
@@ -135,6 +135,15 @@ def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., 
     request.getfixturevalue("rate_limit_off")
     fake = _fake_from_param(request, make_fake_panel)
     return PanelTarget(fake.host, fake.port, fake.scenario.account, fake.scenario.key, fake)
+
+
+@pytest.fixture
+def fake_sddp() -> Iterator[FakeSddpPanel]:
+    """A started loopback :class:`pydmp.testing.FakeSddpPanel` (MAC ``000b9402c5a9``); closed at teardown."""
+    from pydmp.testing import FakeSddpPanel
+
+    with FakeSddpPanel(mac="000b9402c5a9") as fake:
+        yield fake
 
 
 @pytest.fixture(autouse=True)

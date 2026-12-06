@@ -102,6 +102,40 @@ def _realtime_example() -> S3Message:
     )
 
 
+_LAN_ADDRESS: Final = "192.168.1.10"
+_SDDP_TARGET: Final = ("239.255.255.250", 1902)
+
+
+def _discovered_panel(*, last_seen: float, max_age: int = 90) -> object:
+    return importlib.import_module("pydmp").DiscoveredPanel(
+        host="192.168.1.50",
+        mac="000b9402c5a9",
+        model="XR150",
+        sddp_type="dmp:security:XR150",
+        max_age=max_age,
+        last_seen=last_seen,
+    )
+
+
+def _discovery_change() -> object:
+    discovery = importlib.import_module("pydmp.discovery")
+    return discovery.DiscoveryChange(discovery.ChangeKind.CHANGED, _discovered_panel(last_seen=1.0))
+
+
+def _address_is_a_property(listener: object) -> bool:
+    """hass-dmp reads ``listener.address`` inside the block: a property, raising outside it."""
+    return isinstance(inspect.getattr_static(type(listener), "address"), property)
+
+
+def _hashable_without_refresh_fields(panel: object) -> bool:
+    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` and ``max_age`` say.
+
+    The same rule as the listener's: a new ``Max-Age`` alone is a refresh, never ``CHANGED``.
+    """
+    later = _discovered_panel(last_seen=2.0, max_age=60)
+    return panel == later and hash(panel) == hash(later)
+
+
 _PANEL_AWAITED: Final = frozenset(
     {
         "connect",
@@ -265,6 +299,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         values=(("command", "set_clock"),),
         bases=(DMPError,),
     ),
+    # Migration "Panel discovery": socket failures of discover() and SddpListener.
+    ApiRow("pydmp:DMPDiscoveryError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPDiscoveryError", bases=(DMPError,)),
     # Migration "Panel identity": a page older than every known row layout.
     ApiRow(
         "pydmp:DMPUnsupportedFirmwareError",
@@ -334,6 +371,48 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         values=(("initial", 10.0), ("maximum", 300.0), ("factor", 2.0)),
     ),
     ApiRow("pydmp:Availability", members=("STOPPED", "AVAILABLE", "UNAVAILABLE", "AUTH_FAILED")),
+    # Migration "Panel discovery": active search, its sync form, the passive listener and the result.
+    ApiRow(
+        "pydmp:discover",
+        calls=(_call("", timeout=1.0, bind=_LAN_ADDRESS, target=_SDDP_TARGET),),
+        awaited=frozenset({""}),
+    ),
+    ApiRow("pydmp:discover_sync", calls=(_call("", timeout=1.0, bind=_LAN_ADDRESS, target=_SDDP_TARGET),)),
+    ApiRow(
+        "pydmp:SddpListener",
+        make=lambda: importlib.import_module("pydmp").SddpListener(bind=_LAN_ADDRESS),
+        calls=(
+            _call("", bind=_LAN_ADDRESS, port=1902, group="239.255.255.250", clock=None),
+            _call("__aenter__"),
+            _call("__aexit__", None, None, None),
+            _call("__aiter__"),
+            _call("__anext__"),
+        ),
+        awaited=frozenset({"__aenter__", "__aexit__", "__anext__"}),
+        attrs=("panels",),
+        holds=(_address_is_a_property,),
+    ),
+    # Migration "Panel discovery": what iterating a listener yields, and the group it joins.
+    ApiRow("pydmp.discovery:ChangeKind", members=("JOINED", "CHANGED", "EXPIRED")),
+    ApiRow(
+        "pydmp.discovery:DiscoveryChange",
+        make=_discovery_change,
+        attrs=("kind", "panel"),
+    ),
+    ApiRow("pydmp.discovery:SDDP_GROUP", holds=(lambda group: group == "239.255.255.250",)),
+    ApiRow(
+        "pydmp.discovery:SDDP_PORT",
+        make=lambda: importlib.import_module("pydmp.discovery").SDDP_PORT,
+        values=(("real", 1902),),
+    ),
+    ApiRow(
+        "pydmp:DiscoveredPanel",
+        make=lambda: _discovered_panel(last_seen=1.0),
+        calls=(_call("to_dict"),),
+        attrs=("host", "mac", "model", "sddp_type", "max_age", "last_seen"),
+        values=(("mac", "000b9402c5a9"), ("model", "XR150")),
+        holds=(_hashable_without_refresh_fields,),
+    ),
     ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
     ApiRow("pydmp:Clock"),
     ApiRow(

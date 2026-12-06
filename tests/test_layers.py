@@ -55,6 +55,7 @@ _ORCHESTRATION: Final = (
     "pydmp.panel",
     "pydmp.events.server",
     "pydmp.events.apply",
+    "pydmp.discovery",
     "pydmp.discovery.scanner",
 )
 _SYNC: Final = ("pydmp.sync",)

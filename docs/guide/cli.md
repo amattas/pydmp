@@ -96,6 +96,29 @@ pydmp system inventory [--json|-j]
 Normal, Trouble or Not used; `inventory` shows the counts of programmed areas, zones and users (`?WX`, slow).
 With `--json` each prints `{"ok": true, "identity"|"system"|"inventory": {...}}`.
 
+### Discovery
+```bash
+pydmp discover [--timeout|-t 3] [--bind|-b 0.0.0.0] [--target HOST[:PORT]] [--json|-j]
+```
+Finds DMP panels on the local network over SDDP (see [Discovery](discovery.md)); it needs no config file and
+never connects to a panel. The text form is a table:
+
+```text
+                          DMP panels
+┏━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┓
+┃ Host         ┃ MAC          ┃ Model ┃ Type               ┃ Max-Age ┃
+┡━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━┩
+│ 192.168.1.50 │ 000b9402c5a9 │ XR150 │ dmp:security:XR150 │ 90      │
+└──────────────┴──────────────┴───────┴────────────────────┴─────────┘
+```
+
+With `--json` it prints `{"ok": true, "panels": [{"host": …, "mac": …, "model": …, "sddp_type": …, "max_age":
+…, "last_seen": …}]}`. When nothing answers within `--timeout` seconds it prints `No panels found` (`{"ok":
+true, "panels": []}`) and exits 0. `--bind` picks the local address (and multicast interface) on a host with
+several interfaces. `--target` sends the search to one IPv4 address (port 1902 unless `:PORT` is given) instead of
+the multicast group; a host name or a bad port is a usage error (exit 2). Whether a panel
+answers a unicast search is **[bench]** (unconfirmed). A socket that cannot be set up exits 19.
+
 ### Realtime Status Listener
 ```bash
 pydmp listen [--host|-H 127.0.0.1] [--port|-p 5001] [--duration|-t 0] [--json|-j]
@@ -123,6 +146,9 @@ pydmp get-profiles --json
 
 # Listen for realtime events on port 6001 for 5 minutes
 pydmp listen --port 6001 --duration 300
+
+# Find panels on this network segment
+pydmp discover --timeout 5
 
 # JSON stream of events (pipe to jq)
 pydmp listen --json --duration 10 | jq
@@ -157,6 +183,7 @@ pydmp listen --json --duration 10 | jq
 | 16 | `DMPInvalidParameterError` |
 | 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
 | 18 | `DMPHazardousDisabledError`: a hazardous command was refused before anything was sent; the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
+| 19 | `DMPDiscoveryError`: `discover` could not create, bind or configure its socket, or send the search |
 
 The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
 renumbered; new exception classes get new codes.

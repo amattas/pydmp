@@ -1,9 +1,13 @@
-"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member."""
+"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member; ``discover_sync``."""
 
+import math
 import weakref
 from typing import Self, final
 
 from .._compat import deprecated
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
+from ..discovery.scanner import discover
+from ..discovery.sddp import DiscoveredPanel
 from ..events.model import ParsedEvent
 from ..exceptions import DMPConnectionError
 from ..panel import DMPPanel
@@ -209,3 +213,33 @@ class DMPPanelSync:
     def __repr__(self) -> str:
         """String representation."""
         return f"<DMPPanelSync {self._target!r}>"
+
+
+def discover_sync(
+    *,
+    timeout: float = 3.0,
+    bind: str = ALL_INTERFACES,
+    target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
+) -> list[DiscoveredPanel]:
+    """Blocking :func:`~pydmp.discover`, on a private loop thread (works inside a running event loop too).
+
+    Args:
+        timeout: Seconds to collect replies.
+        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
+        target: Where the search goes: the SDDP group, or one panel's address (unicast is **[bench]**).
+
+    Returns:
+        The panels found, sorted by MAC; ``[]`` when nothing answers.
+
+    Raises:
+        DMPDiscoveryError: As :func:`~pydmp.discover`: a non-finite ``timeout``, a bad ``target``, or the socket
+            cannot be created, configured or bound, or the search cannot be sent.
+        DMPTimeoutError: If the search outlives ``timeout`` by more than 2 seconds.
+    """
+    # A non-finite timeout gets no wall-clock limit here: discover() refuses it before opening a socket.
+    limit = timeout + 2.0 if math.isfinite(timeout) else None
+    runner = LoopThread(name="pydmp-discover")
+    try:
+        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=limit)
+    finally:
+        runner.close()

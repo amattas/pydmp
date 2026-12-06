@@ -74,6 +74,7 @@ _EXIT_CODES: Final[dict[type[DMPError], int]] = {
     exceptions.DMPInvalidParameterError: 16,
     exceptions.DMPUnsupportedFirmwareError: 17,
     exceptions.DMPHazardousDisabledError: 18,
+    exceptions.DMPDiscoveryError: 19,
 }
 
 
@@ -106,7 +107,8 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     error: type[Exception],
     exit_code: int,
 ) -> None:
-    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
+    # listen and discover need no panel session.
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
     assert dict(_runner.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []

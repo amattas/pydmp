@@ -21,6 +21,7 @@ Global options:
 - `--config, -c PATH` - path to YAML file (default: `config.yaml`)
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
+- `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
 
@@ -142,6 +143,7 @@ pydmp listen --json --duration 10 | jq
 | 15 | `DMPOutputError` |
 | 16 | `DMPInvalidParameterError` |
 | 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
+| 18 | `DMPHazardousDisabledError`: a hazardous command was refused before anything was sent; the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
 
 The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
 renumbered; new exception classes get new codes.

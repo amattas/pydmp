@@ -92,25 +92,27 @@ class Reporter:
             table.add_row(field, value)
         console.print(table)
 
-    def fail(self, exc: Exception, *, exit_code: int = 1) -> NoReturn:
+    def fail(self, exc: Exception, *, exit_code: int = 1, text: str | None = None) -> NoReturn:
         """Report ``exc`` as the command's failure and exit with ``exit_code``.
 
         Args:
             exc: The failure; its text is shown, never its traceback (``-d`` logs that). A panel refusal
                 (``DMPCommandNAKError``) also reports its token as ``code`` in JSON mode.
             exit_code: The process exit status (``pydmp.cli._runner.exit_code_for``).
+            text: The text to report instead of ``str(exc)`` (``pydmp.cli._runner.failure_text``).
 
         Raises:
             SystemExit: Always, with ``exit_code``.
         """
+        message = str(exc) if text is None else text
         if self.as_json:
-            payload: dict[str, object] = {"ok": False, "error": str(exc)}
+            payload: dict[str, object] = {"ok": False, "error": message}
             if isinstance(exc, DMPCommandNAKError):
                 payload["code"] = str(exc.code)
             click.echo(json.dumps(payload))
         else:
-            _LOG.error("CLI command failed: %s", exc)
-            console.print(f"Error: {exc}", style="red", markup=False)
+            _LOG.error("CLI command failed: %s", message)
+            console.print(f"Error: {message}", style="red", markup=False)
         raise SystemExit(exit_code) from exc
 
 

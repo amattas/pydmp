@@ -48,8 +48,9 @@ class _PydmpGroup(SectionedGroup):
 )
 @click.option("--quiet", "-q", is_flag=True, help="Reduce output (WARNING)")
 @click.option("--debug", "-d", is_flag=True, help="Enable debug logging (overrides other flags)")
+@click.option("--allow-hazardous", is_flag=True, help="Allow hazardous commands (see the Safety guide)")
 @click.pass_context
-def cli(ctx: click.Context, *, config: Path, quiet: bool, debug: bool) -> None:
+def cli(ctx: click.Context, *, config: Path, quiet: bool, debug: bool, allow_hazardous: bool) -> None:
     """PyDMP - Control DMP alarm panels from command line."""
     level = logging.DEBUG if debug else logging.WARNING if quiet else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -61,7 +62,7 @@ def cli(ctx: click.Context, *, config: Path, quiet: bool, debug: bool) -> None:
         pass
     except ConfigError as exc:
         raise click.ClickException(str(exc)) from exc
-    ctx.obj = CliState(config_path=config, settings=settings)
+    ctx.obj = CliState(config_path=config, settings=settings, allow_hazardous=allow_hazardous)
 
 
 for _command in (*control.COMMANDS, *status.COMMANDS, *users.COMMANDS, *events.COMMANDS, *system.COMMANDS):

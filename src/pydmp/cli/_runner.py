@@ -40,6 +40,7 @@ EXIT_CODES: Final[Mapping[type[exc_.DMPError], int]] = MappingProxyType(
         exc_.DMPOutputError: 15,
         exc_.DMPInvalidParameterError: 16,
         exc_.DMPUnsupportedFirmwareError: 17,
+        exc_.DMPHazardousDisabledError: 18,
     }
 )
 """Exit status per ``DMPError`` subclass (docs/guide/cli.md). Codes are never renumbered; new classes append."""
@@ -58,12 +59,27 @@ def exit_code_for(error: BaseException) -> int:
     return next((codes[cls] for cls in type(error).__mro__ if cls in codes), FALLBACK_EXIT_CODE)
 
 
+def failure_text(error: BaseException) -> str:
+    """Return the text a command failure is reported with: a hazardous refusal names the opt-in flag.
+
+    Args:
+        error: The command failure.
+
+    Returns:
+        ``str(error)``, or for ``DMPHazardousDisabledError`` how to opt in.
+    """
+    if isinstance(error, exc_.DMPHazardousDisabledError):
+        return f"refused: {error.command} is hazardous; re-run with --allow-hazardous"
+    return str(error)
+
+
 @dataclass(frozen=True, slots=True)
 class CliState:
-    """Group-level state on ``ctx.obj``: the config path and its settings (``None`` when the file is absent)."""
+    """Group-level state on ``ctx.obj``: the config path, its settings (``None`` when absent) and the global flags."""
 
     config_path: Path
     settings: PanelSettings | None
+    allow_hazardous: bool = False
 
 
 def panel_command(name: str, *, progress: str | None = None) -> Callable[[CommandBody], click.Command]:
@@ -112,7 +128,7 @@ async def _execute(
     settings = state.settings
     if settings is None:
         out.fail(FileNotFoundError(config_not_found(state.config_path)))
-    panel = DMPPanel(port=settings.port, timeout=settings.timeout)
+    panel = DMPPanel(port=settings.port, timeout=settings.timeout, allow_hazardous=state.allow_hazardous)
     try:
         if progress is not None:
             out.progress(progress)
@@ -122,6 +138,6 @@ async def _execute(
         raise  # click's own usage errors and aborts keep click's text and exit status
     except Exception as exc:  # noqa: BLE001 -- the one CLI failure boundary; exit status via exit_code_for
         _LOG.debug("CLI command %s failed", name, exc_info=True)
-        out.fail(exc, exit_code=exit_code_for(exc))
+        out.fail(exc, exit_code=exit_code_for(exc), text=failure_text(exc))
     finally:
         await panel.disconnect()

@@ -20,6 +20,13 @@ shows the 1.x code, the 2.0 code, and the exception or value that changed.
   the getters after `refresh()`); `update_status()` warns in every 2.x release and is removed in 3.0.
 - Build area lists from `get_areas()` (`?WA`) instead of `[1, 2, 3]`.
 - Fix the `S` area-state fixture in `tests/test_init_dmp_listener.py:470`.
+- In tests, build `DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)`: `reason` is now required, so
+  `DMPAuthenticationError("rejected")` raises `TypeError` (the module-level `CONNECTION_ERRORS` list makes all of
+  `tests/test_config_flow.py` fail at collection; also `tests/test_connection_loss.py` and
+  `tests/test_init_async_setup_and_unload.py`).
+- Rewrite `test_bypass_zone_not_cached` in `tests/test_init_dmp_panel.py`: `Zone.bypass()` awaits
+  `panel.bypass_zone()` and wraps nothing, so a bare `Mock` panel gives `TypeError`. `DMPZoneError` comes only
+  from a panel refusal, e.g. `fake.script("!X001", "-XU")` on `pydmp.testing.FakePanel`.
 - `Area.state`/`Zone.state` are `None` until the first `refresh()` (1.x: `"unknown"`); handle `None` where states
   are formatted into attributes.
 - `connect()` also reads `? ` and `?ZX1`; a refused, malformed or timed-out reply fails it with

@@ -117,6 +117,16 @@ def _discovered_panel(*, last_seen: float) -> object:
     )
 
 
+def _discovery_change() -> object:
+    discovery = importlib.import_module("pydmp.discovery")
+    return discovery.DiscoveryChange(discovery.ChangeKind.CHANGED, _discovered_panel(last_seen=1.0))
+
+
+def _address_is_a_property(listener: object) -> bool:
+    """hass-dmp reads ``listener.address`` inside the block: a property, raising outside it."""
+    return isinstance(inspect.getattr_static(type(listener), "address"), property)
+
+
 def _hashable_without_last_seen(panel: object) -> bool:
     """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` says."""
     later = _discovered_panel(last_seen=2.0)
@@ -285,6 +295,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
     ),
     # Migration "Panel discovery": socket failures of discover() and SddpListener.
     ApiRow("pydmp:DMPDiscoveryError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPDiscoveryError", bases=(DMPError,)),
     # Migration "Panel identity": a page older than every known row layout.
     ApiRow(
         "pydmp:DMPUnsupportedFirmwareError",
@@ -370,6 +381,20 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         ),
         awaited=frozenset({"__aenter__", "__aexit__", "__anext__"}),
         attrs=("panels",),
+        holds=(_address_is_a_property,),
+    ),
+    # Migration "Panel discovery": what iterating a listener yields, and the group it joins.
+    ApiRow("pydmp.discovery:ChangeKind", members=("JOINED", "CHANGED", "EXPIRED")),
+    ApiRow(
+        "pydmp.discovery:DiscoveryChange",
+        make=_discovery_change,
+        attrs=("kind", "panel"),
+    ),
+    ApiRow("pydmp.discovery:SDDP_GROUP", holds=(lambda group: group == "239.255.255.250",)),
+    ApiRow(
+        "pydmp.discovery:SDDP_PORT",
+        make=lambda: importlib.import_module("pydmp.discovery").SDDP_PORT,
+        values=(("real", 1902),),
     ),
     ApiRow(
         "pydmp:DiscoveredPanel",

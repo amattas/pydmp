@@ -102,6 +102,27 @@ def _realtime_example() -> S3Message:
     )
 
 
+_LAN_ADDRESS: Final = "192.168.1.10"
+_SDDP_TARGET: Final = ("239.255.255.250", 1902)
+
+
+def _discovered_panel(*, last_seen: float) -> object:
+    return importlib.import_module("pydmp").DiscoveredPanel(
+        host="192.168.1.50",
+        mac="000b9402c5a9",
+        model="XR150",
+        sddp_type="dmp:security:XR150",
+        max_age=90,
+        last_seen=last_seen,
+    )
+
+
+def _hashable_without_last_seen(panel: object) -> bool:
+    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` says."""
+    later = _discovered_panel(last_seen=2.0)
+    return panel == later and hash(panel) == hash(later)
+
+
 _PANEL_AWAITED: Final = frozenset(
     {
         "connect",
@@ -330,6 +351,34 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         values=(("initial", 10.0), ("maximum", 300.0), ("factor", 2.0)),
     ),
     ApiRow("pydmp:Availability", members=("STOPPED", "AVAILABLE", "UNAVAILABLE", "AUTH_FAILED")),
+    # Migration "Panel discovery": active search, its sync form, the passive listener and the result.
+    ApiRow(
+        "pydmp:discover",
+        calls=(_call("", timeout=1.0, bind=_LAN_ADDRESS, target=_SDDP_TARGET),),
+        awaited=frozenset({""}),
+    ),
+    ApiRow("pydmp:discover_sync", calls=(_call("", timeout=1.0, bind=_LAN_ADDRESS, target=_SDDP_TARGET),)),
+    ApiRow(
+        "pydmp:SddpListener",
+        make=lambda: importlib.import_module("pydmp").SddpListener(bind=_LAN_ADDRESS),
+        calls=(
+            _call("", bind=_LAN_ADDRESS, port=1902, group="239.255.255.250", clock=None),
+            _call("__aenter__"),
+            _call("__aexit__", None, None, None),
+            _call("__aiter__"),
+            _call("__anext__"),
+        ),
+        awaited=frozenset({"__aenter__", "__aexit__", "__anext__"}),
+        attrs=("panels",),
+    ),
+    ApiRow(
+        "pydmp:DiscoveredPanel",
+        make=lambda: _discovered_panel(last_seen=1.0),
+        calls=(_call("to_dict"),),
+        attrs=("host", "mac", "model", "sddp_type", "max_age", "last_seen"),
+        values=(("mac", "000b9402c5a9"), ("model", "XR150")),
+        holds=(_hashable_without_last_seen,),
+    ),
     ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
     ApiRow("pydmp:Clock"),
     ApiRow(

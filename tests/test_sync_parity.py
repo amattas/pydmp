@@ -16,6 +16,8 @@ from pydmp import (
     DMPStatusServer,
     DMPStatusServerSync,
     DMPTransportSync,
+    discover,
+    discover_sync,
     parse_s3_message,
 )
 from pydmp.events.frame import message_from_body
@@ -38,11 +40,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ParityCase:
-    """One async class and its sync facade."""
+    """One async class and its sync facade, or one coroutine function and its blocking twin."""
 
     name: str
-    async_cls: type
-    sync_cls: type
+    async_cls: type | Callable[..., object]
+    sync_cls: type | Callable[..., object]
     aliases: dict[str, str] = field(default_factory=dict)  # async member -> sync member
     excluded: dict[str, str] = field(default_factory=dict)  # async member -> reason
     sync_only: frozenset[str] = frozenset()
@@ -79,6 +81,8 @@ PAIRS = [
         excluded={"register_callback": "deprecated 1.x shim; the sync facade is new in 2.0"},
         sync_only=frozenset({"close"}),
     ),
+    # SddpListener has no sync counterpart (an async iterator); discovery's blocking form is discover_sync.
+    ParityCase("discover", discover, discover_sync),
 ]
 
 
@@ -113,6 +117,12 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
 
 @pytest.mark.parametrize("case", [pytest.param(case, id=case.name) for case in PAIRS])
 def test_sync_parity(case: ParityCase) -> None:
+    if not isinstance(case.async_cls, type):
+        assert inspect.iscoroutinefunction(case.async_cls)
+        assert not inspect.iscoroutinefunction(case.sync_cls)
+        assert inspect.signature(case.async_cls) == inspect.signature(case.sync_cls)
+        return
+    assert isinstance(case.sync_cls, type)
     wanted = _public(case.async_cls) - set(case.excluded)
     missing = sorted(name for name in wanted if not hasattr(case.sync_cls, case.aliases.get(name, name)))
     assert not missing, f"missing sync members: {', '.join(missing)}"

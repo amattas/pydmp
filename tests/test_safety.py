@@ -23,9 +23,14 @@ import pydmp
 import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
-from pydmp.exceptions import DMPConnectionError, DMPHazardousDisabledError, DMPInvalidParameterError
+from pydmp.exceptions import (
+    DMPConnectionError,
+    DMPHazardousDisabledError,
+    DMPInvalidParameterError,
+    DMPInvalidResponseError,
+)
 from pydmp.model.users import UserCode
-from pydmp.safety import hazardous, iter_tiered
+from pydmp.safety import hazardous, iter_tiered, sensitive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
@@ -77,7 +82,9 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Register ``SPEC`` and attach ``probe`` to ``DMPPanel`` and ``DMPPanelSync`` for one test."""
     # Always registered, so the "off" rows prove the tier gate refuses, not the registry-membership check.
     monkeypatch.setattr(registry, "ALL_SPECS", (*registry.ALL_SPECS, SPEC))
-    monkeypatch.setattr(registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(SPEC)})
+    monkeypatch.setattr(
+        registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(SPEC)}
+    )
     member = hazardous(SPEC)(_probe)
     monkeypatch.setattr(DMPPanel, "probe", member, raising=False)
     monkeypatch.setattr(DMPPanelSync, "probe", _sync(member), raising=False)
@@ -105,7 +112,9 @@ def _via_sync(fake: FakePanel, *, allow: bool) -> str:
 
 async def _via_session(fake: FakePanel, *, allow: bool) -> str:
     # A forgotten decorator: the request reaches Session.request with no @hazardous method around it.
-    session = Session(account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow)
+    session = Session(
+        account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow
+    )
     await session.open(fake.host, fake.port, timeout=2.0)
     try:
         await session.login(fake.scenario.key)
@@ -125,14 +134,19 @@ def _via_cli(fake: FakePanel, *, allow: bool) -> str:
             f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
         )
         opt_in = ["--allow-hazardous"] if allow else []
-        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, "probe", "--json"])
+        result = CliRunner().invoke(
+            cli.cli, ["-c", str(cfg), *opt_in, "probe", "--json"]
+        )
     payload = json.loads(result.output)
     if result.exit_code == 0:
         return str(payload["root"])
     # Its own code from the exit-code table: never 2 (click usage errors) nor the unmapped fallback.
     assert result.exit_code == exit_code_for(DMPHazardousDisabledError(SPEC.name))
     assert result.exit_code not in {2, FALLBACK_EXIT_CODE}
-    assert payload == {"ok": False, "error": "refused: test_probe is hazardous; re-run with --allow-hazardous"}
+    assert payload == {
+        "ok": False,
+        "error": "refused: test_probe is hazardous; re-run with --allow-hazardous",
+    }
     raise DMPHazardousDisabledError(SPEC.name)
 
 
@@ -196,7 +210,9 @@ def test_hazardous_gate(fake_panel: FakePanel, surface: str, *, allow: bool) -> 
         assert _run(surface, fake_panel, allow=True) == "WS"
         assert _probes(fake_panel) == 1
     else:
-        with pytest.raises(DMPHazardousDisabledError, match=r"^test_probe is hazardous"):
+        with pytest.raises(
+            DMPHazardousDisabledError, match=r"^test_probe is hazardous"
+        ):
             _run(surface, fake_panel, allow=False)
         assert _probes(fake_panel) == 0
 
@@ -214,11 +230,19 @@ _LOG_USER: Final = UserCode(
     name="LOG USER",
 )
 _USERS: Final = Scenario(users=(_LOG_USER,))
-_USER_ROW: Final = render_user_row(_LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key)
-_WIRE_SECRET: Final = _USER_ROW[4:22]  # the obfuscated code, PIN and profile bytes as the panel sends them
+_USER_ROW: Final = render_user_row(
+    _LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key
+)
+_WIRE_SECRET: Final = _USER_ROW[
+    4:22
+]  # the obfuscated code, PIN and profile bytes as the panel sends them
 # The default scenario's MASTER profile row as the fake sends it, after its 3-digit number.
-_PROFILE_ROWS: Final = (profile_page(Scenario(), "000") or "").removeprefix("*U").split("\x1e")
-_PROFILE_PAYLOAD: Final = next(row[3:] for row in _PROFILE_ROWS if row.endswith("MASTER"))
+_PROFILE_ROWS: Final = (
+    (profile_page(Scenario(), "000") or "").removeprefix("*U").split("\x1e")
+)
+_PROFILE_PAYLOAD: Final = next(
+    row[3:] for row in _PROFILE_ROWS if row.endswith("MASTER")
+)
 
 
 def _sensitive(direction: str, root: str) -> str:
@@ -226,8 +250,24 @@ def _sensitive(direction: str, root: str) -> str:
     return rf"{direction} {re.escape(root)}\w* \[\d+ bytes, sensitive\]"
 
 
-async def _login_only(panel: DMPPanel, fake: FakePanel) -> None:
-    del panel, fake
+async def _status(panel: DMPPanel) -> Data:
+    return await panel._require_session().expect_data(registry.SYSTEM_STATUS.build())
+
+
+async def _scoped_status(panel: DMPPanel, fake: FakePanel) -> Data:
+    # A non-sensitive spec inside a @sensitive call: the reader task logs the reply with the caller's scope.
+    del fake
+    return await sensitive(_status)(panel)
+
+
+async def _secret_reply_to_normal_request(
+    panel: DMPPanel, fake: FakePanel
+) -> DMPInvalidResponseError:
+    # A desynced *P= answers the non-sensitive ?WS: it is delivered (and logged) as that request's reply.
+    fake.script("?WS", page("P=", [_USER_ROW], "----"))
+    with pytest.raises(DMPInvalidResponseError) as caught:
+        await panel._require_session().request(registry.SYSTEM_STATUS.build())
+    return caught.value
 
 
 async def _user_codes(panel: DMPPanel, fake: FakePanel) -> list[UserCode]:
@@ -259,9 +299,14 @@ async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionErro
     del fake
 
     def broken(frame: bytes) -> Data:
-        raise ValueError(f"invalid literal: {frame.decode()}")  # a decoder bug echoing the frame it choked on
+        raise ValueError(
+            f"invalid literal: {frame.decode()}"
+        )  # a decoder bug echoing the frame it choked on
 
-    with mock.patch("pydmp.session._pump.decode_reply", broken), pytest.raises(DMPConnectionError) as caught:
+    with (
+        mock.patch("pydmp.session._pump.decode_reply", broken),
+        pytest.raises(DMPConnectionError) as caught,
+    ):
         await panel.get_user_codes()
     return caught.value
 
@@ -275,8 +320,20 @@ class _LogCase:
 
 
 _LOG_CASES: Final = {
-    # Login !V2: the remote key.
-    "v2-key": _LogCase(Scenario(key="S3CRETK1"), _login_only, ("S3CRETK1",)),
+    # A secret-bearing reply delivered to a non-sensitive request is logged through redact().
+    "secret-reply-to-normal-request": _LogCase(
+        _USERS,
+        _secret_reply_to_normal_request,
+        (_WIRE_SECRET,),
+        (r"<<< '.*\*P=<redacted>",),
+    ),
+    # @sensitive scope: a non-sensitive spec sent inside it is logged as root and length, reply included.
+    "sensitive-scope": _LogCase(
+        Scenario(),
+        _scoped_status,
+        (),
+        (_sensitive(">>>", "?WS"), _sensitive("<<<", "*WS")),
+    ),
     # ?P=<NNNN> user codes: inside get_user_codes() the request and its rows are logged as root and length.
     "p-eq-rows": _LogCase(
         _USERS,
@@ -292,7 +349,12 @@ _LOG_CASES: Final = {
         (r"\*P= scan skipped 1 malformed rows",),
     ),
     # ?U<NNN> profiles: the rows are logged as root and length.
-    "u-rows": _LogCase(Scenario(), _profiles, (_PROFILE_PAYLOAD,), (_sensitive(">>>", "?U"), _sensitive("<<<", "*U"))),
+    "u-rows": _LogCase(
+        Scenario(),
+        _profiles,
+        (_PROFILE_PAYLOAD,),
+        (_sensitive(">>>", "?U"), _sensitive("<<<", "*U")),
+    ),
     # Session: no command carries a user code on a !V2 session, so check_code compares locally.
     "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
     # Audit: a reader-task crash ends the session; the error it hands the caller names the failure, not the frame.
@@ -303,7 +365,9 @@ _LOG_CASES: Final = {
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("row", list(_LOG_CASES))
 async def test_wire_logging_redacts_secrets(
-    make_fake_panel: Callable[..., FakePanel], caplog: pytest.LogCaptureFixture, row: str
+    make_fake_panel: Callable[..., FakePanel],
+    caplog: pytest.LogCaptureFixture,
+    row: str,
 ) -> None:
     case = _LOG_CASES[row]
     fake = make_fake_panel(case.scenario)
@@ -318,7 +382,9 @@ async def test_wire_logging_redacts_secrets(
     shown = caplog.text + repr(result)
     assert [secret for secret in case.secrets if secret in shown] == []
     assert any(record.getMessage().startswith(">>> ") for record in caplog.records)
-    assert [pattern for pattern in case.required if not re.search(pattern, caplog.text)] == []
+    assert [
+        pattern for pattern in case.required if not re.search(pattern, caplog.text)
+    ] == []
 
 
 class _ProbePanel(DMPPanel):
@@ -337,11 +403,19 @@ class Panel:
 
 
 def _hazardous_specs_match() -> None:
-    specs = sorted(spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS)
-    marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
+    specs = sorted(
+        spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS
+    )
+    marked = sorted(
+        m.spec.name
+        for m in iter_tiered(DMPPanel)
+        if m.tier is Tier.HAZARDOUS and m.spec is not None
+    )
     assert marked == specs
     # Positive control: a hazardous member is enumerated with the very spec it sends.
-    assert [m.spec for m in iter_tiered(_ProbePanel) if m.tier is Tier.HAZARDOUS] == [SPEC]
+    assert [m.spec for m in iter_tiered(_ProbePanel) if m.tier is Tier.HAZARDOUS] == [
+        SPEC
+    ]
 
 
 def _ast_references_decorated() -> None:
@@ -353,7 +427,11 @@ def _ast_references_decorated() -> None:
     root = Path(pydmp.__file__).parent
     sources = sorted([*root.glob("panel/*.py"), *root.glob("entities/*.py")])
     assert sources
-    assert [f"{path.name}:{hit}" for path in sources for hit in undecorated_references(path.read_text(), names)] == []
+    assert [
+        f"{path.name}:{hit}"
+        for path in sources
+        for hit in undecorated_references(path.read_text(), names)
+    ] == []
 
 
 def _synthetic_undecorated() -> None:

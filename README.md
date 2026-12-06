@@ -110,7 +110,7 @@ result = await panel.arm_areas([1, 2], bypass_faulted=False, force_arm=False, in
 await panel.disarm_areas([1, 2])
 await panel.bypass_zone(5)
 await panel.restore_zone(5)
-await panel.set_output("D01", OutputState.PULSE)  # 3-digit output, door Dnn or favorite F01-F20
+await panel.set_output("D01", OutputState.PULSE)  # 3-digit output, door Dnn ([bench], open item 6) or favorite F01-F20
 await panel.silence_alarm()
 await panel.sensor_reset()
 
@@ -168,7 +168,7 @@ pydmp get-zones --json
 pydmp arm "1,2" --bypass-faulted
 pydmp disarm "1,2"
 pydmp set-zone-bypass 5
-pydmp set-output D01 pulse
+pydmp set-output D01 pulse         # door output: [bench] (open item 6)
 pydmp silence-alarm
 pydmp system identity
 pydmp discover
@@ -178,13 +178,15 @@ pydmp listen --json --duration 10
 ## DMP Protocol Details
 
 PyDMP speaks the panel's command protocol on TCP port 2011 (the panel also listens on 2001 and 8011). The
-validated wire reference is [docs/protocol.md](https://amattas.github.io/pydmp/latest/protocol/); this section only summarises it.
+validated wire reference is the [wire protocol](https://amattas.github.io/pydmp/latest/protocol/); this section
+only summarises it.
 
 - A request is `@AAAAA<command>` + CR. The account is exactly 5 characters, right-justified; a space reads as
   `0`, so `    1` and `00001` are equivalent.
 - The library sends one request at a time and waits for its reply.
 - Areas are `01`–`32` by model (XR150 8, XR350 16, XR550 32).
-- `!C` always carries three flags, bypass, force and instant (`!C01,NNN`).
+- `!C` always carries three flags, bypass, force and instant (`!C01,NNN`); the instant flag's effect is
+  **[bench]** (open item 3).
 - There is no `!S` command: status is read with `?WA` (areas) and `?WB` (zones).
 - PyDMP refuses everything the reference lists under "Do not send" and every `=` programming write.
 
@@ -204,8 +206,8 @@ validated wire reference is [docs/protocol.md](https://amattas.github.io/pydmp/l
 | `!O<AA>[<AA>…]` | Disarm | `+O`; `-OA`; `-OO` | [Disarm `!O`](https://amattas.github.io/pydmp/latest/protocol/) |
 | `!X<ZZZ>` | Bypass zone | `+X`; `-XU`; `-XP` | [Zone bypass / reset](https://amattas.github.io/pydmp/latest/protocol/) |
 | `!Y<ZZZ>` | Reset (restore) zone | `+Y`; `-YU` | [Zone bypass / reset](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!Q<SSS><M>` | Set output (`M` = `O` `S` `P` `M` `T`) | `+Q`; `-Q` invalid selector | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!Q000O` | Silence alarm | `+Q` | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
+| `!Q<SSS><M>` | Set output (`M` = `O` `S` `P` `M` `T`) | `+Q`; `-Q` invalid selector; door selectors `Dnn` **[bench]** (open item 6) | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
+| `!Q000O` | Silence alarm | `+Q` **[bench]** (open item 6) | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
 | `!E001` | Sensor reset | `+E` | [Sensor reset `!E001`](https://amattas.github.io/pydmp/latest/protocol/) |
 | `?P=<NNNN>` | User codes (obfuscated rows) | `*P=` rows `----` | [`?P=` user codes](https://amattas.github.io/pydmp/latest/protocol/) |
 | `?U<NNN>` | Profiles 000–100 | `*U` rows `----` | [`?U` profiles](https://amattas.github.io/pydmp/latest/protocol/) |

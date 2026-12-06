@@ -286,7 +286,7 @@ _PROFILE_PAYLOAD: Final = next(
 
 def _sensitive(direction: str, root: str) -> str:
     """The record of a frame logged in a sensitive call: direction, root and length only."""
-    return rf"{direction} {re.escape(root)}\w* \[\d+ bytes, sensitive\]"
+    return rf"{direction} {re.escape(root)} \[\d+ bytes, sensitive\]"
 
 
 async def _status(panel: DMPPanel) -> Data:

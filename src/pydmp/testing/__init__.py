@@ -7,6 +7,8 @@ Semver-stable: the names in ``__all__``, ``frames.reply``/``nak``/``data``, ``cr
 built with ``s3.s3_frame`` (this package's own CRC-16/ARC) go out, the listener's ACK/NAK replies come
 back.
 
+``FakeSddpPanel`` plays a panel's SDDP discovery side on a loopback UDP socket (``testing.sddp``).
+
 ``FakePanel`` serves a :class:`Scenario` on a loopback socket from its own thread, applying the session
 rules and paging of docs/protocol.md, and records every request and every protocol violation
 (pipelined requests, ``?WA``/``?WX`` inside a ``?WB`` scan). It is an independent oracle: this package
@@ -37,6 +39,7 @@ Example:
 
 from .s3 import S3Client
 from .scenario import FakeArea, FakeOutput, FakeZone, Scenario
+from .sddp import FakeSddpPanel
 from .server import FakePanel
 
-__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeZone", "S3Client", "Scenario"]
+__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeSddpPanel", "FakeZone", "S3Client", "Scenario"]

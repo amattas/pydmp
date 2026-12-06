@@ -50,9 +50,7 @@ def _root(frame: bytes) -> str:
     return match.group(1) if match else _NO_ROOT
 
 
-def log_frame(
-    direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None
-) -> None:
+def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
     """Log one whole frame at DEBUG: the only frame logger in pydmp.
 
     Args:
@@ -68,11 +66,7 @@ def log_frame(
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return
-    shown = (
-        f"{_root(frame)} [{len(frame)} bytes, sensitive]"
-        if sensitive
-        else repr(redact(frame))
-    )
+    shown = f"{_root(frame)} [{len(frame)} bytes, sensitive]" if sensitive else repr(redact(frame))
     if nul is None:
         _LOGGER.debug("%s %s", direction, shown)
     else:
@@ -112,9 +106,7 @@ class IntervalPacer:
 class ConnectionFactory(Protocol):
     """Opens the TCP stream to ``host:port``; ``asyncio.open_connection`` by default."""
 
-    def __call__(
-        self, host: str, port: int
-    ) -> Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
+    def __call__(self, host: str, port: int) -> Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]:
         """Return an awaitable of the ``(reader, writer)`` pair for ``host:port``."""
         ...
 
@@ -153,9 +145,7 @@ class Transport:
         self.host = host
         self.port = port
         self.timeout = timeout
-        self._pacer: Pacer = (
-            pacer if pacer is not None else IntervalPacer(RATE_LIMIT_SECONDS)
-        )
+        self._pacer: Pacer = pacer if pacer is not None else IntervalPacer(RATE_LIMIT_SECONDS)
         self._open: ConnectionFactory = connection_factory or asyncio.open_connection
         self._reader: asyncio.StreamReader | None = None
         self._writer: asyncio.StreamWriter | None = None
@@ -178,17 +168,11 @@ class Transport:
         if self.is_connected:
             return
         try:
-            reader, writer = await asyncio.wait_for(
-                self._open(self.host, self.port), self.timeout
-            )
+            reader, writer = await asyncio.wait_for(self._open(self.host, self.port), self.timeout)
         except TimeoutError as exc:
-            raise DMPTimeoutError(
-                f"Connection timeout to {self.host}:{self.port}"
-            ) from exc
+            raise DMPTimeoutError(f"Connection timeout to {self.host}:{self.port}") from exc
         except OSError as exc:
-            raise DMPConnectionError(
-                f"Failed to connect to {self.host}:{self.port}: {exc}"
-            ) from exc
+            raise DMPConnectionError(f"Failed to connect to {self.host}:{self.port}: {exc}") from exc
         self._reader, self._writer = reader, writer
         self._frames = FrameReader()
         self._queued.clear()

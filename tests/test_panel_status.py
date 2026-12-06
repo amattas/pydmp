@@ -8,6 +8,7 @@ import inspect
 import logging
 import os
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -583,6 +584,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "door_access": (1,),
     "keypad_message": (1, "HI"),
     "get_clock": (),
+    "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
 }
 _LOCAL_METHODS = frozenset(
     {
@@ -600,13 +602,16 @@ def _io_coroutines() -> list[str]:
 
 
 @pytest.mark.parametrize("method", _io_coroutines())
-async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
+@pytest.mark.usefixtures("rate_limit_off")
+async def test_requires_connection(fake_panel: FakePanel, method: str) -> None:
     # The panel was connected and is now down, so only the method's own connection guard can
     # raise; nothing may reach the wire. The rows are every public panel coroutine: the args table
-    # must name exactly those.
+    # must name exactly those. Hazardous is allowed so the hazardous gate does not raise first.
     assert set(_IO_METHODS) == set(_io_coroutines())
-    await connected_panel.disconnect()
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    await panel.disconnect()
     sent = fake_panel.requests
     with pytest.raises(DMPConnectionError):
-        await getattr(connected_panel, method)(*_IO_METHODS[method])
+        await getattr(panel, method)(*_IO_METHODS[method])
     assert fake_panel.requests == sent

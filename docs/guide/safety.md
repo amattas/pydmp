@@ -9,8 +9,8 @@ the dangerous ones hard to reach by accident.
 1. **Normal.** Everything the panel API exposes by default: status, arming, zone bypass, outputs, sensor
    reset, user and profile reads.
 2. **Hazardous (opt-in).** User and profile writes, lockdown, forgive user and setting the panel clock. A
-   hazardous method refuses to run unless the panel was built with `allow_hazardous=True`. No hazardous
-   method exists in 2.0; the first, `set_clock()`, arrives in 2.1.
+   hazardous method refuses to run unless the panel was built with `allow_hazardous=True`. The first, the
+   set-time `set_clock()`, arrived in 2.1; 2.0 has none.
 3. **Never implemented.** Initialize (`!E004`–`!E007`), firmware and Z-Wave transfer, and every `=`
    programming write. pydmp has no way to build these commands.
 
@@ -50,7 +50,7 @@ The table below is generated from the code: a test fails if it drifts.
 
 | Method | Command | Wire | CLI verb |
 |---|---|---|---|
-| none in 2.0; `set_clock` arrives in 2.1 | | | |
+| `set_clock()` | `set_clock` | `!D` | none |
 
 **Sensitive** (frames logged by root and length only; secrets masked in `repr` and the CLI):
 
@@ -76,8 +76,8 @@ them on the wire. The list follows the protocol reference's [Do not send](../pro
 - `!P=`, `!U`, `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`.
 
 User and profile writes (`!P=`, `!U`), lockdown and forgive user are planned as hazardous methods; until
-then they stay on this list. `!D` (set time) becomes the hazardous `set_clock()` in 2.1, with every field
-validated client-side.
+then they stay on this list. `!D` (set time) is sent only by the hazardous `set_clock()` (2.1), with every
+field validated client-side: the panel answers `+D` to anything, so read the clock back with `get_clock()`.
 
 ## Secrets in logs and output
 

@@ -9,9 +9,9 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Key8, OutputSelector, Text
+from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
-from .spec import CommandSpec, CursorGroup, Request
+from .spec import CommandSpec, CursorGroup, Request, Tier
 
 _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
@@ -180,6 +180,24 @@ GET_CLOCK: Final = CommandSpec(
     reply_codes=_codes("EM"),
 )
 """Get time ``?EMS0000000001``: a pure clock read; it re-opens the session's event window, so it holds HISTORY."""
+SET_CLOCK: Final = CommandSpec(
+    name="set_clock",
+    template="!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}",
+    fields=(
+        Hour12("hh"),
+        Digits("mm", 2, 0, 59),
+        Digits("ss", 2, 0, 59),
+        Digits("month", 2, 1, 12),
+        Digits("day", 2, 1, 31),
+        Digits("yy", 2, 0, 99),
+        Digits("w", 1, 1, 7),
+        Digits("zz", 2, 0, 23),
+    ),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("D"),
+)
+"""Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field is validated here."""
 
 ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     LOGIN,
@@ -206,6 +224,7 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     USER_CODES,
     USER_PROFILES,
     GET_CLOCK,
+    SET_CLOCK,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""
 REGISTERED_SPEC_IDS: Final[frozenset[int]] = frozenset(map(id, ALL_SPECS))

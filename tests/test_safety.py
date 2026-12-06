@@ -166,7 +166,9 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
         result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"])
     payload = json.loads(result.output)
     if result.exit_code == 0:
-        return payload.get("root")
+        root: object = payload.get("root")
+        assert root is None or isinstance(root, str)
+        return root
     # Its own code from the exit-code table: never 2 (click usage errors) nor the unmapped fallback.
     name = _spec_of(member).name
     assert result.exit_code == exit_code_for(DMPHazardousDisabledError(name))
@@ -389,7 +391,7 @@ def _hazardous_specs_match() -> None:
     marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
     assert marked == specs
     # Positive control: a hazardous member is enumerated with the very spec it sends.
-    assert [m.spec for m in iter_tiered(_ProbePanel) if m.tier is Tier.HAZARDOUS] == [SPEC]
+    assert [m.spec for m in iter_tiered(_ProbePanel) if m.name == "probe"] == [SPEC]
 
 
 def _ast_references_decorated() -> None:

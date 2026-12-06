@@ -16,6 +16,9 @@ AREA_MAX: Final = 32
 _KEY_BYTES: Final = 8
 _SELECTOR_WIDTH: Final = 3  # "sss", "Dnn" or "Fnn"
 _SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
+_NOON: Final = 12
+_HOURS: Final = 24
+_PM_FLAG: Final = 80  # set time !D: 81-91 are 1-11 PM, 92 is noon
 
 
 class Field(Protocol):
@@ -284,3 +287,31 @@ class Text:
         if len(value) > self.width:
             raise _reject(self.name, f"must be at most {self.width} characters")
         return (value.upper() if self.upper else value).ljust(self.width)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Hour12:
+    """The ``hh`` of set time ``!D``: a 24-hour clock hour in the panel's 12-hour code.
+
+    ``12`` is midnight, ``01``-``11`` the AM hours, ``92`` noon and ``81``-``91`` the PM hours 1-11 (80 added to
+    the 12-hour value), docs/protocol.md "Set time ``!D``".
+
+    Attributes:
+        name: Template placeholder.
+    """
+
+    name: str
+
+    def render(self, value: object) -> str:
+        """Render an ``int`` hour 0-23 (``bool`` excluded) as its two-digit 12-hour code.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not an ``int`` in 0-23.
+        """
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise _reject(self.name, "must be an int")
+        if not 0 <= value < _HOURS:
+            raise _reject(self.name, f"must be 0-{_HOURS - 1}")
+        twelve = value % _NOON or _NOON
+        return f"{twelve + (_PM_FLAG if value >= _NOON else 0):02d}"

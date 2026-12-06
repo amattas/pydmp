@@ -10,7 +10,7 @@ from pydmp.crypto import key_term
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
-from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
+from pydmp.testing.obfuscation import KAT_ROWS, KnownAnswer, render_user_row
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages.profiles import decode_profile_page, decode_profile_row
 from pydmp.wire.pages.users import decode_user_page, decode_user_row
@@ -50,7 +50,7 @@ def test_usercode_repr_hides_code_and_pin(render: Callable[[UserCode], str]) -> 
     assert "311225" in text
 
 
-_KAT_BLANK, _KAT_ABCD = KAT_ROWS
+_KAT_BLANK, _KAT_ABCD, _KAT_V190, _KAT_V102 = KAT_ROWS
 _ACCOUNT = 1
 
 
@@ -77,27 +77,24 @@ def _user(
     )
 
 
-def _oracle_row(row_id: str, level: int, user: UserCode) -> object:
-    row = render_user_row(user, level=level, account=_ACCOUNT, key="ABCD1234")
-    return pytest.param(row, level, "ABCD1234", user, id=row_id)
+def _kat(row_id: str, known: KnownAnswer) -> object:
+    return pytest.param(known.row, known.level, known.key, known.user, id=row_id)
 
 
 @pytest.mark.parametrize(
     ("row", "level", "key", "expected"),
     [
-        # Hand-derived known answers (provenance in pydmp.testing.obfuscation): seed 0, then the ABCD1234 key.
+        # Every row is a literal derived by hand from docs/protocol.md (provenance next to KAT_ROWS in
+        # pydmp.testing.obfuscation), never rendered by the oracle, so a misreading the decoder and the oracle
+        # share still fails here.
+        _kat("kat-blank-seed0-v213", _KAT_BLANK),
+        _kat("kat-ABCD1234-v213", _KAT_ABCD),
+        # Writes: code and PIN all F, profiles 255 and a blank name is the deleted record. User 0042, key
+        # ABCD1234: seed 43 ^ 0x9F = 0xB4, ks 5A 2D 96 4B 25 12 89 44 A2 51 28 94 4A.
         pytest.param(
-            _KAT_BLANK.row,
+            "0042A5D269B4DAED76BB5D174215107181000000----NNN000000",
             213,
-            _KAT_BLANK.key,
-            _KAT_BLANK.user,
-            id="kat-blank-seed0-v213",
-        ),
-        pytest.param(_KAT_ABCD.row, 213, _KAT_ABCD.key, _KAT_ABCD.user, id="kat-ABCD1234-v213"),
-        # Writes: code and PIN all F, profiles 255 and a blank name is the deleted record.
-        _oracle_row(
-            "deleted-row",
-            213,
+            "ABCD1234",
             UserCode(
                 number=42,
                 code="",
@@ -110,28 +107,26 @@ def _oracle_row(row_id: str, level: int, user: UserCode) -> object:
                 temporary=False,
                 name="",
             ),
+            id="deleted-row",
         ),
         # Layout table: older levels drop the start date, then the flags one by one; below 103 the code has 10.
-        _oracle_row(
-            "v190-two-flags",
-            190,
-            _user(9, "2468", flags=(True, True, None), start=None, name="V190"),
-        ),
-        _oracle_row(
-            "v181-one-flag",
+        # v181 and v171 are the v190 known answer (user 9) with one and no flag.
+        _kat("v190-two-flags", _KAT_V190),
+        pytest.param(
+            "0009EE8D8D462311884422105200100050010203----YV181",
             181,
+            "ABCD1234",
             _user(9, "2468", flags=(True, None, None), start=None, name="V181"),
+            id="v181-one-flag",
         ),
-        _oracle_row(
-            "v171-no-flags",
+        pytest.param(
+            "0009EE8D8D462311884422105200100050010203----V171",
             171,
+            "ABCD1234",
             _user(9, "2468", flags=(None, None, None), start=None, name="V171"),
+            id="v171-no-flags",
         ),
-        _oracle_row(
-            "v102-code10",
-            102,
-            _user(9, "1234567890", flags=(None, None, None), start=None, name="V102"),
-        ),
+        _kat("v102-code10", _KAT_V102),
     ],
 )
 def test_decode_user_row(row: str, level: int, key: str, expected: UserCode) -> None:

@@ -506,13 +506,14 @@ IMPORT_POINTS: Final = (
 )
 # pydmp types that appear in a public signature but need not be importable, one reason each.
 SIGNATURE_TYPE_EXEMPT: Final = {
-    "pydmp.session.supervisor.SupervisedPanel": "structural Protocol; callers pass a DMPPanel",
+    "pydmp.session._supervision.SupervisedPanel": "structural Protocol; callers pass a DMPPanel",
     "pydmp.panel.events.EventSource": "structural Protocol for attach_status_server; callers pass a DMPStatusServer",
     "pydmp.entities.sender.CommandSender": "structural Protocol for the entity constructors; callers pass a DMPPanel",
     "pydmp.events.model.EventCallback": "alias of a callback signature; callers pass a function",
     "pydmp.events.model.MessageCallback": "alias of the register_callback signature; callers pass a function",
     "pydmp.panel.core.DisconnectCallback": "alias of the on_disconnect signature; callers pass a function",
-    "pydmp.session.supervisor.AvailabilityCallback": "alias of the availability signature; callers pass a function",
+    "pydmp.session._supervision.AvailabilityCallback": "alias of the availability signature; callers pass a function",
+    "pydmp.session._expect._Requester": "annotates self of the expect_ack/expect_data mixin; callers never pass it",
     "pydmp.wire.fields.Field": "structural Protocol inside CommandSpec; callers build requests with CommandSpec.build",
     "pydmp.model.snapshot.FirmwareLevel": "NewType of int on PanelIdentity; callers read it as an int",
 }

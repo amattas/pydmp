@@ -26,6 +26,8 @@ from .sddp import (
 _LOGGER = logging.getLogger(__name__)
 
 _CHANGE_QUEUE: Final = 256
+_IP_MULTICAST_ALL: Final = 49
+"""Linux ``IP_MULTICAST_ALL`` (``<linux/in.h>``), which Python's ``socket`` does not export."""
 
 
 def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socket:
@@ -40,6 +42,11 @@ def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socke
     # Bound to the group, the socket hears only datagrams sent to it (no unicast from a routed host); Windows
     # cannot bind a multicast address, so it keeps the wildcard.
     address = "" if sys.platform == "win32" else group
+    # Linux also delivers the group as joined by any other socket on the host, on any interface, unless
+    # IP_MULTICAST_ALL is off: then the socket hears only its own join, on ``bind``.
+    if sys.platform == "linux":
+        off: Step = ("IP_MULTICAST_ALL off", lambda s: s.setsockopt(socket.IPPROTO_IP, _IP_MULTICAST_ALL, 0))
+        steps.append(off)
     steps.append((f"bind {address or '*'}:{port}", lambda s: s.bind((address, port))))
     join: Step = (
         f"IP_ADD_MEMBERSHIP {group} on {bind}",

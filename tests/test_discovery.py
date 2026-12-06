@@ -7,6 +7,7 @@ import itertools
 import logging
 import re
 import socket
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -453,6 +454,10 @@ async def test_group_listener_ignores_unicast() -> None:
             sender.sendto(_loopback_notify(MAC), (LOOPBACK, listener.address[1]))
         await asyncio.sleep(0.1)
         assert dict(listener.panels) == {}
+        if sys.platform == "linux":  # IP_MULTICAST_ALL (49) off: no group joined by another socket on the host
+            transport = listener._transport
+            assert transport is not None
+            assert transport.get_extra_info("socket").getsockopt(socket.IPPROTO_IP, 49) == 0
 
 
 _EVIDENCE = Path(__file__).resolve().parents[1] / "panel" / "validation" / "bench" / "sddp"

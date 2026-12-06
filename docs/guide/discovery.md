@@ -104,10 +104,19 @@ lowercase.
 Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. The listener
 binds the group address, so it hears only datagrams sent to the group, not unicast from a routed host; on
 Windows, which cannot bind a multicast address, it binds port 1902 on every local address, so a routed host
-that can reach that port can announce a MAC too. pydmp takes
-`host` from the datagram's source and requires the echoed `Tran` on search replies, but that does not prove
-the sender is the panel. A search that hears one MAC from two addresses leaves it out of the result rather
-than pick either. Connecting sends the remote key in clear text, so a host change for a configured
+that can reach that port can announce a MAC too.
+
+`bind` chooses the interface that joins the group. On Linux it is also the only interface the listener hears
+the group on: pydmp turns `IP_MULTICAST_ALL` off, so a join made by another program on the host does not let
+announcements from another segment through (SSDP uses the same group address, and a program such as Home
+Assistant may join it on every interface). On macOS and the BSDs a socket bound to the group may still receive
+the group's datagrams from every interface the host has joined it on, so there `bind` does not filter which
+segment an announcement comes from; keep untrusted segments off the host or apart from the panels' network.
+On Windows the listener binds the wildcard, as above.
+
+pydmp takes `host` from the datagram's source and requires the echoed `Tran` on search replies, but that does
+not prove the sender is the panel. A search that hears one MAC from two addresses leaves it out of the result
+rather than pick either. Connecting sends the remote key in clear text, so a host change for a configured
 panel must be confirmed by the user before the key is sent to the new address.
 
 pydmp also drops a datagram whose `From` header names another address than the one it came from or whose

@@ -478,6 +478,7 @@ SIGNATURE_TYPE_EXEMPT: Final = {
     "pydmp.panel.core.DisconnectCallback": "alias of the on_disconnect signature; callers pass a function",
     "pydmp.session.supervisor.AvailabilityCallback": "alias of the availability signature; callers pass a function",
     "pydmp.wire.fields.Field": "structural Protocol inside CommandSpec; callers build requests with CommandSpec.build",
+    "pydmp.model.snapshot.FirmwareLevel": "NewType of int on PanelIdentity; callers read it as an int",
 }
 
 

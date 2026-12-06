@@ -262,6 +262,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         values=(("command", "set_clock"),),
         bases=(DMPError,),
     ),
+    # Migration "Panel discovery": socket failures of discover() and SddpListener.
+    ApiRow("pydmp:DMPDiscoveryError", bases=(DMPError,)),
     # Migration "Panel identity": a page older than every known row layout.
     ApiRow(
         "pydmp:DMPUnsupportedFirmwareError",

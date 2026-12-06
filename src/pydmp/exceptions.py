@@ -176,6 +176,10 @@ class DMPHazardousDisabledError(DMPError):
         return type(self), (self.command,)
 
 
+class DMPDiscoveryError(DMPError):
+    """An SDDP discovery socket could not be opened, bound, joined to the group or sent on."""
+
+
 class DMPAreaError(DMPCommandNAKError):
     """The panel refused an area command (arm or disarm)."""
 

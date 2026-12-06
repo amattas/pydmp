@@ -139,15 +139,19 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
   a maintainer-approved candidate list and its own commit.
 - Quality bar: PEP 8; Google-style docstrings with `Raises:` on public items; no `Any` in public
   signatures; modules <= 400 lines, functions <= 50 lines, complexity <= 10.
-- Structural gates (each exemption list may only shrink; the tests assert exact equality):
-  - `tests/test_code_size.py`: `MODULE_EXEMPT` / `FUNCTION_EXEMPT`, each item mapped to `(PR that removes
-    it, line ceiling)`; an exempt item may not grow past its ceiling, and a ceiling may be lowered, never raised.
+- Structural gates (`LEGACY_MODULES` and the `tests/` ruff baseline may only shrink; the tests assert exact
+  equality):
+  - `tests/test_code_size.py`: no exemptions; any module > 400 or function > 50 lines fails.
+    `test_src_ruff_baseline_is_empty` rejects any `ruff.toml` per-file-ignore that reaches `src/` (path,
+    glob, basename, `!` negation or `extend-per-file-ignores`) outside `POLICY_SRC_IGNORES`; a policy ignore
+    adds its entry (with reason) in the same commit as its `ruff.toml` line.
   - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;
     `front` and `testing` see public names only); not-yet-layered modules sit in `LEGACY_MODULES`.
   - `tests/test_public_api.py`: hass-dmp's and the 1.x sync script's import paths and call shapes. A row
     changes only together with a `docs/guide/migration.md` entry.
-- Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`). New files
-  get no entry; the PR that rewrites or deletes a file deletes its entry.
+- Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`), for `tests/`
+  only; the `src/` baseline is empty. New files get no entry; the PR that rewrites or deletes a file deletes
+  its entry.
 - Pytest runs with `--strict-markers`; the `bench` marker is registered for tests that need the bench
   panel. `panel_target` points a `bench` test at the XR150 only under `pytest --bench -m bench` with
   `PYDMP_BENCH_HOST`/`_ACCOUNT`/`_KEY` set (key via `op run`); otherwise at `pydmp.testing.FakePanel`.

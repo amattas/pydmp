@@ -89,6 +89,20 @@ from pydmp.wire.framing import encode_request
         ),
         pytest.param("SILENCE_ALARM", {}, b"@    1!Q000O\r", id="alarm-silence (Outputs !Q: !Q000O)"),
         pytest.param("SENSOR_RESET", {"selector": "001"}, b"@    1!E001\r", id="sensor-reset (Sensor reset !E001)"),
+        pytest.param("DOOR_ACCESS", {"door": 96}, b"@    1!J96\r", id="door-access-96 (Door access !J<NN>)"),
+        pytest.param(
+            "KEYPAD_MESSAGE",
+            {"keypad": 1, "length": 5, "text": "Hello"},
+            b"@    1!M0105HELLO" + b" " * 11 + b"\r",
+            id="keypad-message (Keypad message !M<NN><LL><text>: upper-case, LL, padded to 16)",
+        ),
+        pytest.param(
+            "KEYPAD_CLEAR",
+            {"keypad": 2},
+            b"@    1!M0201^" + b" " * 15 + b"\r",
+            id="keypad-clear (Keypad message: ^ + 15 spaces clears)",
+        ),
+        pytest.param("GET_CLOCK", {}, b"@    1?EMS0000000001\r", id="get-time (Get time ?EM: pure clock read)"),
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
         pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),

@@ -9,20 +9,48 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from pydmp.exceptions import DMPInvalidParameterError
-from pydmp.wire import registry
+from pydmp.wire import fields, registry
 from pydmp.wire.fields import Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
-# programming pages ("Programming pages"): no spec template may start with any of these.
+# programming pages ("Programming pages"): no spec template may start with any of these, at any tier.
 _NEVER_SEND = (
-    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!J", "!M", "!D", "!P=", "!U", "!I", "!N", "!S", "!Z",
+    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!P=", "!U", "!I", "!N", "!S", "!Z",
     "!K", "!B", "?ZZ", "?ZI", "?Zn",
 )  # fmt: skip
+# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00) and keypad message.
+_GATED_PREFIXES = ("!J", "!M")
+APPROVED_GATED_SPECS: dict[str, tuple[str, Tier]] = {
+    "DOOR_ACCESS": ("!J{door}", Tier.NORMAL),
+    "KEYPAD_MESSAGE": ("!M{keypad}{length}{text}", Tier.NORMAL),
+    "KEYPAD_CLEAR": ("!M{keypad}01^" + " " * 15, Tier.NORMAL),
+}
+"""Registry constant name -> its exact template and tier; the relaxation is by spec, never by tier."""
 
 
 def _placeholders(template: str) -> list[str]:
     return [name for _, name, _, _ in Formatter().parse(template) if name is not None]
+
+
+def _approved(spec: CommandSpec) -> bool:
+    return any(
+        getattr(registry, name, None) is spec and (spec.template, spec.tier) == entry
+        for name, entry in APPROVED_GATED_SPECS.items()
+    )
+
+
+def _gated_offenders(specs: tuple[CommandSpec, ...]) -> dict[str, list[str]]:
+    return {
+        "gated prefix outside APPROVED_GATED_SPECS": [
+            s.name for s in specs if s.template.startswith(_GATED_PREFIXES) and not _approved(s)
+        ],
+        "APPROVED_GATED_SPECS entry not in ALL_SPECS as listed": [
+            name
+            for name, entry in APPROVED_GATED_SPECS.items()
+            if not any(getattr(registry, name, None) is s and (s.template, s.tier) == entry for s in specs)
+        ],
+    }
 
 
 def _registry_offenders() -> dict[str, list[str]]:
@@ -31,6 +59,7 @@ def _registry_offenders() -> dict[str, list[str]]:
     names = [spec.name for spec in specs]
     sensor_reset_fields = (Choice("selector", frozenset({"001"})),)
     report = {
+        **_gated_offenders(specs),
         "never-send prefix": [s.name for s in specs if s.template.startswith(_NEVER_SEND)],
         # "Do not send": an !E selector is truncated to 8 bits, so no spec may take a free one.
         "free !E selector": [
@@ -120,6 +149,13 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
             "260",
             id="request-replace-values",
         ),
+        # "Door access !J<NN>": never !J00 (out-of-bounds write); 2-digit doors up to 96.
+        pytest.param(_build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"),
+        pytest.param(_build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"),
+        # "Keypad message": 00 is the printer (-MC on v213), not offered; keypads are 01-16.
+        pytest.param(
+            _build("KEYPAD_MESSAGE", keypad=0, length=2, text="HI"), DMPInvalidParameterError, None, id="keypad-00"
+        ),
     ],
 )
 def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
@@ -140,10 +176,11 @@ def _digits_fields(draw: st.DrawFn) -> Digits:
     return Digits("n", width, lo, hi)
 
 
-@given(field=_digits_fields(), value=st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6)))
-def test_numeric_fields_are_exact_width(field: Digits, value: object) -> None:
+def _digits_property(data: st.DataObject) -> None:
     # Framing/Request: panel parsers read a space as 0 and do not reject non-digits, so only an exact
     # run of ASCII digits for an in-range int may ever be rendered.
+    field = data.draw(_digits_fields())
+    value = data.draw(st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6)))
     valid = isinstance(value, int) and not isinstance(value, bool) and field.lo <= value <= field.hi
     if valid:
         rendered = field.render(value)
@@ -155,3 +192,36 @@ def test_numeric_fields_are_exact_width(field: Digits, value: object) -> None:
         with pytest.raises(DMPInvalidParameterError) as exc_info:
             field.render(value)
         assert isinstance(exc_info.value, ValueError)
+
+
+_PRINTABLE = st.characters(min_codepoint=0x20, max_codepoint=0x7E)
+
+
+def _text_property(data: st.DataObject) -> None:
+    # Framing/Request: CR ends a frame, STX restarts it, so caller text must be printable ASCII; "Keypad
+    # message": upper-case, space-padded to the width. Non-ASCII is refused before upper() (which can grow "ß").
+    width = data.draw(st.integers(1, 20))
+    forbidden = data.draw(st.text(alphabet="^~|#", max_size=2))
+    field = fields.Text("text", width, forbidden=forbidden)
+    value = data.draw(
+        st.one_of(st.text(_PRINTABLE, max_size=width + 2), st.text(max_size=width + 2), st.integers(), st.none())
+    )
+    printable = isinstance(value, str) and all(" " <= char <= "~" for char in value)
+    if printable and len(value) <= width and not set(value) & set(forbidden):
+        rendered = field.render(value)
+        assert len(rendered) == width
+        assert all(" " <= char <= "~" for char in rendered)
+        assert rendered.rstrip(" ") == value.upper().rstrip(" ")
+    else:
+        with pytest.raises(DMPInvalidParameterError) as exc_info:
+            field.render(value)
+        assert isinstance(exc_info.value, ValueError)
+
+
+_FIELD_PROPERTIES: dict[str, Callable[[st.DataObject], None]] = {"digits": _digits_property, "text": _text_property}
+
+
+@pytest.mark.parametrize("kind", list(_FIELD_PROPERTIES))
+@given(data=st.data())
+def test_fields_are_exact_width(kind: str, data: st.DataObject) -> None:
+    _FIELD_PROPERTIES[kind](data)

@@ -215,16 +215,9 @@ def _run(surface: str, fake: FakePanel, member: str, *, allow: bool) -> str | No
     return asyncio.run(outcome) if asyncio.iscoroutine(outcome) else outcome
 
 
-_VERB_PENDING: Final = pytest.mark.xfail(strict=True, reason="verb lands in Task 6")
 _GATE_ROWS: Final = [
     *(
-        pytest.param(
-            member,
-            surface,
-            allow,
-            id=f"{member}-{surface}-{'on' if allow else 'off'}",
-            marks=_VERB_PENDING if (member, surface) == ("set_clock", "cli") else (),
-        )
+        pytest.param(member, surface, allow, id=f"{member}-{surface}-{'on' if allow else 'off'}")
         for member in ("probe", *HAZARDOUS_SAMPLES)
         for surface in _SURFACES
         for allow in (False, True)

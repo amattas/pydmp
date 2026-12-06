@@ -50,7 +50,7 @@ The table below is generated from the code: a test fails if it drifts.
 
 | Method | Command | Wire | CLI verb |
 |---|---|---|---|
-| `set_clock()` | `set_clock` | `!D` | none |
+| `set_clock()` | `set_clock` | `!D` | `set-clock` |
 
 **Sensitive** (frames logged by root and length only; secrets masked in `repr` and the CLI):
 

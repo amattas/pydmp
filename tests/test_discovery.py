@@ -235,6 +235,16 @@ async def _changed(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClo
     return [joined, await _next(listener)]
 
 
+async def _max_age_only(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.sendto(_loopback_notify(MAC).replace(b"Max-Age: 90", b"Max-Age: 60"), listener.address)
+    fake.notify(listener.address, model="XR550")  # the next change, so a CHANGED for Max-Age alone would show
+    return [joined, await _next(listener)]
+
+
 async def _garbage_ignored(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
     del clock
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
@@ -293,6 +303,15 @@ _LOOP_PANEL = _panel(host=LOOPBACK)
                 DiscoveryChange(ChangeKind.CHANGED, _panel(host=LOOPBACK, model="XR550")),
             ],
             id="changed",
+        ),
+        # CHANGED is a different host, model or type; a new Max-Age alone is a refresh.
+        pytest.param(
+            _max_age_only,
+            [
+                DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL),
+                DiscoveryChange(ChangeKind.CHANGED, _panel(host=LOOPBACK, model="XR550")),
+            ],
+            id="max-age-only-refresh",
         ),
         pytest.param(_garbage_ignored, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="garbage-ignored"),
         # A cancelled exit still closes the socket and ends a waiting consumer's iteration.

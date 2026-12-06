@@ -145,8 +145,9 @@ class PanelTable:
             panel: The announced panel.
 
         Returns:
-            ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's fields differ, else ``None`` (a refresh:
-            only ``last_seen`` moves, or a new MAC ignored while the table holds :data:`MAX_PANELS`).
+            ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's host, model or type differs, else ``None``
+            (a refresh: the stored ``last_seen`` and ``max_age`` move, or a new MAC ignored while the table holds
+            :data:`MAX_PANELS`).
         """
         known = self._panels.get(panel.mac)
         if known is None and len(self._panels) >= MAX_PANELS:
@@ -155,7 +156,8 @@ class PanelTable:
         self._panels[panel.mac] = panel
         if known is None:
             return DiscoveryChange(ChangeKind.JOINED, panel)
-        return None if known == panel else DiscoveryChange(ChangeKind.CHANGED, panel)
+        same = (known.host, known.model, known.sddp_type) == (panel.host, panel.model, panel.sddp_type)
+        return None if same else DiscoveryChange(ChangeKind.CHANGED, panel)
 
     def expire(self, now: float) -> list[DiscoveryChange]:
         """Remove every panel whose deadline is at or before ``now``.

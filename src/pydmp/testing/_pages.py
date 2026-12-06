@@ -39,6 +39,19 @@ _NUMBERED_ROWS: Final = 2
 _LAST_PROFILE: Final = 100
 _AUDIT_ABOVE: Final = 171
 _DOORS_ABOVE: Final = 201
+_PROFILE_ZERO: Final = UserProfile(
+    number=0,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(0,) * 8,
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(1, 1, 1, 1),
+    name="",
+)
+"""Profile 000's all-zero record as the panel prints it: ``00`` schedules and a zero door byte as device 001."""
 
 
 def _zone_record(zone: FakeZone) -> str:
@@ -190,8 +203,8 @@ def user_page(scenario: Scenario, args: str) -> str | None:
 def profile_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?U<NNN>``: up to 2 profiles from ``NNN`` (truncated to 8 bits) inclusive + the ``----`` fill.
 
-    A selector above 100 gets the empty page. Profile 000, which a real panel always lists as an all-zero row,
-    is listed only when the scenario has it.
+    A selector above 100 gets the empty page. Profile 000 is always listed, as the scenario's profile 0 or else
+    the all-zero record (docs/protocol.md "``?U<NNN>`` profiles").
 
     Args:
         scenario: Panel state.
@@ -204,7 +217,9 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
     if start is None:
         return None
     start &= 0xFF
-    listed = (profile for profile in scenario.profiles if start <= profile.number and start <= _LAST_PROFILE)
+    numbers = {profile.number for profile in scenario.profiles}
+    every = (*scenario.profiles, *(() if 0 in numbers else (_PROFILE_ZERO,)))
+    listed = (profile for profile in every if start <= profile.number and start <= _LAST_PROFILE)
     profiles = sorted(listed, key=lambda profile: profile.number)
     return page("U", (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]), "----")
 

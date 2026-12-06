@@ -27,8 +27,7 @@ reference or here):
 
 Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``? ``, ``?ZX1``, ``?WA``, ``?WB``, ``?WQ``, ``?WS``,
 ``?WX``, ``!Q``, ``?P=`` and ``?U`` answers the generic reject ``--``, where a real panel answers it (use
-``FakePanel.script`` for those). ``?P=`` and ``?U`` pages hold at most 2 rows (docs/protocol.md: 0..2 rows),
-and profile 000 is listed only when the scenario has it.
+``FakePanel.script`` for those). ``?P=`` and ``?U`` pages hold at most 2 rows (docs/protocol.md: 0..2 rows).
 
 Example:
     >>> with FakePanel(Scenario(key="ABCD1234")) as fake:  # doctest: +SKIP

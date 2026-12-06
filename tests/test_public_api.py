@@ -123,6 +123,33 @@ def _hashable_without_last_seen(panel: object) -> bool:
     return panel == later and hash(panel) == hash(later)
 
 
+# The documented 2.0 top-level surface (design spec §4.1). It includes the deprecated AreaSync, ZoneSync and
+# OutputSync, which stay exported through every 2.x release. A change here needs a migration entry.
+DOCUMENTED_ALL: Final = frozenset(
+    {
+        *("DMPPanel", "DMPPanelSync", "DMPTransportSync", "PanelSupervisor", "PanelCredentials", "Backoff"),
+        *("Availability", "Clock", "MonotonicClock", "Area", "Zone", "Output", "AreaSync", "ZoneSync"),
+        *("OutputSync", "AreaState", "ZoneState", "OutputState", "PanelSnapshot", "AreaInfo", "ZoneInfo"),
+        *("OutputInfo", "PanelIdentity", "SystemStatus", "SystemItemState", "Inventory", "UserCode"),
+        *("UserProfile", "ArmResult", "FaultedZone", "AuthFailure", "NakCode", "DEFAULT_PORT", "Unsubscribe"),
+        *("DMPStatusServer", "DMPStatusServerSync", "S3Message", "ParsedEvent", "parse_s3_message"),
+        *("account_matches", "discover", "discover_sync", "SddpListener", "DiscoveredPanel"),
+        *("DMPError", "DMPConnectionError", "DMPAuthenticationError", "DMPSessionExpiredError"),
+        *("DMPTimeoutError", "DMPCommandError", "DMPCommandRejectedError", "DMPCommandNAKError", "DMPAreaError"),
+        *("DMPArmRefusedError", "DMPZoneError", "DMPOutputError", "DMPProtocolError", "DMPInvalidResponseError"),
+        *("DMPUnsupportedFirmwareError", "DMPInvalidParameterError", "DMPHazardousDisabledError"),
+        *("DMPDiscoveryError", "const", "exceptions", "__version__"),
+    }
+)
+
+
+def _is_documented_all(names: object) -> bool:
+    """hass-dmp and the docs name exactly the documented surface: nothing missing, nothing undocumented."""
+    assert isinstance(names, list)
+    assert set(names) == DOCUMENTED_ALL, {"missing": DOCUMENTED_ALL - set(names), "extra": set(names) - DOCUMENTED_ALL}
+    return True
+
+
 _PANEL_AWAITED: Final = frozenset(
     {
         "connect",
@@ -144,6 +171,7 @@ _PANEL_AWAITED: Final = frozenset(
 )
 
 CONTRACT: Final[tuple[ApiRow, ...]] = (
+    ApiRow("pydmp:__all__", holds=(_is_documented_all,)),
     ApiRow(
         "pydmp:DMPPanel",
         make=lambda: DMPPanel(port=2011),
@@ -428,6 +456,96 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         attrs=("number", "name", "state", "is_on", "is_off"),
     ),
 )
+
+
+# Where a caller may import a type that a public signature names (§2 of the docs-rc plan). A module without
+# ``__all__`` contributes the public names it defines itself.
+IMPORT_POINTS: Final = ("pydmp", "pydmp.exceptions", "pydmp.const", "pydmp.events", "pydmp.discovery", "pydmp.safety")
+# pydmp types that appear in a public signature but need not be importable, one reason each.
+SIGNATURE_TYPE_EXEMPT: Final = {
+    "pydmp.session.supervisor.SupervisedPanel": "structural Protocol; callers pass a DMPPanel",
+    "pydmp.panel.events.EventSource": "structural Protocol for attach_status_server; callers pass a DMPStatusServer",
+    "pydmp.events.model.EventCallback": "alias of a callback signature; callers pass a function",
+    "pydmp.wire.spec.Tier": "only on TieredMember.tier, read for docs generation; not in the hass-dmp contract",
+}
+
+
+def _exported(module: object) -> dict[str, object]:
+    """The names a caller imports from ``module``: its ``__all__``, else the public names it defines."""
+    names = getattr(module, "__all__", None)
+    if names is None:
+        own = getattr(module, "__name__", "")
+        names = [n for n, v in vars(module).items() if not n.startswith("_") and getattr(v, "__module__", "") == own]
+    return {name: getattr(module, name) for name in names}
+
+
+type Named = type | typing.TypeAliasType
+
+
+def _type_names(hint: object) -> typing.Iterator[Named]:
+    """Every pydmp-defined class or ``type`` alias named inside one annotation."""
+    if isinstance(hint, type | typing.TypeAliasType) and (hint.__module__ or "").startswith("pydmp"):
+        yield hint
+    if isinstance(hint, typing.TypeAliasType):
+        yield from _type_names(hint.__value__)
+    if typing.get_origin(hint) is not typing.Literal:
+        for arg in typing.get_args(hint):
+            for part in arg if isinstance(arg, list) else [arg]:
+                yield from _type_names(part)
+
+
+def _annotated_members(obj: object) -> typing.Iterator[tuple[str, object]]:
+    """``obj`` itself and, for a class, every public pydmp-defined member that carries annotations."""
+    yield "", obj
+    if inspect.isclass(obj):
+        for name in sorted(dir(obj)):
+            if name.startswith("_") and name not in ("__init__", "__aenter__", "__anext__"):
+                continue
+            member = inspect.getattr_static(obj, name)
+            func = member.fget if isinstance(member, property) else getattr(member, "__func__", member)
+            if inspect.isfunction(func) and func.__module__.startswith("pydmp"):
+                yield f".{name}", func
+
+
+def _resolution_namespace() -> dict[str, object]:
+    """Names imported only under ``TYPE_CHECKING``, resolved from the one pydmp module that defines each."""
+    import pkgutil
+
+    import pydmp
+
+    found: dict[str, set[int]] = {}
+    namespace: dict[str, object] = {}
+    for info in pkgutil.walk_packages(pydmp.__path__, "pydmp."):
+        if ".cli" in info.name:
+            continue
+        for name, value in vars(importlib.import_module(info.name)).items():
+            if isinstance(value, type | typing.TypeAliasType) and value.__module__ == info.name:
+                found.setdefault(name, set()).add(id(value))
+                namespace[name] = value
+    return {name: value for name, value in namespace.items() if len(found[name]) == 1}
+
+
+def _signature_types(annotated: object, namespace: dict[str, object]) -> typing.Iterator[Named]:
+    """The pydmp types in one class's public field annotations or one function's signature."""
+    if not (inspect.isclass(annotated) or inspect.isfunction(annotated)):
+        return
+    hints = typing.get_type_hints(annotated, localns=namespace)
+    # A class's own annotations are its fields; private attributes are not part of its signature.
+    yield from (t for name, hint in hints.items() if not name.startswith("_") for t in _type_names(hint))
+
+
+def test_public_signatures_name_only_exported_types() -> None:
+    exported = {name: obj for point in IMPORT_POINTS for name, obj in _exported(importlib.import_module(point)).items()}
+    reachable = {id(obj) for obj in exported.values()}
+    namespace = _resolution_namespace()
+    unreachable: dict[str, set[str]] = {}
+    for name, obj in exported.items():
+        for member, annotated in _annotated_members(obj):
+            for found in _signature_types(annotated, namespace):
+                key = f"{found.__module__}.{found.__qualname__ if isinstance(found, type) else found.__name__}"
+                if id(found) not in reachable and key not in SIGNATURE_TYPE_EXEMPT:
+                    unreachable.setdefault(key, set()).add(f"{name}{member}")
+    assert not unreachable, {key: sorted(used) for key, used in sorted(unreachable.items())}
 
 
 @pytest.mark.parametrize("row", [pytest.param(row, id=row.path) for row in CONTRACT])

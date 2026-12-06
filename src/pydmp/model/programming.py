@@ -1,0 +1,238 @@
+"""Programming pages (``?ZL``/``?Zl``, ``?Za``, ``?Zi``, ``?ZF``) as frozen values.
+
+docs/protocol.md "Programming pages ``?Z…``". Each record carries typed attributes where the reference states
+the encoding, and every other field of the row as its raw wire text in ``fields``, keyed by Remote Link's field
+id in lower case (``ARMD_AREAS`` -> ``"armd_areas"``). ``fields`` is read-only and left out of the hash, so every
+record is hashable. Code letters are the reference's; member names are Remote Link's **[name: L]**.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from enum import StrEnum
+from typing import Final, final
+
+_ACCOUNT_FIELD: Final = "acct_num"
+
+
+class ZoneType(StrEnum):
+    """A zone's type code (``?ZL`` offset 3); the only source of zone type on the command port."""
+
+    NIGHT = "NT"
+    DAY = "DY"
+    EXIT = "EX"
+    FIRE = "FI"
+    PANIC = "PN"
+    EMERGENCY = "EM"
+    SUPERVISORY = "SV"
+    AUXILIARY_1 = "A1"
+    AUXILIARY_2 = "A2"
+    FIRE_VERIFY = "FV"
+    ARMING = "AR"
+    CARBON_MONOXIDE = "CO"
+    INSTANT = "IN"
+    DOORBELL = "DB"
+    BLANK = "--"
+    UNUSED = "UN"
+
+
+class BadZones(StrEnum):
+    """What an area does with faulted zones when armed (``?Za`` offset 8)."""
+
+    BYPASS = "B"
+    FORCE = "F"
+    REFUSE = "R"
+
+
+class DualAuthority(StrEnum):
+    """Which area actions need two users (``?Za`` offset 15, firmware 182 and later)."""
+
+    NO = "N"
+    ARM = "R"
+    DISARM = "D"
+    ALL = "A"
+
+
+def _plain(fields: Mapping[str, str], *, drop: frozenset[str] = frozenset()) -> dict[str, str]:
+    return {key: value for key, value in fields.items() if key not in drop}
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ZoneProgramming:
+    """One ``?ZL``/``?Zl`` zone row.
+
+    Attributes:
+        number: The zone number, 1-999.
+        name: The zone name, trimmed.
+        zone_type: The zone type.
+        area: The zone's area (``AR`` zones always read 1).
+        armed_areas: The areas an arming zone arms, ascending; empty for other zones (the cell reads ``-``).
+        wireless: The wireless flag (written for zones above 137 only; ``False`` when unwritten).
+        wireless_serial: The wireless serial number as sent.
+        fields: Every field of the row as its raw text.
+    """
+
+    number: int
+    name: str
+    zone_type: ZoneType
+    area: int
+    armed_areas: tuple[int, ...]
+    wireless: bool
+    wireless_serial: str
+    fields: Mapping[str, str] = field(hash=False)
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a zone row carries no secret.
+
+        Returns:
+            The attributes, tuples as lists, the type as its code and ``fields`` as a dict.
+        """
+        del include_secrets
+        return {
+            "number": self.number,
+            "name": self.name,
+            "zone_type": str(self.zone_type),
+            "area": self.area,
+            "armed_areas": list(self.armed_areas),
+            "wireless": self.wireless,
+            "wireless_serial": self.wireless_serial,
+            "fields": _plain(self.fields),
+        }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AreaProgramming:
+    """One ``?Za`` area row.
+
+    Attributes:
+        number: The area number, 1-32.
+        name: The area name, trimmed.
+        account: The area's 5-digit account number as sent; it identifies the panel, so :meth:`to_dict` leaves
+            it out by default.
+        bad_zones: What arming does with faulted zones.
+        dual_authority: The dual-authority setting; ``None`` below firmware 182, where the position is the
+            two-man-rule flag (``fields["two_man"]``).
+        late_arm_delay: The late-to-close / arm delay.
+        fields: Every field of the row as its raw text.
+    """
+
+    number: int
+    name: str
+    account: str
+    bad_zones: BadZones
+    dual_authority: DualAuthority | None
+    late_arm_delay: int
+    fields: Mapping[str, str] = field(hash=False)
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Include the account number (attribute and ``fields`` key); left out by default.
+
+        Returns:
+            The attributes, enums as their codes and ``fields`` as a dict.
+        """
+        account: dict[str, object] = {"account": self.account} if include_secrets else {}
+        drop = frozenset() if include_secrets else frozenset({_ACCOUNT_FIELD})
+        return {
+            "number": self.number,
+            "name": self.name,
+            **account,
+            "bad_zones": str(self.bad_zones),
+            "dual_authority": None if self.dual_authority is None else str(self.dual_authority),
+            "late_arm_delay": self.late_arm_delay,
+            "fields": _plain(self.fields, drop=drop),
+        }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutputProgramming:
+    """One ``?Zi`` output row.
+
+    Attributes:
+        number: The output number, 1-999.
+        name: The output name, trimmed.
+        serial: The wireless serial number as sent (unwritten for wired outputs).
+        fields: Every field of the row as its raw text.
+    """
+
+    number: int
+    name: str
+    serial: str
+    fields: Mapping[str, str] = field(hash=False)
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; an output row carries no secret.
+
+        Returns:
+            The attributes and ``fields`` as a dict.
+        """
+        del include_secrets
+        return {"number": self.number, "name": self.name, "serial": self.serial, "fields": _plain(self.fields)}
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class DeviceProgramming:
+    """One ``?ZF`` device row.
+
+    Attributes:
+        number: The device number, 1-96.
+        name: The device name, trimmed.
+        access_areas: The access areas, ascending.
+        egress_areas: The egress areas, ascending.
+        serial: The serial number as sent.
+        fields: Every field of the row as its raw text.
+    """
+
+    number: int
+    name: str
+    access_areas: tuple[int, ...]
+    egress_areas: tuple[int, ...]
+    serial: str
+    fields: Mapping[str, str] = field(hash=False)
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a device row carries no secret.
+
+        Returns:
+            The attributes, tuples as lists and ``fields`` as a dict.
+        """
+        del include_secrets
+        return {
+            "number": self.number,
+            "name": self.name,
+            "access_areas": list(self.access_areas),
+            "egress_areas": list(self.egress_areas),
+            "serial": self.serial,
+            "fields": _plain(self.fields),
+        }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProgrammingScan[T]:
+    """The result of one programming read.
+
+    A row missing from ``records`` is not proof that it is unprogrammed: it may have been malformed and
+    skipped. Treat a zone as stale only when it reads :attr:`ZoneType.UNUSED` in a scan with ``skipped == 0``.
+
+    Attributes:
+        records: The decoded rows, in panel order.
+        skipped: How many malformed rows were dropped.
+    """
+
+    records: tuple[T, ...]
+    skipped: int = 0

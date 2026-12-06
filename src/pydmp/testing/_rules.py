@@ -21,9 +21,11 @@ from ._pages import (
     wq_page,
 )
 from .frames import page
-from .scenario import Scenario
+from .scenario import Scenario, fixed_digits
 
 Violate = Callable[[str], None]
+
+_LAST_PROFILE: Final = 100
 
 
 @dataclass(eq=False)
@@ -158,7 +160,10 @@ def _users(scenario: Scenario, session: Connection, body: str, violate: Violate)
 
 
 def _profiles(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    del session, violate
+    del session
+    selector = fixed_digits(body[2:], 3)
+    if selector is not None and selector > _LAST_PROFILE:
+        violate(f"{body} above 100 (never send above 100)")
     return [profile_page(scenario, body[2:]) or "--"]
 
 

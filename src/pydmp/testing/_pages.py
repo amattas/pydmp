@@ -1,4 +1,4 @@
-"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+"""``?WB``, ``?WA``, ``?WQ``, ``?P=`` and ``?U`` pagers of the fake panel (docs/protocol.md).
 
 Interpretations where the reference is approximate or unconfirmed:
 
@@ -11,6 +11,8 @@ Interpretations where the reference is approximate or unconfirmed:
   bound.
 - ``?WQ`` re-sent with the last selector restarts at that selector, so its first row repeats (open
   item 4 **[bench]**).
+- ``?U`` above 100 is a client violation; the fake truncates the selector to 8 bits and lists nothing for
+  101-255 (the panel's reply is not in the reference).
 """
 
 from typing import Final
@@ -203,8 +205,8 @@ def user_page(scenario: Scenario, args: str) -> str | None:
 def profile_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?U<NNN>``: up to 2 profiles from ``NNN`` (truncated to 8 bits) inclusive + the ``----`` fill.
 
-    A selector above 100 gets the empty page. Profile 000 is always listed, as the scenario's profile 0 or else
-    the all-zero record (docs/protocol.md "``?U<NNN>`` profiles").
+    A selector whose 8-bit truncation is above 100 gets the empty page. Profile 000 is always listed, as the
+    scenario's profile 0 or else the all-zero record (docs/protocol.md "``?U<NNN>`` profiles").
 
     Args:
         scenario: Panel state.

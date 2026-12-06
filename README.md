@@ -86,7 +86,7 @@ with DMPPanelSync() as panel:  # leaving the block disconnects and stops its thr
         print("Area 1 is armed")
 ```
 
-`DMPPanelSync` has every `DMPPanel` method as a blocking call. The 1.x `areas[0].arm_sync()` style still
+`DMPPanelSync` has every `DMPPanel` method except the `area()`/`zone()`/`output()` handle getters (use `get_area()`/`get_zone()`/`get_output()`) as a blocking call. The 1.x `areas[0].arm_sync()` style still
 works in 2.x but is deprecated; see [Upgrading to 2.0](docs/guide/migration.md).
 
 ## API Overview
@@ -119,8 +119,9 @@ zone = panel.zone(5)
 print(area.state, zone.state, zone.is_bypassed)  # AreaState / ZoneState, None until the first refresh()
 ```
 
-`AreaState` is `ARMED` (`"A"`) or `DISARMED` (`"D"`); the panel reports no away/stay state, so Home, Sleep
-and Away are just the area lists you pass to `arm_areas()`.
+`AreaState` is `ARMED` (`"A"`) or `DISARMED` (`"D"`); the panel reports no away/stay state. On a panel whose
+System Arming Type is HSA, Home, Sleep and Away are just the area lists you pass to `arm_areas()` (Home `01`,
+Sleep `0102`, Away `010203`); the All/Perimeter mapping is **[bench]** (protocol open item 8).
 
 ## Error Handling
 

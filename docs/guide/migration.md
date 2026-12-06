@@ -16,6 +16,8 @@ shows the 1.x code, the 2.0 code, and the exception or value that changed.
 - Remove `S` from area-state maps; areas are `A` (armed) or `D` (disarmed).
 - Map zone state `-` (`ZoneState.UNUSED`).
 - Replace `panel._zones` with `panel.zone(n)` and `panel.zones`.
+- Replace `update_status()` + `get_zones()` + `get_areas()` with `snapshot = await panel.refresh()` (or keep
+  the getters after `refresh()`); `update_status()` warns in every 2.x release and is removed in 3.0.
 - Build area lists from `get_areas()` (`?WA`) instead of `[1, 2, 3]`.
 - Fix the `S` area-state fixture in `tests/test_init_dmp_listener.py:470`.
 - `Area.state`/`Zone.state` are `None` until the first `refresh()` (1.x: `"unknown"`); handle `None` where states
@@ -25,8 +27,8 @@ shows the 1.x code, the 2.0 code, and the exception or value that changed.
   or `DMPTimeoutError`), so the existing `except DMPConnectionError` in setup and the config flow keeps working.
 - Ignore events with `is_replay`; add `Zn` and the newly typed categories to the ignore list.
 - Drop the `Zf`→`S` zone mapping (`Zf` is walk-test fail, not a zone trouble).
-- Optionally replace the reconnect loop with `PanelSupervisor` and the event-to-state code with `subscribe()` +
-  `panel.apply_event()`.
+- Replace the deprecated `register_callback()` (removed in 3.0) with `subscribe()`; optionally replace the
+  event-to-state code with `panel.apply_event()` and the reconnect loop with `PanelSupervisor`.
 - With `PanelSupervisor`, `Availability.AUTH_FAILED` covers both `WRONG_KEY` and `ACCOUNT_MISMATCH`: start reauth
   only when `supervisor.last_error` is a `DMPAuthenticationError` with `requires_reauth` true, otherwise raise a
   repair issue.
@@ -101,7 +103,8 @@ except DMPAuthenticationError as exc:  # still a DMPConnectionError
 ```
 
 1. **A refused login now fails `connect()`.** `DMPPanel.connect()` and `DMPTransportSync.connect()`
-   succeed only on the panel's `+V0`/`+V1` reply. `-VC`, `-VA`, `-VB` and `-VU` raise
+   succeed only on the panel's `+V0`/`+V1` reply. `-VC`, `-VA`, `-VB` (`-VB` on a double login is
+   **[bench]**, open item 2 of the [protocol reference](../protocol.md)) and `-VU` raise
    `DMPAuthenticationError` with `reason` set to `AuthFailure.WRONG_KEY`, `NOT_ALLOWED`, `BUSY` or
    `ACCOUNT_MISMATCH`. Start a re-authentication only when `exc.requires_reauth` is true (wrong key);
    treat `BUSY` and `NOT_ALLOWED` as "retry later" and `ACCOUNT_MISMATCH` as a configuration error.
@@ -114,7 +117,8 @@ except DMPAuthenticationError as exc:  # still a DMPConnectionError
    `DMPConnectionError`) when `DMPPanel.connect()` or `DMPTransportSync(...)` is called, before any connection
    is opened; 1.x sent it to the panel as is. A blank key of any length becomes 8 spaces. Integrations that
    stored a longer key must validate it at input and treat this error as an authentication failure.
-4. **Session expiry is reported.** When the panel ends an idle session (unsolicited `+V`), the
+4. **Session expiry is reported.** When the panel ends an idle session (unsolicited `+V`, open item 2
+   **[bench]** of the [protocol reference](../protocol.md)), the
    keep-alive disconnects and calls `on_disconnect` with `DMPSessionExpiredError` (a
    `DMPConnectionError`); a command sent on an expired session raises it without reaching the panel.
 5. **The keep-alive checks the panel's answer.** `start_keepalive()` now requires `*H`; after 3
@@ -169,8 +173,9 @@ if panel.area(1).state is AreaState.ARMED:  # None until the first refresh()
 
 1. **Area state is armed or disarmed only.** `Area.state` is `AreaState.ARMED` (`"A"`) or
    `AreaState.DISARMED` (`"D"`); the letter `S` and the "Armed (Away)"/"Armed (Stay)" texts are gone, because
-   the panel reports no away/stay state. Home, Sleep and Away are just `arm_areas()` area lists (for example
-   `01`, `0102`, `010203`); derive them in your application. `pydmp.const.AREA_STATUS` now maps the two states
+   the panel reports no away/stay state. On a panel whose System Arming Type is HSA, Home, Sleep and Away
+   are just `arm_areas()` area lists (Home `01`, Sleep `0102`, Away `010203`); derive them in your
+   application. The All/Perimeter mapping is **[bench]** (protocol open item 8). `pydmp.const.AREA_STATUS` now maps the two states
    to `"Armed"` and `"Disarmed"`.
 2. **Removed constants.** `pydmp.const.responses` is removed with `AREA_STATUS_ARMED_AWAY`,
    `AREA_STATUS_ARMED_STAY`, `AREA_STATUS_DISARMED`, `ZONE_STATUS_*` and `DMPResponse`, and so are their
@@ -277,7 +282,9 @@ except DMPZoneError as exc:  # a DMPCommandNAKError
    `(command, reply)`, e.g. `DMPZoneError("bypass_zone", Nak(NakCode.XU))` with `Nak` from
    `pydmp.wire.replies`; tests can instead script the refusal on `pydmp.testing.FakePanel`.
 4. **Replies the library cannot decode raise `DMPInvalidResponseError`**; `--` raises
-   `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`). Previously all
+   `DMPCommandRejectedError`; `+V` raises `DMPSessionExpiredError` (a `DMPConnectionError`); a bare `+V`
+   means the session is not logged in: the panel ended it (open item 2 **[bench]**) or the request was
+   sent before login on a listener that requires it (open item 1 **[bench]**). Previously all
    three counted as success. A reply that answers a different command (for example `+X` to an arm) also
    raises `DMPInvalidResponseError`. A panel that does not answer within `timeout` raises `DMPTimeoutError`
    (1.x returned an empty reply), a closed socket raises `DMPConnectionError`, and a reply longer than 4096
@@ -307,7 +314,8 @@ The whole exception tree is in the [API reference](../api/reference.md).
 - **`DMPProtocol.encode_command` removed.** Framing is `pydmp.wire.framing.encode_request`; bodies come
   only from `CommandSpec.build`.
 - **Arming always sends three flags.** `!C<areas>,<B><F><I>`; `instant=None` now sends `N` (no instant
-  arm), which is what the panel did before.
+  arm). 1.x sent two flags; whether `N` and a missing flag behave the same is unconfirmed **[bench]**
+  (protocol open item 3).
 - **Areas are validated as 1-32.** `arm_areas`/`disarm_areas` accept integer areas 1-32 (XR550 maximum)
   with no duplicates and raise `DMPInvalidParameterError` (a `ValueError`) otherwise; `Area(panel, n)`
   accepts 1-32.
@@ -380,7 +388,8 @@ with DMPPanelSync() as panel:  # its own event loop on a daemon thread
    between calls. Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync
    object (doing so raises `RuntimeError`). Call `close()` or use `with` to stop the thread;
    `DMPPanelSync.__init__` takes the same arguments as `DMPPanel.__init__`. `DMPPanelSync` now has every
-   `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …).
+   `DMPPanel` method (`arm_areas`, `disarm_areas`, `bypass_zone`, `start_keepalive`, `get_user_codes`, …)
+   except the `area()`/`zone()`/`output()` handle getters; use `get_area()`/`get_zone()`/`get_output()`.
 4. **CLI:** `pydmp disarm` accepts a comma-separated area list (`pydmp disarm 1,2`), and its `--json`
    result reports `"areas": [1, 2]` instead of `"area": 1`, like `arm`.
 
@@ -440,9 +449,10 @@ panel = DMPPanel(allow_hazardous=True)  # keyword-only; the default False refuse
 ### 10. CLI: the hidden `output` command is removed
 
 `pydmp output <OUTPUT> on|off|pulse|toggle`, hidden and deprecated since 1.x, no longer exists. Use
-`pydmp set-output <OUTPUT> on|off|pulse|toggle` with the same arguments and `--json/-j`; its JSON result is
-unchanged (`{"ok": true, "action": "output", "output": 3, "mode": "pulse"}`). Scripts that still call
-`pydmp output` now exit with status 2 and `No such command 'output'`.
+`pydmp set-output <SELECTOR> <ACTION>` with `--json/-j`; it takes a selector and more actions, and its JSON
+`output` field is the selector string (`{"ok": true, "action": "output", "output": "003", "mode": "pulse"}`):
+see section 6, entry 7. Scripts that still call `pydmp output` now exit with status 2 and
+`No such command 'output'`.
 
 ### 11. Older changes (1.x)
 

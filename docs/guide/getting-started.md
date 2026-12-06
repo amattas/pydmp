@@ -49,7 +49,7 @@ await panel.bypass_zone(1)
 await panel.restore_zone(1)
 
 await panel.set_output(1, OutputState.PULSE)  # 3-digit output, "D01" door or "F05" favorite
-await panel.output("D01").turn_on()  # the same through the live Output handle
+await panel.output(1).pulse()  # the same through the live Output handle
 await panel.silence_alarm()
 ```
 
@@ -148,7 +148,7 @@ await panel.disconnect()
 
 ## Sync API
 
-`DMPPanelSync` has every `DMPPanel` method as a blocking call. It runs the panel on its own event loop in a
+`DMPPanelSync` has every `DMPPanel` method except the `area()`/`zone()`/`output()` handle getters (use `get_area()`/`get_zone()`/`get_output()`) as a blocking call. It runs the panel on its own event loop in a
 daemon thread, so it also works inside a running event loop, and keep-alive keeps running between calls.
 Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync object. Leaving the
 `with` block disconnects and stops the thread (or call `disconnect()` and then `close()`).

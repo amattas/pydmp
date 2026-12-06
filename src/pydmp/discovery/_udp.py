@@ -4,6 +4,7 @@ Datagrams are untrusted: they are never logged, only their sender.
 """
 
 import asyncio
+import ipaddress
 import logging
 import socket
 from collections.abc import Callable, Sequence
@@ -39,6 +40,30 @@ class DatagramQueue(asyncio.DatagramProtocol):
     @override
     def error_received(self, exc: Exception) -> None:
         _LOGGER.debug("SDDP socket error ignored: %s", exc)
+
+
+def ipv4(what: str, role: str, address: str) -> str:
+    """Return ``address`` if it is a dotted-quad IPv4 address, checked with no name lookup.
+
+    Strict, unlike ``socket.inet_aton`` (which takes ``127.1`` and ignores text after a space): an address that
+    fails here never reaches ``bind()``, whose resolver lookup would block the event loop.
+
+    Args:
+        what: The caller, for the error message (``SDDP search``, ``SDDP listener``).
+        role: The argument, for the error message (``bind``, ``group``, ``target``).
+        address: The caller-supplied address.
+
+    Returns:
+        ``address`` unchanged.
+
+    Raises:
+        DMPDiscoveryError: If ``address`` is not an IPv4 address.
+    """
+    try:
+        ipaddress.IPv4Address(address)
+    except ValueError as exc:
+        raise DMPDiscoveryError(f"{what}: {role} {address!r} is not an IPv4 address") from exc
+    return address
 
 
 def open_socket(what: str, steps: Sequence[Step]) -> socket.socket:

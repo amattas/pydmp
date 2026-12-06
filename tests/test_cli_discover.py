@@ -40,7 +40,6 @@ def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[s
     assert result.exit_code == exit_code, result.output
     if exit_code == 2:  # click's usage-error status
         assert {"--target": "PORT 1-65535", "--timeout": "finite number"}[extra[1]] in result.output
-
     elif exit_code:
         error = json.loads(result.output)
         assert error["ok"] is False

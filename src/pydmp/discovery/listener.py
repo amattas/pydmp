@@ -12,7 +12,7 @@ from typing import Final, Self, final
 
 from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
 from ..session.keepalive import Clock, MonotonicClock
-from ._udp import Datagram, Step, endpoint, open_socket
+from ._udp import Datagram, Step, endpoint, ipv4, open_socket
 from .sddp import (
     MAX_PANELS,
     NOTIFY_ALIVE,
@@ -29,8 +29,11 @@ _CHANGE_QUEUE: Final = 256
 
 
 def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socket:
-    if group is None:  # inet_aton first: a host name is refused, never resolved by a blocking lookup
-        return open_socket("SDDP listener", [(f"bind {bind}:{port}", lambda s: s.bind((_ipv4(bind), port)))])
+    # Checked before any socket call: a host name is refused, never resolved by a blocking lookup.
+    ipv4("SDDP listener", "bind", bind)
+    if group is None:
+        return open_socket("SDDP listener", [(f"bind {bind}:{port}", lambda s: s.bind((bind, port)))])
+    ipv4("SDDP listener", "group", group)
     steps: list[Step] = [("SO_REUSEADDR", lambda s: s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1))]
     if hasattr(socket, "SO_REUSEPORT"):  # shares 1902 with a Control4 controller or a second listener
         steps.append(("SO_REUSEPORT", lambda s: s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)))
@@ -46,14 +49,8 @@ def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socke
     return open_socket("SDDP listener", steps)
 
 
-def _ipv4(address: str) -> str:
-    """Return ``address`` if it is a dotted IPv4 address (``OSError`` otherwise, with no name lookup)."""
-    socket.inet_aton(address)
-    return address
-
-
 def _mreq(group: str, interface: str) -> bytes:
-    """``struct ip_mreq``: the group, then the interface address (``OSError`` for a malformed one)."""
+    """``struct ip_mreq``: the group, then the interface address (both already checked by ``ipv4``)."""
     return socket.inet_aton(group) + socket.inet_aton(interface)
 
 
@@ -89,7 +86,8 @@ class SddpListener:
             bind: IPv4 address of the interface that joins ``group``; with ``group=None``, the address bound.
                 A host name is refused on entry.
             port: UDP port (``0`` picks a free one, for tests).
-            group: Multicast group joined, or ``None`` to join nothing and bind ``(bind, port)``.
+            group: Multicast group joined (an IPv4 address, checked on entry), or ``None`` to join nothing and
+                bind ``(bind, port)``.
             clock: Time source for ``last_seen`` and expiry; default :class:`~pydmp.MonotonicClock`.
         """
         self._bind, self._port, self._group = bind, port, group
@@ -127,8 +125,8 @@ class SddpListener:
 
         Raises:
             RuntimeError: If the listener is already open (or being opened).
-            DMPDiscoveryError: If ``bind`` is not an IPv4 address, or the socket cannot be created, bound or
-                joined to the group.
+            DMPDiscoveryError: If ``bind`` or ``group`` is not an IPv4 address, or the socket cannot be
+                created, bound or joined to the group.
         """
         if self._entered:
             raise RuntimeError("SddpListener is already open")

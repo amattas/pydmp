@@ -186,6 +186,14 @@ class _Search(NamedTuple):
         pytest.param(
             lambda _: ("localhost", 1902), _Search(), r"target 'localhost' is not an IPv4", id="target-not-ipv4"
         ),
+        # Strict parsing: inet_aton accepts trailing text, and bind() would hand the whole string to the
+        # resolver, a blocking lookup on the event loop.
+        pytest.param(
+            lambda _: None,
+            _Search("127.0.0.1 evil.invalid"),
+            r"bind '127\.0\.0\.1 evil\.invalid' is not an IPv4 address",
+            id="bind-trailing-text",
+        ),
         # A NaN deadline never fires: the search would hang with its socket open.
         pytest.param(
             lambda _: None, _Search(timeout=float("nan")), r"timeout nan is not a finite number", id="timeout-nan"
@@ -421,16 +429,19 @@ async def test_listener_table_full_warns_once(caplog: pytest.LogCaptureFixture) 
 
 
 @pytest.mark.parametrize(
-    ("bind", "port", "match"),
+    ("bind", "port", "group", "match"),
     [
-        pytest.param(LOOPBACK, 70000, r"bind 127\.0\.0\.1:70000", id="port-out-of-range"),
-        # A host name is refused, not resolved by a blocking lookup on the event loop (as discover() does).
-        pytest.param("localhost", 0, r"localhost", id="host-name"),
+        pytest.param(LOOPBACK, 70000, None, r"bind 127\.0\.0\.1:70000", id="port-out-of-range"),
+        # Addresses are strict dotted IPv4, checked before any socket call: a host name is refused, not resolved
+        # by a blocking lookup on the event loop, and BSD shorthand is refused as discover() refuses it.
+        pytest.param("localhost", 0, None, r"bind 'localhost' is not an IPv4 address", id="host-name"),
+        pytest.param("127.1", 0, None, r"bind '127\.1' is not an IPv4 address", id="bind-shorthand"),
+        pytest.param(LOOPBACK, 0, "localhost", r"group 'localhost' is not an IPv4 address", id="group-host-name"),
     ],
 )
-async def test_listener_bad_bind(bind: str, port: int, match: str) -> None:
+async def test_listener_bad_bind(bind: str, port: int, group: str | None, match: str) -> None:
     with pytest.raises(DMPDiscoveryError, match=match):
-        async with SddpListener(bind=bind, port=port, group=None):
+        async with SddpListener(bind=bind, port=port, group=group):
             pass
 
 

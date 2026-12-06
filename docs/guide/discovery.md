@@ -130,7 +130,9 @@ logs datagram contents (only the sender, the length and why a datagram was dropp
 `discover()`, `discover_sync()` and entering `SddpListener` raise `DMPDiscoveryError` (a `DMPError`) when the
 socket cannot be created, bound, joined to the group or sent on; the message names the step and the address.
 They raise it too, before any socket is opened, for an argument they refuse: a `timeout` that is not a finite
-number (`discover()`, `discover_sync()`). A malformed or foreign datagram never raises and never ends a search or a listener. A listener whose tracking
+number (`discover()`, `discover_sync()`), or a `bind`, `group` or `target` address that is not a dotted-quad
+IPv4 address (a host name, `127.1` shorthand or trailing text, none of which is ever passed to the resolver).
+A malformed or foreign datagram never raises and never ends a search or a listener. A listener whose tracking
 fails (for example a custom clock that raises) logs the error and ends its iteration.
 
 `discover_sync()` also raises `DMPTimeoutError` (a `DMPConnectionError`) if the search has not finished 2 s

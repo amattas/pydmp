@@ -5,7 +5,6 @@ Datagrams are untrusted: they are never logged, only their sender, length and wh
 
 import asyncio
 import contextlib
-import ipaddress
 import logging
 import math
 import secrets
@@ -15,7 +14,7 @@ from typing import Final
 
 from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
 from ..exceptions import DMPDiscoveryError
-from ._udp import Datagram, Step, endpoint, open_socket
+from ._udp import Datagram, Step, endpoint, ipv4, open_socket
 from .sddp import (
     SEARCH_OK,
     DiscoveredPanel,
@@ -60,7 +59,8 @@ async def discover(
 
     Args:
         timeout: Seconds to collect replies, a finite number (NaN would never expire).
-        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
+        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``. A host
+            name is refused, as for ``target``.
         target: Where the search goes, an IPv4 address and a port ``1..65535``: the SDDP group, or one panel's
             address (whether a panel answers a unicast ``SEARCH`` is **[bench]**). A host name is refused: it
             would be resolved by a blocking lookup on the event loop.
@@ -69,13 +69,14 @@ async def discover(
         The panels found (one per MAC, at most ``MAX_PANELS``), sorted by MAC; ``[]`` when nothing answers.
 
     Raises:
-        DMPDiscoveryError: If ``timeout`` is not finite, ``target`` is not an IPv4 address and port, the
-            socket cannot be created, configured or bound, or the search cannot be sent.
+        DMPDiscoveryError: If ``timeout`` is not finite, ``bind`` is not an IPv4 address, ``target`` is not an
+            IPv4 address and port, the socket cannot be created, configured or bound, or the search cannot be
+            sent.
     """
     if not math.isfinite(timeout):
         raise DMPDiscoveryError(f"SDDP search: timeout {timeout!r} is not a finite number")
+    ipv4("SDDP search", "bind", bind)
     _check_target(target)
-
     tran = str(secrets.randbelow(10**9))
     sock = _open_search_socket(bind)
     try:
@@ -93,10 +94,7 @@ async def discover(
 def _check_target(target: tuple[str, int]) -> None:
     """Refuse a ``target`` that is not an IPv4 address and a port ``1..65535``, before any socket exists."""
     host, port = target
-    try:
-        ipaddress.IPv4Address(host)
-    except ValueError as exc:
-        raise DMPDiscoveryError(f"SDDP search: target {host!r} is not an IPv4 address") from exc
+    ipv4("SDDP search", "target", host)
     if not 0 < port < 65536:  # noqa: PLR2004 - the UDP port range
         raise DMPDiscoveryError(f"SDDP search: target port {port} is not in 1-65535")
 

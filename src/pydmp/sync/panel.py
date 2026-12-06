@@ -188,6 +188,5 @@ def discover_sync(
     runner = LoopThread(name="pydmp-discover")
     try:
         return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=limit)
-
     finally:
         runner.close()

@@ -143,6 +143,7 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         # Get time / event history ?EM ?EI: count(5) + HHMMSS + MMDDYY + w + zz is 20 characters.
         pytest.param("+EM0000014300512042660", _em_header, id="em-truncated-zz (Get time: 19-character payload)"),
         pytest.param("+EM00000143005130426605", _em_header, id="em-month-13 (Get time: MMDDYY)"),
+        pytest.param("+EM00000143005120426805", _em_header, id="em-weekday-8 (Get time: w is 1-7)"),
     ],
 )
 def test_malformed_query_reply_raises(body: str, decode: Callable[[Data], object]) -> None:

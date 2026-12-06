@@ -70,6 +70,14 @@ class _SyncProperty[T, R]:
             return self
         return self._get(instance._target)  # noqa: SLF001 - the SyncFacade protocol's attribute
 
+    def __set__(self, instance: object, value: object) -> None:
+        """Refuse the write, as the mirrored property would.
+
+        Raises:
+            AttributeError: Always: the mirror is read-only.
+        """
+        raise AttributeError("read-only sync property")
+
 
 def _sync_property[T, R](prop: Callable[[T], R]) -> _SyncProperty[T, R]:
     """Mirror a property (or a typed getter of a plain attribute) of the target, read without a loop hop.

@@ -4,7 +4,7 @@ A :class:`CommandSpec` describes one command pydmp may send; :meth:`CommandSpec.
 obtain a :class:`Request`, whose ``body`` is rendered by the spec's field validators.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import Final, final
@@ -47,10 +47,13 @@ class CommandSpec:
         cursor: Cursor state the command shares, if any.
         sensitive: Whether the request body or the reply rows carry secrets.
         timeout: Reply timeout override in seconds, if the command is slow.
-        expects: The reply kinds that answer the command (besides ``Nak``, ``Rejected`` and
-            ``SessionClosed``, which may answer any command).
+        expects: The reply kinds that answer the command (besides ``Nak`` and ``Rejected``, which may
+            answer any command, except the faulted-zone arm refusals; a ``+V`` to a command that does
+            not list ``SessionClosed`` ends the session with ``DMPSessionExpiredError``).
         reply_codes: The ``Ack`` codes or ``Data`` roots that answer it; another code or root is a
-            reply to a different request (``+X`` answering ``!C`` is a desync).
+            reply to a different request (``+X`` answering ``!C`` is a desync). It also lists the
+            command-specific ``Nak`` codes: the arm refusals ``-CS``/``-CL`` answer only a spec that
+            lists them.
     """
 
     name: str
@@ -76,7 +79,26 @@ class CommandSpec:
             DMPInvalidParameterError: If a field is missing, unknown or invalid
                 (``"<spec>.<field>: <constraint>"``, never echoing the value).
         """
-        return Request(self, tuple(values.items()), _BUILD_TOKEN)
+        snapshot = tuple((name, _freeze(value)) for name, value in values.items())
+        return Request(self, snapshot, _BUILD_TOKEN)
+
+    def __copy__(self) -> "CommandSpec":
+        """Return ``self``: a spec is an immutable value and the registry checks it by identity."""
+        return self
+
+    def __deepcopy__(self, memo: dict[int, object]) -> "CommandSpec":
+        """Return ``self``: a spec is an immutable value and the registry checks it by identity."""
+        del memo
+        return self
+
+    def __reduce__(self) -> tuple[Callable[[str], "CommandSpec"], tuple[str]]:
+        """Pickle a registry spec by name, so it unpickles to the same object.
+
+        Raises:
+            TypeError: If the spec is not in the registry.
+        """
+        _registered_spec(self.name, self)
+        return _registered_spec, (self.name,)
 
     def _render(self, values: Mapping[str, object]) -> str:
         names = [f.name for f in self.fields]
@@ -93,6 +115,27 @@ class CommandSpec:
         return self.template.format_map(rendered)
 
 
+def _freeze(value: object) -> object:
+    """Snapshot a non-string sequence as a tuple, so a request never shares a caller's mutable list."""
+    if isinstance(value, Sequence) and not isinstance(value, str | bytes):
+        return tuple(value)
+    return value
+
+
+def _registered_spec(name: str, expected: CommandSpec | None = None) -> CommandSpec:
+    """Return the registry spec called ``name`` (and, if given, check it is ``expected``).
+
+    Raises:
+        TypeError: If there is no such registry spec.
+    """
+    from . import registry
+
+    for spec in registry.ALL_SPECS:
+        if spec.name == name and (expected is None or spec is expected):
+            return spec
+    raise TypeError(f"{name}: only registry commands can be pickled")
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Request:
@@ -103,7 +146,7 @@ class Request:
 
     Attributes:
         spec: The spec it was built from.
-        values: The raw values passed to ``build``.
+        values: The values passed to ``build``, with sequences snapshotted as tuples.
         body: The rendered body (class, root and arguments), never shown in ``repr``.
     """
 

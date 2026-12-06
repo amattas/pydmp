@@ -55,7 +55,7 @@ class ManualClock:
     ``monotonic()`` advances ``step`` per call; ``sleep(d)`` records ``d``, advances by it and yields to the
     loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step:
     ``sleep(d)`` records ``d``, then blocks until :meth:`advance` moves time to its deadline, or until
-    cancelled (a reconnect stopped mid-backoff).
+    cancelled (a reconnect stopped mid-backoff). With ``fail`` set, every later sleep raises it when awaited.
     """
 
     def __init__(self, *, step: float = 0.25, gated: bool = False) -> None:
@@ -63,6 +63,7 @@ class ManualClock:
         self.step = 0.0 if gated else step
         self.gated = gated
         self.sleeps: list[float] = []
+        self.fail: Exception | None = None
         self._moved = asyncio.Event()
 
     def monotonic(self) -> float:
@@ -78,7 +79,13 @@ class ManualClock:
     def sleep(self, seconds: float) -> Coroutine[object, object, None]:
         # Not ``async def``: a gated deadline counts from the call, not from when the sleep task first runs.
         self.sleeps.append(seconds)
+        if self.fail is not None:
+            return self._raise(self.fail)
         return self._until(self.now + seconds) if self.gated else self._step(seconds)
+
+    @staticmethod
+    async def _raise(exc: Exception) -> None:
+        raise exc
 
     async def _until(self, deadline: float) -> None:
         while self.now < deadline:

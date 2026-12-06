@@ -63,7 +63,7 @@ class Zone:
         old_state, self._state = self._state, parse_state(ZoneState, state)
         if name:
             self.name = name
-        if old_state != self._state:
+        if old_state is not None and old_state != self._state:  # the first read is not a change
             _LOGGER.info("Zone %s state changed: %s → %s", self.number, old_state, self._state)
 
     def update_from(self, info: "ZoneInfo") -> None:
@@ -124,15 +124,17 @@ class Zone:
         _LOGGER.info("Zone %s restored", self.number)
 
     async def get_state(self) -> ZoneState | None:
-        """Read the panel (``refresh()``) and return this zone's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 
         Returns:
             Current zone state
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        await self.panel.refresh()
+        await self.panel._read(full=False)  # noqa: SLF001 - the panel's area and zone read
         return self._state
 
     def __repr__(self) -> str:

@@ -108,20 +108,33 @@ _LAN_ADDRESS: Final = "192.168.1.10"
 _SDDP_TARGET: Final = ("239.255.255.250", 1902)
 
 
-def _discovered_panel(*, last_seen: float) -> object:
+def _discovered_panel(*, last_seen: float, max_age: int = 90) -> object:
     return importlib.import_module("pydmp").DiscoveredPanel(
         host="192.168.1.50",
         mac="000b9402c5a9",
         model="XR150",
         sddp_type="dmp:security:XR150",
-        max_age=90,
+        max_age=max_age,
         last_seen=last_seen,
     )
 
 
-def _hashable_without_last_seen(panel: object) -> bool:
-    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` says."""
-    later = _discovered_panel(last_seen=2.0)
+def _discovery_change() -> object:
+    discovery = importlib.import_module("pydmp.discovery")
+    return discovery.DiscoveryChange(discovery.ChangeKind.CHANGED, _discovered_panel(last_seen=1.0))
+
+
+def _address_is_a_property(listener: object) -> bool:
+    """hass-dmp reads ``listener.address`` inside the block: a property, raising outside it."""
+    return isinstance(inspect.getattr_static(type(listener), "address"), property)
+
+
+def _hashable_without_refresh_fields(panel: object) -> bool:
+    """hass-dmp keys discoveries by value: equal and hash-equal whatever ``last_seen`` and ``max_age`` say.
+
+    The same rule as the listener's: a new ``Max-Age`` alone is a refresh, never ``CHANGED``.
+    """
+    later = _discovered_panel(last_seen=2.0, max_age=60)
     return panel == later and hash(panel) == hash(later)
 
 
@@ -167,6 +180,7 @@ _PANEL_AWAITED: Final = frozenset(
         "bypass_zone",
         "restore_zone",
         "set_output",
+        "silence_alarm",
         "get_system_status",
         "get_inventory",
     }
@@ -194,6 +208,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("bypass_zone", 5),
             _call("restore_zone", 5),
             _call("set_output", 1, "S"),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
             # Migration "Panel identity": system status and inventory.
             _call("get_system_status"),
             _call("get_inventory"),
@@ -315,6 +331,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
     ),
     # Migration "Panel discovery": socket failures of discover() and SddpListener.
     ApiRow("pydmp:DMPDiscoveryError", bases=(DMPError,)),
+    ApiRow("pydmp.exceptions:DMPDiscoveryError", bases=(DMPError,)),
     # Migration "Panel identity": a page older than every known row layout.
     ApiRow(
         "pydmp:DMPUnsupportedFirmwareError",
@@ -351,6 +368,9 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             "PanelSnapshot",
             "AreaInfo",
             "ZoneInfo",
+            # 2.0 outputs (migration: outputs).
+            "OutputState",
+            "OutputInfo",
             # 2.0 panel identity, system status and inventory (migration: panel identity).
             "PanelIdentity",
             "SystemStatus",
@@ -400,6 +420,20 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         ),
         awaited=frozenset({"__aenter__", "__aexit__", "__anext__"}),
         attrs=("panels",),
+        holds=(_address_is_a_property,),
+    ),
+    # Migration "Panel discovery": what iterating a listener yields, and the group it joins.
+    ApiRow("pydmp.discovery:ChangeKind", members=("JOINED", "CHANGED", "EXPIRED")),
+    ApiRow(
+        "pydmp.discovery:DiscoveryChange",
+        make=_discovery_change,
+        attrs=("kind", "panel"),
+    ),
+    ApiRow("pydmp.discovery:SDDP_GROUP", holds=(lambda group: group == "239.255.255.250",)),
+    ApiRow(
+        "pydmp.discovery:SDDP_PORT",
+        make=lambda: importlib.import_module("pydmp.discovery").SDDP_PORT,
+        values=(("real", 1902),),
     ),
     ApiRow(
         "pydmp:DiscoveredPanel",
@@ -407,7 +441,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         calls=(_call("to_dict"),),
         attrs=("host", "mac", "model", "sddp_type", "max_age", "last_seen"),
         values=(("mac", "000b9402c5a9"), ("model", "XR150")),
-        holds=(_hashable_without_last_seen,),
+        holds=(_hashable_without_refresh_fields,),
     ),
     ApiRow("pydmp:MonotonicClock", calls=(_call("monotonic"), _call("sleep", 1.0)), awaited=frozenset({"sleep"})),
     ApiRow("pydmp:Clock"),
@@ -425,6 +459,8 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
             _call("get_zone", 1),
             _call("get_outputs"),
             _call("get_output", 1),
+            # 2.0 outputs (migration: outputs).
+            _call("silence_alarm"),
             _call("get_system_status"),
             _call("get_inventory"),
         ),
@@ -572,6 +608,11 @@ def test_hass_dmp_contract(row: ApiRow) -> None:
         actual = getattr(subject, attr)
         assert actual == expected, (attr, actual)
         assert isinstance(actual, type(expected)), (attr, type(actual))
+    if isinstance(subject, BaseException):
+        # pickle and copy rebuild an exception from its reduce value (multiprocessing, xdist).
+        clone = pickle.loads(pickle.dumps(subject))  # noqa: S301 - round-trips a locally built exception
+        assert type(clone) is type(subject)
+        assert [(attr, getattr(clone, attr)) for attr, _ in row.values] == list(row.values)
     assert all(issubclass(target, base) for base in row.bases)
     assert set(row.members) <= set(getattr(target, "__members__", {}))
     for member, annotation in row.returns:

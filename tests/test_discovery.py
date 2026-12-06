@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import itertools
+import logging
 import re
 import socket
+import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
 
 from pydmp import DMPPanelSync, discover_sync
-from pydmp.discovery.scanner import SddpListener, discover
+from pydmp.discovery import SDDP_GROUP, SDDP_PORT
+from pydmp.discovery.listener import SddpListener
+from pydmp.discovery.scanner import _collect, discover
 from pydmp.discovery.sddp import (
-    SDDP_GROUP,
-    SDDP_PORT,
+    MAX_PANELS,
     ChangeKind,
     DiscoveredPanel,
     DiscoveryChange,
@@ -106,8 +110,16 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
         ),
         # "Datagrams over 512 bytes are dropped."
         pytest.param(NOTIFY + b"X-Pad: " + b"a" * (512 - len(NOTIFY)), None, id="oversize-512"),
-        # Host is <prefix>-<MAC as 12 hex>: a datagram cut inside it carries a short MAC.
-        pytest.param(NOTIFY[: NOTIFY.index(b"c5a9")], None, id="truncated-host-mac"),
+        # Host is <prefix>-<MAC as 12 hex>; every other header is intact, so only Host can reject these.
+        pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5"), None, id="short-host-mac"),
+        pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5zz"), None, id="non-hex-host-mac"),
+        pytest.param(NOTIFY.replace(b"xr150-", b"xr 150-"), None, id="non-alnum-host-prefix"),
+        # Type is shown to users: an escape or other control byte (terminal injection) drops the datagram.
+        pytest.param(
+            NOTIFY.replace(b"dmp:security:XR150", b"dmp:security:\x1b]0;x\x07XR150"),
+            None,
+            id="type-control-chars-dropped",
+        ),
         pytest.param(
             NOTIFY.replace(b"Max-Age: 90\r\n", b"Max-Age 90\r\n"),
             None,
@@ -127,7 +139,9 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
     ],
 )
 def test_parse_sddp(datagram: bytes, expected: DiscoveredPanel | None) -> None:
-    assert _discovered(datagram) == expected
+    found = _discovered(datagram)
+    # Every field, max_age included: equality leaves it out.
+    assert (found and dataclasses.astuple(found)) == (expected and dataclasses.astuple(expected))
 
 
 LOOPBACK = "127.0.0.1"
@@ -141,48 +155,91 @@ def _second_panel_reply(tran: bytes | None) -> bytes:
     return reply if tran is None else reply.replace(b'c5aa"\r\n', b'c5aa"\r\nTran: ' + tran + b"\r\n")
 
 
+class _Search(NamedTuple):
+    """The ``discover()`` arguments a row varies besides ``target``."""
+
+    bind: str = LOOPBACK
+    timeout: float = 0.2
+
+
 @pytest.mark.parametrize(
-    ("arrange", "bind", "expected"),
+    ("arrange", "search", "expected"),
     [
         # Active search: the reply's source port is not the port the SEARCH went to; no source-port filter.
-        pytest.param(lambda _: None, LOOPBACK, [_panel(host=LOOPBACK)], id="ignores-source-port"),
+        pytest.param(lambda _: None, _Search(), [_panel(host=LOOPBACK)], id="ignores-source-port"),
         # Tran is echoed when the request carried one: a reply with another Tran was not for our search.
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(b"1000000000")),
-            LOOPBACK,
+            _Search(),
             [_panel(host=LOOPBACK)],
             id="foreign-tran-dropped",
         ),
         pytest.param(
             lambda fake: fake.script_reply(_second_panel_reply(None)),
-            LOOPBACK,
+            _Search(),
             [_panel(host=LOOPBACK)],
             id="missing-tran-dropped",
         ),
-        pytest.param(lambda fake: fake.script_reply(), LOOPBACK, [_panel(host=LOOPBACK)], id="duplicate-replies"),
-        pytest.param(lambda fake: fake.hold(), LOOPBACK, [], id="silence"),
-        # TEST-NET-1 is assigned to no local interface: bind fails.
-        pytest.param(lambda _: None, "192.0.2.1", DMPDiscoveryError, id="unbindable-bind"),
+        pytest.param(lambda fake: fake.script_reply(), _Search(), [_panel(host=LOOPBACK)], id="duplicate-replies"),
+        pytest.param(lambda fake: fake.hold(), _Search(), [], id="silence"),
+        # Error rows give the DMPDiscoveryError message. TEST-NET-1 is assigned to no local interface.
+        pytest.param(lambda _: None, _Search("192.0.2.1"), r"192\.0\.2\.1 failed", id="unbindable-bind"),
+        # arrange returns the target when it is not the fake's address: an IPv4 address and a port 1-65535
+        # (a name would block the loop on DNS).
+        pytest.param(lambda _: (LOOPBACK, 70000), _Search(), r"target port 70000", id="target-port-out-of-range"),
+        pytest.param(
+            lambda _: ("localhost", 1902), _Search(), r"target 'localhost' is not an IPv4", id="target-not-ipv4"
+        ),
+        # Strict parsing: inet_aton accepts trailing text, and bind() would hand the whole string to the
+        # resolver, a blocking lookup on the event loop.
+        pytest.param(
+            lambda _: None,
+            _Search("127.0.0.1 evil.invalid"),
+            r"bind '127\.0\.0\.1 evil\.invalid' is not an IPv4 address",
+            id="bind-trailing-text",
+        ),
+        # A NaN deadline never fires: the search would hang with its socket open.
+        pytest.param(
+            lambda _: None, _Search(timeout=float("nan")), r"timeout nan is not a finite number", id="timeout-nan"
+        ),
     ],
 )
 async def test_active_search_outcomes(
     fake_sddp: FakeSddpPanel,
-    arrange: Callable[[FakeSddpPanel], None],
-    bind: str,
-    expected: list[DiscoveredPanel] | type[Exception],
+    arrange: Callable[[FakeSddpPanel], tuple[str, int] | None],
+    search: _Search,
+    expected: list[DiscoveredPanel] | str,
 ) -> None:
-    arrange(fake_sddp)
+    target = arrange(fake_sddp) or fake_sddp.address
     started = time.monotonic()
-    if isinstance(expected, type):
-        with pytest.raises(expected):
-            await discover(timeout=0.2, bind=bind, target=fake_sddp.address)
+    if isinstance(expected, str):
+        with pytest.raises(DMPDiscoveryError, match=expected):
+            async with asyncio.timeout(1.0):  # refused up front, never a hang
+                await discover(timeout=search.timeout, bind=search.bind, target=target)
+        with pytest.raises(DMPDiscoveryError, match=expected):  # the blocking form refuses the same way
+            discover_sync(timeout=search.timeout, bind=search.bind, target=target)
         assert fake_sddp.requests == ()
         return
-    assert await discover(timeout=0.2, bind=bind, target=fake_sddp.address) == expected
-    assert time.monotonic() - started < 0.2 + 0.5
+    assert await discover(timeout=search.timeout, bind=search.bind, target=target) == expected
+    assert time.monotonic() - started < search.timeout + 0.5
     assert len(fake_sddp.requests) == 1
     assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
     assert fake_sddp.address[1] not in fake_sddp.reply_ports
+
+
+async def test_search_drops_a_mac_answered_from_two_hosts() -> None:
+    # SDDP is unauthenticated: a second host answering for a MAC (a late forged reply) must not replace the
+    # panel's address, so the MAC is left out of the result instead of the last reply winning.
+    def reply(source: str, mac: bytes) -> tuple[bytes, str]:
+        ok = NOTIFY.replace(b"NOTIFY ALIVE SDDP/1.0", b"SDDP/1.0 200 OK").replace(b"Max-Age", b"Tran: 7\r\nMax-Age")
+        return ok.replace(PANEL_IP.encode(), source.encode()).replace(MAC.encode(), mac), source
+
+    replies: asyncio.Queue[tuple[bytes, str]] = asyncio.Queue()
+    for datagram in (reply("10.0.0.5", MAC.encode()), reply("10.0.0.6", MAC.encode()), reply("10.0.0.7", OTHER_MAC)):
+        replies.put_nowait(datagram)
+    assert [(found.host, found.mac) for found in await _collect(replies, "7", 0.05)] == [
+        ("10.0.0.7", OTHER_MAC.decode())
+    ]
 
 
 async def _next(listener: SddpListener) -> DiscoveryChange:
@@ -227,6 +284,16 @@ async def _changed(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClo
     return [joined, await _next(listener)]
 
 
+async def _max_age_only(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.sendto(_loopback_notify(MAC).replace(b"Max-Age: 90", b"Max-Age: 60"), listener.address)
+    fake.notify(listener.address, model="XR550")  # the next change, so a CHANGED for Max-Age alone would show
+    return [joined, await _next(listener)]
+
+
 async def _garbage_ignored(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
     del clock
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
@@ -234,6 +301,54 @@ async def _garbage_ignored(listener: SddpListener, fake: FakeSddpPanel, clock: M
         other.sendto(NOTIFY, listener.address)  # From names 192.168.1.50, not the sender
     fake.notify(listener.address)
     return [await _next(listener)]
+
+
+async def _exit_cancelled(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del fake, clock
+    waiting = asyncio.ensure_future(_next(listener))
+    await asyncio.sleep(0)  # the consumer waits in __anext__
+    closing = asyncio.ensure_future(listener.__aexit__(None, None, None))
+    await asyncio.sleep(0)  # __aexit__ waits for the tracking task to end
+    closing.cancel()  # e.g. an unload under a timeout
+    await asyncio.wait([closing])
+    woken = await asyncio.gather(waiting, return_exceptions=True)
+    return [closing.cancelled(), [type(result) for result in woken]]
+
+
+async def _reenter(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    with pytest.raises(RuntimeError, match="already open"):
+        await listener.__aenter__()
+    fake.notify(listener.address)
+    first = await _next(listener)
+    consumer = asyncio.ensure_future(_drain(listener))  # a background consumer waiting across the restart
+    await asyncio.sleep(0)
+    await listener.__aexit__(None, None, None)
+    await listener.__aenter__()  # a fresh session: no stale panels, changes or end of iteration
+    stale = dict(listener.panels)
+    fake.notify(listener.address)
+    return [first, stale, await _next(listener), await consumer]
+
+
+async def _drain(listener: SddpListener) -> list[DiscoveryChange]:
+    async with asyncio.timeout(1.0):
+        return [change async for change in listener]
+
+
+async def _enter_twice_at_once(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del fake, clock
+    await listener.__aexit__(None, None, None)
+    entered = await asyncio.gather(listener.__aenter__(), listener.__aenter__(), return_exceptions=True)
+    return [result is listener or type(result) for result in entered]
+
+
+async def _clock_fails(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    clock.fail = RuntimeError("clock broke")  # the next expiry wait fails, as a broken injected Clock would
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    with pytest.raises(StopAsyncIteration):  # the iteration ends instead of hanging
+        await _next(listener)
+    return [joined]
 
 
 _LOOP_PANEL = _panel(host=LOOPBACK)
@@ -261,7 +376,27 @@ _LOOP_PANEL = _panel(host=LOOPBACK)
             ],
             id="changed",
         ),
+        # CHANGED is a different host, model or type; a new Max-Age alone is a refresh.
+        pytest.param(
+            _max_age_only,
+            [
+                DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL),
+                DiscoveryChange(ChangeKind.CHANGED, _panel(host=LOOPBACK, model="XR550")),
+            ],
+            id="max-age-only-refresh",
+        ),
         pytest.param(_garbage_ignored, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="garbage-ignored"),
+        # A cancelled exit still closes the socket and ends a waiting consumer's iteration.
+        pytest.param(_exit_cancelled, [True, [StopAsyncIteration]], id="exit-cancelled"),
+        # A consumer waiting across exit and re-entry ends; the new session still yields its changes.
+        pytest.param(
+            _reenter,
+            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), {}, DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), []],
+            id="reenter",
+        ),
+        pytest.param(_enter_twice_at_once, [True, RuntimeError], id="enter-twice-at-once"),
+        # A failing tracking task (here the injected clock) ends the iteration rather than hanging it.
+        pytest.param(_clock_fails, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="clock-fails"),
     ],
 )
 async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expected: list[object]) -> None:
@@ -270,6 +405,62 @@ async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expect
         assert await script(listener, fake_sddp, clock) == expected
     with pytest.raises(StopAsyncIteration):
         await _next(listener)
+
+
+def _loopback_notify(mac: str, *, model: bytes = b"XR150") -> bytes:
+    """The reference ``NOTIFY`` from the loopback address, for ``mac``."""
+    return (
+        NOTIFY.replace(PANEL_IP.encode(), LOOPBACK.encode())
+        .replace(MAC.encode(), mac.encode())
+        .replace(b"XR150", model)
+        .replace(b"xr150", model.lower())
+    )
+
+
+async def test_listener_table_full_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    # A full table is logged once per listener, not once per refresh of a tracked panel (untrusted UDP).
+    macs = [f"{n:012x}" for n in range(MAX_PANELS + 1)]
+    async with SddpListener(bind=LOOPBACK, port=0, group=None, clock=ManualClock(gated=True)) as listener:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for mac in macs:
+                sender.sendto(_loopback_notify(mac), listener.address)
+            for _ in range(3):
+                sender.sendto(_loopback_notify(macs[0]), listener.address)
+            sender.sendto(_loopback_notify(macs[0], model=b"XR550"), listener.address)
+        kinds = [(await _next(listener)).kind for _ in range(MAX_PANELS + 1)]
+    assert kinds == [ChangeKind.JOINED] * MAX_PANELS + [ChangeKind.CHANGED]
+    assert [r.levelno for r in caplog.records if "table full" in r.getMessage()] == [logging.WARNING]
+
+
+@pytest.mark.parametrize(
+    ("bind", "port", "group", "match"),
+    [
+        pytest.param(LOOPBACK, 70000, None, r"bind 127\.0\.0\.1:70000", id="port-out-of-range"),
+        # Addresses are strict dotted IPv4, checked before any socket call: a host name is refused, not resolved
+        # by a blocking lookup on the event loop, and BSD shorthand is refused as discover() refuses it.
+        pytest.param("localhost", 0, None, r"bind 'localhost' is not an IPv4 address", id="host-name"),
+        pytest.param("127.1", 0, None, r"bind '127\.1' is not an IPv4 address", id="bind-shorthand"),
+        pytest.param(LOOPBACK, 0, "localhost", r"group 'localhost' is not an IPv4 address", id="group-host-name"),
+    ],
+)
+async def test_listener_bad_bind(bind: str, port: int, group: str | None, match: str) -> None:
+    with pytest.raises(DMPDiscoveryError, match=match):
+        async with SddpListener(bind=bind, port=port, group=group):
+            pass
+
+
+async def test_group_listener_ignores_unicast() -> None:
+    # Bound to the group (POSIX), the listener hears only datagrams sent to the group: a unicast NOTIFY from
+    # a routed host, or on another interface, never reaches it.
+    async with SddpListener(bind=LOOPBACK, port=0, clock=ManualClock(gated=True)) as listener:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            sender.sendto(_loopback_notify(MAC), (LOOPBACK, listener.address[1]))
+        await asyncio.sleep(0.1)
+        assert dict(listener.panels) == {}
+        if sys.platform == "linux":  # IP_MULTICAST_ALL (49) off: no group joined by another socket on the host
+            transport = listener._transport
+            assert transport is not None
+            assert transport.get_extra_info("socket").getsockopt(socket.IPPROTO_IP, 49) == 0
 
 
 _EVIDENCE = Path(__file__).resolve().parents[1] / "panel" / "validation" / "bench" / "sddp"

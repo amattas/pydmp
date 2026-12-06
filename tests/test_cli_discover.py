@@ -1,0 +1,46 @@
+"""``pydmp discover``: SDDP search from the command line, against the loopback ``FakeSddpPanel``."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+import pytest
+from click.testing import CliRunner
+
+import pydmp.cli as cli
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pydmp.testing import FakeSddpPanel
+
+
+@pytest.mark.parametrize(
+    ("extra", "exit_code"),
+    [
+        pytest.param([], 0, id="text"),
+        pytest.param(["--json"], 0, id="json"),
+        # DMPDiscoveryError has its own exit status and the CLI's JSON error shape.
+        pytest.param(["--json", "--bind", "192.0.2.1"], 19, id="unbindable-bind-json"),
+    ],
+)
+def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[str], exit_code: int) -> None:
+    host, port = fake_sddp.address
+    # No config file and no panel session: discovery needs neither.
+    argv = ["-c", str(tmp_path / "absent.yaml"), "discover", "--target", f"{host}:{port}", "--timeout", "0.2", *extra]
+    result = CliRunner().invoke(cli.cli, argv)
+    assert result.exit_code == exit_code, result.output
+    if exit_code:
+        error = json.loads(result.output)
+        assert error["ok"] is False
+        assert "192.0.2.1" in error["error"]
+    elif "--json" in extra:
+        panels = json.loads(result.output)["panels"]
+        assert [(p["host"], p["mac"], p["model"], p["max_age"]) for p in panels] == [
+            ("127.0.0.1", "000b9402c5a9", "XR150", 90)
+        ]
+    else:
+        assert ["127.0.0.1", "000b9402c5a9", "XR150", "dmp:security:XR150", "90"] in [
+            line.replace("│", " ").split() for line in result.output.splitlines()
+        ]

@@ -40,7 +40,10 @@ async def _round_trip(transport: Transport, frame: bytes) -> bytes:
 @pytest.mark.bench
 @pytest.mark.parametrize(
     "panel_target",
-    [pytest.param({"nul": True}, id="nul-on"), pytest.param({"nul": False}, id="nul-off")],
+    [
+        pytest.param({"nul": True}, id="nul-on"),
+        pytest.param({"nul": False}, id="nul-off"),
+    ],
     indirect=True,
 )
 async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
@@ -67,7 +70,9 @@ async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
     ("control", "expected"),
     [
         pytest.param("drop", DMPConnectionError, id="drop"),
-        pytest.param("eof", DMPConnectionError, id="Framing: the panel closed the socket (EOF)"),
+        pytest.param(
+            "eof", DMPConnectionError, id="Framing: the panel closed the socket (EOF)"
+        ),
         pytest.param("oversize", DMPInvalidResponseError, id="oversize"),
         pytest.param(
             "expire_session",
@@ -77,10 +82,14 @@ async def test_exchange_round_trip(panel_target: PanelTarget) -> None:
         pytest.param("never-connected", DMPConnectionError, id="never connected"),
     ],
 )
-async def test_exchange_failures(fake_panel: FakePanel, *, control: str, expected: type[Exception] | bytes) -> None:
+async def test_exchange_failures(
+    fake_panel: FakePanel, *, control: str, expected: type[Exception] | bytes
+) -> None:
     # Fail closed: a failed send or read closes the socket before raising, so a late reply is never read.
     factory = _eof_after_login if control == "eof" else None
-    transport = Transport(fake_panel.host, fake_panel.port, timeout=0.2, connection_factory=factory)
+    transport = Transport(
+        fake_panel.host, fake_panel.port, timeout=0.2, connection_factory=factory
+    )
     if control != "never-connected":
         await transport.connect()
         await _round_trip(transport, LOGIN)
@@ -121,7 +130,9 @@ class _RecordingPacer:
         pytest.param((), True, id="Framing: concurrent callers never pipeline"),
     ],
 )
-async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool) -> None:
+async def test_exchange_order(
+    fake_panel: FakePanel, *, script: tuple[str, ...], concurrent: bool
+) -> None:
     # The pacer runs once before each send, inside the session's wire lock; teardown asserts no pipelining.
     pacer = _RecordingPacer(fake_panel)
     session = Session(account=fake_panel.scenario.account, pacer=pacer)
@@ -131,7 +142,11 @@ async def test_exchange_order(fake_panel: FakePanel, *, script: tuple[str, ...],
         fake_panel.script(*script)
     keep_alive = registry.KEEP_ALIVE.build()
     if concurrent:
-        replies = list(await asyncio.gather(session.request(keep_alive), session.request(keep_alive)))
+        replies = list(
+            await asyncio.gather(
+                session.request(keep_alive), session.request(keep_alive)
+            )
+        )
     else:
         replies = [await session.request(keep_alive), await session.request(keep_alive)]
     assert replies == [KeepAlive(), KeepAlive()]
@@ -151,7 +166,9 @@ async def test_interval_pacer_spaces_turns() -> None:
     assert first - start < 0.05 <= loop.time() - first + 0.001
 
 
-async def _eof_after_login(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def _eof_after_login(
+    host: str, port: int
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     # Answers the login, then the panel closes its side: the next read returns b"".
     del host, port
     reader = asyncio.StreamReader()
@@ -160,13 +177,17 @@ async def _eof_after_login(host: str, port: int) -> tuple[asyncio.StreamReader, 
     return reader, as_stream_writer(FakeWriter())
 
 
-async def _hang(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def _hang(
+    host: str, port: int
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     del host, port
     await asyncio.sleep(10)
     raise AssertionError("not reached")
 
 
-async def _refuse(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def _refuse(
+    host: str, port: int
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     del host, port
     raise OSError("no route")
 
@@ -178,7 +199,9 @@ async def _refuse(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.S
         pytest.param(_refuse, DMPConnectionError, id="oserror"),
     ],
 )
-async def test_transport_connect_failures(factory: ConnectionFactory, expected: type[Exception]) -> None:
+async def test_transport_connect_failures(
+    factory: ConnectionFactory, expected: type[Exception]
+) -> None:
     transport = Transport("h", 1, timeout=0.05, connection_factory=factory)
     with pytest.raises(expected) as exc_info:
         await transport.connect()
@@ -218,6 +241,21 @@ P_REPLY = b"\x02@     1" + P_BODY.encode() + b"\r\x00"
             "<<< dropped *P= [",
             id="frame dropped after the reply",
         ),
+        # Exact records: a one-character leak of the secret would not fail a whole-secret substring check.
+        pytest.param(
+            None,
+            ("!H", "*H", "*P=0001\r1A2B3C4D5E6F0A1B2C000000"),
+            "1A2B3C4D5E6F",
+            "<<< dropped <no root> [24 bytes, sensitive]",
+            id="dropped tail of a row split by a CR",
+        ),
+        pytest.param(
+            None,
+            ("!H", "*H\r*ZZ12345678"),
+            "12345678",
+            "<<< dropped *ZZ [11 bytes, sensitive]",
+            id="dropped header-less secret frame",
+        ),
         pytest.param(
             [P_REPLY[:20], P_REPLY[20:]],
             (),
@@ -245,7 +283,9 @@ async def test_transport_debug_log_redacts(
 ) -> None:
     # Frames are logged whole and redacted, by the session; raw chunks never are, so a secret split across
     # reads cannot leak.
-    async def split(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    async def split(
+        host: str, port: int
+    ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
         del host, port
         assert pieces is not None
         return _SplitReader(pieces), as_stream_writer(FakeWriter())

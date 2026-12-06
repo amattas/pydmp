@@ -2,8 +2,20 @@ from itertools import pairwise
 
 import pytest
 
+from pydmp.model.programming import (
+    AreaProgramming,
+    BadZones,
+    DeviceProgramming,
+    DualAuthority,
+    OutputProgramming,
+    ZoneProgramming,
+    ZoneType,
+)
 from pydmp.model.snapshot import FirmwareLevel
+from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages import programming
+from pydmp.wire.pages.scans import ScanPage
+from pydmp.wire.replies import Data
 
 # Expected tables typed from docs/protocol.md "Programming pages ``?Z…``": (first level, stop, fixed width)
 # per range, and (offset, width) anchors per level.
@@ -105,3 +117,293 @@ def test_layout_widths_match_reference(
     for level, expected in anchors.items():
         fields = {spec.name: (spec.start, spec.width) for spec in layouts.select(FirmwareLevel(level)).fields}
         assert {name: fields.get(name) for name in expected} == expected
+
+
+# KAT rows typed from docs/protocol.md "Programming pages ``?Z…``" as (field id, text) pairs in row order; the
+# row is their concatenation (offsets in comments), ``_`` keys are unused positions. No library layout code.
+type Pairs = tuple[tuple[str, str], ...]
+
+_RS = "\x1e"
+
+
+def _row(pairs: Pairs, name: str) -> str:
+    return "".join(text for _, text in pairs) + name + _RS
+
+
+def _fields(pairs: Pairs) -> dict[str, str]:
+    return {key: text for key, text in pairs if not key.startswith("_")}
+
+
+def _zone_pairs(number: str, kind: str, *, area: str, armed: str, wireless: str, serial: str) -> Pairs:
+    return (
+        ("number", number),  # 0
+        ("type", kind),  # 3
+        ("area_list", area),  # 5
+        ("swgr_byps", "N"),  # 7
+        ("prewarn", "80000000"),  # 8
+        ("retard", "N"),  # 16
+        ("facpslave", "N"),  # 17
+        ("prior_zn", "N"),  # 18
+        ("armd_areas", armed),  # 19
+        ("wireless", wireless),  # 27
+        ("rptareaacc", "02"),  # 28
+        ("do_act_msg", "-"),  # 30
+        ("do_out_num", "000"),  # 31
+        ("do_out_act", "-"),  # 34
+        ("ds_act_msg", "-"),  # 35
+        ("ds_out_num", "000"),  # 36
+        ("ds_out_act", "-"),  # 39
+        ("ao_act_msg", "A"),  # 40
+        ("ao_out_num", "005"),  # 41
+        ("ao_out_act", "P"),  # 44
+        ("as_act_msg", "-"),  # 45
+        ("as_out_num", "000"),  # 46
+        ("as_out_act", "-"),  # 49
+        ("ent_dly", "1"),  # 50
+        ("fst_respns", "N"),  # 51
+        ("_52", "1"),  # 52
+        ("cross_zn", "N"),  # 53
+        ("wl_chk_in", "C"),  # 54
+        ("intrnl_con", "N"),  # 55
+        ("eol_res", "-"),  # 56
+        ("norm_opn", "N"),  # 57
+        ("serial_no", serial),  # 58
+        ("contact_no", "1"),  # 66
+        ("supv_tm_se", "3"),  # 67
+        ("wl_led_en", "Y"),  # 68
+        ("wl_con_no", "N"),  # 69
+        ("wl_dis_dis", "N"),  # 70
+        ("wl_pulse", "4"),  # 71
+        ("wl_sense", "L"),  # 72
+        ("rt_stat", "Y"),  # 73
+        ("_74", "---"),  # 74
+        ("folow_area", "00"),  # 77
+        ("zn_act_dys", "000"),  # 79
+        ("traffic_ct", "N"),  # 82, >= 109
+    )
+
+
+_ZONE_V213_TAIL: Pairs = (
+    ("chime_snd", "1"),  # 83
+    ("wl_pet_imm", "N"),  # 84
+    ("lockdown", "N"),  # 85
+    ("_86", "-"),  # 86
+    ("compwire", "N"),  # 87
+    ("exp_sn", "0000000000"),  # 88; name at 98
+)
+_ZONE_501 = (*_zone_pairs("501", "EX", area="02", armed="--------", wireless="Y", serial="01234567"), *_ZONE_V213_TAIL)
+_ZONE_502 = (*_zone_pairs("502", "ZZ", area="02", armed="--------", wireless="Y", serial="01234568"), *_ZONE_V213_TAIL)
+_ZONE_007 = _zone_pairs("007", "AR", area="01", armed="C8000001", wireless="-", serial="--------")  # 83 wide
+
+
+def _zone_501() -> ZoneProgramming:
+    return ZoneProgramming(
+        number=501,
+        name="BACK DOOR",
+        zone_type=ZoneType.EXIT,
+        area=2,
+        armed_areas=(),
+        wireless=True,
+        wireless_serial="01234567",
+        fields=_fields(_ZONE_501),
+    )
+
+
+def _area_pairs(number: str, bad: str, rule: tuple[str, str]) -> Pairs:
+    return (
+        ("number", number),  # 0
+        ("acct_num", "12345"),  # 2
+        ("auto_arm", "N"),  # 7
+        ("bad_zn", bad),  # 8
+        ("auto_disrm", "Y"),  # 9
+        ("status_out", "000"),  # 10
+        ("bnk_sf_vlt", "N"),  # 13
+        ("comn_area", "N"),  # 14
+        rule,  # 15: two_man (< 182) or dual_auth
+        ("arm_first", "N"),  # 16
+        ("late_out", "000"),  # 17
+        ("latearmdly", "060"),  # 20
+        ("op_cl_rpt", "Y"),  # 23, >= 181
+    )
+
+
+_AREA_01 = (*_area_pairs("01", "B", ("dual_auth", "A")), ("burg_out", "001"), ("card_pin", "N"))  # name at 28
+_AREA_02 = _area_pairs("02", "R", ("two_man", "Y"))  # name at 24
+
+_OUTPUT_001: Pairs = (
+    ("number", "001"),  # 0
+    ("serial_num", "01234567"),  # 3
+    ("out_supv", "3"),  # 11
+    ("rt_stat", "Y"),  # 12
+    ("tripwbell", "N"),  # 13; name at 14
+)
+_OUTPUT_002: Pairs = (
+    ("number", "002"),
+    ("serial_num", "--------"),  # wired: unwritten
+    ("out_supv", "-"),
+    ("rt_stat", "N"),
+    ("tripwbell", "N"),
+)
+
+
+def _device_pairs(number: str, access: str) -> Pairs:
+    return (
+        ("number", number),  # 0
+        ("type", "1"),  # 2
+        ("fire_exit", "N"),  # 3
+        ("public_dr", "N"),  # 4
+        ("acc_areas", access),  # 5
+        ("egr_areas", "00000000"),  # 13
+        ("strk_time", "005"),  # 21
+        ("output_grp", "N"),  # 24
+        ("override", "N"),  # 25
+        ("auto_force", "N"),  # 26
+        ("disp_areas", "C0000000"),  # 27
+        ("strike_dly", "5"),  # 35
+        ("door_rts", "Y"),  # 36
+        ("door_force", "N"),  # 37
+        ("prg_734", "N"),  # 38
+        ("_39", "-"),  # 39
+        ("serial_num", "--------"),  # 40
+        ("supv_time", "0"),  # 48
+        ("comm_type", "K"),  # 49; name at 50 (< 202)
+    )
+
+
+_DEVICE_01 = (*_device_pairs("01", "80000000"), ("private_dr", "N"), ("freq1100t", "0"))  # name at 52
+_DEVICE_02 = _device_pairs("02", "--------")
+
+
+@pytest.mark.parametrize(
+    ("decoder", "reply", "level", "expected"),
+    [
+        pytest.param(
+            "decode_zone_page",
+            Data("ZL", _row(_ZONE_501, "BACK DOOR")),
+            213,
+            NumberedPage(records=(_zone_501(),), last_number=501),
+            id="zl-v213",
+        ),
+        pytest.param(
+            "decode_zone_page",
+            Data("Zl", _row(_ZONE_007, "ARM KEY") + "---"),
+            171,
+            NumberedPage(
+                records=(
+                    ZoneProgramming(
+                        number=7,
+                        name="ARM KEY",
+                        zone_type=ZoneType.ARMING,
+                        area=1,
+                        armed_areas=(1, 2, 5, 32),
+                        wireless=False,
+                        wireless_serial="--------",
+                        fields=_fields(_ZONE_007),
+                    ),
+                ),
+                last_number=7,
+            ),
+            id="zl-v171",
+        ),
+        pytest.param(
+            "decode_zone_page",
+            Data("Zl", _row(_ZONE_501, "BACK DOOR") + _row(_ZONE_502, "ODD") + "---"),
+            213,
+            NumberedPage(records=(_zone_501(),), last_number=502, skipped=1),
+            id="zl-unknown-type-skipped",
+        ),
+        pytest.param(
+            "decode_area_page",
+            Data("Za", _row(_AREA_01, "OFFICE") + "--"),
+            202,
+            NumberedPage(
+                records=(
+                    AreaProgramming(
+                        number=1,
+                        name="OFFICE",
+                        account="12345",
+                        bad_zones=BadZones.BYPASS,
+                        dual_authority=DualAuthority.ALL,
+                        late_arm_delay=60,
+                        fields=_fields(_AREA_01),
+                    ),
+                ),
+                last_number=1,
+            ),
+            id="za-v202",
+        ),
+        pytest.param(
+            "decode_area_page",
+            Data("Za", _row(_AREA_02, "SHOP") + "--"),
+            181,
+            NumberedPage(
+                records=(
+                    AreaProgramming(
+                        number=2,
+                        name="SHOP",
+                        account="12345",
+                        bad_zones=BadZones.REFUSE,
+                        dual_authority=None,
+                        late_arm_delay=60,
+                        fields=_fields(_AREA_02),
+                    ),
+                ),
+                last_number=2,
+            ),
+            id="za-v181",
+        ),
+        pytest.param(
+            "decode_output_page",
+            _row(_OUTPUT_001, "SIREN") + _row(_OUTPUT_002, "STROBE") + "----",
+            213,
+            ScanPage(
+                (
+                    OutputProgramming(number=1, name="SIREN", serial="01234567", fields=_fields(_OUTPUT_001)),
+                    OutputProgramming(number=2, name="STROBE", serial="--------", fields=_fields(_OUTPUT_002)),
+                ),
+                end=False,
+            ),
+            id="zi",
+        ),
+        pytest.param(
+            "decode_device_page",
+            Data("ZF", _row(_DEVICE_01, "FRONT DOOR") + "--"),
+            211,
+            NumberedPage(
+                records=(
+                    DeviceProgramming(
+                        number=1,
+                        name="FRONT DOOR",
+                        access_areas=(1,),
+                        egress_areas=(),
+                        serial="--------",
+                        fields=_fields(_DEVICE_01),
+                    ),
+                ),
+                last_number=1,
+            ),
+            id="zf-v211",
+        ),
+        pytest.param(
+            "decode_device_page",
+            Data("ZF", _row(_DEVICE_02, "LOBBY") + "--"),
+            201,
+            NumberedPage(
+                records=(
+                    DeviceProgramming(
+                        number=2,
+                        name="LOBBY",
+                        access_areas=(),
+                        egress_areas=(),
+                        serial="--------",
+                        fields=_fields(_DEVICE_02),
+                    ),
+                ),
+                last_number=2,
+            ),
+            id="zf-v201",
+        ),
+    ],
+)
+def test_programming_page_decode(decoder: str, reply: object, level: int, expected: object) -> None:
+    assert getattr(programming, decoder)(reply, level=FirmwareLevel(level)) == expected

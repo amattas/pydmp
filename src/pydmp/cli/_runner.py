@@ -80,6 +80,7 @@ class CliState:
     config_path: Path
     settings: PanelSettings | None
     allow_hazardous: bool = False
+    show_secrets: bool = False
 
 
 def panel_command(name: str, *, progress: str | None = None) -> Callable[[CommandBody], click.Command]:
@@ -104,7 +105,7 @@ def panel_command(name: str, *, progress: str | None = None) -> Callable[[Comman
             state = click.get_current_context().find_object(CliState)
             if state is None:
                 raise click.UsageError("pydmp commands must run under the pydmp group")
-            out = Reporter(as_json=as_json)
+            out = Reporter(as_json=as_json, show_secrets=state.show_secrets)
             asyncio.run(_execute(name, body, state=state, out=out, params=params, progress=progress))
 
         json_option = click.Option(["--json", "-j", "as_json"], is_flag=True, help="Output JSON instead of text")

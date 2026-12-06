@@ -4,7 +4,7 @@ import datetime as dt
 import json
 import logging
 from collections.abc import Mapping, Sequence
-from typing import ClassVar, Final, NoReturn
+from typing import ClassVar, Final, NoReturn, Protocol, Self
 
 import click
 from rich.console import Console
@@ -41,16 +41,37 @@ class SectionedGroup(click.Group):
         return [(name, cmd.get_short_help_str()) for name, cmd in commands if cmd is not None and not cmd.hidden]
 
 
+class Redactable(Protocol):
+    """A value that carries secrets and can mask them (``UserCode``)."""
+
+    def redacted(self) -> Self:
+        """Return a copy whose secrets read ``****``."""
+        ...
+
+
 class Reporter:
     """Renders one command's progress, result and failure as rich text or as one JSON document."""
 
-    def __init__(self, *, as_json: bool) -> None:
+    def __init__(self, *, as_json: bool, show_secrets: bool = False) -> None:
         """Create a reporter.
 
         Args:
             as_json: Emit JSON documents instead of text.
+            show_secrets: Show user codes and PINs (the global ``--show-secrets``); masked as ``****`` otherwise.
         """
         self.as_json = as_json
+        self.show_secrets = show_secrets
+
+    def reveal[V: Redactable](self, value: V) -> V:
+        """Return ``value`` as this report may show it, in text and JSON alike.
+
+        Args:
+            value: A value carrying secrets.
+
+        Returns:
+            ``value`` itself with ``--show-secrets``, else its masked copy.
+        """
+        return value if self.show_secrets else value.redacted()
 
     def progress(self, text: str) -> None:
         """Show a progress line (text mode only)."""

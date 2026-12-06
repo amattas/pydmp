@@ -19,8 +19,8 @@ def _numbers(numbers: Iterable[int] | None) -> str:
 
 @panel_command("get-users")
 async def get_users(panel: DMPPanel, out: Reporter) -> None:
-    """List panel user codes (deobfuscated; codes and PINs are shown)."""
-    users = await panel.get_user_codes()
+    """List panel user codes (deobfuscated; codes and PINs read **** unless --show-secrets)."""
+    users = [out.reveal(user) for user in await panel.get_user_codes()]
     table = listing(
         "Users",
         "Code",
@@ -96,7 +96,8 @@ async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
 )
 async def check_code(panel: DMPPanel, out: Reporter, *, code: str, include_pin: bool) -> None:
     """Check if a code or PIN exists in the panel."""
-    user = await panel.check_code(code, include_pin=include_pin)
+    found = await panel.check_code(code, include_pin=include_pin)
+    user = None if found is None else out.reveal(found)
     payload = {
         "found": user is not None,
         "user": user.to_dict(include_secrets=True) if user is not None else None,

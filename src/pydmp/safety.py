@@ -17,12 +17,10 @@ from ._log import sensitive_scope
 from .exceptions import DMPHazardousDisabledError
 from .wire.spec import CommandSpec, Tier
 
-TIER_MARK: Final = "__pydmp_tier__"
-"""Attribute holding a hazardous method's tier."""
-SPEC_MARK: Final = "__pydmp_spec__"
-"""Attribute holding the spec a hazardous method sends."""
-SENSITIVE_MARK: Final = "__pydmp_sensitive__"
-"""Attribute marking a method whose result carries secrets."""
+# The marks, in the wrapper's __dict__ (functools.wraps copies them onto sync facade members).
+_TIER_MARK: Final = "__pydmp_tier__"
+_SPEC_MARK: Final = "__pydmp_spec__"
+_SENSITIVE_MARK: Final = "__pydmp_sensitive__"
 
 type Method[S, **P, R] = Callable[Concatenate[S, P], Coroutine[object, object, R]]
 """An ``async def`` method: ``self`` of type ``S``, parameters ``P``, result ``R``."""
@@ -62,7 +60,7 @@ def hazardous[S: HazardGate, **P, R](spec: CommandSpec) -> Callable[[Method[S, P
             refuse_unless_allowed(spec, allowed=self.allow_hazardous)
             return await fn(self, *args, **kwargs)
 
-        gated.__dict__.update({TIER_MARK: Tier.HAZARDOUS, SPEC_MARK: spec})
+        gated.__dict__.update({_TIER_MARK: Tier.HAZARDOUS, _SPEC_MARK: spec})
         return gated
 
     return decorate
@@ -86,7 +84,7 @@ def sensitive[**P, R](fn: Callable[P, Coroutine[object, object, R]]) -> Callable
         with sensitive_scope():
             return await fn(*args, **kwargs)
 
-    scoped.__dict__[SENSITIVE_MARK] = True
+    scoped.__dict__[_SENSITIVE_MARK] = True
     return scoped
 
 
@@ -122,8 +120,20 @@ def tier_of(member: object) -> Tier:
     Returns:
         ``Tier.HAZARDOUS`` for an ``@hazardous`` member, ``Tier.NORMAL`` for anything unmarked.
     """
-    tier = getattr(_unwrap(member), TIER_MARK, Tier.NORMAL)
+    tier = getattr(_unwrap(member), _TIER_MARK, Tier.NORMAL)
     return tier if isinstance(tier, Tier) else Tier.NORMAL
+
+
+def is_sensitive(member: object) -> bool:
+    """Return whether a class member is marked ``@sensitive``.
+
+    Args:
+        member: A function, a sync facade member, or a ``staticmethod``/``classmethod``/``property``.
+
+    Returns:
+        True for an ``@sensitive`` member.
+    """
+    return getattr(_unwrap(member), _SENSITIVE_MARK, False) is True
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -161,19 +171,7 @@ def iter_tiered(cls: type[object]) -> Iterator[TieredMember]:
         member = _unwrap(inspect.getattr_static(cls, name))
         tier, secret = tier_of(member), is_sensitive(member)
         if tier is Tier.HAZARDOUS or secret:
-            spec = getattr(member, SPEC_MARK, None)
+            spec = getattr(member, _SPEC_MARK, None)
             yield TieredMember(
                 name=name, tier=tier, spec=spec if isinstance(spec, CommandSpec) else None, sensitive=secret
             )
-
-
-def is_sensitive(member: object) -> bool:
-    """Return whether a class member is marked ``@sensitive``.
-
-    Args:
-        member: A function, a sync facade member, or a ``staticmethod``/``classmethod``/``property``.
-
-    Returns:
-        True for an ``@sensitive`` member.
-    """
-    return getattr(_unwrap(member), SENSITIVE_MARK, False) is True

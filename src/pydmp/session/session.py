@@ -1,10 +1,11 @@
 """``Session``: typed requests and replies over one panel connection (docs/protocol.md "Framing", "Session").
 
-Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path, one
-frame is on the wire at a time (the session's wire lock, held until the reply is routed), both frames are
-logged redacted, and the reply is decoded and checked against the command's spec, so a reply to some other
-request (a desync) raises instead of passing for this one. One reader task (:mod:`._pump`) reads every
-frame, so an unsolicited ``+V`` ends the session whenever it arrives.
+Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path (by
+identity), a ``Tier.HAZARDOUS`` request needs ``allow_hazardous``, one frame is on the wire at a time (the
+session's wire lock, held until the reply is routed), both frames are logged redacted (root and length only
+for a sensitive command or inside a ``@sensitive`` call), and the reply is decoded and checked against the
+command's spec, so a reply to some other request (a desync) raises instead of passing for this one. One
+reader task (:mod:`._pump`) reads every frame, so an unsolicited ``+V`` ends the session whenever it arrives.
 """
 
 import asyncio
@@ -321,6 +322,7 @@ class Session:
             DMPCommandRejectedError: When the panel answers ``--``.
             DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPHazardousDisabledError: If the spec is hazardous and ``allow_hazardous`` is off (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.
@@ -342,6 +344,7 @@ class Session:
             DMPCommandRejectedError: When the panel answers ``--``.
             DMPSessionExpiredError: When the panel answers ``+V`` (the session is not logged in).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPHazardousDisabledError: If the spec is hazardous and ``allow_hazardous`` is off (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command.

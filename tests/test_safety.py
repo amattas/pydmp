@@ -1,4 +1,4 @@
-"""Safety tiers (D3, D3a): the hazardous opt-in gate on every surface.
+"""Safety tiers (D3, D3a): the hazardous opt-in gate, secret-free wire logging, and complete tier marking.
 
 A test-only hazardous spec, ``test_probe``, sends the harmless System status query ``?WS`` (docs/protocol.md
 "System status ``?WS``"), so "allowed" proves bytes reach the fake without a dangerous body.
@@ -216,8 +216,9 @@ _LOG_USER: Final = UserCode(
 _USERS: Final = Scenario(users=(_LOG_USER,))
 _USER_ROW: Final = render_user_row(_LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key)
 _WIRE_SECRET: Final = _USER_ROW[4:22]  # the obfuscated code, PIN and profile bytes as the panel sends them
-_PROFILE_PAGE: Final = profile_page(Scenario(), "000") or ""
-_PROFILE_PAYLOAD: Final = _PROFILE_PAGE[len("*U001") : _PROFILE_PAGE.index("\x1e")]
+# The default scenario's MASTER profile row as the fake sends it, after its 3-digit number.
+_PROFILE_ROWS: Final = (profile_page(Scenario(), "000") or "").removeprefix("*U").split("\x1e")
+_PROFILE_PAYLOAD: Final = next(row[3:] for row in _PROFILE_ROWS if row.endswith("MASTER"))
 
 
 def _sensitive(direction: str, root: str) -> str:

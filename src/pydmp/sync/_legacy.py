@@ -1,17 +1,21 @@
 """Deprecated 1.x sync entity wrappers (D19): thin views over the 2.0 handles, removed in 3.0.
 
 Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only properties mirror the live
-handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names); each ``*_sync``
-action is one call to the facade method its warning names.
+handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Each ``*_sync``
+action runs the panel method its warning names; ``DMPPanel.set_output`` updates the output handle's state
+(which ``toggle_sync``, through ``Output.toggle``, reads), as the 1.x local state did. A shim holds the
+facade's panel and loop thread, never the facade: the facade's shim cache must not form a reference cycle,
+so a facade dropped without ``close()`` is finalized at once on the dropping thread.
 """
 
 import functools
+import inspect
 from collections.abc import Callable, Coroutine
 from typing import TYPE_CHECKING, Concatenate, Self, final
 
 from .._compat import deprecated
 from ..entities import Area, Output, Zone
-from ..model.state import AreaState, OutputState, ZoneState
+from ..model.state import AreaState, OutputState, ZoneState, parse_state
 from ..panel import DMPPanel
 from ._adapter import _sync_property
 from ._runner import LoopThread
@@ -35,9 +39,9 @@ def _name(handle: _Handle) -> str:
 class _EntityShim:
     """A sync view of one entity handle, bound to the facade that returned it."""
 
-    __slots__ = ("_facade", "_runner", "_target")
+    __slots__ = ("_panel", "_runner", "_target")
 
-    _facade: "DMPPanelSync"
+    _panel: DMPPanel
     _runner: LoopThread
     _target: _Handle
 
@@ -45,8 +49,8 @@ class _EntityShim:
     name = _sync_property(_name)
 
     def _attach(self, handle: _Handle, facade: "DMPPanelSync") -> None:
-        self._facade, self._target = facade, handle
-        self._runner = facade._runner  # noqa: SLF001 - the facade's loop thread, shared by its shims
+        self._target = handle
+        self._panel, self._runner = facade._target, facade._runner  # noqa: SLF001 - shared with its shims
 
     @classmethod
     def _bind(cls, handle: _Handle, facade: "DMPPanelSync") -> Self:
@@ -97,8 +101,10 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        area = self._target.number
-        self._facade.arm_areas([area], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+        arm = self._panel.arm_areas(
+            [self._target.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant
+        )
+        self._runner.run(arm)
 
     @deprecated("DMPPanelSync.disarm_areas([n])")
     def disarm_sync(self) -> None:
@@ -108,20 +114,21 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.disarm_areas([self._target.number])
+        self._runner.run(self._panel.disarm_areas([self._target.number]))
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
     def get_state_sync(self) -> AreaState | None:
-        """Refresh the panel status and return this area's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
         Returns:
             The area state (``None`` if the panel does not list the area).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._facade.refresh()
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final
@@ -156,7 +163,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.bypass_zone(self._target.number)
+        self._runner.run(self._panel.bypass_zone(self._target.number))
 
     @deprecated("DMPPanelSync.restore_zone(n)")
     def restore_sync(self) -> None:
@@ -166,20 +173,21 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.restore_zone(self._target.number)
+        self._runner.run(self._panel.restore_zone(self._target.number))
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
     def get_state_sync(self) -> ZoneState | None:
-        """Refresh the panel status and return this zone's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 
         Returns:
             The zone state (``None`` if the panel does not list the zone).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._facade.refresh()
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final
@@ -211,7 +219,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, OutputState.STEADY)
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.STEADY))
 
     @deprecated("DMPPanelSync.set_output(selector, OutputState.OFF)")
     def turn_off_sync(self) -> None:
@@ -221,7 +229,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, OutputState.OFF)
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.OFF))
 
     @deprecated("DMPPanelSync.set_output(selector, OutputState.PULSE)")
     def pulse_sync(self) -> None:
@@ -231,7 +239,7 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, OutputState.PULSE)
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.PULSE))
 
     @deprecated("DMPPanelSync.set_output(selector, mode)")
     def set_mode_sync(self, mode: str) -> None:
@@ -241,12 +249,11 @@ class OutputSync(_EntityShim):
             mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal.
 
         Raises:
-            ValueError: If the mode is not an output letter (nothing is sent).
-            DMPInvalidParameterError: If the letter is not a command mode (nothing is sent).
+            DMPInvalidParameterError: If the mode is not an output letter or not a command mode (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._facade.set_output(self._target.selector, OutputState(mode))
+        self._runner.run(self._panel.set_output(self._target.selector, parse_state(OutputState, mode)))
 
     @deprecated("DMPPanelSync.set_output(selector, …) with the mode chosen from output.state")
     def toggle_sync(self) -> None:
@@ -269,6 +276,14 @@ def _cached[S: _EntityShim](cache: dict[int, _EntityShim], cls: type[S], handle:
     return shim
 
 
+def _advertise[F: Callable[..., object]](getter: F, fn: Callable[..., object], returns: object, cls: type) -> F:
+    """Make ``help()``, ``inspect.signature()`` and ``get_type_hints()`` report the shim ``getter`` returns."""
+    getter.__dict__["__signature__"] = inspect.signature(fn).replace(return_annotation=returns)
+    getter.__annotations__ = {**fn.__annotations__, "return": returns}
+    getter.__doc__ = f"{inspect.getdoc(fn)}\n\nIn 2.x this returns the deprecated 1.x ``{cls.__name__}`` wrapper."
+    return getter
+
+
 def _shim_one[**P, H: _Handle, S: _EntityShim](
     fn: Callable[Concatenate[DMPPanel, P], Coroutine[object, object, H]], cls: type[S]
 ) -> Callable[Concatenate["DMPPanelSync", P], S]:
@@ -278,7 +293,7 @@ def _shim_one[**P, H: _Handle, S: _EntityShim](
     def getter(self: "DMPPanelSync", /, *args: P.args, **kwargs: P.kwargs) -> S:
         return _cached(self._shims, cls, self._runner.run(fn(self._target, *args, **kwargs)), self)
 
-    return getter
+    return _advertise(getter, fn, cls, cls)
 
 
 def _shim_list[**P, H: _Handle, S: _EntityShim](
@@ -291,4 +306,4 @@ def _shim_list[**P, H: _Handle, S: _EntityShim](
         handles = self._runner.run(fn(self._target, *args, **kwargs))
         return [_cached(self._shims, cls, handle, self) for handle in handles]
 
-    return getter
+    return _advertise(getter, fn, list[cls], cls)  # type: ignore[valid-type]

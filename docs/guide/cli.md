@@ -43,7 +43,7 @@ Print areas and zones separately.
 pydmp arm "1,2,3" [--bypass-faulted|-b] [--force-arm|-f] [--instant|-i/--no-instant] [--json|-j]
 pydmp disarm "1,2" [--json|-j]
 ```
-`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y`. With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
+`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
 
 Keep-alive and status-server attachment are library-only (`DMPPanel`/`DMPPanelSync.start_keepalive`, `attach_status_server`): each CLI command is a one-shot session. Use `pydmp listen` for realtime events.
 
@@ -56,9 +56,16 @@ Sends `!X` or `!Y` for a 3-digit zone number (e.g., `005`).
 
 ### Outputs
 ```bash
-pydmp set-output <OUTPUT> on|off|pulse|toggle [--json|-j]
+pydmp set-output <SELECTOR> on|off|pulse|momentary|temporal|toggle [--json|-j]
+pydmp silence-alarm [--json|-j]
 ```
-Controls a 3-digit output (`!Q001S`, `!Q001O`, `!Q001P`). Toggle flips between on and off.
+`set-output` sends `!Q<SELECTOR><MODE>` (`!Q001S`, `!Q001O`, `!Q001P`, `!Q001M`, `!Q001T`). The selector is
+an output number (`1` or `001`), a door (`D01`) or a favorite (`F05`, 01-20). `toggle` reads the outputs
+once first (`?WQ`), then turns an off output on and an active one off; it fails when the state is unknown
+or a panic state. With `--json`, the `output` field is the selector string (`"output": "001"`).
+
+`silence-alarm` sends `!Q000O`; the reply on a real panel is still **[bench]** (docs/protocol.md open
+item 6).
 
 ### Sensor Reset
 ```bash
@@ -71,7 +78,9 @@ Sends `!E001`.
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process. Codes and PINs are printed as `****` (also in `check-code --json`) unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
+Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated.
+See [Encryption & User Data](encryption.md). Codes and PINs are printed as `****` (also in `check-code --json`)
+unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
 
 `pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
 `--code <value>` is visible in the process list and shell history.

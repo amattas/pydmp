@@ -1,8 +1,9 @@
 """Control commands: arm, disarm, zone bypass/restore, outputs, alarm silence and sensor reset."""
 
+from ..entities.output import SELECTOR
 from ..exceptions import DMPAreaError, DMPOutputError, DMPZoneError
 from ..model.results import ArmResult
-from ..model.state import OutputState
+from ..model.state import OutputState, read_back
 from ..wire import registry
 from ..wire.codes import AckCode
 from .core import _PanelCore
@@ -20,30 +21,42 @@ class ControlMixin(_PanelCore):
     ) -> ArmResult:
         """Arm one or more areas in a single command: ``!C<AA>[<AA>…],<B><F><I>``.
 
-        All three flags are always sent; ``instant=None`` sends ``N``.
+        All three flags are always sent; ``instant=None`` sends ``N``. What the instant flag does depends
+        on the panel's Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Args:
             area_numbers: Areas 1-32, each once.
             bypass_faulted: Bypass faulted zones (``B`` = ``Y``).
             force_arm: Force arm bad zones (``F`` = ``Y``).
-            instant: Remove entry/exit delays (``I`` = ``Y``); the panel ignores it unless its Instant Arm
-                option allows it.
+            instant: Remove entry/exit delays (``I`` = ``Y``); what the panel does with it depends on its
+                Instant Arm option (**[bench]**, docs/protocol.md open item 3).
 
         Returns:
             The areas and whether the panel bypassed (``+CB``) or forced (``+CF``) zones.
 
         Raises:
-            DMPArmRefusedError: If faulted zones stopped the arm (``-CS``/``-CL``); nothing was armed.
+            DMPArmRefusedError: If faulted zones stopped the arm (``-CS``: nothing was armed; ``-CL``: unconfirmed).
             DMPAreaError: If the panel refuses the command (``-CA``: no valid area).
-            DMPCommandRejectedError: If a panel status gate refuses it (``--``).
+            DMPCommandRejectedError: If the panel answers ``--`` (a status gate whose meaning is not
+                established, **[bench]**, docs/protocol.md open item 3).
             DMPConnectionError: If not connected, or the connection fails.
-            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32
-                (raised before anything is sent).
+            DMPInvalidParameterError: If the areas are empty, repeat, or are not ``int`` areas 1-32, or a
+                flag is not a ``bool`` (``instant`` may also be ``None``); raised before anything is sent.
         """
         session = self._require_session()
-        request = registry.ARM.build(areas=area_numbers, bypass=bypass_faulted, force=force_arm, instant=bool(instant))
+        instant_flag = False if instant is None else instant
+        request = registry.ARM.build(
+            areas=area_numbers,
+            bypass=bypass_faulted,
+            force=force_arm,
+            instant=instant_flag,
+        )
         ack = await session.expect_ack(request, error=DMPAreaError)
-        return ArmResult(areas=tuple(area_numbers), bypassed=ack.code is AckCode.CB, forced=ack.code is AckCode.CF)
+        return ArmResult(
+            areas=tuple(area_numbers),
+            bypassed=ack.code is AckCode.CB,
+            forced=ack.code is AckCode.CF,
+        )
 
     async def disarm_areas(self, area_numbers: list[int] | tuple[int, ...]) -> None:
         """Disarm one or more areas in a single command: ``!O<AA>[<AA>…]``.
@@ -89,10 +102,11 @@ class ControlMixin(_PanelCore):
         await self._require_session().expect_ack(registry.RESTORE_ZONE.build(zone=zone), error=DMPZoneError)
 
     async def set_output(self, selector: int | str, mode: OutputState) -> None:
-        """Set an output: ``!Q<SSS><M>``.
+        """Set an output: ``!Q<SSS><M>``; once accepted, its live handle (if any) takes the read-back letter.
 
         Args:
-            selector: Output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` (door)
+            selector: Output number 1-999, or a selector string ``"001"``-``"999"``, ``"D01"``-``"D96"`` (door;
+                ``!QDnn`` is docs/protocol.md open item 6 **[bench]**)
                 or ``"F01"``-``"F20"`` (favorite). ``000`` is the alarm silence: :meth:`silence_alarm`.
             mode: ``OFF``, ``STEADY``, ``PULSE``, ``MOMENTARY`` or ``TEMPORAL`` (the panel never rejects a
                 mode, so it is validated here).
@@ -105,9 +119,11 @@ class ControlMixin(_PanelCore):
         """
         request = registry.SET_OUTPUT.build(output=selector, mode=mode)
         await self._require_session().expect_ack(request, error=DMPOutputError)
+        if (handle := self._registry.outputs.get(SELECTOR.normalise(selector))) is not None:
+            handle.update_state(read_back(mode))
 
     async def silence_alarm(self) -> None:
-        """Silence the alarm: ``!Q000O`` (Outputs ``!Q``).
+        """Silence the alarm: ``!Q000O`` (Outputs ``!Q``; unconfirmed on a panel, open item 6 **[bench]**).
 
         Raises:
             DMPCommandNAKError: If the panel refuses (``-Q``: unable to silence alarm).

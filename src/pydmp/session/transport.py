@@ -61,8 +61,8 @@ def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None
             dropped frame: only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``
             (``<no root>`` when the frame does not start with one). Otherwise the frame is logged
             through :func:`~pydmp.wire.redact.redact`.
-        nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
-            requests.
+        nul: Whether a NUL (the optional trailing NUL after CR, open item 1 **[bench]**) was skipped in
+            the read that completed this reply; ``None`` for requests.
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return
@@ -188,8 +188,12 @@ class Transport:
             await writer.wait_closed()
         _LOGGER.info("Transport disconnected")
 
+    async def pace(self) -> None:
+        """Wait for the pacer's next send turn (call once before each :meth:`send`)."""
+        await self._pacer.wait_turn()
+
     async def send(self, frame: bytes) -> None:
-        """Wait for the pacer, then write one request frame.
+        """Write one request frame (the caller waited for :meth:`pace` first).
 
         The caller serialises requests: the next frame goes on the wire only after the reply to the
         previous one was read (docs/protocol.md "Framing": never pipeline).
@@ -203,7 +207,6 @@ class Transport:
         writer = self._writer
         if writer is None:
             raise DMPConnectionError("Not connected to panel")
-        await self._pacer.wait_turn()
         try:
             writer.write(frame)
             await writer.drain()

@@ -5,7 +5,7 @@ report (docs/protocol.md).
 """
 
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Final
 
 from ..model.snapshot import PanelClock
@@ -250,9 +250,7 @@ DEFAULT_PROFILES: Final = (
 )
 
 
-DEFAULT_CLOCK: Final = PanelClock(
-    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)), weekday=6, offset_code=5
-)
+DEFAULT_CLOCK: Final = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
 """The ``?EM`` clock: Friday 2026-12-04 14:30:05 (weekday 6, Sunday = 1), hour-offset code 05."""
 
 

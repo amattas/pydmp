@@ -167,7 +167,10 @@ KEYPAD_CLEAR: Final = CommandSpec(
     expects=_ACK,
     reply_codes=_codes("M"),
 )
-"""Keypad message: ``^`` + 15 spaces clears the keypad's message (``LL`` ``01``, as Remote Link sends it)."""
+"""Keypad message: ``^`` + 15 spaces clears the keypad's message.
+
+``LL`` is sent as ``01``, the sentinel's unpadded length; v213 ignores ``LL`` (docs/protocol.md "Keypad message").
+"""
 
 # User codes and profiles
 USER_CODES: Final = CommandSpec(

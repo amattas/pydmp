@@ -298,7 +298,7 @@ except DMPZoneError as exc:  # a DMPCommandNAKError
    bytes raises `DMPInvalidResponseError`; in each case the connection is closed, so reconnect and log in
    again.
 5. **`DMPPanel.arm_areas` returns `ArmResult`** (`areas`, and `bypassed`/`forced` for `+CB`/`+CF`) instead
-   of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(output, mode)`.
+   of `None`. `DMPPanel` also gains `bypass_zone(zone)`, `restore_zone(zone)` and `set_output(selector, mode)`.
 6. **`pydmp.area`, `pydmp.zone`, `pydmp.output` and `pydmp.const.protocol` are removed**; import `Area`,
    `Zone`, `Output` (and `AreaSync`, `ZoneSync`, `OutputSync`) from `pydmp`. `DEFAULT_PORT` is now
    `pydmp.DEFAULT_PORT`. `DMPResponse` is removed (and `pydmp.const.responses` with it, see section 2). The

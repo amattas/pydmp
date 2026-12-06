@@ -142,7 +142,7 @@ class UsersMixin(_PanelCore):
     async def check_code(
         self, code: str, *, include_pin: bool = True, refresh_if_missing: bool = True
     ) -> UserCode | None:
-        """Look a user code (or PIN) up in the user cache, reading the users first when the cache is empty.
+        """Look a user code (or PIN) up in the user cache, reading the users first when it is not loaded yet.
 
         The cache is replaced in one step after a complete read, so a concurrent caller never sees it emptied.
         ``connect()`` and ``disconnect()`` empty it, so it never answers for another connection.
@@ -150,7 +150,8 @@ class UsersMixin(_PanelCore):
         Args:
             code: The code or PIN to look up.
             include_pin: Also match PINs.
-            refresh_if_missing: On a miss, read the users again and look once more.
+            refresh_if_missing: On a miss, read the users again and look once more (not when this call
+                has just read them).
 
         Returns:
             The matching user, or ``None`` when no user has it.
@@ -159,10 +160,11 @@ class UsersMixin(_PanelCore):
             DMPError: Whatever :meth:`get_user_codes` raises when the cache must be read (for example
                 ``DMPCommandRejectedError`` or ``DMPTimeoutError``); a failed read leaves the cache as it was.
         """
-        if not (self._user_cache_by_code or self._user_cache_by_pin):
+        refreshed = not self._user_cache_loaded
+        if refreshed:
             await self._refresh_user_cache()
         user = self._cached(code, include_pin=include_pin)
-        if user is not None or not refresh_if_missing:
+        if user is not None or not refresh_if_missing or refreshed:
             return user
         await self._refresh_user_cache()
         return self._cached(code, include_pin=include_pin)

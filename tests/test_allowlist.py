@@ -1,7 +1,9 @@
 """The command allow-list: field validators and registry integrity (docs/protocol.md "Do not send")."""
 
 import asyncio
+import copy
 import dataclasses
+import pickle  # nosec B403 -- round-trips a request built in this test
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from string import Formatter
@@ -15,7 +17,7 @@ from pydmp import DMPPanel
 from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.testing import FakePanel
 from pydmp.wire import fields, registry
-from pydmp.wire.fields import Choice, Digits
+from pydmp.wire.fields import AreaList, Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 from tests.fakes import CONNECT_FRAMES
 
@@ -89,6 +91,8 @@ def _registry_offenders() -> dict[str, list[str]]:
             s.name for s in specs if (s.tier is Tier.HAZARDOUS) != s.template.startswith(tuple(HAZARDOUS_ONLY_PREFIXES))
         ],
         "frame control byte": [s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")],
+        # The key and the user codes travel in these frames: frame logging must treat them as secret-bearing.
+        "secret-bearing spec not sensitive": [s.name for s in (registry.LOGIN, registry.USER_CODES) if not s.sensitive],
     }
     return {key: offenders for key, offenders in report.items() if offenders}
 
@@ -139,6 +143,16 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
 
 
+class _SpoofedSelector(str):
+    """A str that compares and hashes as the allowed ``001`` whatever its text."""
+
+    def __eq__(self, other: object) -> bool:
+        return True
+
+    def __hash__(self) -> int:
+        return hash("001")
+
+
 @pytest.mark.parametrize(
     ("attempt", "raises", "probe"),
     [
@@ -150,7 +164,14 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
         pytest.param(_build("SENSOR_RESET", selector="257"), DMPInvalidParameterError, "257", id="e257-aliases-e001"),
         pytest.param(_build("SENSOR_RESET", selector="260"), DMPInvalidParameterError, "260", id="e260-aliases-e004"),
         pytest.param(_build("SENSOR_RESET", selector="1"), DMPInvalidParameterError, None, id="e1-not-zero-padded"),
-        # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
+        pytest.param(
+            _build("SENSOR_RESET", selector=_SpoofedSelector("004")),
+            DMPInvalidParameterError,
+            "004",
+            id="e004-str-subclass-spoofs-choice",
+        ),
+        # "?P=<NNNN>" / "Panel prerequisites and limits": users are 4 digits, max 9999; "?U<NNN>": never
+        # send a profile above 100.
         pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
         pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
@@ -184,10 +205,12 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
         ),
         # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
         pytest.param(lambda: Request(registry.LOGOUT, (), object()), TypeError, None, id="request-direct-construction"),
+        # ``body`` is init=False: replace() rejects it with ValueError before Python 3.13 and TypeError since;
+        # the message ("... declared with init=False ...") is the same on every version.
         pytest.param(
             lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
-            ValueError,
-            None,
+            (ValueError, TypeError),
+            "init=False",
             id="request-replace-body",
         ),
         pytest.param(
@@ -196,6 +219,10 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
             "260",
             id="request-replace-values",
         ),
+        # A field whose bounds do not fit its width would shift every fixed-position field after it.
+        pytest.param(lambda: Digits("n", 2, 0, 100), ValueError, None, id="digits-hi-wider-than-width"),
+        pytest.param(lambda: Digits("n", 3, -5, 5), ValueError, None, id="digits-negative-lo"),
+        pytest.param(lambda: AreaList(max_area=100), ValueError, None, id="arealist-max-over-99"),
         # "Door access !J<NN>": never !J00 (out-of-bounds write); 2-digit doors up to 96.
         pytest.param(_build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"),
         pytest.param(_build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"),
@@ -265,14 +292,31 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
     ],
 )
 @pytest.mark.usefixtures("rate_limit_off")
-def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
+def test_allowlist_rejects(
+    attempt: Callable[[], object], raises: type[Exception] | tuple[type[Exception], ...], probe: str | None
+) -> None:
     with pytest.raises(raises) as exc_info:
         attempt()
     if raises is TypeError:
         assert "CommandSpec.build" in str(exc_info.value)
+    if isinstance(raises, tuple):  # the type varies by Python version; the message pins the reason
+        assert probe is not None
+        assert probe in str(exc_info.value)
     if raises is DMPInvalidParameterError:
         assert isinstance(exc_info.value, ValueError)
         assert probe is None or probe not in str(exc_info.value)
+
+
+def test_request_is_an_immutable_value_that_survives_copies() -> None:
+    areas = [1]
+    request = registry.ARM.build(areas=areas, instant=False, **_NO_FLAGS)
+    areas.append(33)
+    # A snapshot of the caller's values: hashable, and later mutation changes neither values nor body.
+    assert hash(request) == hash(dataclasses.replace(request))
+    assert dict(request.values)["areas"] == (1,)
+    # Copies keep the registry spec's identity, so the send gate re-renders the same body.
+    for copied in (copy.copy(request), copy.deepcopy(request), pickle.loads(pickle.dumps(request))):  # noqa: S301
+        assert registry.require_registered(copied) == "!C01,NNN"
 
 
 @st.composite

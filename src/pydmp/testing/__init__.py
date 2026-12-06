@@ -33,8 +33,8 @@ reference or here):
 Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``? ``, ``?ZX1``, ``?WA``, ``?WB``, ``?WQ``, ``?WS``,
 ``?WX``, ``!Q``, ``!J``, ``!M``, ``?EMS0000000001`` (the clock read), ``!D``, ``?P=`` and ``?U`` answers the generic
 reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those); that includes every other
-``?EM`` argument (event windows) and ``?EI``. ``?P=`` and ``?U`` pages hold at most 2 rows (the page budget's
-practical result), and profile 000 is listed only when the scenario has it.
+``?EM`` argument (event windows) and ``?EI``. ``?P=`` and ``?U`` pages hold at most 2 rows (docs/protocol.md:
+0..2 rows).
 
 Example:
     >>> with FakePanel(Scenario(key="ABCD1234")) as fake:  # doctest: +SKIP

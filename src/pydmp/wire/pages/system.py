@@ -87,7 +87,8 @@ _LETTERS: Final[Mapping[str, SystemItemState | None]] = {
     "-": None,
 }
 """``?WS`` letters: ``N`` or ``R`` normal, ``T`` trouble, ``-`` not used."""
-_HEX_DIGITS: Final = frozenset("0123456789ABCDEFabcdef")
+_HEX_DIGITS: Final = frozenset("0123456789ABCDEF")
+"""``?ZX1`` sends uppercase hex; anything else is a charset mismatch."""
 _CENTURY: Final = 2000
 _WEEKDAYS: Final = range(1, 8)
 _OFFSET_CODES: Final = range(24)
@@ -105,10 +106,10 @@ def _count(text: str) -> int:
 
 
 def _hex(text: str) -> str:
-    """Hex digits as sent.
+    """Uppercase hex digits as sent.
 
     Raises:
-        ValueError: If ``text`` has a character that is not a hex digit.
+        ValueError: If ``text`` has a character that is not an uppercase hex digit.
     """
     if not set(text) <= _HEX_DIGITS:
         raise ValueError("not hex digits")
@@ -154,7 +155,7 @@ def _version(fields: Mapping[str, str]) -> tuple[FirmwareLevel, str, date]:
 
 
 def _zx1(fields: Mapping[str, str]) -> tuple[str, str]:
-    return _hex(fields["mac"]).lower(), _hex(fields["serial"]).upper()
+    return _hex(fields["mac"]).lower(), _hex(fields["serial"])
 
 
 def _system_status(fields: Mapping[str, str]) -> SystemStatus:
@@ -190,7 +191,8 @@ def build_identity(version: Data, zx1: Data) -> PanelIdentity:
         zx1: The ``*ZX1`` reply to ``?ZX1``.
 
     Returns:
-        The identity; the MAC is lowercased (as SDDP reports it), the serial uppercased.
+        The identity; the MAC lowercased (pydmp's canonical form, see
+        :class:`~pydmp.model.snapshot.PanelIdentity`), the serial as sent.
 
     Raises:
         DMPInvalidResponseError: If either reply is malformed (the message never carries the payload).

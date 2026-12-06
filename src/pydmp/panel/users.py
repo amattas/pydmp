@@ -1,17 +1,16 @@
 """User codes and profiles (``?P=``, ``?U``) and the user-code cache behind ``check_code``."""
 
-import asyncio
 import functools
 import logging
-from collections.abc import Callable
-from typing import Final
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
+from typing import Final, override
 
 from ..exceptions import DMPConnectionError
 from ..model.users import UserCode, UserProfile
 from ..safety import sensitive
 from ..session.paging import iter_numbered_rows
 from ..session.session import Session
-from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 from ..wire.layouts import NumberedPage
 from ..wire.pages.profiles import decode_profile_page
@@ -43,19 +42,27 @@ async def _scan[T](
 class UsersMixin(_PanelCore):
     """User codes, profiles and the code cache."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
-        """Initialize panel.
+    # Empty until the first refresh, which replaces both maps (never mutated in place).
+    _user_cache_by_code: Mapping[str, UserCode] = MappingProxyType({})
+    _user_cache_by_pin: Mapping[str, UserCode] = MappingProxyType({})
 
-        Args:
-            port: TCP port (default: 2011)
-            timeout: Connection and reply timeout in seconds
-            allow_hazardous: Allow hazardous commands (docs/guide/safety.md).
-        """
-        super().__init__(port, timeout, allow_hazardous=allow_hazardous)
-        self._user_cache_by_code: dict[str, UserCode] = {}
-        self._user_cache_by_pin: dict[str, UserCode] = {}
-        self._user_cache_lock = asyncio.Lock()
+    @override
+    def _reset_connection_state(self) -> None:
+        """Also empty the user cache, so a code is never matched against another connection's users."""
+        super()._reset_connection_state()
+        self._user_cache_by_code, self._user_cache_by_pin = {}, {}
         self._user_cache_loaded = False
+
+    def _require_ready(self) -> tuple[Session, int]:
+        """Return the live session and the ``?P=`` seed term once ``connect()`` has finished (identity read).
+
+        Raises:
+            DMPConnectionError: If not connected, or a ``connect()`` is still logging in or reading the identity.
+        """
+        session, term = self._require_session(), self._key_term
+        if term is None:
+            raise DMPConnectionError("Not connected to panel")
+        return session, term
 
     @sensitive
     async def get_user_codes(self) -> list[UserCode]:
@@ -65,20 +72,18 @@ class UsersMixin(_PanelCore):
             The users, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
-            DMPConnectionError: If not connected or the connection fails.
+            DMPConnectionError: If not connected, connect() has not finished, or the connection fails.
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*P=`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
-        if self._key_term is None:
-            raise DMPConnectionError("Not connected to panel")
+        session, term = self._require_ready()
         decode = functools.partial(
             decode_user_page,
             level=self.identity.firmware_level,
             account=self._account_number,
-            key_term=self._key_term,
+            key_term=term,
         )
         return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
 
@@ -90,20 +95,29 @@ class UsersMixin(_PanelCore):
             The profiles, in number order; malformed rows are skipped (one WARNING gives their count).
 
         Raises:
-            DMPConnectionError: If not connected or the connection fails.
+            DMPConnectionError: If not connected, connect() has not finished, or the connection fails.
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*U`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
+        session, _ = self._require_ready()
         decode = functools.partial(decode_profile_page, level=self.identity.firmware_level)
         return await _scan(session, registry.USER_PROFILES, _LAST_PROFILE, decode)
 
     async def _refresh_user_cache(self) -> None:
-        """Refresh internal user code cache from panel."""
+        """Refresh internal user code cache from panel.
+
+        Raises:
+            DMPConnectionError: If the connection the users were read on is no longer the panel's (a
+                ``disconnect()`` or reconnect ran during the read); the cache stays
+                as that call left it.
+        """
         async with self._user_cache_lock:
+            session = self._session
             users = await self.get_user_codes()
+            if self._session is not session:
+                raise DMPConnectionError("Not connected to panel")
             # Build the replacement maps fully, then swap the references atomically so a concurrent
             # check_code() never observes a partially-populated (or emptied) cache.
             self._user_cache_by_code, self._user_cache_by_pin = (
@@ -122,14 +136,16 @@ class UsersMixin(_PanelCore):
     async def check_code(
         self, code: str, *, include_pin: bool = True, refresh_if_missing: bool = True
     ) -> UserCode | None:
-        """Look a user code (or PIN) up in the user cache, reading the users first when the cache is empty.
+        """Look a user code (or PIN) up in the user cache, reading the users first when it is not loaded yet.
 
         The cache is replaced in one step after a complete read, so a concurrent caller never sees it emptied.
+        ``connect()`` and ``disconnect()`` empty it, so it never answers for another connection.
 
         Args:
             code: The code or PIN to look up.
             include_pin: Also match PINs.
-            refresh_if_missing: On a miss, read the users again and look once more.
+            refresh_if_missing: On a miss, read the users again and look once more (not when this call
+                has just read them).
 
         Returns:
             The matching user, or ``None`` when no user has it.
@@ -138,10 +154,11 @@ class UsersMixin(_PanelCore):
             DMPError: Whatever :meth:`get_user_codes` raises when the cache must be read (for example
                 ``DMPCommandRejectedError`` or ``DMPTimeoutError``); a failed read leaves the cache as it was.
         """
-        if not (self._user_cache_by_code or self._user_cache_by_pin):
+        refreshed = not self._user_cache_loaded
+        if refreshed:
             await self._refresh_user_cache()
         user = self._cached(code, include_pin=include_pin)
-        if user is not None or not refresh_if_missing:
+        if user is not None or not refresh_if_missing or refreshed:
             return user
         await self._refresh_user_cache()
         return self._cached(code, include_pin=include_pin)

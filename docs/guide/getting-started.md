@@ -21,8 +21,8 @@ snapshot = await panel.refresh()  # reads every area (?WA), zone (?WB), output (
 
 areas = await panel.get_areas()  # List[Area]: every enabled area, state AreaState.ARMED or DISARMED
 zones = await panel.get_zones()  # List[Zone]: every zone the panel lists
-outs = await panel.get_outputs()  # List[Output]: every output the panel lists (?WQ), in panel order
 front = panel.zone(1)  # the one live Zone for number 1, updated in place by every refresh()
+outs = list(panel.outputs.values())  # the Outputs refresh() read; get_outputs() would walk ?WQ again
 ```
 
 The account may be given as `"1"` or `"00001"`: it is sent as 5 characters, right-justified, and the panel reads
@@ -49,7 +49,7 @@ await panel.bypass_zone(1)
 await panel.restore_zone(1)
 
 await panel.set_output(1, OutputState.PULSE)  # 3-digit output, "D01" door or "F05" favorite
-await panel.output("D01").turn_on()  # the same through the live Output handle
+await panel.output(1).pulse()  # the same through the live Output handle
 await panel.silence_alarm()
 ```
 
@@ -57,6 +57,8 @@ await panel.silence_alarm()
 
 `connect()` reads the panel's version (`? `) and identity (`?ZX1`) once and keeps them as `panel.identity`;
 reading it sends nothing, it is read again on every new connection, and it stays readable after `disconnect()`.
+A failed `connect()` clears it (reading it then raises `DMPConnectionError`), so it never describes an earlier
+panel.
 
 ```python
 identity = panel.identity
@@ -64,8 +66,10 @@ print(identity.mac, identity.serial, identity.model, identity.firmware_level, id
 # 000b9402c5a9 00035FE1 X150 213 2021-12-17
 ```
 
-`mac` is 12 lowercase hex digits (as SDDP discovery reports it), `serial` 8 uppercase hex digits, and `model` the
-version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`. A panel newer than
+`mac` is 12 lowercase hex digits (pydmp's canonical form: `?ZX1` sends uppercase, and the case discovery's
+`Host` uses is unconfirmed **[bench]**, "Discovery (SDDP)" in the protocol reference), `serial` 8 uppercase
+hex digits, and `model` the version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`,
+compared case-insensitively. A panel newer than
 firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
 newest row layouts.
 
@@ -154,8 +158,9 @@ the `DMPConnectionError`. A refused login raises `DMPAuthenticationError`; ask f
 `exc.requires_reauth` is true, and retry later for `AuthFailure.BUSY` or `NOT_ALLOWED`.
 
 `PanelSupervisor` does the reconnecting for you: after a lost connection it retries after 10, 20, 40, …
-up to 300 seconds, logs in again at once after a `+V`, stops on a wrong key or account (`AUTH_FAILED`) and
-reports every availability change.
+up to 300 seconds, logs in again at once after a `+V` that ends a session older than the first delay,
+stops on a wrong key or account (`AUTH_FAILED`) and reports every availability change. A connection lost
+again while `resync` or an availability callback still runs starts the next retry.
 
 ```python
 from pydmp import Availability, DMPError, DMPPanel, PanelCredentials, PanelSupervisor
@@ -174,7 +179,9 @@ async with PanelSupervisor(panel, credentials, resync=panel.refresh) as supervis
 ```
 
 `start()` (or entering the `async with`) connects once and raises if that fails; `stop()` (or leaving it)
-cancels any reconnect and disconnects. `resync` runs after every reconnect.
+cancels any reconnect and disconnects, also when called from an availability callback. `resync` runs after
+every reconnect; an exception from it counts as a failed attempt. `Backoff` rejects delays that never back
+off (`DMPInvalidParameterError`).
 
 ## Disconnect
 
@@ -184,7 +191,7 @@ await panel.disconnect()
 
 ## Sync API
 
-`DMPPanelSync` has every `DMPPanel` method as a blocking call. It runs the panel on its own event loop in a
+`DMPPanelSync` has every `DMPPanel` method except the `area()`/`zone()`/`output()` handle getters (use `get_area()`/`get_zone()`/`get_output()`) as a blocking call. It runs the panel on its own event loop in a
 daemon thread, so it also works inside a running event loop, and keep-alive keeps running between calls.
 Callbacks you pass (`on_disconnect`) run on that thread and must not call the sync object. Leaving the
 `with` block disconnects and stops the thread (or call `disconnect()` and then `close()`).

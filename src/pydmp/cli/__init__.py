@@ -30,7 +30,7 @@ class _PydmpGroup(SectionedGroup):
         ("Panel Control", ("arm", "disarm", "sensor-reset")),
         ("Status & Query", ("get-areas", "get-zones", "get-outputs", "get-users", "get-profiles", "check-code")),
         ("Zones", ("set-zone-bypass", "set-zone-restore")),
-        ("Outputs", ("set-output",)),
+        ("Outputs", ("set-output", "silence-alarm")),
         ("Doors, Keypads & Clock", ("door-access", "keypad-message", "get-clock", "set-clock")),
         ("Realtime", ("listen",)),
         ("System", ("system",)),

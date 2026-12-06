@@ -11,7 +11,7 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
+from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
@@ -77,12 +77,15 @@ INVENTORY: Final = CommandSpec(
 AREA_STATUS: Final = CommandSpec(
     name="area_status",
     template="?WA{area}",
-    fields=(Digits("area", 2, 1, AREA_MAX),),
+    fields=(Digits("area", 2, 1, 99),),
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WA"),
 )
-"""Areas ``?WA<aa>``: 2-digit start area; there is no bare continuation."""
+"""Areas ``?WA<aa>``: 2-digit start cursor 01-99, not an area capacity; there is no bare continuation.
+
+The loop sends ``?WA<last+1>`` until the reply is exactly ``*WA--``, so ``?WA33`` follows area 32.
+"""
 ZONE_SCAN_START: Final = CommandSpec(
     name="zone_scan_start",
     template="?WB**Y{start}",
@@ -93,7 +96,11 @@ ZONE_SCAN_START: Final = CommandSpec(
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(
-    name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS, expects=_DATA, reply_codes=_codes("WB")
+    name="zone_scan_next",
+    template="?WB",
+    cursor=CursorGroup.STATUS,
+    expects=_DATA,
+    reply_codes=_codes("WB"),
 )
 """Zones ``?WB`` bare continuation."""
 OUTPUT_STATUS: Final = CommandSpec(
@@ -103,7 +110,8 @@ OUTPUT_STATUS: Final = CommandSpec(
     expects=_DATA,
     reply_codes=_codes("WQ"),
 )
-"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; re-sent with the last selector to page."""
+"""Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; paged by re-sending the last selector
+(docs/protocol.md open item 4 **[bench]**)."""
 
 # Control commands
 ARM: Final = CommandSpec(
@@ -111,19 +119,31 @@ ARM: Final = CommandSpec(
     template="!C{areas},{bypass}{force}{instant}",
     fields=(_AREAS, Flag("bypass"), Flag("force"), Flag("instant")),
     expects=_ACK,
-    reply_codes=_codes("C", "CB", "CF"),
+    reply_codes=_codes("C", "CB", "CF", "CS", "CL"),
 )
-"""Arm ``!C``: concatenated 2-digit areas, then all three flags."""
+"""Arm ``!C``: concatenated 2-digit areas, then all three flags; instant-flag effect **[bench]** (open item 3)."""
 DISARM: Final = CommandSpec(
-    name="disarm", template="!O{areas}", fields=(_AREAS,), expects=_ACK, reply_codes=_codes("O")
+    name="disarm",
+    template="!O{areas}",
+    fields=(_AREAS,),
+    expects=_ACK,
+    reply_codes=_codes("O"),
 )
 """Disarm ``!O``: the trailing comma is optional and not sent."""
 BYPASS_ZONE: Final = CommandSpec(
-    name="bypass_zone", template="!X{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("X")
+    name="bypass_zone",
+    template="!X{zone}",
+    fields=(_ZONE,),
+    expects=_ACK,
+    reply_codes=_codes("X"),
 )
 """Zone bypass ``!X<ZZZ>``."""
 RESTORE_ZONE: Final = CommandSpec(
-    name="restore_zone", template="!Y{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("Y")
+    name="restore_zone",
+    template="!Y{zone}",
+    fields=(_ZONE,),
+    expects=_ACK,
+    reply_codes=_codes("Y"),
 )
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
@@ -133,9 +153,13 @@ SET_OUTPUT: Final = CommandSpec(
     expects=_ACK,
     reply_codes=_codes("Q"),
 )
-"""Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
+"""Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it.
+
+``Dnn`` on ``!Q`` is **[bench]** (open item 6).
+"""
 SILENCE_ALARM: Final = CommandSpec(name="silence_alarm", template="!Q000O", expects=_ACK, reply_codes=_codes("Q"))
-"""Alarm silence ``!Q000O`` (Outputs ``!Q``): selector ``000`` is reachable only through this fixed body."""
+"""Alarm silence ``!Q000O`` (Outputs ``!Q``; docs/protocol.md open item 6 **[bench]**): selector ``000`` is
+reachable only through this fixed body."""
 SENSOR_RESET: Final = CommandSpec(
     name="sensor_reset",
     template="!E{selector}",
@@ -181,7 +205,8 @@ USER_CODES: Final = CommandSpec(
     expects=_DATA,
     reply_codes=_codes("P="),
 )
-"""``?P=<NNNN>`` user codes; a user number above 9999 hangs the panel ("Writes")."""
+"""``?P=<NNNN>`` user codes: 4-digit user number, wire limit 9999 ("Panel prerequisites and limits";
+the loop ends at 9999)."""
 USER_PROFILES: Final = CommandSpec(
     name="user_profiles",
     template="?U{profile}",
@@ -254,14 +279,25 @@ REGISTERED_SPEC_IDS: Final[frozenset[int]] = frozenset(map(id, ALL_SPECS))
 """``id()`` of every :data:`ALL_SPECS` member: membership is identity, so a hand-built or value-equal copy fails."""
 
 
-def require_registered(request: Request) -> None:
-    """Check that ``request`` was built from a spec in :data:`ALL_SPECS` (by identity).
+def require_registered(request: Request) -> str:
+    """Check ``request`` against :data:`ALL_SPECS` and return the body to send.
+
+    The stored body is not trusted: it is rendered again from the request's values through the spec's
+    field validators and must match.
 
     Args:
         request: The request about to be sent.
 
+    Returns:
+        The validated body.
+
     Raises:
-        DMPInvalidParameterError: If its spec is not a registry spec.
+        DMPInvalidParameterError: If its spec is not a registry spec (by identity), its values are
+            invalid, or its stored body does not match its values.
     """
     if id(request.spec) not in REGISTERED_SPEC_IDS:
         raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")
+    body = request.spec._render(dict(request.values))  # noqa: SLF001 - the wire package's send gate
+    if body != request.body:
+        raise DMPInvalidParameterError(f"{request.spec.name}: body does not match its values")
+    return body

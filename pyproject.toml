@@ -80,7 +80,7 @@ source = ["src/pydmp"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 88
+fail_under = 90
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
 
 [tool.mypy]

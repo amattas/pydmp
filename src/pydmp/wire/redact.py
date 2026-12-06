@@ -6,6 +6,8 @@ kept and the rest of its frame, up to CR, becomes ``<redacted>`` (docs/protocol.
 - ``!V2`` — the remote key (Login ``!V2``).
 - ``*P=`` — user codes, PINs and profiles (``?P=`` user codes).
 - ``*U`` — profile rows (``?U`` profiles).
+- ``!P=``, ``!U`` — user and profile write bodies, which mirror the read rows (User codes and profiles,
+  "Writes (hazardous)").
 - ``*ZZ``, ``*ZI``, ``*Zn`` — lockout code and network key material (Programming pages,
   "Sensitive — never log").
 
@@ -15,7 +17,10 @@ The marker must be inside the text given: callers redact whole frames, never raw
 import re
 from typing import Final
 
-_SECRET_FRAME: Final = re.compile(r"(!V2|\*P=|\*U|\*ZZ|\*ZI|\*Zn)[^\r]*")
+REDACTED: Final = "<redacted>"
+"""What replaces a secret frame tail."""
+
+_SECRET_FRAME: Final = re.compile(r"(!V2|!P=|!U|\*P=|\*U|\*ZZ|\*ZI|\*Zn)[^\r]*")
 
 
 def redact(text_or_bytes: str | bytes) -> str:
@@ -30,4 +35,4 @@ def redact(text_or_bytes: str | bytes) -> str:
         ``<redacted>``; text without a marker is returned unchanged.
     """
     text = text_or_bytes.decode("utf-8", errors="replace") if isinstance(text_or_bytes, bytes) else text_or_bytes
-    return _SECRET_FRAME.sub(r"\1<redacted>", text)
+    return _SECRET_FRAME.sub(rf"\1{REDACTED}", text)

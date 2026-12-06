@@ -1,15 +1,17 @@
-"""Safety tiers (D3, D3a): the ``@hazardous`` opt-in gate and its reader.
+"""Safety tiers (D3, D3a): the ``@hazardous`` opt-in gate, the ``@sensitive`` log scope and their readers.
 
 A hazardous method runs only on an object built with ``allow_hazardous=True``; otherwise it raises
 :class:`~pydmp.exceptions.DMPHazardousDisabledError` before it validates an argument or sends a byte.
 ``Session.request`` refuses a ``Tier.HAZARDOUS`` request on its own as well, so a forgotten decorator
-still cannot send. The mark survives ``functools.wraps``, so a sync facade member carries it too.
+still cannot send. A sensitive method returns secrets; while it runs, the session logs frames by root and
+length only. Both marks survive ``functools.wraps``, so a sync facade member carries them too.
 """
 
 import functools
 from collections.abc import Callable, Coroutine
 from typing import Concatenate, Final, Protocol
 
+from ._log import sensitive_scope
 from .exceptions import DMPHazardousDisabledError
 from .wire.spec import CommandSpec, Tier
 
@@ -17,6 +19,8 @@ TIER_MARK: Final = "__pydmp_tier__"
 """Attribute holding a hazardous method's tier."""
 SPEC_MARK: Final = "__pydmp_spec__"
 """Attribute holding the spec a hazardous method sends."""
+SENSITIVE_MARK: Final = "__pydmp_sensitive__"
+"""Attribute marking a method whose result carries secrets."""
 
 type Method[S, **P, R] = Callable[Concatenate[S, P], Coroutine[object, object, R]]
 """An ``async def`` method: ``self`` of type ``S``, parameters ``P``, result ``R``."""
@@ -62,6 +66,28 @@ def hazardous[S: HazardGate, **P, R](spec: CommandSpec) -> Callable[[Method[S, P
     return decorate
 
 
+def sensitive[**P, R](fn: Callable[P, Coroutine[object, object, R]]) -> Callable[P, Coroutine[object, object, R]]:
+    """Mark an ``async`` function whose result carries secrets, and run it inside the sensitive log scope.
+
+    While it runs, every frame its task sends, and that frame's reply, is logged by direction, command
+    root and length only (:func:`pydmp._log.sensitive_scope`). It never blocks the call.
+
+    Args:
+        fn: The function (typically a method).
+
+    Returns:
+        The wrapped function.
+    """
+
+    @functools.wraps(fn)
+    async def scoped(*args: P.args, **kwargs: P.kwargs) -> R:
+        with sensitive_scope():
+            return await fn(*args, **kwargs)
+
+    scoped.__dict__[SENSITIVE_MARK] = True
+    return scoped
+
+
 def refuse_unless_allowed(spec: CommandSpec, *, allowed: bool) -> None:
     """Check that a request built from ``spec`` may be sent (the one hazardous-refusal raise site).
 
@@ -96,3 +122,15 @@ def tier_of(member: object) -> Tier:
     """
     tier = getattr(_unwrap(member), TIER_MARK, Tier.NORMAL)
     return tier if isinstance(tier, Tier) else Tier.NORMAL
+
+
+def is_sensitive(member: object) -> bool:
+    """Return whether a class member is marked ``@sensitive``.
+
+    Args:
+        member: A function, a sync facade member, or a ``staticmethod``/``classmethod``/``property``.
+
+    Returns:
+        True for an ``@sensitive`` member.
+    """
+    return getattr(_unwrap(member), SENSITIVE_MARK, False) is True

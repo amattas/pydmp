@@ -15,7 +15,7 @@ from typing import Final, Protocol, Self, final
 
 from ..exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
 from ..wire.framing import FrameReader
-from ..wire.redact import redact
+from ..wire.redact import REDACTED, redact
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,6 +25,8 @@ RATE_LIMIT_SECONDS: Final = 0.3
 """Default send-to-send spacing (``IntervalPacer``)."""
 
 _READ_SIZE: Final = 4096
+_ROOT_CHARS: Final = 3
+_HEADER_CHARS: Final = " 0123456789"  # the account field (and the reply's space) after "@"
 
 __all__ = [
     "DEFAULT_PORT",
@@ -37,26 +39,31 @@ __all__ = [
 ]
 
 
+def _root(frame: bytes) -> str:
+    """The command root of a whole frame: up to 3 characters after ``@`` and the account, cut at a redaction."""
+    body = redact(frame[1:]).lstrip(_HEADER_CHARS)
+    return body.partition(REDACTED)[0][:_ROOT_CHARS].rstrip("\r")
+
+
 def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
-    """Log one whole frame at DEBUG, redacted: the only frame logger in pydmp.
+    """Log one whole frame at DEBUG: the only frame logger in pydmp.
 
     Args:
         direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
         frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
-        sensitive: The command's request or reply may carry a secret; a frame without a redaction marker is
-            then logged by length only.
+        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call (or no request owns
+            it): only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``. Otherwise the
+            frame is logged through :func:`~pydmp.wire.redact.redact`.
         nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
             requests.
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return
-    text = redact(frame)
-    if sensitive and "<redacted>" not in text:
-        text = f"<{len(frame)} bytes>"
+    shown = f"{_root(frame)} [{len(frame)} bytes, sensitive]" if sensitive else repr(redact(frame))
     if nul is None:
-        _LOGGER.debug("%s %r", direction, text)
+        _LOGGER.debug("%s %s", direction, shown)
     else:
-        _LOGGER.debug("%s %r (nul=%s)", direction, text, nul)
+        _LOGGER.debug("%s %s (nul=%s)", direction, shown, nul)
 
 
 class Pacer(Protocol):

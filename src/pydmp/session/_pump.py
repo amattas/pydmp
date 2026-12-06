@@ -10,7 +10,7 @@ that arrives with nothing pending, means the panel ended the session: the state 
 import asyncio
 import logging
 from enum import Enum, auto
-from typing import final
+from typing import NamedTuple, final
 
 from ..exceptions import DMPConnectionError, DMPError, DMPInvalidResponseError, DMPSessionExpiredError
 from ..wire.replies import KeepAlive, Reply, SessionClosed, decode_reply
@@ -18,6 +18,14 @@ from ..wire.spec import CommandSpec
 from .transport import Transport, log_frame
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _Pending(NamedTuple):
+    """The request waiting for its reply: what may answer it, where the reply goes, and how to log it."""
+
+    spec: CommandSpec
+    future: asyncio.Future[Reply]
+    sensitive: bool
 
 
 class SessionState(Enum):
@@ -46,22 +54,24 @@ class Pump:
         loop = asyncio.get_running_loop()
         self.state = SessionState.OPEN
         self._transport = transport
-        self._pending: tuple[CommandSpec, asyncio.Future[Reply]] | None = None
+        self._pending: _Pending | None = None
         self._ended: asyncio.Future[DMPConnectionError] = loop.create_future()
         self._task = loop.create_task(self._run(), name="pydmp-session-reader")
         self._task.add_done_callback(self._reader_done)
 
-    def expect(self, spec: CommandSpec) -> asyncio.Future[Reply]:
+    def expect(self, spec: CommandSpec, *, sensitive: bool) -> asyncio.Future[Reply]:
         """Open the pending slot for a request built from ``spec``, just before it is sent.
 
         Args:
-            spec: The request's spec (what may answer it, how to log the reply).
+            spec: The request's spec (what may answer it).
+            sensitive: Log the reply by root and length only (decided in the sending task, whose
+                ``@sensitive`` scope this reader task cannot see).
 
         Returns:
             The future the reply (or the session's end) is delivered to.
         """
         future: asyncio.Future[Reply] = asyncio.get_running_loop().create_future()
-        self._pending = (spec, future)
+        self._pending = _Pending(spec, future, sensitive)
         return future
 
     def mark(self, state: SessionState) -> None:
@@ -71,7 +81,7 @@ class Pump:
 
     def forget(self, future: asyncio.Future[Reply]) -> None:
         """Close the pending slot if it still holds ``future`` (a later frame is then unsolicited)."""
-        if self._pending is not None and self._pending[1] is future:
+        if self._pending is not None and self._pending.future is future:
             self._pending = None
 
     async def wait_ended(self) -> DMPConnectionError:
@@ -110,19 +120,17 @@ class Pump:
             else:
                 self._deliver(pending, frame, exc)
             return
-        if isinstance(reply, SessionClosed) and (pending is None or SessionClosed not in pending[0].expects):
+        if isinstance(reply, SessionClosed) and (pending is None or SessionClosed not in pending.spec.expects):
             log_frame("<<<", frame, sensitive=False, nul=self._transport.last_nul)
             self._end(SessionState.EXPIRED, DMPSessionExpiredError("the panel ended the session (+V)"))
-        elif pending is None or (isinstance(reply, KeepAlive) and KeepAlive not in pending[0].expects):
+        elif pending is None or (isinstance(reply, KeepAlive) and KeepAlive not in pending.spec.expects):
             self._drop(type(reply).__name__, frame)
         else:
             self._deliver(pending, frame, reply)
 
-    def _deliver(
-        self, pending: tuple[CommandSpec, asyncio.Future[Reply]], frame: bytes, outcome: Reply | DMPError
-    ) -> None:
-        spec, future = pending
-        log_frame("<<<", frame, sensitive=spec.sensitive, nul=self._transport.last_nul)
+    def _deliver(self, pending: _Pending, frame: bytes, outcome: Reply | DMPError) -> None:
+        future = pending.future
+        log_frame("<<<", frame, sensitive=pending.sensitive, nul=self._transport.last_nul)
         self._pending = None
         if future.done():
             return
@@ -144,8 +152,8 @@ class Pump:
         if not self._ended.done():
             self._ended.set_result(error)
         pending, self._pending = self._pending, None
-        if pending is not None and not pending[1].done():
-            pending[1].set_exception(cause or error)
+        if pending is not None and not pending.future.done():
+            pending.future.set_exception(cause or error)
 
     def _reader_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:

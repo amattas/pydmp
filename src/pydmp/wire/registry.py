@@ -138,6 +138,7 @@ USER_PROFILES: Final = CommandSpec(
     name="user_profiles",
     template="?U{profile}",
     fields=(Digits("profile", 3, 0, 100),),
+    sensitive=True,
     expects=_DATA,
     reply_codes=_codes("U"),
 )

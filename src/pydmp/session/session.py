@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager
 from typing import Final, final
 
+from .._log import in_sensitive_scope
 from ..exceptions import (
     DMPArmRefusedError,
     DMPAuthenticationError,
@@ -266,11 +267,13 @@ class Session:
         refuse_unless_allowed(spec, allowed=self._allow_hazardous)
         if spec.cursor is not None and self._cursor_owners[spec.cursor] is not asyncio.current_task():
             raise RuntimeError(f"{spec.name}: send it inside session.cursor({spec.cursor.name})")
+        # Read in the caller's task: the reader task that logs the reply cannot see this task's scope.
+        sensitive = spec.sensitive or in_sensitive_scope()
         async with self._wire:
             transport, pump = self._live()
             frame = encode_request(self._account, request.body)
-            log_frame(">>>", frame, sensitive=spec.sensitive)
-            future = pump.expect(spec)
+            log_frame(">>>", frame, sensitive=sensitive)
+            future = pump.expect(spec, sensitive=sensitive)
             try:
                 await transport.send(frame)
                 # A slow command (spec.timeout) never waits less than the session default.

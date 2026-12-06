@@ -41,8 +41,6 @@ convention = "google"
 "tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
 # baseline: PR 8
 "tests/test_panel_status.py" = ["RET501"]
-# baseline: PR 9
-"src/pydmp/const/strings.py" = ["ERA001", "RUF002"]
 # baseline: PR 15
 "scripts/docs_versioning.py" = ["PLW1510", "TC003"]
 # baseline: PR 15

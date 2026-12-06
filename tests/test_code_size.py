@@ -33,7 +33,9 @@ def _sources() -> Iterator[tuple[str, str]]:
     for top in SCANNED:
         for path in sorted((ROOT / top).rglob("*.py")):
             if "__pycache__" not in path.parts:
-                yield path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+                yield path.relative_to(ROOT).as_posix(), path.read_text(
+                    encoding="utf-8"
+                )
 
 
 def _function_lengths(node: ast.AST, prefix: str) -> Iterator[tuple[str, int]]:
@@ -80,7 +82,8 @@ def _applies_to_src(pattern: str) -> bool:
         return True
     pattern = pattern.removeprefix("./")
     return any(
-        fnmatch(path.relative_to(ROOT).as_posix(), pattern) or fnmatch(path.name, pattern)
+        fnmatch(path.relative_to(ROOT).as_posix(), pattern)
+        or fnmatch(path.name, pattern)
         for path in (ROOT / "src").rglob("*.py")
     )
 
@@ -94,29 +97,94 @@ def test_src_ruff_baseline_is_empty() -> None:
     debt = {
         key: sorted(extra)
         for key, codes in ignores
-        if _applies_to_src(key) and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
+        if _applies_to_src(key)
+        and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
     }
     assert not debt, f"src baseline not empty: {debt}"
 
 
+_IGNORE: Final = ' = ["C901"]'
+
+
 @pytest.mark.parametrize(
-    ("table", "key"),
+    ("file", "header", "line"),
     [
-        pytest.param("per-file-ignores", "src/pydmp/panel/core.py", id="path"),
-        pytest.param("per-file-ignores", "**/panel/core.py", id="glob"),
-        pytest.param("per-file-ignores", "core.py", id="basename"),
-        pytest.param("per-file-ignores", "!tests/**", id="negated"),
-        pytest.param("extend-per-file-ignores", "src/pydmp/panel/core.py", id="extend-table"),
+        pytest.param(
+            "ruff.toml",
+            "[lint.per-file-ignores]",
+            f'"src/pydmp/panel/core.py"{_IGNORE}',
+            id="path",
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[lint.per-file-ignores]",
+            f'"**/panel/core.py"{_IGNORE}',
+            id="glob",
+        ),
+        pytest.param(
+            "ruff.toml", "[lint.per-file-ignores]", f'"core.py"{_IGNORE}', id="basename"
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[lint.per-file-ignores]",
+            f'"!tests/**"{_IGNORE}',
+            id="negated",
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[lint.per-file-ignores]",
+            f'"{{src,tests}}/**"{_IGNORE}',
+            id="brace",
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[lint.extend-per-file-ignores]",
+            f'"src/pydmp/panel/core.py"{_IGNORE}',
+            id="extend-table",
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[per-file-ignores]",
+            f'"src/**"{_IGNORE}',
+            id="top-level-table",
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[extend-per-file-ignores]",
+            f'"src/**"{_IGNORE}',
+            id="top-level-extend-table",
+        ),
+        pytest.param("ruff.toml", "", 'exclude = ["src"]', id="exclude-dir"),
+        pytest.param(
+            "ruff.toml", "", 'extend-exclude = ["core.py"]', id="extend-exclude"
+        ),
+        pytest.param(
+            "ruff.toml",
+            "[lint]",
+            'exclude = ["src/pydmp/panel/core.py"]',
+            id="lint-exclude",
+        ),
+        pytest.param("ruff.toml", "", 'extend = "base.toml"', id="extend-config"),
+        pytest.param(".ruff.toml", "", "", id="shadowing-root-config"),
+        pytest.param("src/pydmp/ruff.toml", "", "", id="nested-config"),
+        pytest.param("src/pydmp/pyproject.toml", "", "", id="nested-pyproject"),
     ],
 )
 def test_src_ruff_baseline_guard_sees_every_form(
-    table: str, key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    file: str, header: str, line: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    header = f"[lint.{table}]\n"
+    (tmp_path / "src/pydmp/panel").mkdir(parents=True)
+    (tmp_path / "src/pydmp/panel/core.py").touch()
     text = RUFF_TOML.read_text(encoding="utf-8")
-    text = text if header in text else f"{text}\n{header}"
-    mutated = tmp_path / "ruff.toml"
-    mutated.write_text(text.replace(header, f'{header}"{key}" = ["C901"]\n'), encoding="utf-8")
-    monkeypatch.setattr(sys.modules[__name__], "RUFF_TOML", mutated)
+    if file == "ruff.toml" and not header:
+        text = f"{line}\n{text}"
+    elif file == "ruff.toml":
+        text = text if f"{header}\n" in text else f"{text}\n{header}\n"
+        text = text.replace(f"{header}\n", f"{header}\n{line}\n")
+    else:
+        (tmp_path / file).write_text("", encoding="utf-8")
+    (tmp_path / "ruff.toml").write_text(text, encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    monkeypatch.setattr(sys.modules[__name__], "RUFF_TOML", tmp_path / "ruff.toml")
     with pytest.raises(AssertionError, match="src baseline not empty"):
         test_src_ruff_baseline_is_empty()

@@ -124,6 +124,7 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         pytest.param("*WS---N-NX-NN-N-N", decode_system_status, id="ws-unknown-letter-at-battery"),
         pytest.param("*ZX1000B9402C5AZ00035FE1", _identity_of, id="zx1-non-hex-mac"),
         pytest.param("* 213 X15013/45/21213 ", _identity, id="version-bad-date"),
+        pytest.param("* 213 X15012-17-21213 ", _identity, id="version-date-not-mm-dd-yy"),
         pytest.param("*WX102012002500400000X", decode_inventory, id="wx-non-digit-count"),
     ],
 )

@@ -116,7 +116,7 @@ class _PanelCore:
                 ``requires_reauth`` is true only for a wrong key.
             DMPConnectionError: If the connection fails, the login reply is not a login reply, another
                 live panel instance holds the same host, port and account, or the identity read is refused, malformed
-                or times out (the typed reply error is the ``__cause__``).
+                or times out (the typed reply error is the ``__cause__``), or ``disconnect()`` ran before it finished.
             DMPInvalidParameterError: If the account is not 1-5 digits or the remote key is not at most 8
                 printable ASCII bytes (before any I/O).
             DMPTimeoutError: If the connection attempt times out
@@ -133,13 +133,20 @@ class _PanelCore:
         try:
             await session.open(host, self.port, timeout=self.timeout)
             await session.login(remote_key)
-            self._identity = await _load_identity(session)
+            identity = await _load_identity(session)
         except BaseException:
-            # Any failed login closes the socket and releases the guard, so connect() can be retried.
-            self._session = None
-            self._release()
+            # Any failed login closes the socket and releases the guard, so connect() can be retried; a
+            # superseded attempt leaves the newer connection's session and guard alone.
+            if self._session is session:
+                self._session = None
+                self._release()
             await session.close()
             raise
+        if self._session is not session:
+            # disconnect() ran meanwhile (maybe followed by a new connect()): install nothing on its state.
+            await session.close()
+            raise DMPConnectionError("connect() was superseded by disconnect()")
+        self._identity = identity
         self._account_number, self._key_term = int(account), key_term(key8)
         _LOGGER.info("Panel connected")
 

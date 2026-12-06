@@ -81,6 +81,22 @@ def _fence_problems(source: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
+    ("fence", "problem"),
+    [
+        pytest.param(
+            "import pydmp\npydmp.AreaSync(None, 1)\n", "calls deprecated .AreaSync()", id="deprecated-via-module"
+        ),
+        pytest.param("import pydmp\npydmp.connect_panel()\n", "pydmp has no connect_panel", id="missing-module-member"),
+        pytest.param("from pydmp import testing\ntesting.FakePanel()\n", None, id="pydmp-submodule-member"),
+        pytest.param("import asyncio\nasyncio.run(main())\n", None, id="stdlib-module-call"),
+        pytest.param("panel.join()\n", "calls .join(), not a public 2.0 member", id="builtin-inherited-method"),
+    ],
+)
+def test_fence_check_flags(fence: str, problem: str | None) -> None:
+    assert _fence_problems(fence) == ([problem] if problem else [])
+
+
+@pytest.mark.parametrize(
     "path", [pytest.param(path, id=path.relative_to(ROOT).as_posix()) for path in DOCS if _fences(path)]
 )
 def test_doc_python_fences_use_public_api(path: Path) -> None:

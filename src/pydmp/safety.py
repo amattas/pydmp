@@ -8,6 +8,7 @@ length only. Both marks survive ``functools.wraps``, so a sync facade member car
 """
 
 import functools
+import inspect
 from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from typing import Concatenate, Final, Protocol
@@ -143,9 +144,27 @@ class TieredMember:
 
 
 def iter_tiered(cls: type[object]) -> Iterator[TieredMember]:
-    """Yield the public members of ``cls`` that are ``@hazardous`` or ``@sensitive`` (stub: none yet)."""
-    del cls
-    return iter(())
+    """Yield the public members of ``cls`` (inherited ones included) that are ``@hazardous`` or ``@sensitive``.
+
+    Members are read with ``inspect.getattr_static`` (no descriptor runs), in name order; a
+    ``staticmethod``, ``classmethod`` or ``property`` is judged by its function.
+
+    Args:
+        cls: The class to scan, e.g. ``DMPPanel`` or ``DMPPanelSync``.
+
+    Yields:
+        One entry per marked member.
+    """
+    for name in sorted(dir(cls)):
+        if name.startswith("_"):
+            continue
+        member = _unwrap(inspect.getattr_static(cls, name))
+        tier, secret = tier_of(member), is_sensitive(member)
+        if tier is Tier.HAZARDOUS or secret:
+            spec = getattr(member, SPEC_MARK, None)
+            yield TieredMember(
+                name=name, tier=tier, spec=spec if isinstance(spec, CommandSpec) else None, sensitive=secret
+            )
 
 
 def is_sensitive(member: object) -> bool:

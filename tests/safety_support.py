@@ -80,5 +80,12 @@ def undecorated_references(source: str, names: frozenset[str]) -> list[str]:
     Returns:
         ``"<function>:<line>"`` per offending function.
     """
-    del source, names  # red stub: finds nothing
-    return []
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        if any(_is_hazardous(decorator) for decorator in node.decorator_list):
+            continue
+        if any(_referenced(child) in names for statement in node.body for child in ast.walk(statement)):
+            found.append(f"{node.name}:{node.lineno}")
+    return found

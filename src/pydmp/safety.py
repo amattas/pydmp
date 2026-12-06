@@ -96,9 +96,9 @@ def refuse_unless_allowed(spec: CommandSpec, *, allowed: bool) -> None:
         allowed: The caller's ``allow_hazardous``.
 
     Raises:
-        DMPHazardousDisabledError: If ``spec`` is ``Tier.HAZARDOUS`` and ``allowed`` is false.
+        DMPHazardousDisabledError: If ``spec`` is ``Tier.HAZARDOUS`` and ``allowed`` is not ``True``.
     """
-    if spec.tier is Tier.HAZARDOUS and not allowed:
+    if spec.tier is Tier.HAZARDOUS and allowed is not True:  # fail closed: a truthy "0" is not an opt-in
         raise DMPHazardousDisabledError(spec.name)
 
 

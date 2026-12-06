@@ -23,6 +23,7 @@ from ..exceptions import (
     DMPCommandRejectedError,
     DMPConnectionError,
     DMPError,
+    DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPSessionExpiredError,
     DMPTimeoutError,
@@ -103,9 +104,11 @@ class Session:
                 lifetime.
 
         Raises:
-            DMPInvalidParameterError: If the account is not 1-5 digits.
+            DMPInvalidParameterError: If the account is not 1-5 digits, or ``allow_hazardous`` is not a bool.
         """
         self._account = account_field(account)
+        if not isinstance(allow_hazardous, bool):  # a truthy "0" from a config file must not open the gate
+            raise DMPInvalidParameterError("allow_hazardous: must be a bool")
         self._allow_hazardous = allow_hazardous
         self._pacer = pacer
         self._factory = connection_factory

@@ -7,7 +7,14 @@ from typing import TYPE_CHECKING, ClassVar, Self, cast
 
 from ..crypto import key_term
 from ..entities import CommandSender, EntityRegistry
-from ..exceptions import DMPCommandError, DMPConnectionError, DMPError, DMPProtocolError, DMPTimeoutError
+from ..exceptions import (
+    DMPCommandError,
+    DMPConnectionError,
+    DMPError,
+    DMPInvalidParameterError,
+    DMPProtocolError,
+    DMPTimeoutError,
+)
 from ..model.snapshot import PanelIdentity
 from ..session.keepalive import KeepAlive, call_maybe_async
 from ..session.session import Session
@@ -69,7 +76,12 @@ class _PanelCore:
             timeout: Connection and reply timeout in seconds
             allow_hazardous: Allow hazardous commands (``@hazardous`` methods; docs/guide/safety.md); fixed for
                 the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool.
         """
+        if not isinstance(allow_hazardous, bool):  # a truthy "0" from a config file must not open the gate
+            raise DMPInvalidParameterError("allow_hazardous: must be a bool")
         self.port = port
         self.timeout = timeout
         self._allow_hazardous = allow_hazardous

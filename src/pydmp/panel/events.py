@@ -34,14 +34,15 @@ def _log_refresh_failure(task: "asyncio.Task[None]") -> None:
 class EventsMixin(UsersMixin):
     """Status-server attachment and :meth:`apply_event`."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md).
         """
-        super().__init__(port, timeout)
+        super().__init__(port, timeout, allow_hazardous=allow_hazardous)
         self._status_subscriptions: dict[EventSource, Unsubscribe] = {}
         self._event_clock: Clock = MonotonicClock()
         self._user_refresh: asyncio.Task[None] | None = None

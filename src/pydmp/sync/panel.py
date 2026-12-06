@@ -14,8 +14,8 @@ from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _s
 from ._runner import LoopThread
 
 
-async def _build(port: int, reply_timeout: float) -> DMPPanel:
-    return DMPPanel(port, reply_timeout)
+async def _build(port: int, reply_timeout: float, *, allow_hazardous: bool) -> DMPPanel:
+    return DMPPanel(port, reply_timeout, allow_hazardous=allow_hazardous)
 
 
 @final
@@ -32,21 +32,23 @@ class DMPPanelSync:
     _runner: LoopThread
     _target: DMPPanel
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Start the loop thread and create the panel on it.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md); fixed for the panel's lifetime.
         """
         self._runner = LoopThread()
-        self._target = self._runner.run(_build(port, timeout))
+        self._target = self._runner.run(_build(port, timeout, allow_hazardous=allow_hazardous))
         self._shims: dict[int, _EntityShim] = {}
         weakref.finalize(self, self._runner.close)
 
     connect = _sync(DMPPanel.connect)
     disconnect = _sync(DMPPanel.disconnect)
     is_connected = _sync_property(DMPPanel.is_connected)
+    allow_hazardous = _sync_property(DMPPanel.allow_hazardous)
     identity = _sync_property(DMPPanel.identity)
     start_keepalive = _sync(DMPPanel.start_keepalive)
     stop_keepalive = _sync(DMPPanel.stop_keepalive)

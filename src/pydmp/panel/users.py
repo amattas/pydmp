@@ -42,14 +42,15 @@ async def _scan[T](
 class UsersMixin(_PanelCore):
     """User codes, profiles and the code cache."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md).
         """
-        super().__init__(port, timeout)
+        super().__init__(port, timeout, allow_hazardous=allow_hazardous)
         self._user_cache_by_code: dict[str, UserCode] = {}
         self._user_cache_by_pin: dict[str, UserCode] = {}
         self._user_cache_lock = asyncio.Lock()

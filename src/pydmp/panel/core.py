@@ -61,15 +61,18 @@ class _PanelCore:
     _active: ClassVar[set[tuple[str, int, str]]] = set()
     _active_lock: ClassVar[threading.Lock] = threading.Lock()
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (``@hazardous`` methods; docs/guide/safety.md); fixed for
+                the panel's lifetime.
         """
         self.port = port
         self.timeout = timeout
+        self._allow_hazardous = allow_hazardous
         self._session: Session | None = None
         # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
         self._account_number = 0
@@ -85,6 +88,11 @@ class _PanelCore:
     def is_connected(self) -> bool:
         """Check if connected to panel."""
         return self._session is not None and self._session.is_connected
+
+    @property
+    def allow_hazardous(self) -> bool:
+        """Whether hazardous commands may be sent (the constructor's ``allow_hazardous``; read-only)."""
+        return self._allow_hazardous
 
     @property
     def identity(self) -> PanelIdentity:

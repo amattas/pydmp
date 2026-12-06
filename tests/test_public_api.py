@@ -488,12 +488,12 @@ def _exported(module: ModuleType) -> dict[str, object]:
     return {name: getattr(module, name) for name in names}
 
 
-type Named = type | typing.TypeAliasType
+type Named = type | typing.TypeAliasType | typing.NewType
 
 
 def _type_names(hint: object) -> typing.Iterator[Named]:
-    """Every pydmp-defined class or ``type`` alias named inside one annotation."""
-    if isinstance(hint, type | typing.TypeAliasType) and (hint.__module__ or "").startswith("pydmp"):
+    """Every pydmp-defined class, ``type`` alias or ``NewType`` named inside one annotation."""
+    if isinstance(hint, type | typing.TypeAliasType | typing.NewType) and (hint.__module__ or "").startswith("pydmp"):
         yield hint
     if isinstance(hint, typing.TypeAliasType):
         yield from _type_names(hint.__value__)

@@ -42,8 +42,4 @@ convention = "google"
 # baseline: PR 8
 "tests/test_panel_status.py" = ["RET501"]
 # baseline: PR 15
-"scripts/docs_versioning.py" = ["PLW1510", "TC003"]
-# baseline: PR 15
-"scripts/publish_versioned_docs.py" = ["D103", "FBT001", "T201", "TC003"]
-# baseline: PR 15
 "tests/docs/test_publish_versioned_docs.py" = ["ARG001", "ARG005"]

@@ -45,7 +45,12 @@ async def get_clock(panel: DMPPanel, out: Reporter) -> None:
     default=None,
     help="Panel-local wall time, YYYY-MM-DDTHH:MM:SS (default: this host's local time)",
 )
-@click.option("--offset-code", type=int, default=None, help="Hour-offset code 0-23 (default: keep the panel's)")
+@click.option(
+    "--offset-code",
+    type=int,
+    default=None,
+    help="zz to send, 0-23; anything but the panel's current code (get-clock) shifts the time written",
+)
 async def set_clock(panel: DMPPanel, out: Reporter, *, when: datetime | None, offset_code: int | None) -> None:
     """Set the panel clock (!D, hazardous). Needs --allow-hazardous; verify with get-clock."""
     when = when or datetime.now(tz=UTC).astimezone().replace(tzinfo=None)

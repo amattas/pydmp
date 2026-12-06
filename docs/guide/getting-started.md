@@ -128,8 +128,10 @@ print(await panel.get_clock())  # read it back: +D proves nothing
 ```
 
 `set_clock()` computes the weekday from the date and, without `offset_code=`, reads the panel's offset code
-first and sends it back unchanged. Every field is checked before anything is sent, because the panel answers
-`+D` to every `!D`, even one it ignored (**[bench]**, open item 6): confirm the change with `get_clock()`.
+first and sends it back unchanged, so the time is written as given. The panel never stores an `offset_code=`
+you pass: a value other than its own shifts the hour written (protocol reference "Set time `!D`"). Every field is
+checked before anything is sent, because the panel answers `+D` to every `!D`, even one it ignored (**[bench]**,
+open item 6): confirm the change with `get_clock()`.
 
 ## Realtime Status
 

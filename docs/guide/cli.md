@@ -87,8 +87,10 @@ clock (`?EM`); with `--json` it prints `{"ok": true, "clock": {"local_time": ...
 
 `set-clock` is hazardous: without the global `--allow-hazardous` flag it exits with code 18 without sending `?EM`
 or `!D` ([Safety](safety.md)). `--time` is the panel-local wall time (default: this computer's local time);
-`--offset-code` (0-23) defaults to the panel's current code, read first. The panel answers `+D` to every `!D`
-(**[bench]**, open item 6), so check the result with `pydmp get-clock`.
+`--offset-code` (0-23) is the `zz` sent; it defaults to the panel's current code, read first, which writes
+`--time` unchanged. The panel never stores the code: any other value shifts the time written (protocol
+reference "Set time `!D`"). The panel answers `+D` to every `!D` (**[bench]**, open item 6), so check the result
+with `pydmp get-clock`.
 
 ### Users & Profiles
 ```bash

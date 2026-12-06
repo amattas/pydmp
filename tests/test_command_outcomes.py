@@ -228,7 +228,12 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             id="set-time-sunday-w1 (Set time !D: zz echoed from ?EM)",
         ),
         pytest.param(
-            _set_clock_offset_3, None, None, {}, ("!D120509120626103",), id="set-time-offset-given (Set time !D)"
+            _set_clock_offset_3,
+            None,
+            None,
+            {},
+            ("!D120509120626103",),
+            id="set-time-offset-given (Set time !D: zz 03 vs the panel's 05, so a real panel writes 2 h earlier)",
         ),
         pytest.param(
             _set_clock_saturday,

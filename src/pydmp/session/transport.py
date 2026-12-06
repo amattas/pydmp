@@ -52,11 +52,13 @@ def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None
     """Log one whole frame at DEBUG: the only frame logger in pydmp.
 
     Args:
-        direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
+        direction: ``">>>"`` (request), ``"<<<"`` (reply or unsolicited ``+V``) or ``"<<< dropped"`` (a
+            frame no request owns).
         frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
-        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call (or no request owns
-            it): only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``. Otherwise the
-            frame is logged through :func:`~pydmp.wire.redact.redact`.
+        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call, or is a
+            dropped frame: only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``
+            (``<no root>`` when the frame does not start with one). Otherwise the frame is logged
+            through :func:`~pydmp.wire.redact.redact`.
         nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
             requests.
     """

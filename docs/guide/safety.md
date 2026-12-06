@@ -88,8 +88,9 @@ validated client-side.
   `*Zn`, and the user and profile write bodies `!P=` and `!U` are replaced by `<redacted>`.
 - **Sensitive calls.** Inside `get_user_codes()`, `get_user_profiles()` and `check_code()` (the methods
   marked `@sensitive`), and for every secret-bearing command, a frame is logged by direction, command root
-  and length only, for example `>>> ?P= [14 bytes, sensitive]`. A frame that no request owns is logged the
-  same way.
+  and length only, for example `>>> ?P= [14 bytes, sensitive]`. A dropped frame that no request owns is
+  logged the same way, as `<no root>` when it does not start with a command root; the panel's unsolicited
+  `+V` (session ended) carries no secret and is logged in full, redacted.
 - **Values.** `UserCode.code` and `UserCode.pin` never appear in `repr()` or in the default `to_dict()`.
   Exceptions name the command and status token, never a request or reply body.
 - **CLI.** `pydmp get-users` and `pydmp check-code` print codes and PINs as `****`, in text and in `--json`

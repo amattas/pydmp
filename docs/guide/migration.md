@@ -251,8 +251,9 @@ New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel
 3. **DEBUG wire logging redacts more.** `!P=`/`!U` request bodies are now replaced by the redaction marker, as
    the `!V2` key and the `*P=`, `*U`, `*ZZ`, `*ZI` and `*Zn` payloads already are. During `get_user_codes()`,
    `get_user_profiles()` and `check_code()`, for every secret-bearing command (`!V2`, `?P=`, `?U`) and for a
-   frame no request owns, only the command root and frame length are logged (`>>> ?P= [14 bytes,
-   sensitive]`). Anything that parsed pydmp's DEBUG output must stop relying on these payloads.
+   dropped frame no request owns, only the command root and frame length are logged (`>>> ?P= [14 bytes,
+   sensitive]`); the panel's unsolicited `+V` is logged in full, redacted. Anything that parsed pydmp's
+   DEBUG output must stop relying on these payloads.
 
 ### Deprecated in 2.0, removed in 3.0
 

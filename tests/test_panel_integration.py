@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPCommandRejectedError, DMPSessionExpiredError, DMPTimeoutError
+from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
@@ -147,10 +147,45 @@ async def _concurrent_refresh_no_empty_window(panel: DMPPanel, fake: FakePanel) 
     assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is old
 
 
+def _identity_reads(fake: FakePanel) -> int:
+    return sum(frame[6:-1] == b"? " for frame in fake.requests)
+
+
+async def _disconnect_clears_cache(panel: DMPPanel, fake: FakePanel) -> None:
+    # A cached code does not outlive its connection: after disconnect() the lookup needs the panel again.
+    assert await panel.check_code(TEST_USER.code) == TEST_USER
+    await panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    assert _user_scans(fake) == 1
+
+
+async def _reconnect_window_no_stale_seed(panel: DMPPanel, fake: FakePanel) -> None:
+    # After a drop, a read while the new connect() is still reading the identity neither answers from the old
+    # cache nor decodes rows with the old connection's seed inputs.
+    assert await panel.check_code(TEST_USER.code) == TEST_USER
+    fake.drop()
+    async with asyncio.timeout(5):
+        while panel.is_connected:  # noqa: ASYNC110 - the session's reader sees the drop
+            await asyncio.sleep(0.01)
+    fake.delay("? ", 0.2)
+    before = _identity_reads(fake)
+    reconnect = asyncio.create_task(panel.connect(fake.host, fake.scenario.account, fake.scenario.key))
+    async with asyncio.timeout(5):
+        while _identity_reads(fake) == before:  # noqa: ASYNC110 - the fake records on its own thread
+            await asyncio.sleep(0.01)
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    await reconnect
+    assert _user_scans(fake) == 1
+
+
 @pytest.mark.parametrize(
     "row",
     [
         pytest.param(_refresh_hit, id="refresh-hit"),
+        pytest.param(_disconnect_clears_cache, id="disconnect-clears-cache"),
+        pytest.param(_reconnect_window_no_stale_seed, id="reconnect-window-no-stale-seed"),
         pytest.param(_miss_no_refresh, id="miss-no-refresh"),
         pytest.param(_refresh_raises, id="refresh-raises"),
         pytest.param(_concurrent_refresh_no_empty_window, id="concurrent-refresh-no-empty-window"),

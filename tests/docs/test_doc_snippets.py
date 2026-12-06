@@ -106,6 +106,8 @@ def _fence_problems(source: str) -> list[str]:
         pytest.param("from pydmp import testing\ntesting.FakePanel()\n", None, id="pydmp-submodule-member"),
         pytest.param("import asyncio\nasyncio.run(main())\n", None, id="stdlib-module-call"),
         pytest.param("panel.join()\n", "calls .join(), not a public 2.0 member", id="builtin-inherited-method"),
+        pytest.param("from pydmp import DMPProtocol\n", "pydmp has no DMPProtocol", id="import-missing-name"),
+        pytest.param("from pydmp import AreaSync\n", "imports deprecated AreaSync", id="import-deprecated-name"),
     ],
 )
 def test_fence_check_flags(fence: str, problem: str | None) -> None:

@@ -1,11 +1,16 @@
 """Panel actions: door access ``!J``, keypad messages ``!M`` and the clock read ``?EM`` (docs/protocol.md)."""
 
+from typing import Final
+
+from ..exceptions import DMPInvalidParameterError
 from ..model.snapshot import PanelClock
 from ..session.session import Session
 from ..wire import registry
 from ..wire.pages.system import decode_em_header
 from ..wire.spec import CursorGroup
 from .core import _PanelCore
+
+_KEYPAD_TEXT: Final = registry.KEYPAD_MESSAGE.fields[-1]
 
 
 async def read_clock(session: Session) -> PanelClock:
@@ -60,8 +65,8 @@ class ActionsMixin(_PanelCore):
             text: Up to 16 printable ASCII characters, without ``^`` (the clear sentinel); ``""`` clears.
 
         Raises:
-            DMPInvalidParameterError: If the keypad is not 1-16 or the text is longer than 16 characters, holds
-                a control or non-ASCII character or ``^`` (nothing is sent).
+            DMPInvalidParameterError: If the keypad is not 1-16 or the text is not a ``str``, is longer than 16
+                characters, or holds a control or non-ASCII character or ``^`` (nothing is sent).
             DMPCommandNAKError: If the panel refuses the message.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPConnectionError: If not connected, or the connection fails.
@@ -70,6 +75,10 @@ class ActionsMixin(_PanelCore):
         if text == "":
             request = registry.KEYPAD_CLEAR.build(keypad=keypad)
         else:
+            try:  # the text first, so a bad one is reported as ``text``, not as its derived length ``LL``
+                _KEYPAD_TEXT.render(text)
+            except DMPInvalidParameterError as exc:
+                raise DMPInvalidParameterError(f"{registry.KEYPAD_MESSAGE.name}.{exc}") from exc
             request = registry.KEYPAD_MESSAGE.build(keypad=keypad, length=len(text), text=text)
         await self._require_session().expect_ack(request)
 

@@ -48,6 +48,4 @@ convention = "google"
 # baseline: PR 15
 "scripts/publish_versioned_docs.py" = ["D103", "FBT001", "T201", "TC003"]
 # baseline: PR 15
-"src/pydmp/__init__.py" = ["D205", "D209", "D403", "RUF022", "TRY004"]
-# baseline: PR 15
 "tests/docs/test_publish_versioned_docs.py" = ["ARG001", "ARG005"]

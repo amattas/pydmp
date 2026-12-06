@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
+import re
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
@@ -20,10 +22,15 @@ import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
 from pydmp.exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
+from pydmp.model.users import UserCode
 from pydmp.safety import hazardous
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
+from pydmp.testing import Scenario
+from pydmp.testing._pages import profile_page
+from pydmp.testing.frames import page
+from pydmp.testing.obfuscation import render_user_row
 from pydmp.wire import registry
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
@@ -189,3 +196,109 @@ def test_hazardous_gate(fake_panel: FakePanel, surface: str, *, allow: bool) -> 
         with pytest.raises(DMPHazardousDisabledError, match=r"^test_probe is hazardous"):
             _run(surface, fake_panel, allow=False)
         assert _probes(fake_panel) == 0
+
+
+_LOG_USER: Final = UserCode(
+    number=5,
+    code="1A2B3C",
+    pin="9E8D",
+    profiles=(1,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="LOG USER",
+)
+_USERS: Final = Scenario(users=(_LOG_USER,))
+_USER_ROW: Final = render_user_row(_LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key)
+_WIRE_SECRET: Final = _USER_ROW[4:22]  # the obfuscated code, PIN and profile bytes as the panel sends them
+_PROFILE_PAGE: Final = profile_page(Scenario(), "000") or ""
+_PROFILE_PAYLOAD: Final = _PROFILE_PAGE[len("*U001") : _PROFILE_PAGE.index("\x1e")]
+
+
+def _sensitive(direction: str, root: str) -> str:
+    """The record of a frame logged in a sensitive call: direction, root and length only."""
+    return rf"{direction} {re.escape(root)}\w* \[\d+ bytes, sensitive\]"
+
+
+async def _login_only(panel: DMPPanel, fake: FakePanel) -> None:
+    del panel, fake
+
+
+async def _user_codes(panel: DMPPanel, fake: FakePanel) -> list[UserCode]:
+    del fake
+    return await panel.get_user_codes()
+
+
+async def _malformed_user_row(panel: DMPPanel, fake: FakePanel) -> list[UserCode]:
+    fake.script("?P=0000", page("P=", ["0005G" + _USER_ROW[5:]], "----"))
+    users = await panel.get_user_codes()
+    assert users == []
+    return users
+
+
+async def _profiles(panel: DMPPanel, fake: FakePanel) -> object:
+    del fake
+    return await panel.get_user_profiles()
+
+
+async def _check_code(panel: DMPPanel, fake: FakePanel) -> UserCode | None:
+    user = await panel.check_code(_LOG_USER.code)
+    assert user is not None
+    assert user.number == _LOG_USER.number
+    assert not [frame for frame in fake.requests if _LOG_USER.code.encode() in frame]
+    return user
+
+
+@dataclasses.dataclass(frozen=True)
+class _LogCase:
+    scenario: Scenario
+    action: Callable[[DMPPanel, FakePanel], Coroutine[object, object, object]]
+    secrets: tuple[str, ...]
+    required: tuple[str, ...] = ()
+
+
+_LOG_CASES: Final = {
+    # Login !V2: the remote key.
+    "v2-key": _LogCase(Scenario(key="S3CRETK1"), _login_only, ("S3CRETK1",)),
+    # ?P=<NNNN> user codes: inside get_user_codes() the request and its rows are logged as root and length.
+    "p-eq-rows": _LogCase(
+        _USERS,
+        _user_codes,
+        (_WIRE_SECRET, _LOG_USER.code, _LOG_USER.pin),
+        (_sensitive(">>>", "?P="), _sensitive("<<<", "*P=")),
+    ),
+    # ?P=<NNNN>: a malformed row is skipped and counted; its hex reaches no record.
+    "p-eq-malformed": _LogCase(
+        Scenario(users=()),
+        _malformed_user_row,
+        (_USER_ROW[5:22],),
+        (r"\*P= scan skipped 1 malformed rows",),
+    ),
+    # ?U<NNN> profiles: the rows are logged as root and length.
+    "u-rows": _LogCase(Scenario(), _profiles, (_PROFILE_PAYLOAD,), (_sensitive(">>>", "?U"), _sensitive("<<<", "*U"))),
+    # Session: no command carries a user code on a !V2 session, so check_code compares locally.
+    "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
+}
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize("row", list(_LOG_CASES))
+async def test_wire_logging_redacts_secrets(
+    make_fake_panel: Callable[..., FakePanel], caplog: pytest.LogCaptureFixture, row: str
+) -> None:
+    case = _LOG_CASES[row]
+    fake = make_fake_panel(case.scenario)
+    panel = DMPPanel(port=fake.port, timeout=2.0)
+    with caplog.at_level(logging.DEBUG, logger="pydmp"):
+        await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+        try:
+            result = await case.action(panel, fake)
+        finally:
+            await panel.disconnect()
+    # caplog.text carries every record with its formatted traceback; repr(result) is what a caller would log.
+    shown = caplog.text + repr(result)
+    assert [secret for secret in case.secrets if secret in shown] == []
+    assert any(record.getMessage().startswith(">>> ") for record in caplog.records)
+    assert [pattern for pattern in case.required if not re.search(pattern, caplog.text)] == []

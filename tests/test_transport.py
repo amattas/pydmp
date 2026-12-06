@@ -209,26 +209,27 @@ P_REPLY = b"\x02@     1" + P_BODY.encode() + b"\r\x00"
 @pytest.mark.parametrize(
     ("pieces", "script", "secret", "marker"),
     [
-        pytest.param(None, (), "ABCD1234", "!V2<redacted>", id="login key"),
+        # Secret-bearing commands (and frames no request owns) log direction, root and length only.
+        pytest.param(None, (), "ABCD1234", ">>> !V2 [", id="login key"),
         pytest.param(
             None,
             ("!H", "*H", P_BODY),
             "1A2B3C4D5E6F",
-            "*P=<redacted>",
+            "<<< dropped *P= [",
             id="frame dropped after the reply",
         ),
         pytest.param(
             [P_REPLY[:20], P_REPLY[20:]],
             (),
             "1A2B3C4D5E6F",
-            "*P=<redacted>",
+            "<<< *P= [",
             id="split inside the code",
         ),
         pytest.param(
             [P_REPLY[:9], P_REPLY[9:]],
             (),
             "1A2B3C4D5E6F",
-            "*P=<redacted>",
+            "<<< *P= [",
             id="split inside the marker",
         ),
     ],

@@ -7,13 +7,16 @@ A test-only hazardous spec, ``test_probe``, sends the harmless System status que
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import pytest
 
 from pydmp import DMPPanel, DMPPanelSync
-from pydmp.exceptions import DMPHazardousDisabledError
+from pydmp.exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.safety import hazardous
+from pydmp.session.session import Session
+from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
 from pydmp.wire import registry
 from pydmp.wire.replies import Data
@@ -74,9 +77,48 @@ def _via_sync(fake: FakePanel, *, allow: bool) -> str:
         return cast("_ProbedSync", panel).probe().root
 
 
+async def _via_session(fake: FakePanel, *, allow: bool) -> str:
+    # A forgotten decorator: the request reaches Session.request with no @hazardous method around it.
+    session = Session(account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow)
+    await session.open(fake.host, fake.port, timeout=2.0)
+    try:
+        await session.login(fake.scenario.key)
+        reply = await session.request(SPEC.build())
+        assert isinstance(reply, Data)
+        return reply.root
+    finally:
+        await session.close()
+
+
 _SURFACES: Final[dict[str, Callable[..., str | Coroutine[object, object, str]]]] = {
     "async": _via_async,
     "sync": _via_sync,
+    "session": _via_session,
+}
+
+
+async def _unregistered_spec(fake: FakePanel) -> None:
+    # A value-equal copy of a registry spec is still not a registry spec: membership is by identity.
+    copy = dataclasses.replace(registry.SYSTEM_STATUS)
+    assert copy == registry.SYSTEM_STATUS
+    session = Session(account=fake.scenario.account, pacer=IntervalPacer(0))
+    await session.open(fake.host, fake.port, timeout=2.0)
+    try:
+        with pytest.raises(DMPInvalidParameterError, match="system_status"):
+            await session.request(copy.build())
+    finally:
+        await session.close()
+
+
+async def _mis_tiered_spec(fake: FakePanel) -> None:
+    del fake
+    with pytest.raises(TypeError, match="system_status"):
+        hazardous(registry.SYSTEM_STATUS)
+
+
+_REFUSALS: Final[dict[str, Callable[[FakePanel], Coroutine[object, object, None]]]] = {
+    "session-unregistered-spec": _unregistered_spec,
+    "mis-tiered-spec-rejected-at-decoration": _mis_tiered_spec,
 }
 
 
@@ -91,7 +133,7 @@ _GATE_ROWS: Final = [
         for surface in _SURFACES
         for allow in (False, True)
     ),
-    pytest.param("mis-tiered-spec-rejected-at-decoration", False, id="mis-tiered-spec-rejected-at-decoration"),
+    *(pytest.param(row, False, id=row) for row in _REFUSALS),
 ]
 
 
@@ -99,9 +141,9 @@ _GATE_ROWS: Final = [
 @pytest.mark.parametrize(("surface", "allow"), _GATE_ROWS)
 def test_hazardous_gate(fake_panel: FakePanel, surface: str, *, allow: bool) -> None:
     # D3: a hazardous command needs the explicit opt-in on every surface; refused means nothing was sent.
-    if surface == "mis-tiered-spec-rejected-at-decoration":
-        with pytest.raises(TypeError, match="system_status"):
-            hazardous(registry.SYSTEM_STATUS)
+    if surface in _REFUSALS:
+        asyncio.run(_REFUSALS[surface](fake_panel))
+        assert fake_panel.requests == ()
         return
     if allow:
         assert _run(surface, fake_panel, allow=True) == "WS"

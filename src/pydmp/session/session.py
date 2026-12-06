@@ -88,6 +88,7 @@ class Session:
         account: str,
         pacer: Pacer | None = None,
         connection_factory: ConnectionFactory | None = None,
+        allow_hazardous: bool = False,
     ) -> None:
         """Create a closed session.
 
@@ -95,11 +96,14 @@ class Session:
             account: Panel account, 1-5 digits.
             pacer: Send pacing; default the transport's 0.3 s interval.
             connection_factory: Opens the stream; default ``asyncio.open_connection``.
+            allow_hazardous: Send ``Tier.HAZARDOUS`` requests (docs/guide/safety.md); fixed for the session's
+                lifetime.
 
         Raises:
             DMPInvalidParameterError: If the account is not 1-5 digits.
         """
         self._account = account_field(account)
+        self._allow_hazardous = allow_hazardous
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
@@ -112,6 +116,11 @@ class Session:
     def is_connected(self) -> bool:
         """Whether the connection is open."""
         return self._transport is not None and self._transport.is_connected
+
+    @property
+    def allow_hazardous(self) -> bool:
+        """Whether ``Tier.HAZARDOUS`` requests may be sent (the constructor's ``allow_hazardous``; read-only)."""
+        return self._allow_hazardous
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
         """Open the connection.

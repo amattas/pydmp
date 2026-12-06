@@ -69,6 +69,7 @@ PAIRS = [
             "cursor": "an asyncio.Lock context manager cannot span sync calls",
             "wait_closed": "loop-bound: it resolves on the session loop; a sync caller cannot await it",
             "__init__": "1.x constructor binds host, key and port",
+            "allow_hazardous": "the sync transport's session keeps the safe default (no hazardous command in 2.0)",
         },
     ),
     ParityCase(

@@ -25,6 +25,7 @@ from ..exceptions import (
     DMPSessionExpiredError,
     DMPTimeoutError,
 )
+from ..safety import refuse_unless_allowed
 from ..wire import registry
 from ..wire.codes import NakCode
 from ..wire.framing import account_field, encode_request
@@ -249,6 +250,8 @@ class Session:
 
         Raises:
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPHazardousDisabledError: If the spec is ``Tier.HAZARDOUS`` and the session was built without
+                ``allow_hazardous`` (nothing is sent).
             RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
                 nothing is sent).
             DMPSessionExpiredError: If the panel answers ``+V``, or already ended the session (then nothing
@@ -260,6 +263,7 @@ class Session:
         """
         registry.require_registered(request)
         spec = request.spec
+        refuse_unless_allowed(spec, allowed=self._allow_hazardous)
         if spec.cursor is not None and self._cursor_owners[spec.cursor] is not asyncio.current_task():
             raise RuntimeError(f"{spec.name}: send it inside session.cursor({spec.cursor.name})")
         async with self._wire:

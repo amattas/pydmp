@@ -52,7 +52,9 @@ class _ProbedSync(Protocol):
 @pytest.fixture
 def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Register ``SPEC`` and attach ``probe`` to ``DMPPanel`` and ``DMPPanelSync`` for one test."""
+    # Always registered, so the "off" rows prove the tier gate refuses, not the registry-membership check.
     monkeypatch.setattr(registry, "ALL_SPECS", (*registry.ALL_SPECS, SPEC))
+    monkeypatch.setattr(registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(SPEC)})
     member = hazardous(SPEC)(_probe)
     monkeypatch.setattr(DMPPanel, "probe", member, raising=False)
     monkeypatch.setattr(DMPPanelSync, "probe", _sync(member), raising=False)

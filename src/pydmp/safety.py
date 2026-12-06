@@ -53,14 +53,27 @@ def hazardous[S: HazardGate, **P, R](spec: CommandSpec) -> Callable[[Method[S, P
     def decorate(fn: Method[S, P, R]) -> Method[S, P, R]:
         @functools.wraps(fn)
         async def gated(self: S, /, *args: P.args, **kwargs: P.kwargs) -> R:
-            if not self.allow_hazardous:
-                raise DMPHazardousDisabledError(spec.name)
+            refuse_unless_allowed(spec, allowed=self.allow_hazardous)
             return await fn(self, *args, **kwargs)
 
         gated.__dict__.update({TIER_MARK: Tier.HAZARDOUS, SPEC_MARK: spec})
         return gated
 
     return decorate
+
+
+def refuse_unless_allowed(spec: CommandSpec, *, allowed: bool) -> None:
+    """Check that a request built from ``spec`` may be sent (the one hazardous-refusal raise site).
+
+    Args:
+        spec: The spec about to be sent.
+        allowed: The caller's ``allow_hazardous``.
+
+    Raises:
+        DMPHazardousDisabledError: If ``spec`` is ``Tier.HAZARDOUS`` and ``allowed`` is false.
+    """
+    if spec.tier is Tier.HAZARDOUS and not allowed:
+        raise DMPHazardousDisabledError(spec.name)
 
 
 def _unwrap(member: object) -> object:

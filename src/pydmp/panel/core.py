@@ -132,7 +132,7 @@ class _PanelCore:
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session = Session(account=account)
+        session = Session(account=account, allow_hazardous=self._allow_hazardous)
         key8 = registry.LOGIN.build(key=remote_key).body[len("!V2") :]
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._last_snapshot = None

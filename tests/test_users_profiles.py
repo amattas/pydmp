@@ -234,6 +234,14 @@ _profile = functools.partial(replace, _PROFILE)
             ),
             id="masks-1-2-5-32",
         ),
+        # "Profile 000 is always listed, as an all-zero row" [F]. The reference names only "--" as "no schedule",
+        # so its eight "00" schedule cells are kept as schedule 0.
+        pytest.param(
+            "000" + "0" * 61,
+            213,
+            _profile(arm_disarm_areas=(), schedules=(0,) * 8, inactive_audit_days=0, private_doors=()),
+            id="profile-000-all-zero",
+        ),
     ],
 )
 def test_decode_profile_row(row: str, level: int, expected: UserProfile) -> None:

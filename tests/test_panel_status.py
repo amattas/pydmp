@@ -15,6 +15,7 @@ import pytest
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
 from pydmp.sync._adapter import _sync
@@ -122,6 +123,40 @@ async def _has_test_user(panel: DMPPanel, fake: FakePanel | None) -> None:
 _SKIP_PAGE = (
     "*P=" + render_user_row(TEST_USER, level=213, account=1, key="ABCD1234") + "\x1e0005" + "Z" * 49 + "\x1e----"
 )
+
+
+# Programming pages, v213 fixed parts (docs/protocol.md "Programming pages"): ?ZL 98, ?Za 28, ?Zi 14, ?ZF 52.
+def _zl_row(number: int, kind: str) -> str:
+    return f"{number:03d}{kind}01" + "-" * 91 + f"ZONE {number}"
+
+
+def _za_row(number: int) -> str:
+    return f"{number:02d}" + "12345NBY000NNAN000060Y001N" + f"AREA {number}"
+
+
+def _zi_row(number: int) -> str:
+    return f"{number:03d}" + "--------" + "-NN" + f"OUT {number}"
+
+
+def _zf_row(number: int) -> str:
+    return f"{number:02d}" + "-" * 50 + f"DEVICE {number}"
+
+
+def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Read:
+    """A read that calls ``panel.<method>()`` and expects these record numbers and skipped count."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        scan = await getattr(panel, method)()
+        assert ([record.number for record in scan.records], scan.skipped) == (list(numbers), skipped)
+
+    return read
+
+
+async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """Zone 6's row has an unknown type code: skipped, absent, and its handle keeps no type."""
+    await _programming("get_zone_programming", (1, 2, 3, 4), skipped=1)(panel, fake)
+    assert [panel.zone(n).zone_type for n in (1, 4, 6)] == [ZoneType.NIGHT, ZoneType.FIRE, None]
 
 
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
@@ -444,6 +479,43 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "zones-programming (?Zl<NNN>: 2 rows a page, ?Zl<last+1>; a malformed row is counted, not returned)",
+            ScanCase(
+                Scenario(
+                    programming={
+                        "ZL": (*(_zl_row(n, "NT") for n in (1, 2, 3)), _zl_row(4, "FI"), _zl_row(6, "ZZ")),
+                    }
+                ),
+                read=_zone_types,
+                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007")},
+                warning="*Zl scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "areas-programming (?Za<NN>: 6 rows a page, ?Za<last+1>)",
+            ScanCase(
+                Scenario(programming={"Za": tuple(_za_row(n) for n in range(1, 8))}),
+                read=_programming("get_area_programming", tuple(range(1, 8))),
+                sent={"?Za": ("?Za01", "?Za07", "?Za08")},
+            ),
+        ),
+        _scan(
+            "outputs-programming (?Zi<NNN>: re-send the last output; its row repeats and is dropped)",
+            ScanCase(
+                Scenario(programming={"Zi": tuple(_zi_row(n) for n in range(1, 6))}),
+                read=_programming("get_output_programming", tuple(range(1, 6))),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+            ),
+        ),
+        _scan(
+            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>)",
+            ScanCase(
+                Scenario(programming={"ZF": tuple(_zf_row(n) for n in range(1, 6))}),
+                read=_programming("get_device_programming", tuple(range(1, 6))),
+                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF06")},
+            ),
+        ),
+        _scan(
             "users-bench-test-user (bench item 5: the dedicated test user decodes to its programmed code and PIN)",
             ScanCase(Scenario(), read=_has_test_user),
             pytest.mark.bench,
@@ -584,6 +656,10 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "door_access": (1,),
     "keypad_message": (1, "HI"),
     "get_clock": (),
+    "get_zone_programming": (),
+    "get_area_programming": (),
+    "get_output_programming": (),
+    "get_device_programming": (),
     "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
 }
 _LOCAL_METHODS = frozenset(

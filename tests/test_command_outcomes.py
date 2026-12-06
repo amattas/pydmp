@@ -24,6 +24,7 @@ from pydmp.exceptions import (
     DMPSessionExpiredError,
     DMPZoneError,
 )
+from pydmp.model.programming import ZoneType
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
 from pydmp.wire.codes import NakCode
@@ -111,6 +112,15 @@ def _users(panel: DMPPanel) -> Awaitable[object]:
 
 def _profiles(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_user_profiles()
+
+
+# ?ZL<NNN> v213: number(3) type(2) area(2), then the rest of the 98-character fixed part, the name and 0x1E.
+_ZL_005 = "*ZL005NT01" + "-" * 91 + "FRONT\x1e"
+
+
+async def _zone_programming_5(panel: DMPPanel) -> object:
+    scan = await panel.get_zone_programming(zone=5)
+    return [(zone.number, zone.zone_type, zone.name) for zone in scan.records], scan.skipped
 
 
 def _door_1(panel: DMPPanel) -> Awaitable[object]:
@@ -201,6 +211,18 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         # User codes and profiles: a rejected page raises (no partial list); a foreign root is a desync.
         pytest.param(_profiles, ("?U000", "--"), DMPCommandRejectedError, {}, None, id="?U -> -- (get_user_profiles)"),
         pytest.param(_users, ("?P=0000", "*U----"), DMPInvalidResponseError, {}, None, id="?P= -> foreign *U"),
+        # Programming pages: ?ZL<NNN> reads one zone; a rejected page raises.
+        pytest.param(
+            _zone_programming_5,
+            ("?ZL005", _ZL_005),
+            ([(5, ZoneType.NIGHT, "FRONT")], 0),
+            {},
+            None,
+            id="zone-programming-ZL005 (?ZL<NNN>)",
+        ),
+        pytest.param(
+            _zone_programming_5, ("?ZL005", "--"), DMPCommandRejectedError, {}, None, id="?ZL -> -- (?ZL<NNN>)"
+        ),
         # Door access !J<NN>: answered by the fake (8 devices): +J for door 1, -JA for door 9.
         pytest.param(_door_1, None, None, {}, ("!J01",), id="door-access-J (Door access !J<NN>)"),
         pytest.param(

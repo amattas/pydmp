@@ -4,7 +4,8 @@ Every value is validated when it is built, so a scenario can only describe what 
 report (docs/protocol.md).
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from typing import Final
 
@@ -210,7 +211,11 @@ DEFAULT_ZONES: Final = (
     FakeZone(2, "BACK DOOR", area=1),
     FakeZone(3, "HALL MOTION", area=2),
 )
-DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
+DEFAULT_OUTPUTS: Final = (
+    FakeOutput("001", "SIREN"),
+    FakeOutput("002", "STROBE"),
+    FakeOutput("D01", "STRIKE"),
+)
 TEST_USER: Final = UserCode(
     number=1,
     code="1234",
@@ -241,7 +246,9 @@ DEFAULT_PROFILES: Final = (
 
 
 DEFAULT_CLOCK: Final = PanelClock(
-    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)), weekday=6, offset_code=5
+    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)),
+    weekday=6,
+    offset_code=5,
 )
 """The ``?EM`` clock: Friday 2026-12-04 14:30:05 (weekday 6, Sunday = 1), hour-offset code 05."""
 
@@ -303,6 +310,9 @@ class Scenario:
         clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged.
         device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
             others ``-JA`` (Door access ``!J<NN>``).
+        programming: Raw programming-page rows (without ``0x1E``) in panel order, by page: ``"ZL"`` zones
+            (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices. Served as given, so a row may
+            be malformed on purpose; only its leading number is read.
 
     Raises:
         ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.
@@ -327,6 +337,7 @@ class Scenario:
     profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
     clock: PanelClock = DEFAULT_CLOCK
     device_count: int = 8
+    programming: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         """Validate the scenario."""

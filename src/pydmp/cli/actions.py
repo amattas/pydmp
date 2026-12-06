@@ -57,9 +57,11 @@ async def set_clock(panel: DMPPanel, out: Reporter, *, when: datetime | None, of
     shown = f"{when:{_ISO_SECONDS}}"
     out.progress(f"Setting the panel clock to {shown}")
     await panel.set_clock(when, offset_code=offset_code)
+    # Report what was sent: the panel always answers +D, and a zz other than its own shifts the time it writes.
+    code = "" if offset_code is None else f" with offset code {offset_code}"
     out.done(
-        f"Panel clock set to {shown}; the panel always answers +D, so check get-clock",
-        {"action": "set-clock", "time": shown},
+        f"Sent !D for {shown}{code}; the panel always answers +D, so check get-clock",
+        {"action": "set-clock", "time": shown, "offset_code": offset_code},
     )
 
 

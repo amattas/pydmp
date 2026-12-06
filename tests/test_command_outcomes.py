@@ -112,6 +112,22 @@ def _profiles(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_user_profiles()
 
 
+def _door_1(panel: DMPPanel) -> Awaitable[object]:
+    return panel.door_access(1)
+
+
+def _door_9(panel: DMPPanel) -> Awaitable[object]:
+    return panel.door_access(9)
+
+
+def _keypad_hello(panel: DMPPanel) -> Awaitable[object]:
+    return panel.keypad_message(1, "Hello")
+
+
+def _keypad_clear(panel: DMPPanel) -> Awaitable[object]:
+    return panel.keypad_message(2, "")
+
+
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
 
 
@@ -169,6 +185,23 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         # User codes and profiles: a rejected page raises (no partial list); a foreign root is a desync.
         pytest.param(_profiles, ("?U000", "--"), DMPCommandRejectedError, {}, None, id="?U -> -- (get_user_profiles)"),
         pytest.param(_users, ("?P=0000", "*U----"), DMPInvalidResponseError, {}, None, id="?P= -> foreign *U"),
+        # Door access !J<NN>: answered by the fake (8 devices): +J for door 1, -JA for door 9.
+        pytest.param(_door_1, None, None, {}, ("!J01",), id="door-access-J (Door access !J<NN>)"),
+        pytest.param(
+            _door_9,
+            None,
+            DMPCommandNAKError,
+            {"code": NakCode.JA, "text": "Unable to send door access.", "command": "door_access"},
+            ("!J09",),
+            id="door-access-JA (Door access !J<NN>: above the device count)",
+        ),
+        # Keypad message !M<NN><LL><text>: LL is the unpadded length, the text upper-case padded to 16.
+        pytest.param(
+            _keypad_hello, None, None, {}, ("!M0105HELLO" + " " * 11,), id="keypad-message-M (Keypad message)"
+        ),
+        pytest.param(
+            _keypad_clear, None, None, {}, ("!M0201^" + " " * 15,), id="keypad-clear (Keypad message: ^ clears)"
+        ),
         pytest.param(
             _silence_and_door,
             None,

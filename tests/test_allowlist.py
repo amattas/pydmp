@@ -1,17 +1,21 @@
 """The command allow-list: field validators and registry integrity (docs/protocol.md "Do not send")."""
 
+import asyncio
 import dataclasses
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from string import Formatter
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pydmp import DMPPanel
 from pydmp.exceptions import DMPInvalidParameterError
+from pydmp.testing import FakePanel
 from pydmp.wire import fields, registry
 from pydmp.wire.fields import Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
+from tests.fakes import CONNECT_FRAMES
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
 # programming pages ("Programming pages"): no spec template may start with any of these, at any tier.
@@ -89,6 +93,29 @@ def _build(spec_name: str, **values: object) -> Callable[[], object]:
     return lambda: getattr(registry, spec_name).build(**values)
 
 
+async def _connected(fake: FakePanel, call: Callable[[DMPPanel], Awaitable[object]]) -> object:
+    panel = DMPPanel(port=fake.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+    try:
+        return await call(panel)
+    finally:
+        await panel.disconnect()
+
+
+def _on_panel(call: Callable[[DMPPanel], Awaitable[object]]) -> Callable[[], object]:
+    """Run ``call`` on a panel (hazardous allowed) logged in to a fresh fake; only the logout may follow the login."""
+
+    def attempt() -> object:
+        with FakePanel() as fake:
+            try:
+                return asyncio.run(_connected(fake, call))
+            finally:
+                assert fake.requests[CONNECT_FRAMES:] == (b"@    1!V0\r",)
+                assert fake.take_violations() == ()
+
+    return attempt
+
+
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 
 
@@ -156,8 +183,23 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         pytest.param(
             _build("KEYPAD_MESSAGE", keypad=0, length=2, text="HI"), DMPInvalidParameterError, None, id="keypad-00"
         ),
+        # Panel path, nothing sent: a CR in keypad text would end the frame (Framing > Request); "^" is the
+        # keypad clear sentinel (Keypad message).
+        pytest.param(
+            _on_panel(lambda panel: panel.keypad_message(1, "HELLO\rX")),
+            DMPInvalidParameterError,
+            "HELLO",
+            id="keypad-text-CR (Framing > Request)",
+        ),
+        pytest.param(
+            _on_panel(lambda panel: panel.keypad_message(1, "HELLO^")),
+            DMPInvalidParameterError,
+            "HELLO",
+            id="keypad-text-caret (Keypad message: clear sentinel)",
+        ),
     ],
 )
+@pytest.mark.usefixtures("rate_limit_off")
 def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
     with pytest.raises(raises) as exc_info:
         attempt()

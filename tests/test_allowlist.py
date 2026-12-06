@@ -108,9 +108,10 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         ),
         # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
         pytest.param(lambda: Request(registry.LOGOUT, (), object()), TypeError, None, id="request-direct-construction"),
+        # ``body`` is init=False: replace() rejects it with ValueError before Python 3.14 and TypeError since.
         pytest.param(
             lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
-            ValueError,
+            (ValueError, TypeError),
             None,
             id="request-replace-body",
         ),
@@ -122,7 +123,9 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
         ),
     ],
 )
-def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
+def test_allowlist_rejects(
+    attempt: Callable[[], object], raises: type[Exception] | tuple[type[Exception], ...], probe: str | None
+) -> None:
     with pytest.raises(raises) as exc_info:
         attempt()
     if raises is TypeError:

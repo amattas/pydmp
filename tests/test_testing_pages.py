@@ -195,8 +195,8 @@ THIRTEEN_OUTPUTS = Scenario(
                 b"001C0000000C0000000000FFFF0F00----------------000000000000000000MASTER\x1e----",
                 b"*U----",
             ],
-            0,
-            id="?P= / ?U: obfuscated user row, ---- fill on every reply, profile above 100 -> empty page",
+            1,
+            id="?P= / ?U: obfuscated user row, ---- fill on every reply, ?U above 100 is a violation",
         ),
     ],
 )

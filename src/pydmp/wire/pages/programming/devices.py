@@ -1,8 +1,43 @@
-"""``?ZF`` device programming rows (docs/protocol.md "Programming pages ``?Z…``")."""
+"""``?ZF`` device programming rows (docs/protocol.md "Programming pages ``?Z…``").
+
+Fixed width 50 (firmware < 202), 51, then 52 (211 and later): :data:`DEVICE_LAYOUTS`.
+"""
 
 from typing import Final
 
-from ...layouts import LayoutTable
+from ...layouts import LayoutTable, fixed_layout
 
-DEVICE_LAYOUTS: Final = LayoutTable(name="devices", entries=(), build=dict[str, str])
-"""``?ZF`` row layouts by firmware level."""
+_STOP: Final = 600
+_BASE: Final = (
+    ("number", 2),
+    ("type", 1),
+    ("fire_exit", 1),
+    ("public_dr", 1),
+    ("acc_areas", 8),
+    ("egr_areas", 8),
+    ("strk_time", 3),
+    ("output_grp", 1),
+    ("override", 1),
+    ("auto_force", 1),
+    ("disp_areas", 8),
+    ("strike_dly", 1),
+    ("door_rts", 1),
+    ("door_force", 1),
+    ("prg_734", 1),
+    ("_39", 1),
+    ("serial_num", 8),
+    ("supv_time", 1),
+    ("comm_type", 1),
+)
+_V202: Final = (*_BASE, ("private_dr", 1))
+
+DEVICE_LAYOUTS: Final = LayoutTable(
+    name="devices",
+    entries=(
+        (range(1, 202), fixed_layout("devices_v1", *_BASE)),
+        (range(202, 211), fixed_layout("devices_v202", *_V202)),
+        (range(211, _STOP), fixed_layout("devices_v211", *_V202, ("freq1100t", 1))),
+    ),
+    build=dict[str, str],
+)
+"""``?ZF`` row layouts by firmware level (levels 600 and above use the newest)."""

@@ -58,6 +58,28 @@ class RowLayout:
     named: bool = False
 
 
+def fixed_layout(name: str, *fields: tuple[str, int], named: bool = True) -> RowLayout:
+    """Build a layout from consecutive ``(field name, width)`` pairs; offsets accumulate from 0.
+
+    A field whose name starts with ``_`` is a spacer: it takes its width but is not returned.
+
+    Args:
+        name: The layout's identifier.
+        *fields: The fields in row order.
+        named: The fixed part is followed by a ``0x1E``-terminated name.
+
+    Returns:
+        The layout; its length is the sum of the widths.
+    """
+    specs: list[FieldSpec] = []
+    start = 0
+    for field_name, width in fields:
+        if not field_name.startswith("_"):
+            specs.append(FieldSpec(name=field_name, start=start, width=width))
+        start += width
+    return RowLayout(name=name, length=start, fields=tuple(specs), named=named)
+
+
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:
     """Slice ``text`` into the layout's fields.
 

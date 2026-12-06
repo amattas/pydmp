@@ -36,8 +36,4 @@ convention = "google"
 
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
-# rewrites or deletes the file; new files get no entry.
-# baseline: PR 7
-"tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
-# baseline: PR 8
-"tests/test_panel_status.py" = ["RET501"]
+# rewrites or deletes the file; new files get no entry. Every entry has been deleted.

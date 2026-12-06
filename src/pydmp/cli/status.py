@@ -23,7 +23,6 @@ def _flag(value: bool) -> str:  # noqa: FBT001 - a table cell for one boolean
 @panel_command("get-areas", progress="Connecting to panel")
 async def get_areas(panel: DMPPanel, out: Reporter) -> None:
     """List areas, their state and alarm/late flags."""
-    await panel.refresh()
     areas = await panel.get_areas()
     table = listing("Areas", "State", "Alarm", "Late")
     for area in areas:
@@ -42,7 +41,6 @@ async def get_areas(panel: DMPPanel, out: Reporter) -> None:
 @panel_command("get-zones", progress="Connecting to panel")
 async def get_zones(panel: DMPPanel, out: Reporter) -> None:
     """List zones and their state."""
-    await panel.refresh()
     zones = await panel.get_zones()
     table = listing("Zones", "Code", "State", "Bypassed", "Fault")
     for zone in zones:

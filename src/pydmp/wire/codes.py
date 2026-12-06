@@ -11,6 +11,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+__all__ = ["AckCode", "AuthFailure", "NakCode"]
+
 
 class AckCode(StrEnum):
     """``+`` tokens answering an allow-listed command."""
@@ -93,6 +95,17 @@ class NakCode(StrEnum):
         """The human-readable reason for this refusal."""
         return _NAK_TEXT.get(self, _RIGHTS_TEXT if self in _RIGHTS_FAILURES else _GENERIC_TEXT)
 
+    def text_for(self, command: str) -> str:
+        """The reason for this refusal of ``command``, where Remote Link words it per command.
+
+        Args:
+            command: Registry name of the refused command.
+
+        Returns:
+            The per-command text (``-Q`` to ``silence_alarm``: "Unable to silence alarm."), else :attr:`text`.
+        """
+        return _NAK_TEXT_BY_COMMAND.get((command, self), self.text)
+
 
 class AuthFailure(StrEnum):
     """Login (``!V2``) refusals."""
@@ -102,7 +115,7 @@ class AuthFailure(StrEnum):
     NOT_ALLOWED = "VA"
     """The listener does not allow login (the session is reset)."""
     BUSY = "VB"
-    """Busy, or a session is already logged in."""
+    """Busy, or a session is already logged in (double login **[bench]**, docs/protocol.md open item 2)."""
     ACCOUNT_MISMATCH = "VU"
     """Wrong account information."""
 
@@ -111,6 +124,11 @@ class AuthFailure(StrEnum):
         """Remote Link's text for this refusal (docs/protocol.md "Status tokens")."""
         return _AUTH_TEXT[self]
 
+
+ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
+"""Arm refusals that list faulted zones: ``-CS`` + rows ("Arm !C"); ``-CL`` is listed with a bad-zone list
+only in Remote Link's error texts ("Status tokens"), and its row layout is assumed to match ``-CS``
+(unconfirmed)."""
 
 _GENERIC_TEXT: Final = "Refused by panel."
 _RIGHTS_TEXT: Final = "Not permitted for this session."
@@ -128,7 +146,8 @@ _RIGHTS_FAILURES: Final = frozenset(
         NakCode.VV,
     }
 )
-"""Rights-failure tokens (docs/protocol.md "Session"): they cannot occur on a ``!V2`` session."""
+"""The rights failures docs/protocol.md "Session" lists, plus ``-EV`` (meaning not established) and ``-VV``
+(checksum-mode re-auth failure, "Not for general use"); none can occur on a ``!V2`` session pydmp opens."""
 _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
     {
         NakCode.CA: "Unable to arm. Invalid area selection.",
@@ -145,6 +164,10 @@ _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
         NakCode.MB: "No room in panel for message.",
     }
 )
+_NAK_TEXT_BY_COMMAND: Final[Mapping[tuple[str, NakCode], str]] = MappingProxyType(
+    {("silence_alarm", NakCode.Q): "Unable to silence alarm."}
+)
+"""docs/protocol.md "Status tokens": ``-Q`` reads "Unable to silence alarm." when it refuses ``!Q000O``."""
 
 _AUTH_TEXT: Final[Mapping[AuthFailure, str]] = MappingProxyType(
     {
@@ -175,12 +198,12 @@ NOT_MODELLED: Final[Mapping[str, str]] = MappingProxyType(
         "+S-": _OUTSIDE,
         "+T0": "answers !T0 (checksum mode), which is never sent",
         "+RU": "answers !RU, which is on the Do not send list",
-        "+VC": "answers an alternate login, which is never sent",
+        "+VC": "meaning not established; not sent by any allow-listed command",
         "+BC": "answers !BC (alarm cancel), not on the allow-list",
         "+BV": "answers !BV (alarm verify), not on the allow-list",
         "+Ec": "answers an !E selector outside the allow-list",
         "+Ed": "answers an !E selector outside the allow-list",
-        "+E213": "answers an !E selector outside the allow-list",
+        "+E213": "built inline by the firmware; meaning not established",
         "+EM": "?EM (get time) is not decoded yet",
         "+EI": "?EI (event history) is not decoded yet",
     }

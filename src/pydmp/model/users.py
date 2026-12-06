@@ -81,8 +81,10 @@ class UserProfile:
 
     Attributes:
         number: The profile number, 0-100.
-        arm_disarm_areas: The areas the profile may arm and disarm, ascending.
-        access_areas: The areas the profile has access to, ascending.
+        arm_disarm_areas: The areas the profile may arm and disarm, ascending (bit-to-area mapping
+            unconfirmed, docs/protocol.md open item 5 **[bench]**).
+        access_areas: The areas the profile has access to, ascending (bit-to-area mapping unconfirmed,
+            docs/protocol.md open item 5 **[bench]**).
         output_group: The output group number.
         menu_options: The four menu-option masks.
         schedules: The assigned schedule numbers in slot order; empty slots (``--``) are dropped.

@@ -216,6 +216,7 @@ class SddpListener:
         self._transport: asyncio.DatagramTransport | None = None
         self._task: asyncio.Task[None] | None = None
         self._overflowed = False
+        self._warned_full = False
 
     @property
     def address(self) -> tuple[str, int]:
@@ -318,6 +319,9 @@ class SddpListener:
         change = self._table.observe(panel)
         if change is not None:
             self._publish(change)
+        elif self._table.ignored == 1 and not self._warned_full:
+            self._warned_full = True
+            _LOGGER.warning("SDDP panel table full (%d): ignoring announcements of new MACs", MAX_PANELS)
 
     def _publish(self, change: DiscoveryChange | None) -> None:
         if change is not None:

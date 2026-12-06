@@ -115,11 +115,17 @@ class DiscoveryChange:
 
 
 class PanelTable:
-    """The panels announced so far, by MAC, with their ``Max-Age`` deadlines; pure (times are passed in)."""
+    """The panels announced so far, by MAC, with their ``Max-Age`` deadlines; pure (times are passed in).
+
+    Bounded for untrusted senders: at most :data:`MAX_PANELS` entries, and no deadline later than
+    ``last_seen + MAX_AGE_CAP``.
+    """
 
     def __init__(self) -> None:
         """Create an empty table."""
         self._panels: dict[str, DiscoveredPanel] = {}
+        self.ignored = 0
+        """Announcements of new MACs ignored because the table held :data:`MAX_PANELS`."""
 
     @property
     def panels(self) -> Mapping[str, DiscoveredPanel]:
@@ -138,9 +144,12 @@ class PanelTable:
 
         Returns:
             ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's fields differ, else ``None`` (a refresh:
-            only ``last_seen`` moves).
+            only ``last_seen`` moves, or a new MAC ignored while the table holds :data:`MAX_PANELS`).
         """
         known = self._panels.get(panel.mac)
+        if known is None and len(self._panels) >= MAX_PANELS:
+            self.ignored += 1
+            return None
         self._panels[panel.mac] = panel
         if known is None:
             return DiscoveryChange(ChangeKind.JOINED, panel)
@@ -166,7 +175,7 @@ class PanelTable:
 
 
 def _deadline(panel: DiscoveredPanel) -> float:
-    return panel.last_seen + panel.max_age
+    return panel.last_seen + min(panel.max_age, MAX_AGE_CAP)
 
 
 def parse_sddp(datagram: bytes) -> SddpMessage | None:

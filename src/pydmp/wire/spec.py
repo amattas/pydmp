@@ -13,6 +13,8 @@ from ..exceptions import DMPInvalidParameterError
 from .fields import Field
 from .replies import Reply
 
+__all__ = ["CommandSpec", "CursorGroup", "Request", "Tier"]
+
 _BUILD_TOKEN: Final = object()
 
 

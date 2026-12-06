@@ -1,9 +1,9 @@
-"""Human‑readable strings for statuses and system messages.
+"""Human-readable strings for statuses and system messages.
 
-This module centralizes user‑facing strings to make future
+This module centralizes user-facing strings to make future
 internationalization (i18n) straightforward. By default, it
 exposes English strings. A future enhancement could expose
-per‑locale mappings and a simple selection mechanism.
+per-locale mappings and a simple selection mechanism.
 """
 
 from ..model.state import AreaState, OutputState, ZoneState

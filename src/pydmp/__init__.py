@@ -9,8 +9,8 @@ Example (Async):
     >>> async def main():
     ...     panel = DMPPanel()
     ...     await panel.connect("192.168.1.100", "00001", "YOUR_KEY")
-    ...     areas = await panel.get_areas()
-    ...     await areas[0].arm()
+    ...     snapshot = await panel.refresh()
+    ...     await panel.arm_areas([1])
     ...     await panel.disconnect()
     >>> asyncio.run(main())
 
@@ -64,6 +64,7 @@ from .model.snapshot import (
     ZoneInfo,
 )
 from .model.state import AreaState, OutputState, SystemItemState, ZoneState
+from .model.types import Unsubscribe
 from .model.users import UserCode, UserProfile
 from .panel import DMPPanel
 from .session.keepalive import Clock, MonotonicClock
@@ -75,9 +76,14 @@ from .wire.codes import AuthFailure, NakCode
 
 
 def _runtime_version() -> str:
-    """pyproject's static version is the single source of truth (bumped by hand
-    before tagging a release); derive from installed metadata, falling back to
-    reading pyproject directly for uninstalled source checkouts."""
+    """Return the package version from the installed metadata, else from ``pyproject.toml``.
+
+    pyproject's static version is the single source of truth (bumped by hand before tagging a release); an
+    uninstalled source checkout reads it directly.
+
+    Raises:
+        RuntimeError: If neither the metadata nor a string ``project.version`` in pyproject can be read.
+    """
     try:
         return _dist_version("pydmp")
     except PackageNotFoundError:
@@ -94,87 +100,77 @@ def _runtime_version() -> str:
                 f"or pip install -e .) or run from a complete source checkout."
             ) from exc
         if not isinstance(version, str):
-            raise RuntimeError(f"{pyproject} does not define a string project.version") from None
+            # One error type for every unreadable version, whatever the cause.
+            raise RuntimeError(f"{pyproject} does not define a string project.version") from None  # noqa: TRY004
         return version
 
 
 __version__ = _runtime_version()
 
 __all__ = [
-    # High-level API (recommended)
-    "DMPPanel",
-    "DMPPanelSync",
-    # Entity classes
-    "Area",
-    "AreaSync",
-    "Zone",
-    "ZoneSync",
-    "Output",
-    "OutputSync",
-    # Areas, zones and outputs as the panel reports them
-    "AreaState",
-    "ZoneState",
-    "OutputState",
-    "PanelSnapshot",
-    "AreaInfo",
-    "ZoneInfo",
-    "OutputInfo",
-    # What the panel reports about itself
-    "PanelIdentity",
-    "SystemStatus",
-    "SystemItemState",
-    "Inventory",
-    # User codes and profiles
-    "UserCode",
-    "UserProfile",
-    # Results and reply codes
-    "ArmResult",
-    "FaultedZone",
-    "AuthFailure",
-    "NakCode",
     "DEFAULT_PORT",
-    # Staying connected
-    "PanelSupervisor",
-    "PanelCredentials",
-    "Backoff",
+    "Area",
+    "AreaInfo",
+    "AreaState",
+    "AreaSync",
+    "ArmResult",
+    "AuthFailure",
     "Availability",
+    "Backoff",
     "Clock",
-    "MonotonicClock",
-    # Finding panels on the network (SDDP)
-    "discover",
-    "discover_sync",
-    "SddpListener",
-    "DiscoveredPanel",
-    # Low-level API (advanced use)
-    "DMPTransportSync",
-    "DMPStatusServer",
-    "DMPStatusServerSync",
-    "S3Message",
-    "ParsedEvent",
-    "parse_s3_message",
-    "account_matches",
-    # Exceptions
-    "DMPError",
-    "DMPConnectionError",
-    "DMPAuthenticationError",
-    "DMPSessionExpiredError",
-    "DMPTimeoutError",
-    "DMPCommandError",
-    "DMPCommandRejectedError",
-    "DMPCommandNAKError",
     "DMPAreaError",
     "DMPArmRefusedError",
-    "DMPZoneError",
-    "DMPOutputError",
-    "DMPProtocolError",
-    "DMPInvalidResponseError",
-    "DMPUnsupportedFirmwareError",
-    "DMPInvalidParameterError",
-    "DMPHazardousDisabledError",
+    "DMPAuthenticationError",
+    "DMPCommandError",
+    "DMPCommandNAKError",
+    "DMPCommandRejectedError",
+    "DMPConnectionError",
     "DMPDiscoveryError",
-    # Submodules
-    "const",
-    "exceptions",
-    # Version
+    "DMPError",
+    "DMPHazardousDisabledError",
+    "DMPInvalidParameterError",
+    "DMPInvalidResponseError",
+    "DMPOutputError",
+    "DMPPanel",
+    "DMPPanelSync",
+    "DMPProtocolError",
+    "DMPSessionExpiredError",
+    "DMPStatusServer",
+    "DMPStatusServerSync",
+    "DMPTimeoutError",
+    "DMPTransportSync",
+    "DMPUnsupportedFirmwareError",
+    "DMPZoneError",
+    "DiscoveredPanel",
+    "FaultedZone",
+    "Inventory",
+    "MonotonicClock",
+    "NakCode",
+    "Output",
+    "OutputInfo",
+    "OutputState",
+    "OutputSync",
+    "PanelCredentials",
+    "PanelIdentity",
+    "PanelSnapshot",
+    "PanelSupervisor",
+    "ParsedEvent",
+    "S3Message",
+    "SddpListener",
+    "SystemItemState",
+    "SystemStatus",
+    "Unsubscribe",
+    "UserCode",
+    "UserProfile",
+    "Zone",
+    "ZoneInfo",
+    "ZoneState",
+    "ZoneSync",
     "__version__",
+    "account_matches",
+    "const",
+    "discover",
+    "discover_sync",
+    "exceptions",
+    "parse_s3_message",
 ]

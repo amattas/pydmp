@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydmp"
-version = "2.0.0-beta1"
+version = "2.0.0-rc1"
 description = "Python library for controlling DMP alarm systems"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -80,7 +80,7 @@ source = ["src/pydmp"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 88
+fail_under = 90
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
 
 [tool.mypy]

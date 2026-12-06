@@ -50,6 +50,13 @@ def _public_members() -> frozenset[str]:
     return frozenset(name for k in classes for name in vars(k) if not name.startswith("_"))
 
 
+def _module_exists(name: str) -> bool:
+    try:
+        return importlib.util.find_spec(name) is not None
+    except ModuleNotFoundError:  # a missing parent package
+        return False
+
+
 def _import_problems(node: ast.Import | ast.ImportFrom, modules: dict[str, str | None]) -> list[str]:
     """Check one import; map each name it binds to a module to that pydmp module, or None outside pydmp."""
     if isinstance(node, ast.Import):
@@ -57,10 +64,12 @@ def _import_problems(node: ast.Import | ast.ImportFrom, modules: dict[str, str |
             bound = alias.asname or alias.name.partition(".")[0]
             module = alias.name if alias.asname else bound
             modules[bound] = module if module.startswith("pydmp") else None
-        return []
+        return [f"no module {a.name}" for a in node.names if a.name.startswith("pydmp") and not _module_exists(a.name)]
     if not (node.module or "").startswith("pydmp"):
         modules.update(dict.fromkeys((alias.asname or alias.name for alias in node.names), None))
         return []
+    if not _module_exists(node.module or ""):
+        return [f"no module {node.module}"]
     source = importlib.import_module(node.module or "")
     for alias in node.names:
         submodule = f"{source.__name__}.{alias.name}"
@@ -73,6 +82,20 @@ def _import_problems(node: ast.Import | ast.ImportFrom, modules: dict[str, str |
     return problems
 
 
+def _receiver_module(receiver: ast.expr, modules: dict[str, str | None]) -> str | None:
+    """The module a call receiver such as ``pydmp.testing`` names, or None when it is not a module."""
+    parts: list[str] = []
+    while isinstance(receiver, ast.Attribute):
+        parts.insert(0, receiver.attr)
+        receiver = receiver.value
+    if not isinstance(receiver, ast.Name) or receiver.id not in modules:
+        return None
+    if (root := modules[receiver.id]) is None:
+        return receiver.id  # a module outside pydmp: not checked
+    path = ".".join((root, *parts))
+    return path if _module_exists(path) else None
+
+
 def _call_problems(node: ast.Call, modules: dict[str, str | None]) -> list[str]:
     func = node.func
     if isinstance(func, ast.Name):
@@ -81,9 +104,8 @@ def _call_problems(node: ast.Call, modules: dict[str, str | None]) -> list[str]:
         return []
     if func.attr in _deprecated_names():
         return [f"calls deprecated .{func.attr}()"]
-    if isinstance(func.value, ast.Name) and func.value.id in modules:
-        module = modules[func.value.id]
-        missing = module is not None and not hasattr(importlib.import_module(module), func.attr)
+    if (module := _receiver_module(func.value, modules)) is not None:
+        missing = module.startswith("pydmp") and not hasattr(importlib.import_module(module), func.attr)
         return [f"{module} has no {func.attr}"] if missing else []
     return [] if func.attr in _public_members() else [f"calls .{func.attr}(), not a public 2.0 member"]
 
@@ -109,6 +131,9 @@ def _fence_problems(source: str) -> list[str]:
         pytest.param("panel.join()\n", "calls .join(), not a public 2.0 member", id="builtin-inherited-method"),
         pytest.param("from pydmp import DMPProtocol\n", "pydmp has no DMPProtocol", id="import-missing-name"),
         pytest.param("from pydmp import AreaSync\n", "imports deprecated AreaSync", id="import-deprecated-name"),
+        pytest.param("import pydmp.protocol\n", "no module pydmp.protocol", id="import-missing-module"),
+        pytest.param("from pydmp.protocol import X\n", "no module pydmp.protocol", id="import-from-missing-module"),
+        pytest.param("import pydmp.testing\npydmp.testing.FakePanel()\n", None, id="dotted-submodule-call"),
         pytest.param("AreaSync(panel, 1)\n", "calls deprecated AreaSync()", id="deprecated-bare-call"),
     ],
 )

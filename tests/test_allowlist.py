@@ -235,6 +235,20 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
         pytest.param(
             _build("SET_CLOCK", **{**_SET_TIME, "hh": 24}, zz=5), DMPInvalidParameterError, None, id="set-time-hh-24"
         ),
+        # "Set time !D": no range checks, the panel rolls day, month and weekday on, so the spec itself refuses an
+        # impossible date and a weekday that is not the date's (2026-12-06 is a Sunday, w 1).
+        pytest.param(
+            _naming("day", _build("SET_CLOCK", **{**_SET_TIME, "month": 2, "day": 31}, zz=5)),
+            DMPInvalidParameterError,
+            None,
+            id="set-time-feb-31",
+        ),
+        pytest.param(
+            _naming("w", _build("SET_CLOCK", **{**_SET_TIME, "month": 12, "day": 6, "w": 2}, zz=5)),
+            DMPInvalidParameterError,
+            None,
+            id="set-time-weekday-mismatch",
+        ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(
             _on_panel(lambda panel: panel.set_clock(datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC))),

@@ -32,13 +32,7 @@ class DMPPanelSync:
     _runner: LoopThread
     _target: DMPPanel
 
-    def __init__(
-        self,
-        port: int = DEFAULT_PORT,
-        timeout: float = 10.0,
-        *,
-        allow_hazardous: bool = False,
-    ) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Start the loop thread and create the panel on it.
 
         Args:
@@ -51,9 +45,7 @@ class DMPPanelSync:
         """
         self._runner = LoopThread()
         try:
-            self._target = self._runner.run(
-                _build(port, timeout, allow_hazardous=allow_hazardous)
-            )
+            self._target = self._runner.run(_build(port, timeout, allow_hazardous=allow_hazardous))
         except BaseException:
             self._runner.close()
             raise
@@ -116,9 +108,7 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        return self._runner.run(
-            _on_loop(self._target.apply_event, event, include_replays=include_replays)
-        )
+        return self._runner.run(_on_loop(self._target.apply_event, event, include_replays=include_replays))
 
     def attach_status_server(self, server: EventSource) -> None:
         """Apply every event of a Serial 3 listener to this panel (see :meth:`DMPPanel.attach_status_server`).

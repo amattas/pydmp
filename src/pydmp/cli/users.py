@@ -73,7 +73,7 @@ async def get_profiles(panel: DMPPanel, out: Reporter) -> None:
             " ".join(f"{option:02X}" for option in profile.menu_options),
             _numbers(profile.schedules),
             str(profile.rearm_delay),
-            ("" if profile.inactive_audit_days is None else str(profile.inactive_audit_days)),
+            "" if profile.inactive_audit_days is None else str(profile.inactive_audit_days),
             _numbers(profile.private_doors),
         )
     out.table(table, "profiles", [profile.to_dict() for profile in profiles])

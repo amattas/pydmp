@@ -6,9 +6,9 @@ carry each user's code, PIN and profiles obfuscated with a weak keystream; pydmp
 [User codes and profiles](../protocol.md#user-codes-and-profiles).
 
 ```python
-users = await panel.get_user_codes()      # list[UserCode], deobfuscated
+users = await panel.get_user_codes()  # list[UserCode], deobfuscated
 profiles = await panel.get_user_profiles()  # list[UserProfile]
-user = await panel.check_code("1234")      # UserCode | None, from a cache read with get_user_codes()
+user = await panel.check_code("1234")  # UserCode | None, from a cache read with get_user_codes()
 ```
 
 ## The obfuscation

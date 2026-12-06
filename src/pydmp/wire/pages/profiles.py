@@ -25,7 +25,7 @@ from ..replies import Data
 _HEX: Final = frozenset("0123456789ABCDEF")
 _MASK_DIGITS: Final = 8
 _NIBBLE: Final = 4
-_SCHEDULE: Final = 2
+_PAIR: Final = 2
 _DOOR: Final = 3
 _NO_SCHEDULE: Final = "--"
 _NO_DOOR: Final = 0
@@ -108,7 +108,7 @@ def _cells(text: str, width: int) -> list[str]:
 
 
 def _schedules(text: str) -> tuple[int, ...]:
-    return tuple(_number(cell) for cell in _cells(text, _SCHEDULE) if cell != _NO_SCHEDULE)
+    return tuple(_number(cell) for cell in _cells(text, _PAIR) if cell != _NO_SCHEDULE)
 
 
 def _doors(text: str) -> tuple[int, ...]:
@@ -118,7 +118,7 @@ def _doors(text: str) -> tuple[int, ...]:
 def _menu(text: str) -> tuple[int, int, int, int]:
     if not set(text) <= _HEX:
         raise ValueError("not hex")
-    first, second, third, fourth = (int(cell, 16) for cell in _cells(text, 2))
+    first, second, third, fourth = (int(cell, 16) for cell in _cells(text, _PAIR))
     return first, second, third, fourth
 
 

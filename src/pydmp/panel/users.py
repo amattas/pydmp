@@ -102,10 +102,10 @@ class UsersMixin(_PanelCore):
             users = await self.get_user_codes()
             # Build the replacement maps fully, then swap the references atomically so a concurrent
             # check_code() never observes a partially-populated (or emptied) cache.
-            by_code = {u.code: u for u in users if u.code}
-            by_pin = {u.pin: u for u in users if u.pin}
-            self._user_cache_by_code = by_code
-            self._user_cache_by_pin = by_pin
+            self._user_cache_by_code, self._user_cache_by_pin = (
+                {user.code: user for user in users if user.code},
+                {user.pin: user for user in users if user.pin},
+            )
             self._user_cache_loaded = True
 
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:

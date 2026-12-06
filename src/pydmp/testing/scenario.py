@@ -5,9 +5,10 @@ report (docs/protocol.md).
 """
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time
 from typing import Final
 
+from ..model.snapshot import PanelClock
 from ..model.users import UserCode, UserProfile
 
 _MAX_NAME: Final = 32
@@ -29,6 +30,7 @@ _CODE_DIGITS: Final = 12
 _PIN_DIGITS: Final = 6
 _PROFILE_SLOTS: Final = 4
 _NO_PROFILE: Final = 255
+_CLOCK_YEARS: Final = (2000, 2099)  # ?EM sends YY only (Get time ?EM)
 
 
 def _check_name(name: str) -> None:
@@ -238,6 +240,21 @@ DEFAULT_PROFILES: Final = (
 )
 
 
+DEFAULT_CLOCK: Final = PanelClock(
+    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)), weekday=6, offset_code=5
+)
+"""The ``?EM`` clock: Friday 2026-12-04 14:30:05 (weekday 6, Sunday = 1), hour-offset code 05."""
+
+
+def _check_clock(clock: PanelClock) -> None:
+    """Validate a clock ``?EM`` can report: naive, a two-digit year, weekday 1-7 and offset code 0-23."""
+    if clock.local_time.tzinfo is not None:
+        raise ValueError("the panel clock is naive local time")
+    _check_range("clock year", clock.local_time.year, *_CLOCK_YEARS)
+    _check_range("clock weekday", clock.weekday, 1, 7)
+    _check_range("clock offset code", clock.offset_code, 0, 23)
+
+
 def _check_users(users: tuple[UserCode, ...], profiles: tuple[UserProfile, ...]) -> None:
     """Validate ``?P=`` users and ``?U`` profiles against the reference's ranges and widths."""
     _check_unique("user", [user.number for user in users])
@@ -283,9 +300,12 @@ class Scenario:
         users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
             (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
         profiles: The ``?U`` profiles, rendered at ``firmware``.
+        clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged.
+        device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
+            others ``-JA`` (Door access ``!J<NN>``).
 
     Raises:
-        ValueError: If the account, key, object numbers or identity fields are invalid.
+        ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.
     """
 
     account: str = "1"
@@ -305,6 +325,8 @@ class Scenario:
     inventory: tuple[int, int, int, int, int] = (2, 3, 0, 0, 0)
     users: tuple[UserCode, ...] = (TEST_USER,)
     profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
+    clock: PanelClock = DEFAULT_CLOCK
+    device_count: int = 8
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -320,6 +342,8 @@ class Scenario:
             raise ValueError("every zone's area must be in areas")
         self._check_reports()
         _check_users(self.users, self.profiles)
+        _check_clock(self.clock)
+        _check_range("device count", self.device_count, 1, 16)
 
     def _check_reports(self) -> None:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""

@@ -21,7 +21,11 @@ from ._pages import (
     wq_page,
 )
 from .frames import page
-from .scenario import Scenario
+from .scenario import Scenario, fixed_digits
+
+_CLOCK_READ: Final = "?EMS0000000001"
+_DOOR_LAST: Final = 96
+_DOOR_BAND: Final = range(17, _DOOR_LAST + 1)  # Door access !J<NN>: 17-96 answer +J on any panel
 
 Violate = Callable[[str], None]
 
@@ -142,6 +146,43 @@ def _set_output(scenario: Scenario, session: Connection, body: str, violate: Vio
     return ["+Q" if silence or listed else "-Q"]
 
 
+def _door_access(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!J<NN>``: ``+J`` for doors 01..device count and 17-96, else ``-JA`` (Door access ``!J<NN>``).
+
+    ``!J00`` is a violation: the panel writes outside its door table and still replies ``+J``.
+    """
+    del session
+    door = fixed_digits(body[2:], 2)
+    if door == 0:
+        violate("!J00 sent (out-of-bounds door write)")
+        return ["+J"]
+    valid = door is not None and (1 <= door <= scenario.device_count or door in _DOOR_BAND)
+    return ["+J" if valid else "-JA"]
+
+
+def _keypad_message(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!M<NN><LL><text>``: ``-MC`` for printer ``00``, else ``+M`` (any keypad number; Keypad message)."""
+    del scenario, session, violate
+    return ["-MC" if body[2:4] == "00" else "+M"]
+
+
+def _get_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``?EMS0000000001``: ``+EM`` + count ``00000`` + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time ``?EM``).
+
+    Event windows (any other ``?EM`` argument) are not modelled: ``--``.
+    """
+    del session, violate
+    clock = scenario.clock
+    fields = clock.local_time.strftime("%H%M%S%m%d%y") + str(clock.weekday) + str(clock.offset_code).zfill(2)
+    return ["+EM00000" + fields if body == _CLOCK_READ else "--"]
+
+
+def _set_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!D…``: always ``+D``, even for a malformed body, and the clock is not changed (Set time ``!D``)."""
+    del scenario, session, body, violate
+    return ["+D"]
+
+
 def _version(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     del session, violate
     return [version_reply(scenario) if body == "? " else "--"]
@@ -174,6 +215,10 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "?WS": _system_status,
     "?WQ": _outputs,
     "!Q": _set_output,
+    "!J": _door_access,
+    "!M": _keypad_message,
+    "?EM": _get_time,
+    "!D": _set_time,
     "?P=": _users,
     "?U": _profiles,
 }

@@ -4,7 +4,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import Callable
-from typing import Final
+from typing import Final, override
 
 from ..exceptions import DMPConnectionError
 from ..model.users import UserCode, UserProfile
@@ -53,6 +53,13 @@ class UsersMixin(_PanelCore):
         self._user_cache_by_code: dict[str, UserCode] = {}
         self._user_cache_by_pin: dict[str, UserCode] = {}
         self._user_cache_lock = asyncio.Lock()
+        self._user_cache_loaded = False
+
+    @override
+    def _reset_connection_state(self) -> None:
+        """Also empty the user cache, so a code is never matched against another connection's users."""
+        super()._reset_connection_state()
+        self._user_cache_by_code, self._user_cache_by_pin = {}, {}
         self._user_cache_loaded = False
 
     async def get_user_codes(self) -> list[UserCode]:
@@ -120,6 +127,7 @@ class UsersMixin(_PanelCore):
         """Look a user code (or PIN) up in the user cache, reading the users first when the cache is empty.
 
         The cache is replaced in one step after a complete read, so a concurrent caller never sees it emptied.
+        ``connect()`` and ``disconnect()`` empty it, so it never answers for another connection.
 
         Args:
             code: The code or PIN to look up.

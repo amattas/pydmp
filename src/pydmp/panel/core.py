@@ -127,7 +127,7 @@ class _PanelCore:
         session = Session(account=account)
         key8 = registry.LOGIN.build(key=remote_key).body[len("!V2") :]
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
-        self._last_snapshot = None
+        self._reset_connection_state()
         self._claim((host, self.port, account.strip().rjust(5, "0")))
         self._session = session
         try:
@@ -163,6 +163,15 @@ class _PanelCore:
             self._active.add(key)
             self._active_key = key
 
+    def _reset_connection_state(self) -> None:
+        """Forget what belongs to one connection: the ``?P=`` seed term and the last snapshot.
+
+        Called by ``connect()`` before the new session is installed and by ``disconnect()``, so nothing read or
+        derived on one connection is used on the next. Mixins that keep such state extend it.
+        """
+        self._key_term = None
+        self._last_snapshot = None
+
     def _release(self) -> None:
         with self._active_lock:
             if self._active_key is not None:
@@ -179,8 +188,8 @@ class _PanelCore:
             return
         _LOGGER.info("Disconnecting from panel")
         await self.stop_keepalive()
-        session, self._session, self._key_term = self._session, None, None
-        self._last_snapshot = None
+        session, self._session = self._session, None
+        self._reset_connection_state()
         if session is not None and session.is_connected:
             try:
                 await session.logout()

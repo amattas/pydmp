@@ -82,6 +82,10 @@ class DMPPanelSync:
     get_user_codes = _sync(DMPPanel.get_user_codes)
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
     check_code = _sync(DMPPanel.check_code)
+    get_zone_programming = _sync(DMPPanel.get_zone_programming)
+    get_area_programming = _sync(DMPPanel.get_area_programming)
+    get_output_programming = _sync(DMPPanel.get_output_programming)
+    get_device_programming = _sync(DMPPanel.get_device_programming)
 
     @deprecated("DMPPanelSync.refresh()")
     def update_status(self) -> None:

@@ -45,27 +45,17 @@ LOGIN: Final = CommandSpec(
     expects=frozenset({LoginAccepted, LoginRefused}),
 )
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
-LOGOUT: Final = CommandSpec(
-    name="logout", template="!V0", expects=frozenset({SessionClosed})
-)
+LOGOUT: Final = CommandSpec(name="logout", template="!V0", expects=frozenset({SessionClosed}))
 """Logout ``!V0``."""
-KEEP_ALIVE: Final = CommandSpec(
-    name="keep_alive", template="!H", expects=frozenset({KeepAlive})
-)
+KEEP_ALIVE: Final = CommandSpec(name="keep_alive", template="!H", expects=frozenset({KeepAlive}))
 """Keep-alive ``!H``."""
 
 # Status queries
-VERSION: Final = CommandSpec(
-    name="version", template="? ", expects=_DATA, reply_codes=_codes(" ")
-)
+VERSION: Final = CommandSpec(name="version", template="? ", expects=_DATA, reply_codes=_codes(" "))
 """Version ``? ``."""
-IDENTITY: Final = CommandSpec(
-    name="identity", template="?ZX1", expects=_DATA, reply_codes=_codes("ZX1")
-)
+IDENTITY: Final = CommandSpec(name="identity", template="?ZX1", expects=_DATA, reply_codes=_codes("ZX1"))
 """Identity ``?ZX1``."""
-SYSTEM_STATUS: Final = CommandSpec(
-    name="system_status", template="?WS", expects=_DATA, reply_codes=_codes("WS")
-)
+SYSTEM_STATUS: Final = CommandSpec(name="system_status", template="?WS", expects=_DATA, reply_codes=_codes("WS"))
 """System status ``?WS``."""
 INVENTORY: Final = CommandSpec(
     name="inventory",
@@ -152,9 +142,7 @@ SET_OUTPUT: Final = CommandSpec(
     reply_codes=_codes("Q"),
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it."""
-SILENCE_ALARM: Final = CommandSpec(
-    name="silence_alarm", template="!Q000O", expects=_ACK, reply_codes=_codes("Q")
-)
+SILENCE_ALARM: Final = CommandSpec(name="silence_alarm", template="!Q000O", expects=_ACK, reply_codes=_codes("Q"))
 """Alarm silence ``!Q000O`` (Outputs ``!Q``): selector ``000`` is reachable only through this fixed body."""
 SENSOR_RESET: Final = CommandSpec(
     name="sensor_reset",

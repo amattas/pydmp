@@ -227,3 +227,35 @@ def _profile_row(profile: UserProfile, level: int) -> str:
         f"{profile.output_group:03d}{menu}{schedules}{profile.rearm_delay:03d}{audit}"
         f"{doors if level > _DOORS_ABOVE else ''}{profile.name}"
     )
+
+
+_PROGRAMMING: Final = {
+    # request root: (scenario page, number width, rows a page, fill); docs/protocol.md "Programming pages".
+    "ZL": ("ZL", 3, 1, ""),
+    "Zl": ("ZL", 3, 2, "---"),
+    "Za": ("Za", 2, 6, "--"),
+    "Zi": ("Zi", 3, 3, "----"),
+    "ZF": ("ZF", 2, 4, "--"),
+}
+
+
+def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
+    """Render a programming page: the scenario's rows numbered from ``args`` inclusive, then the page's fill.
+
+    ``?ZL`` serves one row (the first from the number: a real panel reads type ``UN`` for an unprogrammed
+    zone); ``?Zi``'s 150-byte budget is modelled as 3 rows, so a re-sent last number repeats that row first.
+
+    Args:
+        scenario: Panel state.
+        root: The page root, ``ZL``, ``Zl``, ``Za``, ``Zi`` or ``ZF``.
+        args: The arguments after the root.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is not the page's number width.
+    """
+    key, width, rows, fill = _PROGRAMMING[root]
+    start = fixed_digits(args, width)
+    if start is None:
+        return None
+    listed = [row for row in scenario.programming.get(key, ()) if (fixed_digits(row[:width], width) or 0) >= start]
+    return page(root, listed[:rows], fill)

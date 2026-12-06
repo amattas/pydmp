@@ -14,6 +14,7 @@ from ._pages import (
     identity_reply,
     inventory_reply,
     profile_page,
+    programming_page,
     user_page,
     version_reply,
     wa_page,
@@ -203,6 +204,11 @@ def _profiles(scenario: Scenario, session: Connection, body: str, violate: Viola
     return [profile_page(scenario, body[2:]) or "--"]
 
 
+def _programming(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [programming_page(scenario, body[1:3], body[3:]) or "--"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "? ": _version,
     "?ZX": _identity,
@@ -221,4 +227,5 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "!D": _set_time,
     "?P=": _users,
     "?U": _profiles,
+    **dict.fromkeys(("?ZL", "?Zl", "?Za", "?Zi", "?ZF"), _programming),
 }

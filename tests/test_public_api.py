@@ -143,6 +143,9 @@ DOCUMENTED_ALL: Final = frozenset(
         *("DMPDiscoveryError", "const", "exceptions", "__version__"),
         # 2.1 (additive, release notes): the get_clock() value.
         "PanelClock",
+        # 2.2 (additive, release notes): programming page records and their enums.
+        *("AreaProgramming", "DeviceProgramming", "OutputProgramming", "ZoneProgramming", "ProgrammingScan"),
+        *("BadZones", "DualAuthority", "ZoneType"),
     }
 )
 

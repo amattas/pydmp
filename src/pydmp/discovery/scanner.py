@@ -209,8 +209,9 @@ class SddpListener:
     unauthenticated: a ``CHANGED`` host is a claim any host on the LAN can make, so confirm it before
     sending a panel's remote key to the new address.
 
-    Changes wait in a queue of 256; when it is full the oldest is dropped (logged once). There is no sync
-    counterpart: use :func:`~pydmp.discover_sync` from blocking code.
+    Changes wait in a queue of 256; when it is full the oldest is dropped (logged once). Each ``async with``
+    block starts with no panels and no pending change; the listener cannot be entered twice at once. There is
+    no sync counterpart: use :func:`~pydmp.discover_sync` from blocking code.
     """
 
     def __init__(
@@ -256,29 +257,37 @@ class SddpListener:
         return self._table.panels
 
     async def __aenter__(self) -> Self:
-        """Open the socket (join the group) and start tracking.
+        """Open the socket (join the group) and start tracking afresh: no panel or change of an earlier block.
 
         Returns:
             This listener.
 
         Raises:
+            RuntimeError: If the listener is already open.
             DMPDiscoveryError: If the socket cannot be created, bound or joined to the group.
         """
+        if self._task is not None:
+            raise RuntimeError("SddpListener is already open")
+        self._table = PanelTable()
+        self._changes = asyncio.Queue(_CHANGE_QUEUE)
+        self._overflowed = self._table_full_logged = False
         transport, protocol = await _endpoint(_open_listen_socket(self._bind, self._port, self._group))
         self._transport = transport
         self._task = asyncio.create_task(self._run(protocol.queue), name="pydmp-sddp-listener")
         return self
 
     async def __aexit__(self, *exc: object) -> None:
-        """Stop tracking, close the socket and end the iteration."""
+        """Stop tracking, close the socket and end the iteration (also when this exit is cancelled)."""
         task, self._task = self._task, None
-        if task is not None:
-            task.cancel()
-            await asyncio.wait([task])
-        if self._transport is not None:
-            self._transport.close()
-            self._transport = None
-        self._publish(None)
+        try:
+            if task is not None:
+                task.cancel()
+                await asyncio.wait([task])
+        finally:
+            if self._transport is not None:
+                self._transport.close()
+                self._transport = None
+            self._publish(None)
 
     def __aiter__(self) -> Self:
         """Return this listener.

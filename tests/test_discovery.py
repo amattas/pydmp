@@ -244,6 +244,31 @@ async def _garbage_ignored(listener: SddpListener, fake: FakeSddpPanel, clock: M
     return [await _next(listener)]
 
 
+async def _exit_cancelled(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del fake, clock
+    waiting = asyncio.ensure_future(_next(listener))
+    await asyncio.sleep(0)  # the consumer waits in __anext__
+    closing = asyncio.ensure_future(listener.__aexit__(None, None, None))
+    await asyncio.sleep(0)  # __aexit__ waits for the tracking task to end
+    closing.cancel()  # e.g. an unload under a timeout
+    await asyncio.wait([closing])
+    woken = await asyncio.gather(waiting, return_exceptions=True)
+    return [closing.cancelled(), [type(result) for result in woken]]
+
+
+async def _reenter(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    with pytest.raises(RuntimeError, match="already open"):
+        await listener.__aenter__()
+    fake.notify(listener.address)
+    first = await _next(listener)
+    await listener.__aexit__(None, None, None)
+    await listener.__aenter__()  # a fresh session: no stale panels, changes or end of iteration
+    stale = dict(listener.panels)
+    fake.notify(listener.address)
+    return [first, stale, await _next(listener)]
+
+
 _LOOP_PANEL = _panel(host=LOOPBACK)
 
 
@@ -270,6 +295,13 @@ _LOOP_PANEL = _panel(host=LOOPBACK)
             id="changed",
         ),
         pytest.param(_garbage_ignored, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="garbage-ignored"),
+        # A cancelled exit still closes the socket and ends a waiting consumer's iteration.
+        pytest.param(_exit_cancelled, [True, [StopAsyncIteration]], id="exit-cancelled"),
+        pytest.param(
+            _reenter,
+            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), {}, DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)],
+            id="reenter",
+        ),
     ],
 )
 async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expected: list[object]) -> None:

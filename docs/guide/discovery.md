@@ -72,8 +72,10 @@ async def watch() -> None:
 
 `listener.panels` is a read-only mapping of the panels tracked now, keyed by MAC. The listener sets
 `SO_REUSEADDR` (and `SO_REUSEPORT` where the platform has it), so it can share port 1902 with a Control4
-controller or another listener on the same host. `SddpListener` has no synchronous counterpart; blocking
-code uses `discover_sync()`.
+controller or another listener on the same host. A listener can be entered again after it exits (to restart
+it on a network change, for example); each `async with` block starts with no panels and no pending change.
+Entering one that is already open raises `RuntimeError`. `SddpListener` has no synchronous counterpart;
+blocking code uses `discover_sync()`.
 
 ## Results
 

@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
+PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
 
 
 @pytest.mark.parametrize(
@@ -157,6 +158,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             id="FakePanel.script: several replies answer one request in order",
         ),
         pytest.param(
+            replace(ONE_AREA, outputs=(FakeOutput("001", "SIREN"),)),
+            True,
+            [LOGIN, b"@    1!Q001S\r", b"@    1!Q999S\r", b"@    1!QF05S\r", b"@    1!QG01S\r", b"@    1!Q000O\r"],
+            [BANNER, PLUS_Q, MINUS_Q, PLUS_Q, MINUS_Q, PLUS_Q],
+            0,
+            id="Outputs !Q: +Q for a listed output, a favorite F01-F20 and !Q000O, else -Q [bench] open item 6",
+        ),
+        pytest.param(
             ONE_AREA,
             True,
             [LOGIN, b"@    1!", b"H\r"],
@@ -171,6 +180,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             [BANNER, STAR_H],
             0,
             id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
+        ),
+        pytest.param(
+            replace(ONE_AREA, firmware=214),
+            True,
+            [LOGIN, b"@    1? \r"],
+            [BANNER, b"\x02@     1* 214 X15012/17/21213 \r\x00"],
+            0,
+            id="Version ?: the data version (213 in the v213 sample) is its own field, not the firmware level",
         ),
     ],
 )
@@ -229,6 +246,11 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN').encode("ascii"),
             REFERENCE_S3_BODY.encode("ascii"),
             id="Realtime events: reference example body, LLL 042 counts Z through CR",
+        ),
+        pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', pad_names=True).encode("ascii"),
+            b'Za\\060\\t "BU\\z 003"FRONT DOOR      \\a 001"MAIN            \\',
+            id="Realtime events: names padded to 16, the type code not; LLL 060 = 042 + 6 + 12",
         ),
         pytest.param(
             s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
@@ -312,6 +334,16 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
             "3 digits",
             id="?U<NNN>: private doors 1-4, 3 digits each",
         ),
+        pytest.param(
+            lambda: Scenario(data_version=1000), "data_version must be 0-999", id="Version ?: data version(3)"
+        ),
+        pytest.param(
+            lambda: Scenario(system="N--N-NN-NN-N-N"), "always -", id="System status ?WS: other positions are always -"
+        ),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 989), "LLL", id="Realtime events: LLL is 3 digits"),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 988), None, id="Realtime events: LLL 999 fits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=100_000), "min5", id="Realtime events: min5 is 5 digits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=-1), "min5", id="Realtime events: min5 is not negative"),
     ],
 )
 def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:

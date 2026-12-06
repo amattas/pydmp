@@ -1,16 +1,15 @@
 """User codes and profiles (``?P=``, ``?U``) and the user-code cache behind ``check_code``."""
 
-import asyncio
 import functools
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from types import MappingProxyType
 from typing import Final, override
 
 from ..exceptions import DMPConnectionError
 from ..model.users import UserCode, UserProfile
 from ..session.paging import iter_numbered_rows
 from ..session.session import Session
-from ..session.transport import DEFAULT_PORT
 from ..wire import registry
 from ..wire.layouts import NumberedPage
 from ..wire.pages.profiles import decode_profile_page
@@ -42,18 +41,9 @@ async def _scan[T](
 class UsersMixin(_PanelCore):
     """User codes, profiles and the code cache."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
-        """Initialize panel.
-
-        Args:
-            port: TCP port (default: 2011)
-            timeout: Connection and reply timeout in seconds
-        """
-        super().__init__(port, timeout)
-        self._user_cache_by_code: dict[str, UserCode] = {}
-        self._user_cache_by_pin: dict[str, UserCode] = {}
-        self._user_cache_lock = asyncio.Lock()
-        self._user_cache_loaded = False
+    # Empty until the first refresh, which replaces both maps (never mutated in place).
+    _user_cache_by_code: Mapping[str, UserCode] = MappingProxyType({})
+    _user_cache_by_pin: Mapping[str, UserCode] = MappingProxyType({})
 
     @override
     def _reset_connection_state(self) -> None:

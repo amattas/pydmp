@@ -7,6 +7,7 @@ answered by the fake itself (or, under ``--bench``, by the bench panel) and name
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -61,6 +62,20 @@ async def _door_temporal(panel: DMPPanel) -> object:
     door = panel.output("D01")
     await door.temporal()
     return door.state
+
+
+async def _set_output_read_back(panel: DMPPanel) -> object:
+    handle = panel.output(1)
+    await panel.set_output("001", "M")  # type: ignore[arg-type]  # the 1.x letter shape still works at run time
+    return handle.state
+
+
+async def _set_output_refused_keeps_handle(panel: DMPPanel) -> object:
+    handle = panel.output(1)
+    handle.update_state(OutputState.OFF)
+    with contextlib.suppress(DMPOutputError):
+        await panel.set_output(1, OutputState.STEADY)
+    return handle.state
 
 
 def _silence(panel: DMPPanel) -> Awaitable[object]:
@@ -155,6 +170,9 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(_bypass, ("!X001", "--"), DMPCommandRejectedError, {"command": "bypass_zone"}, None, id="--"),
         pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, None, id="+V"),
         pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, None, id="arm answered +X (desync)"),
+        pytest.param(
+            _bypass, ("!X001", "-CS" + _FAULTED), DMPInvalidResponseError, {}, None, id="bypass answered -CS (desync)"
+        ),
         pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, None, id="Zone.bypass after drop"),
         pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, None, id="zone-bypass-ack (Zone.bypass sends !X005)"),
         pytest.param(
@@ -163,10 +181,32 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         # An accepted arm or disarm invents no state: Area.state changes only on the next read (unread: None).
         pytest.param(_area_arm_state, ("!C01,YNY", "+C"), None, {}, None, id="Area.arm +C keeps state"),
         pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, None, id="Area.disarm +O keeps state"),
-        # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode.
+        # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode (a door
+        # answering +Q is docs/protocol.md open item 6 **[bench]**).
         pytest.param(_door_temporal, ("!QD01T", "+Q"), OutputState.TEMPORAL, {}, None, id="d01_temporal"),
-        # Status tokens: -Q also refuses an alarm silence; it is not an output command, so the base error.
-        pytest.param(_silence, ("!Q000O", "-Q"), DMPCommandNAKError, {"code": NakCode.Q}, None, id="silence_nak"),
+        # DMPPanel.set_output updates the live handle too; momentary, also as the 1.x letter "M", reads back O
+        # ("Outputs ?WQ<sss>"). A refused mode leaves the handle as it was: the state changes only after +Q.
+        pytest.param(
+            _set_output_read_back, ("!Q001M", "+Q"), OutputState.OFF, {}, None, id="set_output-updates-handle"
+        ),
+        pytest.param(
+            _set_output_refused_keeps_handle,
+            ("!Q001S", "-Q"),
+            OutputState.OFF,
+            {},
+            None,
+            id="set_output -Q keeps the handle state (state only after +Q)",
+        ),
+        # Status tokens: -Q also refuses an alarm silence, with its own Remote Link text; it is not an output
+        # command, so the base error.
+        pytest.param(
+            _silence,
+            ("!Q000O", "-Q"),
+            DMPCommandNAKError,
+            {"code": NakCode.Q, "text": "Unable to silence alarm."},
+            None,
+            id="silence_nak",
+        ),
         # User codes and profiles: a rejected page raises (no partial list); a foreign root is a desync.
         pytest.param(_profiles, ("?U000", "--"), DMPCommandRejectedError, {}, None, id="?U -> -- (get_user_profiles)"),
         pytest.param(_users, ("?P=0000", "*U----"), DMPInvalidResponseError, {}, None, id="?P= -> foreign *U"),

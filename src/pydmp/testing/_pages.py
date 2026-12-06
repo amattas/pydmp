@@ -144,7 +144,7 @@ def _output_row(output: FakeOutput) -> str:
 def version_reply(scenario: Scenario) -> str:
     """Render ``? ``: version, a space suffix, model, ``MM/DD/YY`` build date, data version and a space.
 
-    The data version repeats the firmware level, as in the v213 sample ``* 213 X15012/17/21213 ``.
+    The data version is its own field (213 in the v213 sample ``* 213 X15012/17/21213 ``).
 
     Args:
         scenario: Panel state.
@@ -152,8 +152,8 @@ def version_reply(scenario: Scenario) -> str:
     Returns:
         The reply body.
     """
-    level = f"{scenario.firmware:03d}"
-    return page(" ", (), f"{level} {scenario.model}{scenario.build_date:%m/%d/%y}{level} ")
+    built = f"{scenario.build_date:%m/%d/%y}"
+    return page(" ", (), f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ")
 
 
 def identity_reply(scenario: Scenario) -> str:
@@ -177,7 +177,8 @@ def inventory_reply(scenario: Scenario) -> str:
     Returns:
         The reply body.
     """
-    areas, zones, users, first, second = scenario.inventory
+    users, first, second = scenario.inventory
+    areas, zones = len(scenario.areas), len(scenario.zones)
     return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")
 
 

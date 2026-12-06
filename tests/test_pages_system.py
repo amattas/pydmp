@@ -61,7 +61,7 @@ def _status(**items: SystemItemState | None) -> SystemStatus:
                 firmware_level=FirmwareLevel(213),
                 build_date=date(2021, 12, 17),
             ),
-            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC lowercased as SDDP)",
+            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC normalised to lowercase)",
         ),
         pytest.param(
             "*WS---N-NN-NN-N-N",
@@ -123,6 +123,7 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         pytest.param("*WS---N-NN-NN-N-", decode_system_status, id="ws-13-chars"),
         pytest.param("*WS---N-NX-NN-N-N", decode_system_status, id="ws-unknown-letter-at-battery"),
         pytest.param("*ZX1000B9402C5AZ00035FE1", _identity_of, id="zx1-non-hex-mac"),
+        pytest.param("*ZX1000b9402c5a900035FE1", _identity_of, id="zx1-lowercase-mac (?ZX1 sends uppercase hex)"),
         pytest.param("* 213 X15013/45/21213 ", _identity, id="version-bad-date"),
         pytest.param("*WX102012002500400000X", decode_inventory, id="wx-non-digit-count"),
     ],

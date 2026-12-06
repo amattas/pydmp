@@ -4,7 +4,7 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from ..exceptions import DMPInvalidParameterError
-from ..model.state import OUTPUT_ACTIVE_STATES, OutputState, parse_state
+from ..model.state import OUTPUT_ACTIVE_STATES, OutputState, parse_state, read_back
 from ..wire.fields import OutputSelector
 
 if TYPE_CHECKING:
@@ -14,8 +14,6 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 SELECTOR: Final = OutputSelector(favorites=True)
 """Selector rules of an output handle: the ``!Q`` selectors (3 digits, ``Dnn``, ``Fnn`` 01-20)."""
-# Outputs ?WQ<sss>: an output set momentary reads back O; every other mode reads back as itself.
-_READ_BACK: Final = {OutputState.MOMENTARY: OutputState.OFF}
 
 
 class Output:
@@ -105,7 +103,7 @@ class Output:
             DMPConnectionError: If not connected, or the connection fails.
         """
         await self.panel.set_output(self._selector, mode)
-        self.update_state(_READ_BACK.get(mode, mode))
+        self.update_state(read_back(mode))
 
     async def turn_on(self) -> None:
         """Turn the output on (steady).

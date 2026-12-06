@@ -18,7 +18,8 @@ _SERIAL_DIGITS: Final = 8
 _MODEL_CHARS: Final = 4
 _WS_CHARS: Final = 14
 _WS_LETTERS: Final = frozenset("NRT-")
-_WX_WIDTHS: Final = (2, 3, 4, 3, 3)
+_WS_ITEMS: Final = frozenset({3, 5, 6, 8, 9, 11, 13})
+_WX_WIDTHS: Final = (4, 3, 3)
 _KEY_BYTES: Final = 8
 _ACCOUNT_DIGITS: Final = 5
 _ONBOARD_ZONES: Final = 10
@@ -302,12 +303,15 @@ class Scenario:
         firmware: Firmware level of the ``? `` reply (0-999; v213 by default).
         model: Model token of the ``? `` reply (4 printable characters, e.g. ``X150``).
         build_date: Firmware build date of the ``? `` reply.
+        data_version: Data version of the ``? `` reply (0-999; 213 in the v213 sample).
         mac: MAC of the ``?ZX1`` reply, 12 uppercase hex digits (the C4 sample by default).
         serial: Serial of the ``?ZX1`` reply, 8 uppercase hex digits.
         system: The 14 characters of the ``?WS`` reply after ``*WS`` (``N``/``R`` normal, ``T`` trouble, ``-``
-            not used); all items normal by default.
-        inventory: The ``?WX`` counts: areas, zones, users and the two unlabelled counts (2, 3, 4, 3 and 3
-            digits).
+            not used) at the item positions 3, 5, 6, 8, 9, 11 and 13, ``-`` everywhere else; all items normal
+            by default.
+        inventory: The ``?WX`` counts the scenario does not model: users and the two unlabelled counts (4, 3
+            and 3 digits). The areas and zones counts are always ``len(areas)`` and ``len(zones)`` (counts of
+            programmed objects, docs/protocol.md "Inventory ``?WX``").
         users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
             (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
         profiles: The ``?U`` profiles, rendered at ``firmware``.
@@ -327,10 +331,11 @@ class Scenario:
     firmware: int = 213
     model: str = "X150"
     build_date: date = date(2021, 12, 17)
+    data_version: int = 213
     mac: str = "000B9402C5A9"
     serial: str = "00035FE1"
     system: str = "---N-NN-NN-N-N"
-    inventory: tuple[int, int, int, int, int] = (2, 3, 0, 0, 0)
+    inventory: tuple[int, int, int] = (0, 0, 0)
     users: tuple[UserCode, ...] = (TEST_USER,)
     profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
 
@@ -352,14 +357,17 @@ class Scenario:
     def _check_reports(self) -> None:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""
         _check_range("firmware", self.firmware, 0, 999)
+        _check_range("data_version", self.data_version, 0, 999)
         if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
             raise ValueError("model must be 4 printable ASCII characters")
         _check_hex("mac", self.mac, _MAC_DIGITS)
         _check_hex("serial", self.serial, _SERIAL_DIGITS)
         if len(self.system) != _WS_CHARS or not set(self.system) <= _WS_LETTERS:
             raise ValueError("system must be 14 characters of N, R, T and -")
+        if any(char != "-" for position, char in enumerate(self.system) if position not in _WS_ITEMS):
+            raise ValueError("system positions other than 3, 5, 6, 8, 9, 11 and 13 are always -")
         if len(self.inventory) != len(_WX_WIDTHS):
-            raise ValueError("inventory must be 5 counts")
+            raise ValueError("inventory must be 3 counts")
         for count, width in zip(self.inventory, _WX_WIDTHS, strict=True):
             _check_range("inventory count", count, 0, 10**width - 1)
 

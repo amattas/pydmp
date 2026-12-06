@@ -53,7 +53,12 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ("setup", "lost", "sent"),
     [
         pytest.param((), None, 3, id="ok"),
-        pytest.param(("--", "--", "*H", "--", "--", "--"), DMPTimeoutError, 6, id="miss-count-and-reset"),
+        pytest.param(
+            ("--", "--", "*H", "--", "--", "--"),
+            DMPTimeoutError,
+            6,
+            id="miss-count-and-reset",
+        ),
         pytest.param("hold", DMPTimeoutError, 3, id="silence"),
         pytest.param("expire_session", DMPSessionExpiredError, 1, id="unsolicited-+V"),
         # Inventory ?WX answered after 0.4 s, past the 0.2 s session timeout but inside its own 60 s: the !H
@@ -62,7 +67,11 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ],
 )
 async def test_keepalive_reply_handling(
-    fake_panel: FakePanel, *, setup: tuple[str, ...] | str, lost: type[Exception] | None, sent: int
+    fake_panel: FakePanel,
+    *,
+    setup: tuple[str, ...] | str,
+    lost: type[Exception] | None,
+    sent: int,
 ) -> None:
     # Keep-alive !H: only *H counts. A *H resets the miss count; 3 consecutive misses (a reply that is not
     # *H, or none: a !H timeout leaves the session open) report DMPTimeoutError once; the panel's +V reports
@@ -101,7 +110,8 @@ async def test_keepalive_reply_handling(
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
     # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
     assert set(clock.sleeps) == {10.0 - clock.step}
-    assert session.is_connected
+    # The keep-alive never closes the session itself; only the panel's +V ends it (then it is not connected).
+    assert session.is_connected is (lost is not DMPSessionExpiredError)
     await session.close()
 
 
@@ -257,3 +267,13 @@ async def test_check_code(
         await row(panel, fake)
     finally:
         await panel.disconnect()
+
+
+async def test_get_user_codes_disconnect_mid_walk_raises(connected_panel: DMPPanel) -> None:
+    # ?P=<NNNN>: a disconnect() while a page is in flight fails the walk; the pages read so far never pass
+    # for the whole user set (check_code would cache it).
+    walk = asyncio.create_task(connected_panel.get_user_codes())
+    await asyncio.sleep(0)  # the walk sends ?P=0000 and waits for its reply
+    await connected_panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await walk

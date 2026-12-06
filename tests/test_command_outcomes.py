@@ -7,6 +7,7 @@ answered by the fake itself (or, under ``--bench``, by the bench panel) and name
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import pytest
@@ -128,6 +129,21 @@ def _keypad_clear(panel: DMPPanel) -> Awaitable[object]:
     return panel.keypad_message(2, "")
 
 
+_SUNDAY = datetime.fromisoformat("2026-12-06T00:05:09")  # Sunday: w = 1; midnight hour: hh = 12
+
+
+def _set_clock_echo(panel: DMPPanel) -> Awaitable[object]:
+    return panel.set_clock(_SUNDAY)
+
+
+def _set_clock_offset_3(panel: DMPPanel) -> Awaitable[object]:
+    return panel.set_clock(_SUNDAY, offset_code=3)
+
+
+def _set_clock_saturday(panel: DMPPanel) -> Awaitable[object]:
+    return panel.set_clock(datetime.fromisoformat("2026-12-05T13:00:00"), offset_code=5)
+
+
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
 
 
@@ -202,6 +218,26 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(
             _keypad_clear, None, None, {}, ("!M0201^" + " " * 15,), id="keypad-clear (Keypad message: ^ clears)"
         ),
+        # Set time !D: no offset code given -> read ?EM first and echo its zz (05) for no shift; Sunday = 1.
+        pytest.param(
+            _set_clock_echo,
+            None,
+            None,
+            {},
+            ("?EMS0000000001", "!D120509120626105"),
+            id="set-time-sunday-w1 (Set time !D: zz echoed from ?EM)",
+        ),
+        pytest.param(
+            _set_clock_offset_3, None, None, {}, ("!D120509120626103",), id="set-time-offset-given (Set time !D)"
+        ),
+        pytest.param(
+            _set_clock_saturday,
+            None,
+            None,
+            {},
+            ("!D810000120526705",),
+            id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
+        ),
         pytest.param(
             _silence_and_door,
             None,
@@ -223,7 +259,8 @@ async def test_command_outcomes(
     sent: tuple[str, ...] | None,
 ) -> None:
     fake = panel_target.fake
-    panel = DMPPanel(port=panel_target.port, timeout=2.0)
+    # Hazardous allowed for the set_clock rows; no other row's command is hazardous (test_registry_is_the_allow_list).
+    panel = DMPPanel(port=panel_target.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
         if fake is not None and script is not None:

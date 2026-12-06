@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from string import Formatter
 
 import pytest
@@ -23,12 +24,16 @@ _NEVER_SEND = (
     "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!P=", "!U", "!I", "!N", "!S", "!Z",
     "!K", "!B", "?ZZ", "?ZI", "?Zn",
 )  # fmt: skip
-# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00) and keypad message.
-_GATED_PREFIXES = ("!J", "!M")
+# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00), keypad message and
+# set time ("!D only with every field validated client-side").
+_GATED_PREFIXES = ("!J", "!M", "!D")
+HAZARDOUS_ONLY_PREFIXES: frozenset[str] = frozenset({"!D"})
+"""A spec is ``Tier.HAZARDOUS`` exactly when its template starts with one of these."""
 APPROVED_GATED_SPECS: dict[str, tuple[str, Tier]] = {
     "DOOR_ACCESS": ("!J{door}", Tier.NORMAL),
     "KEYPAD_MESSAGE": ("!M{keypad}{length}{text}", Tier.NORMAL),
     "KEYPAD_CLEAR": ("!M{keypad}01^" + " " * 15, Tier.NORMAL),
+    "SET_CLOCK": ("!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}", Tier.HAZARDOUS),
 }
 """Registry constant name -> its exact template and tier; the relaxation is by spec, never by tier."""
 
@@ -79,7 +84,9 @@ def _registry_offenders() -> dict[str, list[str]]:
         "ALL_SPECS entry repeated or not module-level": [
             s.name for s in specs if sum(s is m for m in module_specs) != 1 or sum(s is a for a in specs) != 1
         ],
-        "not Tier.NORMAL": [s.name for s in specs if s.tier is not Tier.NORMAL],
+        "Tier.HAZARDOUS iff a HAZARDOUS_ONLY_PREFIXES prefix": [
+            s.name for s in specs if (s.tier is Tier.HAZARDOUS) != s.template.startswith(tuple(HAZARDOUS_ONLY_PREFIXES))
+        ],
         "frame control byte": [s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")],
     }
     return {key: offenders for key, offenders in report.items() if offenders}
@@ -117,6 +124,7 @@ def _on_panel(call: Callable[[DMPPanel], Awaitable[object]]) -> Callable[[], obj
 
 
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
+_SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
 
 
 @pytest.mark.parametrize(
@@ -196,6 +204,24 @@ _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
             DMPInvalidParameterError,
             "HELLO",
             id="keypad-text-caret (Keypad message: clear sentinel)",
+        ),
+        # "Set time !D": zz is 00-23; the hour is 0-23 (Hour12 encodes it), and the panel replies +D to anything.
+        pytest.param(_build("SET_CLOCK", **_SET_TIME, zz=24), DMPInvalidParameterError, None, id="set-time-zz-24"),
+        pytest.param(
+            _build("SET_CLOCK", **{**_SET_TIME, "hh": 24}, zz=5), DMPInvalidParameterError, None, id="set-time-hh-24"
+        ),
+        # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
+        pytest.param(
+            _on_panel(lambda panel: panel.set_clock(datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC))),
+            DMPInvalidParameterError,
+            None,
+            id="set-time-aware (Set time !D: panel-local wall time)",
+        ),
+        pytest.param(
+            _on_panel(lambda panel: panel.set_clock(datetime.fromisoformat("2100-01-01T00:00:00"))),
+            DMPInvalidParameterError,
+            "2100",
+            id="set-time-year-2100 (Set time !D: YY)",
         ),
     ],
 )

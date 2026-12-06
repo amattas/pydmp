@@ -12,6 +12,9 @@ from pydmp.model.state import OutputState
 from pydmp.wire import registry
 from pydmp.wire.framing import encode_request
 
+_CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5}
+"""Set time ``!D`` fields besides ``hh`` (``w`` is an input here: no weekday claim)."""
+
 
 @pytest.mark.parametrize(
     ("spec_name", "values", "expected"),
@@ -103,6 +106,17 @@ from pydmp.wire.framing import encode_request
             id="keypad-clear (Keypad message: ^ + 15 spaces clears)",
         ),
         pytest.param("GET_CLOCK", {}, b"@    1?EMS0000000001\r", id="get-time (Get time ?EM: pure clock read)"),
+        # Set time !D: hh is 12 at midnight, 01-11 AM, 92 at noon, 81-91 for 1-11 PM (field values in, bytes out).
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 0}, b"@    1!D120509120626105\r", id="set-time-midnight-12 (Set time !D)"
+        ),
+        pytest.param("SET_CLOCK", {**_CLOCK, "hh": 7}, b"@    1!D070509120626105\r", id="set-time-am-07 (Set time !D)"),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 12}, b"@    1!D920509120626105\r", id="set-time-noon-92 (Set time !D)"
+        ),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 23}, b"@    1!D910509120626105\r", id="set-time-pm-91 (Set time !D)"
+        ),
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
         pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),

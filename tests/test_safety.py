@@ -1,7 +1,8 @@
 """Safety tiers (D3, D3a): the hazardous opt-in gate, secret-free wire logging, and complete tier marking.
 
 A test-only hazardous spec, ``test_probe``, sends the harmless System status query ``?WS`` (docs/protocol.md
-"System status ``?WS``"), so "allowed" proves bytes reach the fake without a dangerous body.
+"System status ``?WS``"), so "allowed" proves bytes reach the fake without a dangerous body. Every real hazardous
+member is driven through the same gate rows from its ``HAZARDOUS_SAMPLES`` entry.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import logging
 import re
 import tempfile
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 from unittest import mock
@@ -62,10 +64,6 @@ class _Probed(Protocol):
     def probe(self) -> Coroutine[object, object, Data]: ...
 
 
-class _ProbedSync(Protocol):
-    def probe(self) -> Data: ...
-
-
 async def _probe_body(panel: DMPPanel, out: Reporter) -> None:
     """Send the hazardous probe (test-only command)."""
     reply = await cast("_Probed", panel).probe()
@@ -84,39 +82,79 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(cli.cli.commands, "probe", panel_command("probe")(_probe_body))
 
 
-def _probes(fake: FakePanel) -> int:
-    return sum(frame.endswith(b"?WS\r") for frame in fake.requests)
+@dataclasses.dataclass(frozen=True)
+class _Sample:
+    """One call of a hazardous member on every surface, and the request body it sends when allowed."""
+
+    args: tuple[object, ...]
+    kwargs: dict[str, object]
+    cli_argv: tuple[str, ...]
+    spec_values: dict[str, object]
+    wire: bytes
+    root: str | None = None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
 
 
-async def _via_async(fake: FakePanel, *, allow: bool) -> str:
+HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
+    # Set time !D: 00:05:09 on Sunday 2026-12-06 -> hh 12, w 1; offset code 05 given, so no ?EM read.
+    "set_clock": _Sample(
+        args=(datetime.fromisoformat("2026-12-06T00:05:09"),),
+        kwargs={"offset_code": 5},
+        cli_argv=("set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "5"),
+        spec_values={"hh": 0, "mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5},
+        wire=b"!D120509120626105\r",
+    ),
+}
+"""Every ``@hazardous`` member of ``DMPPanel`` (check ``hazardous-samples-complete``) -> its sample call."""
+_PROBE_SAMPLE: Final = _Sample(args=(), kwargs={}, cli_argv=("probe",), spec_values={}, wire=b"?WS\r", root="WS")
+
+
+def _sample(member: str) -> _Sample:
+    return _PROBE_SAMPLE if member == "probe" else HAZARDOUS_SAMPLES[member]
+
+
+def _spec_of(member: str) -> CommandSpec:
+    spec = next(m.spec for m in iter_tiered(DMPPanel) if m.name == member)
+    assert spec is not None
+    return spec
+
+
+def _sent(fake: FakePanel, wire: bytes) -> int:
+    return sum(frame.endswith(wire) for frame in fake.requests)
+
+
+def _root(result: object) -> str | None:
+    return result.root if isinstance(result, Data) else None
+
+
+async def _via_async(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     panel = DMPPanel(port=fake.port, timeout=2.0, allow_hazardous=allow)
     await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
+    sample = _sample(member)
     try:
-        return (await cast("_Probed", panel).probe()).root
+        return _root(await getattr(panel, member)(*sample.args, **sample.kwargs))
     finally:
         await panel.disconnect()
 
 
-def _via_sync(fake: FakePanel, *, allow: bool) -> str:
+def _via_sync(fake: FakePanel, member: str, *, allow: bool) -> str | None:
+    sample = _sample(member)
     with DMPPanelSync(port=fake.port, timeout=2.0, allow_hazardous=allow) as panel:
         panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
-        return cast("_ProbedSync", panel).probe().root
+        return _root(getattr(panel, member)(*sample.args, **sample.kwargs))
 
 
-async def _via_session(fake: FakePanel, *, allow: bool) -> str:
+async def _via_session(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     # A forgotten decorator: the request reaches Session.request with no @hazardous method around it.
     session = Session(account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow)
     await session.open(fake.host, fake.port, timeout=2.0)
     try:
         await session.login(fake.scenario.key)
-        reply = await session.request(SPEC.build())
-        assert isinstance(reply, Data)
-        return reply.root
+        return _root(await session.request(_spec_of(member).build(**_sample(member).spec_values)))
     finally:
         await session.close()
 
 
-def _via_cli(fake: FakePanel, *, allow: bool) -> str:
+def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     with tempfile.TemporaryDirectory() as tmp:
         cfg = Path(tmp) / "cfg.yaml"
         scenario = fake.scenario
@@ -125,18 +163,19 @@ def _via_cli(fake: FakePanel, *, allow: bool) -> str:
             f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
         )
         opt_in = ["--allow-hazardous"] if allow else []
-        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, "probe", "--json"])
+        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"])
     payload = json.loads(result.output)
     if result.exit_code == 0:
-        return str(payload["root"])
+        return payload.get("root")
     # Its own code from the exit-code table: never 2 (click usage errors) nor the unmapped fallback.
-    assert result.exit_code == exit_code_for(DMPHazardousDisabledError(SPEC.name))
+    name = _spec_of(member).name
+    assert result.exit_code == exit_code_for(DMPHazardousDisabledError(name))
     assert result.exit_code not in {2, FALLBACK_EXIT_CODE}
-    assert payload == {"ok": False, "error": "refused: test_probe is hazardous; re-run with --allow-hazardous"}
-    raise DMPHazardousDisabledError(SPEC.name)
+    assert payload == {"ok": False, "error": f"refused: {name} is hazardous; re-run with --allow-hazardous"}
+    raise DMPHazardousDisabledError(name)
 
 
-_SURFACES: Final[dict[str, Callable[..., str | Coroutine[object, object, str]]]] = {
+_SURFACES: Final[dict[str, Callable[..., str | Coroutine[object, object, str | None] | None]]] = {
     "async": _via_async,
     "sync": _via_sync,
     "cli": _via_cli,
@@ -169,36 +208,45 @@ _REFUSALS: Final[dict[str, Callable[[FakePanel], Coroutine[object, object, None]
 }
 
 
-def _run(surface: str, fake: FakePanel, *, allow: bool) -> str:
-    outcome = _SURFACES[surface](fake, allow=allow)
+def _run(surface: str, fake: FakePanel, member: str, *, allow: bool) -> str | None:
+    outcome = _SURFACES[surface](fake, member, allow=allow)
     return asyncio.run(outcome) if asyncio.iscoroutine(outcome) else outcome
 
 
+_VERB_PENDING: Final = pytest.mark.xfail(strict=True, reason="verb lands in Task 6")
 _GATE_ROWS: Final = [
     *(
-        pytest.param(surface, allow, id=f"probe-{surface}-{'on' if allow else 'off'}")
+        pytest.param(
+            member,
+            surface,
+            allow,
+            id=f"{member}-{surface}-{'on' if allow else 'off'}",
+            marks=_VERB_PENDING if (member, surface) == ("set_clock", "cli") else (),
+        )
+        for member in ("probe", *HAZARDOUS_SAMPLES)
         for surface in _SURFACES
         for allow in (False, True)
     ),
-    *(pytest.param(row, False, id=row) for row in _REFUSALS),
+    *(pytest.param(row, None, False, id=row) for row in _REFUSALS),
 ]
 
 
 @pytest.mark.usefixtures("probe", "rate_limit_off")
-@pytest.mark.parametrize(("surface", "allow"), _GATE_ROWS)
-def test_hazardous_gate(fake_panel: FakePanel, surface: str, *, allow: bool) -> None:
+@pytest.mark.parametrize(("member", "surface", "allow"), _GATE_ROWS)
+def test_hazardous_gate(fake_panel: FakePanel, member: str, surface: str | None, *, allow: bool) -> None:
     # D3: a hazardous command needs the explicit opt-in on every surface; refused means nothing was sent.
-    if surface in _REFUSALS:
-        asyncio.run(_REFUSALS[surface](fake_panel))
+    if surface is None:
+        asyncio.run(_REFUSALS[member](fake_panel))
         assert fake_panel.requests == ()
         return
+    sample = _sample(member)
     if allow:
-        assert _run(surface, fake_panel, allow=True) == "WS"
-        assert _probes(fake_panel) == 1
+        assert _run(surface, fake_panel, member, allow=True) == sample.root
+        assert _sent(fake_panel, sample.wire) == 1
     else:
-        with pytest.raises(DMPHazardousDisabledError, match=r"^test_probe is hazardous"):
-            _run(surface, fake_panel, allow=False)
-        assert _probes(fake_panel) == 0
+        with pytest.raises(DMPHazardousDisabledError, match=rf"^{_spec_of(member).name} is hazardous"):
+            _run(surface, fake_panel, member, allow=False)
+        assert _sent(fake_panel, sample.wire) == 0
 
 
 _LOG_USER: Final = UserCode(
@@ -357,8 +405,14 @@ def _ast_references_decorated() -> None:
 
 
 def _synthetic_undecorated() -> None:
-    # Guards the AST checker while the 2.0 registry has no hazardous spec (ast-references-decorated is then vacuous).
+    # Positive control for the AST checker behind ast-references-decorated: it must flag an undecorated sender.
     assert undecorated_references(_SYNTHETIC, frozenset({"SET_CLOCK"})) == ["sneaky:7"]
+
+
+def _hazardous_samples_complete() -> None:
+    # A hazardous member without a sample would get no test_hazardous_gate row: fail, never skip.
+    hazardous = sorted(m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS)
+    assert hazardous == sorted(HAZARDOUS_SAMPLES)
 
 
 def _sensitive_returns_marked() -> None:
@@ -380,6 +434,7 @@ _MARKING_CHECKS: Final[dict[str, Callable[[], None]]] = {
     "synthetic-undecorated": _synthetic_undecorated,
     "sensitive-returns-marked": _sensitive_returns_marked,
     "sync-marks-equal": _sync_marks_equal,
+    "hazardous-samples-complete": _hazardous_samples_complete,
 }
 
 

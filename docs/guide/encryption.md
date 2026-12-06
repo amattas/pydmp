@@ -13,8 +13,8 @@ user = await panel.check_code("1234")  # UserCode | None, from a cache read with
 
 ## The obfuscation
 
-It is not encryption: anyone with the account number and the remote key can undo it, and a user row is only
-ever sent on a session that logged in with that key.
+It is not encryption: anyone with the account number and the remote key can undo it. pydmp reads user rows
+only after its `!V2` login and seeds them from that key.
 
 - Each row is reseeded from its clear user **number** (not the user code):
   `seed = ((account & 0xFF) + user_number) ^ h(K[0],K[1]) ^ h(K[6],K[7])`, modulo 256.

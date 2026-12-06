@@ -42,19 +42,19 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
-| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX` decoders) |
+| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`, `NumberedPage`/`decode_numbered_page`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX` decoders), `pages/users` and `pages/profiles` (`?P=`/`?U` rows by firmware level) |
 | `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
 | `transport.py` / `transport_sync.py` | `DMPTransport` alias of `session.transport.Transport` (until the 2.0 session rework) / sync wrapper with protocol |
 | `protocol.py` | `DMPProtocol` request encoder and reply decoder, response dataclasses |
-| `crypto.py` | `DMPCrypto` LFSR obfuscation |
+| `crypto.py` | `?P=` row obfuscation, pure: `key_term`, `row_seed`, `keystream`, `xor_secret_block` |
 | `panel.py` / `panel_sync.py` | `DMPPanel` controller / `DMPPanelSync` facade |
 | `area.py`, `zone.py`, `output.py` | `Area`, `Zone`, `Output` entities and their `*Sync` wrappers |
-| `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
+| `model/users.py` | Frozen `UserCode` (code/PIN out of `repr`, `redacted()`, `to_dict(include_secrets=)`) and `UserProfile`; `panel/users.py` is `UsersMixin` (`get_user_codes`, `get_user_profiles`, `check_code`) |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `events/` | Serial 3 (PC Log): `frame` (`parse_frame`, CRC-16/ARC, ACK/NAK bytes, `message_from_body`), `model` (`S3Message`, `ParsedEvent`, `account_matches`), `parser` (`parse_s3_message`), `server` (`DMPStatusServer`: ACK/NAK before a bounded dispatch, `subscribe`), `apply` (`apply_event`); `sync/events.py` is `DMPStatusServerSync`, `testing/s3.py` the frame oracle and `S3Client` |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events`, `system` |
 | `const/` | `commands`, `events`, `protocol`, `responses`, `strings` constants |
-| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ` pagers (`_pages`), own `frames` and `crc`; imports no pydmp framing |
+| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ`/`?P=`/`?U` pagers (`_pages`), own `frames`, `crc` and `?P=` obfuscation oracle with hand-derived `KAT_ROWS` (`obfuscation`); imports no pydmp framing |
 
 A PR that adds, moves or deletes a module updates this table.
 

@@ -2,13 +2,16 @@
 
 Every module under ``src/pydmp``, ``scripts`` and ``fuzz`` stays within ``MAX_MODULE_LINES`` lines and
 every function or method within ``MAX_FUNCTION_LINES`` lines (``def`` line to ``end_lineno``, decorators
-excluded). There is no exemption list: an oversize item fails the gate. ``ruff.toml`` may carry ``src/``
-per-file ignores only for the policy codes in ``POLICY_SRC_IGNORES``.
+excluded). There is no exemption list: an oversize item fails the gate. ``ruff.toml`` may carry per-file
+ignores that reach ``src/`` (by path, glob, basename, negation or the ``extend-`` table) only for the policy
+codes in ``POLICY_SRC_IGNORES``.
 """
 
 import ast
+import sys
 import tomllib
 from collections.abc import Callable, Iterator, Mapping
+from fnmatch import fnmatch
 from pathlib import Path
 from typing import Final
 
@@ -70,11 +73,50 @@ def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
     assert not oversize, f"oversize (item: lines): {oversize}"
 
 
+def _applies_to_src(pattern: str) -> bool:
+    # Ruff matches a per-file-ignore pattern against the path and the basename, and ``!`` negates it (so a
+    # negated pattern covers ``src/``). ``fnmatch``'s ``*`` also crosses ``/``, which errs towards flagging.
+    if pattern.startswith("!"):
+        return True
+    pattern = pattern.removeprefix("./")
+    return any(
+        fnmatch(path.relative_to(ROOT).as_posix(), pattern) or fnmatch(path.name, pattern)
+        for path in (ROOT / "src").rglob("*.py")
+    )
+
+
 def test_src_ruff_baseline_is_empty() -> None:
-    ignores = tomllib.loads(RUFF_TOML.read_text(encoding="utf-8"))["lint"]["per-file-ignores"]
+    lint = tomllib.loads(RUFF_TOML.read_text(encoding="utf-8"))["lint"]
+    ignores = [
+        *lint.get("per-file-ignores", {}).items(),
+        *lint.get("extend-per-file-ignores", {}).items(),
+    ]
     debt = {
         key: sorted(extra)
-        for key, codes in ignores.items()
-        if key.startswith("src/") and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
+        for key, codes in ignores
+        if _applies_to_src(key) and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
     }
     assert not debt, f"src baseline not empty: {debt}"
+
+
+@pytest.mark.parametrize(
+    ("table", "key"),
+    [
+        pytest.param("per-file-ignores", "src/pydmp/panel/core.py", id="path"),
+        pytest.param("per-file-ignores", "**/panel/core.py", id="glob"),
+        pytest.param("per-file-ignores", "core.py", id="basename"),
+        pytest.param("per-file-ignores", "!tests/**", id="negated"),
+        pytest.param("extend-per-file-ignores", "src/pydmp/panel/core.py", id="extend-table"),
+    ],
+)
+def test_src_ruff_baseline_guard_sees_every_form(
+    table: str, key: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    header = f"[lint.{table}]\n"
+    text = RUFF_TOML.read_text(encoding="utf-8")
+    text = text if header in text else f"{text}\n{header}"
+    mutated = tmp_path / "ruff.toml"
+    mutated.write_text(text.replace(header, f'{header}"{key}" = ["C901"]\n'), encoding="utf-8")
+    monkeypatch.setattr(sys.modules[__name__], "RUFF_TOML", mutated)
+    with pytest.raises(AssertionError, match="src baseline not empty"):
+        test_src_ruff_baseline_is_empty()

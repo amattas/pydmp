@@ -27,7 +27,7 @@ runtime dependencies, and sends one request at a time as the panel requires.
 ## Panel Compatibility
 
 PyDMP is validated against XR150 v213 firmware evidence; bench confirmation for 2.0 is pending (see
-[Panel compatibility](https://amattas.github.io/pydmp/latest/compatibility/)). The same firmware image serves the XR350 and XR550.
+[Panel compatibility](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/compatibility.md)). The same firmware image serves the XR350 and XR550.
 
 ## Installation
 
@@ -87,7 +87,7 @@ with DMPPanelSync() as panel:  # leaving the block disconnects and stops its thr
 ```
 
 `DMPPanelSync` has every `DMPPanel` method except the `area()`/`zone()`/`output()` handle getters (use `get_area()`/`get_zone()`/`get_output()`) as a blocking call. The 1.x `areas[0].arm_sync()` style still
-works in 2.x but is deprecated; see [Upgrading to 2.0](https://amattas.github.io/pydmp/latest/guide/migration/).
+works in 2.x but is deprecated; see [Upgrading to 2.0](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/guide/migration.md).
 
 ## API Overview
 
@@ -152,7 +152,7 @@ All of them are importable from `pydmp` (and `pydmp.exceptions`).
 
 ## CLI Overview
 
-`pip install "pydmp[cli]"` installs the `pydmp` command. See the [CLI guide](https://amattas.github.io/pydmp/latest/guide/cli/).
+`pip install "pydmp[cli]"` installs the `pydmp` command. See the [CLI guide](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/guide/cli.md).
 
 ```yaml
 # config.yaml
@@ -178,7 +178,7 @@ pydmp listen --json --duration 10
 ## DMP Protocol Details
 
 PyDMP speaks the panel's command protocol on TCP port 2011 (the panel also listens on 2001 and 8011). The
-validated wire reference is the [wire protocol](https://amattas.github.io/pydmp/latest/protocol/); this section
+validated wire reference is the [wire protocol](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md); this section
 only summarises it.
 
 - A request is `@AAAAA<command>` + CR. The account is exactly 5 characters, right-justified; a space reads as
@@ -192,25 +192,25 @@ only summarises it.
 
 | Wire (after `@AAAAA`) | Purpose | Replies | Reference |
 |---|---|---|---|
-| `!V2<KEY8>` | Log in (key right-padded with spaces to 8) | `+V0…`/`+V1…`; `-VC` `-VA` `-VB` `-VU` | [Login `!V2`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!V0` | Log out | `+V` | [Logout `!V0`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!H` | Keep-alive | `*H` | [Keep-alive `!H`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `? ` | Firmware version and model | `* …` | [Version](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?ZX1` | MAC and serial | `*ZX1…` | [Identity `?ZX1`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?WS` | System status | `*WS…` | [System status `?WS`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?WX` | Programmed object counts (slow) | `*WX1…` | [Inventory `?WX`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?WA<aa>` | Areas, from `01` | `*WA` rows `--`; done at `*WA--` | [Areas `?WA<aa>`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?WB**Y001`, then `?WB` | Zones | `*WB` records `-`; done at `*WB-` | [Zones `?WB`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?WQ<sss>` | Outputs, from `001` | `*WQ` rows `---` | [Outputs `?WQ<sss>`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!C<AA>[<AA>…],<B><F><I>` | Arm | `+C` `+CB` `+CF`; `-CA`; `-CS`/`-CL` + faulted zones; `--` (status gate, meaning not established **[bench]**) | [Arm `!C`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!O<AA>[<AA>…]` | Disarm | `+O`; `-OA`; `-OO` | [Disarm `!O`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!X<ZZZ>` | Bypass zone | `+X`; `-XU`; `-XP` | [Zone bypass / reset](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!Y<ZZZ>` | Reset (restore) zone | `+Y`; `-YU` | [Zone bypass / reset](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!Q<SSS><M>` | Set output (`M` = `O` `S` `P` `M` `T`) | `+Q`; `-Q` invalid selector; door selectors `Dnn` **[bench]** (open item 6) | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!Q000O` | Silence alarm | `+Q` **[bench]** (open item 6) | [Outputs `!Q`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `!E001` | Sensor reset | `+E` | [Sensor reset `!E001`](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?P=<NNNN>` | User codes (obfuscated rows) | `*P=` rows `----` | [`?P=` user codes](https://amattas.github.io/pydmp/latest/protocol/) |
-| `?U<NNN>` | Profiles 000–100 | `*U` rows `----` | [`?U` profiles](https://amattas.github.io/pydmp/latest/protocol/) |
+| `!V2<KEY8>` | Log in (key right-padded with spaces to 8) | `+V0…`/`+V1…`; `-VC` `-VA` `-VB` `-VU` | [Login `!V2`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#login-v2) |
+| `!V0` | Log out | `+V` | [Logout `!V0`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#logout-v0) |
+| `!H` | Keep-alive | `*H` | [Keep-alive `!H`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#keep-alive-h) |
+| `? ` | Firmware version and model | `* …` | [Version](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#version--) |
+| `?ZX1` | MAC and serial | `*ZX1…` | [Identity `?ZX1`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#identity-zx1) |
+| `?WS` | System status | `*WS…` | [System status `?WS`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#system-status-ws) |
+| `?WX` | Programmed object counts (slow) | `*WX1…` | [Inventory `?WX`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#inventory-wx) |
+| `?WA<aa>` | Areas, from `01` | `*WA` rows `--`; done at `*WA--` | [Areas `?WA<aa>`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#areas-waaa) |
+| `?WB**Y001`, then `?WB` | Zones | `*WB` records `-`; done at `*WB-` | [Zones `?WB`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#zones-wb) |
+| `?WQ<sss>` | Outputs, from `001` | `*WQ` rows `---` | [Outputs `?WQ<sss>`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#outputs-wqsss) |
+| `!C<AA>[<AA>…],<B><F><I>` | Arm | `+C` `+CB` `+CF`; `-CA`; `-CS`/`-CL` + faulted zones; `--` (status gate, meaning not established **[bench]**) | [Arm `!C`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#arm-c) |
+| `!O<AA>[<AA>…]` | Disarm | `+O`; `-OA`; `-OO` | [Disarm `!O`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#disarm-o) |
+| `!X<ZZZ>` | Bypass zone | `+X`; `-XU`; `-XP` | [Zone bypass / reset](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#zone-bypass--reset-x-y) |
+| `!Y<ZZZ>` | Reset (restore) zone | `+Y`; `-YU` | [Zone bypass / reset](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#zone-bypass--reset-x-y) |
+| `!Q<SSS><M>` | Set output (`M` = `O` `S` `P` `M` `T`) | `+Q`; `-Q` invalid selector; door selectors `Dnn` **[bench]** (open item 6) | [Outputs `!Q`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#outputs-q) |
+| `!Q000O` | Silence alarm | `+Q` **[bench]** (open item 6) | [Outputs `!Q`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#outputs-q) |
+| `!E001` | Sensor reset | `+E` | [Sensor reset `!E001`](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#sensor-reset-e001) |
+| `?P=<NNNN>` | User codes (obfuscated rows) | `*P=` rows `----` | [`?P=` user codes](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#pnnnn-user-codes) |
+| `?U<NNN>` | Profiles 000–100 | `*U` rows `----` | [`?U` profiles](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/protocol.md#unnn-profiles) |
 
 ## Architecture
 
@@ -238,7 +238,7 @@ pydmp/
 - The remote key, user codes and PINs are never logged; DEBUG frame logs redact them.
 - Every request is built from a validated, allow-listed command spec; nothing else reaches the panel.
 - Hazardous commands need `allow_hazardous=True` (CLI: `--allow-hazardous`); see the
-  [safety guide](https://amattas.github.io/pydmp/latest/guide/safety/).
+  [safety guide](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/guide/safety.md).
 - Serial 3 frames are not authenticated (the CRC only detects corruption): restrict the listener with firewall
   rules or bind it to the interface facing the panel.
 
@@ -261,7 +261,7 @@ Ruff reads its configuration from `ruff.toml` (`line-length = 120`, `target-vers
 ## Documentation
 
 Hosted at https://amattas.github.io/pydmp/: getting started, CLI, realtime status, discovery, safety tiers,
-user data, [upgrading to 2.0](https://amattas.github.io/pydmp/latest/guide/migration/), the wire protocol and the API reference.
+user data, [upgrading to 2.0](https://github.com/amattas/pydmp/blob/2.0.0-rc1/docs/guide/migration.md), the wire protocol and the API reference.
 
 ```bash
 pip install -e ".[docs]" -r requirements-docs.txt

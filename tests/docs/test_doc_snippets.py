@@ -5,7 +5,9 @@ resolve, every call on a pydmp module the fence imports must name a member of th
 called on a value (anything but an imported module) must be a public member a pydmp class of the 2.0 surface
 defines. Nothing may name a member ``pydmp._compat.deprecated`` marks.
 Fences titled ``1.x`` (the migration guide's "before" snippets) are skipped.
-The README is also PyPI's long description, so every link in it is an absolute URL.
+The README is also PyPI's long description, so every link in it is an absolute URL, and its docs links name
+files and headings of one release tag (the hosted ``latest`` docs are the newest stable line, which a pre-release
+never publishes).
 """
 
 import ast
@@ -27,6 +29,9 @@ from tests.test_public_api import IMPORT_POINTS, _exported
 ROOT: Final = Path(__file__).resolve().parents[2]
 DOCS: Final = (ROOT / "README.md", ROOT / "docs" / "index.md", *sorted((ROOT / "docs" / "guide").glob("*.md")))
 FENCE: Final = re.compile(r"^(?P<indent>[ \t]*)```python(?P<info>[^\n]*)\n(?P<body>.*?)^(?P=indent)```", re.M | re.S)
+REPO_DOC_LINK: Final = re.compile(
+    r"https://github\.com/amattas/pydmp/blob/(?P<ref>[^/]+)/(?P<path>docs/[^)#\s]+)(?:#(?P<anchor>[^)\s]+))?"
+)
 # Public import points for examples: the signature-type points plus the documented test double.
 EXAMPLE_POINTS: Final = (*IMPORT_POINTS, "pydmp.testing")
 
@@ -149,7 +154,24 @@ def test_doc_python_fences_use_public_api(path: Path) -> None:
     assert not problems, problems
 
 
-def test_readme_links_are_absolute() -> None:
-    """README.md is the PyPI long description, where a relative link resolves under pypi.org and 404s."""
-    relative = re.findall(r"\]\((?!https?://|#)([^)\s]+)\)", (ROOT / "README.md").read_text(encoding="utf-8"))
-    assert not relative, relative
+def _github_anchors(path: Path) -> set[str]:
+    """GitHub's heading anchors: lower case, punctuation dropped, each space a hyphen."""
+    headings = re.findall(r"^#+ (.+)$", path.read_text(encoding="utf-8"), re.M)
+    return {re.sub(r"[^\w\- ]", "", heading.lower()).replace(" ", "-") for heading in headings}
+
+
+def test_readme_links_resolve() -> None:
+    """README.md is the PyPI long description: a relative link resolves under pypi.org and 404s, and a hosted
+    ``latest`` link opens the newest stable line's docs, not this release's."""
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert not (relative := re.findall(r"\]\((?!https?://|#)([^)\s]+)\)", text)), relative
+    assert "amattas.github.io/pydmp/latest/" not in text
+    links = list(REPO_DOC_LINK.finditer(text))
+    assert len({link["ref"] for link in links}) == 1, "docs links name one release tag"
+    broken = [
+        link[0]
+        for link in links
+        if not (target := ROOT / link["path"]).is_file()
+        or (link["anchor"] is not None and link["anchor"] not in _github_anchors(target))
+    ]
+    assert not broken, broken

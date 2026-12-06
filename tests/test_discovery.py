@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
+import socket
 import time
 from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.discovery.scanner import discover
-from pydmp.discovery.sddp import DiscoveredPanel, panel_from_message, parse_sddp
+from pydmp.discovery.scanner import SddpListener, discover
+from pydmp.discovery.sddp import ChangeKind, DiscoveredPanel, DiscoveryChange, panel_from_message, parse_sddp
 from pydmp.exceptions import DMPDiscoveryError
+from tests.fakes import ManualClock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from pydmp.testing import FakeSddpPanel
 
@@ -167,3 +170,90 @@ async def test_active_search_outcomes(
     assert len(fake_sddp.requests) == 1
     assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
     assert fake_sddp.address[1] not in fake_sddp.reply_ports
+
+
+async def _next(listener: SddpListener) -> DiscoveryChange:
+    async with asyncio.timeout(1.0):
+        return await anext(listener)
+
+
+async def _until(predicate: Callable[[], bool]) -> None:
+    async with asyncio.timeout(1.0):
+        while not predicate():  # noqa: ASYNC110 - polls the listener task's state under a deadline
+            await asyncio.sleep(0.005)
+
+
+type Script = Callable[[SddpListener, FakeSddpPanel, ManualClock], Awaitable[list[object]]]
+
+
+async def _expires_without_traffic(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    clock.advance(91)  # past Max-Age 90; no datagram follows
+    return [joined, await _next(listener), dict(listener.panels)]
+
+
+async def _refresh(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    clock.advance(60)  # the panel re-sends at 2/3 of Max-Age
+    fake.notify(listener.address)
+    await _until(lambda: listener.panels[MAC].last_seen == 60)
+    clock.advance(31)  # past the first announcement's deadline (90)
+    await asyncio.sleep(0.05)
+    present = MAC in listener.panels
+    clock.advance(60)  # past the refreshed deadline (150)
+    return [joined, present, await _next(listener)]
+
+
+async def _changed(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    fake.notify(listener.address)
+    joined = await _next(listener)
+    fake.notify(listener.address, model="XR550")
+    return [joined, await _next(listener)]
+
+
+async def _garbage_ignored(listener: SddpListener, fake: FakeSddpPanel, clock: ManualClock) -> list[object]:
+    del clock
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as other:
+        other.sendto(b"\xffNOTIFY ALIVE", listener.address)
+        other.sendto(NOTIFY, listener.address)  # From names 192.168.1.50, not the sender
+    fake.notify(listener.address)
+    return [await _next(listener)]
+
+
+_LOOP_PANEL = _panel(host=LOOPBACK)
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [
+        # "No OFFLINE or IDENTIFY is ever sent": Max-Age expiry, driven by the clock alone, is the only removal.
+        pytest.param(
+            _expires_without_traffic,
+            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), DiscoveryChange(ChangeKind.EXPIRED, _LOOP_PANEL), {}],
+            id="expires-without-traffic",
+        ),
+        pytest.param(
+            _refresh,
+            [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL), True, DiscoveryChange(ChangeKind.EXPIRED, _LOOP_PANEL)],
+            id="refresh",
+        ),
+        pytest.param(
+            _changed,
+            [
+                DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL),
+                DiscoveryChange(ChangeKind.CHANGED, _panel(host=LOOPBACK, model="XR550")),
+            ],
+            id="changed",
+        ),
+        pytest.param(_garbage_ignored, [DiscoveryChange(ChangeKind.JOINED, _LOOP_PANEL)], id="garbage-ignored"),
+    ],
+)
+async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expected: list[object]) -> None:
+    clock = ManualClock(gated=True)
+    async with SddpListener(bind=LOOPBACK, port=0, group=None, clock=clock) as listener:
+        assert await script(listener, fake_sddp, clock) == expected
+    with pytest.raises(StopAsyncIteration):
+        await _next(listener)

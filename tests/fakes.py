@@ -53,8 +53,9 @@ class ManualClock:
     """A ``pydmp.session.keepalive.Clock`` whose time moves only when it is read or slept on.
 
     ``monotonic()`` advances ``step`` per call; ``sleep(d)`` records ``d``, advances by it and yields to the
-    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step and
-    ``sleep(d)`` records ``d``, then blocks until cancelled (a reconnect stopped mid-backoff).
+    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step:
+    ``sleep(d)`` records ``d``, then blocks until :meth:`advance` moves time to its deadline, or until
+    cancelled (a reconnect stopped mid-backoff).
     """
 
     def __init__(self, *, step: float = 0.25, gated: bool = False) -> None:
@@ -62,15 +63,25 @@ class ManualClock:
         self.step = 0.0 if gated else step
         self.gated = gated
         self.sleeps: list[float] = []
+        self._moved = asyncio.Event()
 
     def monotonic(self) -> float:
         self.now += self.step
         return self.now
 
+    def advance(self, seconds: float) -> None:
+        """Move time forward and wake every gated sleep whose deadline it reaches."""
+        self.now += seconds
+        moved, self._moved = self._moved, asyncio.Event()
+        moved.set()
+
     async def sleep(self, seconds: float) -> None:
         self.sleeps.append(seconds)
         if self.gated:
-            await asyncio.Event().wait()
+            deadline = self.now + seconds
+            while self.now < deadline:
+                await self._moved.wait()
+            return
         self.now += seconds
         await asyncio.sleep(0)
 

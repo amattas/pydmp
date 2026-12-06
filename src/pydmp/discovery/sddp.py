@@ -7,6 +7,7 @@ instead of raising.
 import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Final, final
 
 SDDP_GROUP: Final = "239.255.255.250"
@@ -85,6 +86,31 @@ class DiscoveredPanel:
             "max_age": self.max_age,
             "last_seen": self.last_seen,
         }
+
+
+class ChangeKind(StrEnum):
+    """What happened to a panel an :class:`~pydmp.discovery.SddpListener` tracks."""
+
+    JOINED = "joined"
+    """First announcement of its MAC."""
+    CHANGED = "changed"
+    """A known MAC announced a different host, model or type."""
+    EXPIRED = "expired"
+    """No announcement within ``Max-Age`` (the panel never announces that it leaves)."""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DiscoveryChange:
+    """One change of the tracked panels.
+
+    Attributes:
+        kind: What happened.
+        panel: The panel as announced (for ``EXPIRED``, as last announced).
+    """
+
+    kind: ChangeKind
+    panel: DiscoveredPanel
 
 
 def parse_sddp(datagram: bytes) -> SddpMessage | None:

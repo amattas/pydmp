@@ -9,16 +9,18 @@ import logging
 import secrets
 import socket
 import time
-from collections.abc import Callable, Sequence
-from typing import Final, final, override
+from collections.abc import Callable, Mapping, Sequence
+from typing import Final, Self, final, override
 
 from ..exceptions import DMPDiscoveryError
+from ..session.keepalive import Clock
 from .sddp import (
     MAX_PANELS,
     SDDP_GROUP,
     SDDP_PORT,
     SEARCH_OK,
     DiscoveredPanel,
+    DiscoveryChange,
     build_search,
     panel_from_message,
     parse_sddp,
@@ -155,3 +157,52 @@ def _search_reply(data: bytes, source: str, tran: str) -> DiscoveredPanel | None
         return panel
     _LOGGER.debug("SDDP datagram from %s (%d bytes) dropped: %s", source, len(data), reason)
     return None
+
+
+@final
+class SddpListener:
+    """Stub."""
+
+    def __init__(
+        self,
+        *,
+        bind: str = "0.0.0.0",  # noqa: S104 - a listener must hear every interface by default  # nosec B104
+        port: int = SDDP_PORT,
+        group: str | None = SDDP_GROUP,
+        clock: Clock | None = None,
+    ) -> None:
+        """Stub."""
+        self._bind, self._port, self._group, self._clock = bind, port, group, clock
+        self._transport: asyncio.DatagramTransport | None = None
+
+    @property
+    def address(self) -> tuple[str, int]:
+        """Stub."""
+        if self._transport is None:
+            raise RuntimeError("not open")
+        host, port = self._transport.get_extra_info("sockname")
+        return str(host), int(port)
+
+    @property
+    def panels(self) -> Mapping[str, DiscoveredPanel]:
+        """Stub."""
+        return {}
+
+    async def __aenter__(self) -> Self:
+        """Stub."""
+        sock = _open_socket("SDDP listener", [(f"bind {self._bind}", lambda s: s.bind((self._bind, self._port)))])
+        self._transport, _ = await _endpoint(sock)
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        """Stub."""
+        if self._transport is not None:
+            self._transport.close()
+
+    def __aiter__(self) -> Self:
+        """Stub."""
+        return self
+
+    async def __anext__(self) -> DiscoveryChange:
+        """Stub."""
+        raise StopAsyncIteration

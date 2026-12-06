@@ -8,6 +8,7 @@ from typing import Final
 
 import click
 from rich.table import Table
+from rich.text import Text
 
 from .. import DMPError, discover
 from ._render import Reporter
@@ -69,7 +70,8 @@ def discover_command(*, timeout: float, bind: str, target: tuple[str, int] | Non
     for header in ("Host", "MAC", "Model", "Type", "Max-Age"):
         table.add_column(header)
     for panel in panels:
-        table.add_row(panel.host, panel.mac, panel.model, panel.sddp_type, str(panel.max_age))
+        cells = (panel.host, panel.mac, panel.model, panel.sddp_type, str(panel.max_age))
+        table.add_row(*map(Text, cells))  # datagram text: never parsed as Rich markup
     out.table(table, "panels", [panel.to_dict() for panel in panels])
 
 

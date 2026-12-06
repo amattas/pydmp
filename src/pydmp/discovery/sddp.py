@@ -230,8 +230,8 @@ def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> Disc
         seen_at: When it arrived (monotonic seconds).
 
     Returns:
-        The panel, or ``None`` when the message is not a DMP security panel's, its ``Host`` is malformed,
-        or its ``From`` disagrees with ``source``.
+        The panel, or ``None`` when the message is not a DMP security panel's, its ``Type`` holds a control
+        character, its ``Host`` is malformed, or its ``From`` disagrees with ``source``.
     """
     headers = msg.headers
     sddp_type = headers.get("type", "")
@@ -239,6 +239,8 @@ def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> Disc
     if headers.get("manufacturer", "").upper() != "DMP" or not (
         kind == _TYPE_PREFIX or kind.startswith(_TYPE_PREFIX + ":")
     ):
+        return None
+    if not sddp_type.isprintable():  # shown to users verbatim: no escape or other control byte
         return None
     host = _split_host(headers.get("host", ""))
     if host is None or not _from_matches(headers.get("from"), source):

@@ -112,6 +112,12 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
         pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5"), None, id="short-host-mac"),
         pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5zz"), None, id="non-hex-host-mac"),
         pytest.param(NOTIFY.replace(b"xr150-", b"xr 150-"), None, id="non-alnum-host-prefix"),
+        # Type is shown to users: an escape or other control byte (terminal injection) drops the datagram.
+        pytest.param(
+            NOTIFY.replace(b"dmp:security:XR150", b"dmp:security:\x1b]0;x\x07XR150"),
+            None,
+            id="type-control-chars-dropped",
+        ),
         pytest.param(
             NOTIFY.replace(b"Max-Age: 90\r\n", b"Max-Age 90\r\n"),
             None,

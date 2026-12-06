@@ -105,7 +105,8 @@ Discovery results are unauthenticated: any host on the LAN can announce a known 
 the sender is the panel. Connecting sends the remote key in clear text, so a host change for a configured
 panel must be confirmed by the user before the key is sent to the new address.
 
-pydmp also drops a datagram whose `From` header names another address than the one it came from, and never
+pydmp also drops a datagram whose `From` header names another address than the one it came from or whose
+`Type` holds a control character (so `sddp_type` is safe to print, though it is still untrusted text), and never
 logs datagram contents (only the sender, the length and why a datagram was dropped).
 
 ## Limits

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
+from pydmp import DiscoveredPanel
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,3 +50,18 @@ def test_discover_output(fake_sddp: FakeSddpPanel, tmp_path: Path, extra: list[s
         assert ["127.0.0.1", "000b9402c5a9", "XR150", "dmp:security:XR150", "90"] in [
             line.replace("│", " ").split() for line in result.output.splitlines()
         ]
+
+
+def test_discover_renders_type_literally(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # Type comes from an unauthenticated datagram: Rich markup in it is text, never markup or a link.
+    panel = DiscoveredPanel(
+        host="10.0.0.5", mac="000b9402c5a9", model="XR150", sddp_type="dmp:security:[/b]", max_age=90, last_seen=0.0
+    )
+
+    async def found(**_: object) -> list[DiscoveredPanel]:
+        return [panel]
+
+    monkeypatch.setattr(importlib.import_module("pydmp.cli.discover"), "discover", found)
+    result = CliRunner().invoke(cli.cli, ["-c", str(tmp_path / "absent.yaml"), "discover"])
+    assert result.exit_code == 0, result.output
+    assert "dmp:security:[/b]" in result.output

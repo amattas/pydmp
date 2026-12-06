@@ -234,6 +234,15 @@ New in 2.0: `DMPStatusServerSync` (the listener for synchronous code), `DMPPanel
    `None`.
 5. CLI: `get-users`, `get-profiles` and `check-code --json` use the new field names.
 
+### Safety tiers
+
+1. **Hazardous commands need an explicit opt-in.** `DMPPanel` and `DMPPanelSync` accept the keyword-only
+   `allow_hazardous: bool = False` (read back through the read-only `allow_hazardous` property). Methods
+   marked `@hazardous` (the first is `set_clock()` in 2.1) raise `DMPHazardousDisabledError` before sending
+   anything unless it is `True`. The new exception `DMPHazardousDisabledError` is a `DMPError` exported from
+   `pydmp`; its `command` attribute names the refused command. No 1.x method is hazardous, so existing code is
+   unaffected.
+
 ### Deprecated in 2.0, removed in 3.0
 
 These names still work in every 2.x release, unchanged for existing code, and emit a `DeprecationWarning` at

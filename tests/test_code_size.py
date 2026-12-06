@@ -1,11 +1,9 @@
-"""Module and function size gate (spec §5.1).
+"""Module and function size gate (spec §5.1) and the ``src/`` ruff baseline guard (spec §5.2).
 
 Every module under ``src/pydmp``, ``scripts`` and ``fuzz`` stays within ``MAX_MODULE_LINES`` lines and
 every function or method within ``MAX_FUNCTION_LINES`` lines (``def`` line to ``end_lineno``, decorators
-excluded). Today's oversize items are listed in the exemption maps with the PR that splits or deletes them
-and a line ceiling measured when the gate was adopted. The maps may only shrink: the test asserts exact
-equality, so an item that is fixed but keeps its exemption fails as well, and an exempt item that grows past
-its ceiling fails. A later PR may lower a ceiling, never raise it.
+excluded). There is no exemption list: an oversize item fails the gate. ``ruff.toml`` may carry ``src/``
+per-file ignores only for the policy codes in ``POLICY_SRC_IGNORES``.
 """
 
 import ast
@@ -20,10 +18,6 @@ ROOT: Final = Path(__file__).resolve().parents[1]
 SCANNED: Final = ("src/pydmp", "scripts", "fuzz")
 MAX_MODULE_LINES: Final = 400
 MAX_FUNCTION_LINES: Final = 50
-
-# Exempt item -> (number of the PR that removes it, line ceiling).
-MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
-FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
 
 RUFF_TOML: Final = ROOT / "ruff.toml"
 
@@ -65,23 +59,15 @@ def _oversize_functions() -> dict[str, int]:
 
 
 @pytest.mark.parametrize(
-    ("measure", "exempt"),
+    "measure",
     [
-        pytest.param(_oversize_modules, MODULE_EXEMPT, id="modules"),
-        pytest.param(_oversize_functions, FUNCTION_EXEMPT, id="functions"),
+        pytest.param(_oversize_modules, id="modules"),
+        pytest.param(_oversize_functions, id="functions"),
     ],
 )
-def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, tuple[int, int]]) -> None:
-    found = measure()
-    new = {item: n for item, n in found.items() if item not in exempt}
-    grown = {item: n for item, n in found.items() if item in exempt and n > exempt[item][1]}
-    stale = sorted(set(exempt) - set(found))
-    report = {
-        "new violators (item: lines)": new,
-        "exempt items grown (item: lines)": grown,
-        "stale exemptions": stale,
-    }
-    assert not any(report.values()), report
+def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
+    oversize = measure()
+    assert not oversize, f"oversize (item: lines): {oversize}"
 
 
 def test_src_ruff_baseline_is_empty() -> None:

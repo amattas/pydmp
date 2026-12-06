@@ -176,8 +176,25 @@ async def _reconnect_window_no_stale_seed(panel: DMPPanel, fake: FakePanel) -> N
             await asyncio.sleep(0.01)
     with pytest.raises(DMPConnectionError):
         await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    with pytest.raises(DMPConnectionError):
+        await panel.get_user_profiles()
     await reconnect
     assert _user_scans(fake) == 1
+    assert not any(frame[6:-1].startswith(b"?U") for frame in fake.requests)
+
+
+async def _disconnect_during_refresh(panel: DMPPanel, fake: FakePanel) -> None:
+    # A refresh whose last ?P= page is answered while disconnect() logs out does not refill the emptied cache.
+    fake.delay("?P=0002", 0.15)
+    check = asyncio.create_task(panel.check_code(TEST_USER.code))
+    async with asyncio.timeout(5):
+        while not any(frame[6:-1] == b"?P=0002" for frame in fake.requests):  # noqa: ASYNC110 - fake's own thread
+            await asyncio.sleep(0.01)
+    await panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await check
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
 
 
 @pytest.mark.parametrize(
@@ -186,6 +203,7 @@ async def _reconnect_window_no_stale_seed(panel: DMPPanel, fake: FakePanel) -> N
         pytest.param(_refresh_hit, id="refresh-hit"),
         pytest.param(_disconnect_clears_cache, id="disconnect-clears-cache"),
         pytest.param(_reconnect_window_no_stale_seed, id="reconnect-window-no-stale-seed"),
+        pytest.param(_disconnect_during_refresh, id="disconnect-during-refresh"),
         pytest.param(_miss_no_refresh, id="miss-no-refresh"),
         pytest.param(_refresh_raises, id="refresh-raises"),
         pytest.param(_concurrent_refresh_no_empty_window, id="concurrent-refresh-no-empty-window"),

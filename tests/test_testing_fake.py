@@ -17,6 +17,7 @@ from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
 from pydmp.testing.s3 import s3_body, s3_frame
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 
 from .bench import PanelTarget, select_bench_target
 from .fake_client import (
@@ -280,6 +281,31 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         ),
         pytest.param(
             lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
+        ),
+        pytest.param(
+            lambda: Scenario(firmware=102, users=(replace(TEST_USER, code="12345678901"),)),
+            "at most 10 and 6",
+            id="?P=<NNNN> layout: a 10-digit code below firmware 103",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], access_areas=(33,)),)),
+            "areas must be 1-32",
+            id="?U<NNN>: masks hold areas 1-32",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], menu_options=(256, 0, 0, 0)),)),
+            "2 hex digits",
+            id="?U<NNN>: menu options 2 hex each",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], schedules=(100,)),)),
+            "at most 8 schedules",
+            id="?U<NNN>: schedules 1-8, 2 digits each",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], private_doors=(1, 2, 3, 4, 5)),)),
+            "3 digits",
+            id="?U<NNN>: private doors 1-4, 3 digits each",
         ),
     ],
 )

@@ -225,7 +225,10 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
 
 
 def _mask(areas: tuple[int, ...]) -> str:
-    """Areas as 8 hex digits, least-significant nibble first, each nibble's bits reversed."""
+    """Areas as 8 hex digits, least-significant nibble first, each nibble's bits reversed.
+
+    Bit ``a-1`` is area ``a`` (the bit order is open item 5 **[bench]**).
+    """
     value = sum(1 << (area - 1) for area in areas)
     nibbles = ((value >> (4 * digit)) & 0xF for digit in range(8))
     return "".join(f"{int(f'{nibble:04b}'[::-1], 2):X}" for nibble in nibbles)

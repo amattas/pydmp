@@ -110,7 +110,8 @@ def _kat(row_id: str, known: KnownAnswer) -> object:
             id="deleted-row",
         ),
         # Layout table: older levels drop the start date, then the flags one by one; below 103 the code has 10.
-        # v181 and v171 are the v190 known answer (user 9) with one and no flag.
+        # v181 and v171 are the v190 known answer (user 9) with one and no flag. Offset 40 is ---- as the v213
+        # emitter sends it; an expire time there on v182-190 is unconfirmed, open item 5 [bench] (never decoded).
         _kat("v190-two-flags", _KAT_V190),
         pytest.param(
             "0009EE8D8D462311884422105200100050010203----YV181",

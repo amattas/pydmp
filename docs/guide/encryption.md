@@ -26,7 +26,7 @@ ever sent on a session that logged in with that key.
   Firmware below 103 sends a 10-digit code, so 12 bytes.
 
 How the seed behaves with short, lowercase and non-hex keys is taken from the panel firmware and is not yet
-checked against a real panel (protocol reference, open item 5).
+checked against a real panel **[bench]** (protocol reference, open item 5).
 
 ## User codes (`?P=`)
 
@@ -53,8 +53,8 @@ pydmp reads `?U000`, then `?U<last + 1>`, up to profile 100. Each `UserProfile` 
 `menu_options` (four masks), `schedules`, `rearm_delay`, `inactive_audit_days` (above firmware 171, else `None`),
 `private_doors` (above 201, else `None`) and `name`. The name starts at a different offset on each of those
 firmware ranges; pydmp picks the layout from the panel's level. Which area each mask bit stands for (bit `a-1` =
-area `a`) is taken from the panel firmware and not yet checked against a real panel (protocol reference, open
-item 5).
+area `a`) is taken from the panel firmware and not yet checked against a real panel **[bench]** (protocol
+reference, open item 5).
 
 ## Errors and secrets
 

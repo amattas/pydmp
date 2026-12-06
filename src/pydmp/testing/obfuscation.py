@@ -18,7 +18,10 @@ _NO_DATE: Final = "000000"
 
 
 def _index(char: str) -> int:
-    """``n()``: the position in uppercase ``0123456789ABCDEF``; any other byte reads as ``0xFF``."""
+    """``n()``: the position in uppercase ``0123456789ABCDEF``; any other byte reads as ``0xFF``.
+
+    Short, lowercase and non-hex keys are unconfirmed: docs/protocol.md open item 5 **[bench]**.
+    """
     for position, candidate in enumerate(_TABLE):
         if char == candidate:
             return position
@@ -132,7 +135,8 @@ class KnownAnswer:
 #   ks: CA, E5, 72, B9, DC, EE, 77, BB, DD, 6E, 37, 9B, CD.
 #   Row 3 (v190: 12-digit code, flags at 44-45 only, no start date): code 24 68 FF FF FF FF ^ CA E5 72 B9 DC EE =
 #   EE 8D 8D 46 23 11; PIN FF FF FF ^ 77 BB DD = 88 44 22; profiles 7, 255, 255, 255 ^ 6E 37 9B CD =
-#   105 200 100 050. Tail: 010203 ---- Y Y V190.
+#   105 200 100 050. Tail: 010203 ---- Y Y V190. Offset 40 is the v213 emitter's ---- pad; whether v182-190 sends
+#   an expire time there is unconfirmed, open item 5 **[bench]** (the decoder never reads it).
 #   Row 4 (v102: 10-digit code, so 5 + 3 secret bytes and profiles on ks[8..11]; no flags): code 12 34 56 78 90 ^
 #   CA E5 72 B9 DC = D8 D1 24 C1 4C; PIN FF FF FF ^ EE 77 BB = 11 88 44; profiles 7, 255, 255, 255 ^ DD 6E 37 9B =
 #   218 145 200 100; expiration at 32, name at 42. Tail: 010203 ---- V102.

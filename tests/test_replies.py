@@ -103,6 +103,8 @@ _WB = f"*WBA001DPERIMETER{RECORD_END}L001NFRONT DOOR{RECORD_END}-"
         pytest.param(reply("1", _WB), Data("WB", _WB[3:]), id="*WB"),
         pytest.param(reply("1", "* 213 X15012/17/21213 "), Data(" ", "213 X15012/17/21213 "), id="version"),
         pytest.param(reply("1", "*P=0A1B2C" + RECORD_END + "----"), Data("P=", "0A1B2C\x1e----"), id="*P="),
+        # Status tokens: +EM… is built inline; it is the Get time / event history ?EM header, not Ack(+E).
+        pytest.param(reply("1", "+EM00000143005120426605"), Data("EM", "00000143005120426605"), id="+EM-get-time"),
         pytest.param(reply("1", "+ZZ"), "ZZ", id="raises-unknown-ack"),
         pytest.param(reply("1", "*ZZSECRET"), "SECRET", id="raises-unknown-data"),
         pytest.param(reply("1", ""), None, id="raises-empty-body"),

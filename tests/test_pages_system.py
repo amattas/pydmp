@@ -3,12 +3,14 @@ queries"), decoded from frames the fake panel's own framing builds."""
 
 from __future__ import annotations
 
-from datetime import date
+import dataclasses
+from datetime import date, datetime
 from typing import TYPE_CHECKING
 
 import pytest
 
 from pydmp.exceptions import DMPInvalidResponseError
+from pydmp.wire.pages import system
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelIdentity, SystemStatus
 from pydmp.model.state import SystemItemState
 from pydmp.testing.frames import reply
@@ -46,6 +48,12 @@ def _identity_of(zx1: Data) -> PanelIdentity:
 
 def _status(**items: SystemItemState | None) -> SystemStatus:
     return SystemStatus(**items)
+
+
+def _em_header(data: Data) -> tuple[int, dict[str, object]]:
+    """The ``?EM`` window count and the clock's fields (resolved by module attribute, so a red is one row)."""
+    count, clock = system.decode_em_header(data)
+    return count, dataclasses.asdict(clock)
 
 
 @pytest.mark.parametrize(
@@ -111,6 +119,12 @@ def _status(**items: SystemItemState | None) -> SystemStatus:
             Inventory(areas=2, zones=12, users=25, unlabelled=(4, 7)),
             id="wx-counts (Inventory ?WX: the last two counts are unlabelled)",
         ),
+        pytest.param(
+            "+EM00000143005120426605",
+            _em_header,
+            (0, {"local_time": datetime(2026, 12, 4, 14, 30, 5), "weekday": 6, "offset_code": 5}),
+            id="em-clock (Get time / event history ?EM ?EI: count 0, 24-hour HHMMSS, MMDDYY, w, zz)",
+        ),
     ],
 )
 def test_decode_query_reply(body: str, decode: Callable[[Data], object], expected: object) -> None:
@@ -126,6 +140,9 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         pytest.param("* 213 X15013/45/21213 ", _identity, id="version-bad-date"),
         pytest.param("* 213 X15012-17-21213 ", _identity, id="version-date-not-mm-dd-yy"),
         pytest.param("*WX102012002500400000X", decode_inventory, id="wx-non-digit-count"),
+        # Get time / event history ?EM ?EI: count(5) + HHMMSS + MMDDYY + w + zz is 20 characters.
+        pytest.param("+EM0000014300512042660", _em_header, id="em-truncated-zz (Get time: 19-character payload)"),
+        pytest.param("+EM00000143005130426605", _em_header, id="em-month-13 (Get time: MMDDYY)"),
     ],
 )
 def test_malformed_query_reply_raises(body: str, decode: Callable[[Data], object]) -> None:

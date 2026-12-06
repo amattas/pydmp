@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import itertools
+import logging
 import re
 import socket
 import time
@@ -15,6 +16,7 @@ import pytest
 from pydmp import DMPPanelSync, discover_sync
 from pydmp.discovery.scanner import SddpListener, discover
 from pydmp.discovery.sddp import (
+    MAX_PANELS,
     SDDP_GROUP,
     SDDP_PORT,
     ChangeKind,
@@ -274,6 +276,31 @@ async def test_listener_changes(fake_sddp: FakeSddpPanel, script: Script, expect
         assert await script(listener, fake_sddp, clock) == expected
     with pytest.raises(StopAsyncIteration):
         await _next(listener)
+
+
+def _loopback_notify(mac: str, *, model: bytes = b"XR150") -> bytes:
+    """The reference ``NOTIFY`` from the loopback address, for ``mac``."""
+    return (
+        NOTIFY.replace(PANEL_IP.encode(), LOOPBACK.encode())
+        .replace(MAC.encode(), mac.encode())
+        .replace(b"XR150", model)
+        .replace(b"xr150", model.lower())
+    )
+
+
+async def test_listener_table_full_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    # A full table is logged once per listener, not once per refresh of a tracked panel (untrusted UDP).
+    macs = [f"{n:012x}" for n in range(MAX_PANELS + 1)]
+    async with SddpListener(bind=LOOPBACK, port=0, group=None, clock=ManualClock(gated=True)) as listener:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+            for mac in macs:
+                sender.sendto(_loopback_notify(mac), listener.address)
+            for _ in range(3):
+                sender.sendto(_loopback_notify(macs[0]), listener.address)
+            sender.sendto(_loopback_notify(macs[0], model=b"XR550"), listener.address)
+        kinds = [(await _next(listener)).kind for _ in range(MAX_PANELS + 1)]
+    assert kinds == [ChangeKind.JOINED] * MAX_PANELS + [ChangeKind.CHANGED]
+    assert [r.levelno for r in caplog.records if "table full" in r.getMessage()] == [logging.WARNING]
 
 
 async def test_listener_port_out_of_range() -> None:

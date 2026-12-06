@@ -119,13 +119,15 @@ class PanelTable:
 
     Bounded for untrusted senders: at most :data:`MAX_PANELS` entries, and no deadline later than
     ``last_seen + MAX_AGE_CAP``.
+
+    Attributes:
+        ignored: Announcements of new MACs ignored because the table held :data:`MAX_PANELS`.
     """
 
     def __init__(self) -> None:
         """Create an empty table."""
         self._panels: dict[str, DiscoveredPanel] = {}
         self.ignored = 0
-        """Announcements of new MACs ignored because the table held :data:`MAX_PANELS`."""
 
     @property
     def panels(self) -> Mapping[str, DiscoveredPanel]:

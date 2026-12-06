@@ -15,36 +15,26 @@ from types import TracebackType
 from typing import Final, Self, final
 
 _POLL: Final = 0.05
+_IP: Final = "127.0.0.1"
 
 
 @final
 class FakeSddpPanel:
-    """One panel's SDDP endpoint, served from its own thread until :meth:`close`.
+    """One panel's SDDP endpoint on ``127.0.0.1``, served from its own thread until :meth:`close`.
 
-    Attributes:
-        mac: The MAC in ``Host``, as given (any case).
+    Every datagram it sends comes from ``127.0.0.1`` and says so in ``From``; ``Max-Age`` is 90.
     """
 
-    def __init__(
-        self,
-        *,
-        mac: str,
-        model: str = "XR150",
-        ip: str = "127.0.0.1",
-        max_age: int = 90,
-    ) -> None:
-        """Bind ``(ip, 0)`` and start answering.
+    def __init__(self, *, mac: str, model: str = "XR150") -> None:
+        """Bind ``(127.0.0.1, 0)`` and start answering.
 
         Args:
-            mac: The MAC advertised in ``Host``.
+            mac: The MAC advertised in ``Host`` (as given, any case).
             model: The model; ``Host`` prefix lower-cased, ``Type`` suffix as given.
-            ip: The address to bind; ``From`` always carries it.
-            max_age: The ``Max-Age`` advertised.
         """
-        self.mac = mac
-        self._model, self._ip, self._max_age = model, ip, max_age
+        self._mac, self._model = mac, model
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._sock.bind((ip, 0))
+        self._sock.bind((_IP, 0))
         self._sock.settimeout(_POLL)
         self._lock = threading.Lock()
         self._requests: list[bytes] = []
@@ -84,7 +74,7 @@ class FakeSddpPanel:
             self._held = True
 
     def notify(self, to: tuple[str, int], *, model: str | None = None) -> None:
-        """Send one ``NOTIFY ALIVE`` to ``to``, from ``ip`` (``model`` overrides the model for this one)."""
+        """Send one ``NOTIFY ALIVE`` to ``to`` (``model`` overrides the model for this one)."""
         self._send([self._datagram("NOTIFY ALIVE SDDP/1.0", None, model or self._model)], to)
 
     def close(self) -> None:
@@ -126,7 +116,7 @@ class FakeSddpPanel:
 
     def _send(self, datagrams: list[bytes], to: tuple[str, int]) -> None:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as out:
-            out.bind((self._ip, 0))
+            out.bind((_IP, 0))
             for datagram in datagrams:
                 out.sendto(datagram, to)
             with self._lock:
@@ -135,13 +125,13 @@ class FakeSddpPanel:
     def _datagram(self, start: str, tran: str | None, model: str) -> bytes:
         lines = [
             start,
-            f'From: "{self._ip}:1902"',
-            f'Host: "{model.lower()}-{self.mac}"',
+            f'From: "{_IP}:1902"',
+            f'Host: "{model.lower()}-{self._mac}"',
         ]
         if tran is not None:
             lines.append(f"Tran: {tran}")
         lines += [
-            f"Max-Age: {self._max_age}",
+            "Max-Age: 90",
             f'Type: "dmp:security:{model}"',
             'Primary-Proxy: "security"',
             'Proxies: "security"',

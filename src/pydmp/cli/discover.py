@@ -13,6 +13,7 @@ from .. import DMPError, discover
 from ._render import Reporter
 from ._runner import exit_code_for, failure_text
 
+_ALL_INTERFACES: Final = "0.0.0.0"  # noqa: S104 - a search must reach every interface by default  # nosec B104
 _SDDP_PORT: Final = 1902
 """docs/protocol.md "Discovery (SDDP)": the port a unicast ``--target`` gets when it names none."""
 
@@ -33,7 +34,7 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
 @click.option(
     "--bind",
     "-b",
-    default="0.0.0.0",  # noqa: S104 - a search must reach every interface by default  # nosec B104
+    default=_ALL_INTERFACES,
     show_default=True,
     help="Local address to send from (the multicast interface on a multi-homed host)",
 )

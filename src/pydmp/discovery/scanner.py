@@ -95,14 +95,17 @@ def _open_listen_socket(bind: str, port: int, group: str | None) -> socket.socke
     if hasattr(socket, "SO_REUSEPORT"):  # shares 1902 with a Control4 controller or a second listener
         steps.append(("SO_REUSEPORT", lambda s: s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)))
     steps.append((f"bind port {port}", lambda s: s.bind(("", port))))
-    membership = (
+    join: _Step = (
         f"IP_ADD_MEMBERSHIP {group} on {bind}",
-        lambda s: s.setsockopt(
-            socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, socket.inet_aton(group) + socket.inet_aton(bind)
-        ),
+        lambda s: s.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, _mreq(group, bind)),
     )
-    steps.append(membership)
+    steps.append(join)
     return _open_socket("SDDP listener", steps)
+
+
+def _mreq(group: str, interface: str) -> bytes:
+    """``struct ip_mreq``: the group, then the interface address (``OSError`` for a malformed one)."""
+    return socket.inet_aton(group) + socket.inet_aton(interface)
 
 
 async def _endpoint(sock: socket.socket) -> tuple[asyncio.DatagramTransport, _DatagramQueue]:
@@ -154,15 +157,14 @@ async def discover(
 
 
 async def _collect(queue: asyncio.Queue[_Datagram], tran: str, seconds: float) -> list[DiscoveredPanel]:
-    found: dict[str, DiscoveredPanel] = {}
+    found = PanelTable()  # one entry per MAC, the last reply wins, at most MAX_PANELS; never expired here
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(seconds):
             while True:
                 data, source = await queue.get()
-                panel = _search_reply(data, source, tran)
-                if panel is not None and (panel.mac in found or len(found) < MAX_PANELS):
-                    found[panel.mac] = panel
-    return sorted(found.values(), key=lambda panel: panel.mac)
+                if (panel := _search_reply(data, source, tran)) is not None:
+                    found.observe(panel)
+    return sorted(found.panels.values(), key=lambda panel: panel.mac)
 
 
 def _search_reply(data: bytes, source: str, tran: str) -> DiscoveredPanel | None:
@@ -216,7 +218,6 @@ class SddpListener:
         self._transport: asyncio.DatagramTransport | None = None
         self._task: asyncio.Task[None] | None = None
         self._overflowed = False
-        self._warned_full = False
 
     @property
     def address(self) -> tuple[str, int]:
@@ -319,8 +320,7 @@ class SddpListener:
         change = self._table.observe(panel)
         if change is not None:
             self._publish(change)
-        elif self._table.ignored == 1 and not self._warned_full:
-            self._warned_full = True
+        elif self._table.ignored == 1:  # the first ignored MAC, logged once
             _LOGGER.warning("SDDP panel table full (%d): ignoring announcements of new MACs", MAX_PANELS)
 
     def _publish(self, change: DiscoveryChange | None) -> None:

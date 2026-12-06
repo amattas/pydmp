@@ -9,7 +9,8 @@ its ceiling fails. A later PR may lower a ceiling, never raise it.
 """
 
 import ast
-from collections.abc import Callable, Iterator
+import tomllib
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -23,6 +24,12 @@ MAX_FUNCTION_LINES: Final = 50
 # Exempt item -> (number of the PR that removes it, line ceiling).
 MODULE_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
 FUNCTION_EXEMPT: Final[dict[str, tuple[int, int]]] = {}
+
+RUFF_TOML: Final = ROOT / "ruff.toml"
+
+# The only ``src/`` per-file ignores allowed in ``ruff.toml``: policy, never grandfathered debt. Each entry
+# carries a one-line reason and is added in the same commit as its ``ruff.toml`` line.
+POLICY_SRC_IGNORES: Final[Mapping[str, frozenset[str]]] = {}
 
 
 def _sources() -> Iterator[tuple[str, str]]:
@@ -75,3 +82,13 @@ def test_code_size(measure: Callable[[], dict[str, int]], exempt: dict[str, tupl
         "stale exemptions": stale,
     }
     assert not any(report.values()), report
+
+
+def test_src_ruff_baseline_is_empty() -> None:
+    ignores = tomllib.loads(RUFF_TOML.read_text(encoding="utf-8"))["lint"]["per-file-ignores"]
+    debt = {
+        key: sorted(extra)
+        for key, codes in ignores.items()
+        if key.startswith("src/") and (extra := set(codes) - POLICY_SRC_IGNORES.get(key, frozenset()))
+    }
+    assert not debt, f"src baseline not empty: {debt}"

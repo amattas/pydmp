@@ -234,13 +234,14 @@ _profile = functools.partial(replace, _PROFILE)
             ),
             id="masks-1-2-5-32",
         ),
-        # "Profile 000 is always listed, as an all-zero row" [F]. The reference names only "--" as "no schedule",
-        # so its eight "00" schedule cells are kept as schedule 0.
+        # Profile 000 is always listed; its record is all zero [F]. A zero schedule byte prints "00" (only > 99
+        # leaves "--"), so the eight cells are schedule 0. A zero door byte prints "001" (0x60 -> 000, v <= 15 ->
+        # v + 1), so above level 201 its doors are device 1 four times.
         pytest.param(
-            "000" + "0" * 61,
+            "000" + "0" * 49 + "001001001001",
             213,
-            _profile(arm_disarm_areas=(), schedules=(0,) * 8, inactive_audit_days=0, private_doors=()),
-            id="profile-000-all-zero",
+            _profile(arm_disarm_areas=(), schedules=(0,) * 8, inactive_audit_days=0, private_doors=(1, 1, 1, 1)),
+            id="profile-000-zero-record",
         ),
     ],
 )

@@ -78,7 +78,7 @@ EM_ROW: Final = RowLayout(
         FieldSpec(name="offset_code", start=18, width=2),
     ),
 )
-"""``+EM`` + count(5) + ``HHMMSS`` (24-hour) + ``MMDDYY`` + ``w`` + ``zz``; a trailing ``-`` fill is dropped first."""
+"""``+EM`` + count(5) + ``HHMMSS`` (24-hour) + ``MMDDYY`` + ``w`` + ``zz``, exactly 20 characters."""
 
 _LETTERS: Final[Mapping[str, SystemItemState | None]] = {
     "N": SystemItemState.NORMAL,
@@ -241,7 +241,7 @@ def decode_em_header(data: Data) -> tuple[int, PanelClock]:
         the year is 2000 + ``YY``.
 
     Raises:
-        DMPInvalidResponseError: If the root differs, the header is not 20 characters after any trailing ``-``
-            fill, a field is not decimal, or the date, time, weekday (1-7) or offset code (0-23) is out of range.
+        DMPInvalidResponseError: If the root differs, the header is not exactly 20 characters, a field is not
+            decimal, or the date, time, weekday (1-7) or offset code (0-23) is out of range.
     """
-    return _decode(Data(data.root, data.payload.rstrip("-")), "EM", EM_ROW, _em_header)
+    return _decode(data, "EM", EM_ROW, _em_header)

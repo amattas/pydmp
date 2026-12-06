@@ -73,6 +73,7 @@ _EXIT_CODES: Final[dict[type[DMPError], int]] = {
     exceptions.DMPOutputError: 15,
     exceptions.DMPInvalidParameterError: 16,
     exceptions.DMPUnsupportedFirmwareError: 17,
+    exceptions.DMPHazardousDisabledError: 18,
 }
 
 
@@ -112,8 +113,8 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     raised = _instance(error)
 
     class FailingPanel(MinimalPanel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
+            super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             calls.append(("built", port, timeout))
 
         async def connect(self, host: str, account_number: str, remote_key: str) -> None:
@@ -130,7 +131,11 @@ def test_cli_commands_emit_json_error_contract_on_failure(
 
     assert result.exit_code == exit_code
     code = {"code": str(raised.code)} if isinstance(raised, exceptions.DMPCommandNAKError) else {}
-    assert json.loads(result.output) == {"ok": False, "error": str(raised), **code}
+    # A hazardous refusal says how to opt in (docs/guide/cli.md); every other failure is reported as raised.
+    text = str(raised)
+    if isinstance(raised, exceptions.DMPHazardousDisabledError):
+        text = f"refused: {raised.command} is hazardous; re-run with --allow-hazardous"
+    assert json.loads(result.output) == {"ok": False, "error": text, **code}
     assert calls == [("built", 4242, 7.5), "disconnect"]
     # The traceback goes to the debug log only, never to the user-facing output.
     assert any(
@@ -223,8 +228,8 @@ def test_cli_usage_errors_never_build_a_panel(
     built: list[int] = []
 
     class RecordingPanel(MinimalPanel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
+            super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             built.append(port)
 
     cli_panel(RecordingPanel)

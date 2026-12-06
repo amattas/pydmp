@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
 
 import pytest
+from click.testing import CliRunner
 
+import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
+from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
 from pydmp.exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.safety import hazardous
 from pydmp.session.session import Session
@@ -25,6 +31,7 @@ from pydmp.wire.spec import CommandSpec, Tier
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
 
+    from pydmp.cli._render import Reporter
     from pydmp.testing import FakePanel
 
 SPEC: Final = CommandSpec(
@@ -49,6 +56,12 @@ class _ProbedSync(Protocol):
     def probe(self) -> Data: ...
 
 
+async def _probe_body(panel: DMPPanel, out: Reporter) -> None:
+    """Send the hazardous probe (test-only command)."""
+    reply = await cast("_Probed", panel).probe()
+    out.done("probe answered", {"root": reply.root})
+
+
 @pytest.fixture
 def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Register ``SPEC`` and attach ``probe`` to ``DMPPanel`` and ``DMPPanelSync`` for one test."""
@@ -58,6 +71,7 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     member = hazardous(SPEC)(_probe)
     monkeypatch.setattr(DMPPanel, "probe", member, raising=False)
     monkeypatch.setattr(DMPPanelSync, "probe", _sync(member), raising=False)
+    monkeypatch.setitem(cli.cli.commands, "probe", panel_command("probe")(_probe_body))
 
 
 def _probes(fake: FakePanel) -> int:
@@ -92,9 +106,30 @@ async def _via_session(fake: FakePanel, *, allow: bool) -> str:
         await session.close()
 
 
+def _via_cli(fake: FakePanel, *, allow: bool) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        cfg = Path(tmp) / "cfg.yaml"
+        scenario = fake.scenario
+        cfg.write_text(
+            f"panel:\n  host: {fake.host}\n  port: {fake.port}\n  account: '{scenario.account}'\n"
+            f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
+        )
+        opt_in = ["--allow-hazardous"] if allow else []
+        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, "probe", "--json"])
+    payload = json.loads(result.output)
+    if result.exit_code == 0:
+        return str(payload["root"])
+    # Its own code from the exit-code table: never 2 (click usage errors) nor the unmapped fallback.
+    assert result.exit_code == exit_code_for(DMPHazardousDisabledError(SPEC.name))
+    assert result.exit_code not in {2, FALLBACK_EXIT_CODE}
+    assert payload == {"ok": False, "error": "refused: test_probe is hazardous; re-run with --allow-hazardous"}
+    raise DMPHazardousDisabledError(SPEC.name)
+
+
 _SURFACES: Final[dict[str, Callable[..., str | Coroutine[object, object, str]]]] = {
     "async": _via_async,
     "sync": _via_sync,
+    "cli": _via_cli,
     "session": _via_session,
 }
 

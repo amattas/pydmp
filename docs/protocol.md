@@ -464,33 +464,164 @@ Profile 000 is always listed, as an all-zero row. **[F]**
 
 ## Programming pages `?Z…`
 
-Read-only queries; reply `*Z<letter>` + rows. Field order and names from Remote Link's
-section tables for XR150/350/550 **[name: L]**, widths from firmware.
+Read-only queries; reply `*Z<letter>` + rows. The page letter is case-sensitive (`?Zi` is not
+`?ZI`). Field order, field ids and names come from Remote Link's per-version section tables for
+the XR150/350/550 family **[name: L]**; v213 widths and encodings from firmware **[F]**.
 
-**`?Za<NN>` area information** (≤6 rows + `--`; 28 fixed chars on v202+):
-number(2), account(5), auto arm, bad zones (`B`ypass/`F`orce/`R`efuse), auto disarm, armed
-output(3), bank/safe/vault, common area, dual authority (`N`/`R`/`D`/`A`), arm first, late
-output(3), late/arm delay(3), open/close reports, burglary bell output(3), card + PIN,
-name.
+Common rules:
+- A row is a fixed part, then the trimmed name and `0x1E`. Remote Link's second layout string
+  for these pages (the description, `G`/`c`/`mmn`/`l`) is not part of the read row: on v213 the
+  row is the fixed part + name + `0x1E` only. **[F+L]**
+- The fixed part depends on the panel's firmware level. Every login (`!V2` included) sets the
+  session's protocol level from the panel's own firmware version, and `? ` writes the same value,
+  so the rows carry every field of that version; a client cannot select a narrower row. **[F]**
+- A position the firmware does not write reads `-` (the reply-buffer fill), and Remote Link
+  marks some positions unused (`-` in its layout). Y/N fields and selectors left unwritten for
+  a row read `-` too. **[F+L]**
+- Normal mode scans from the requested number and lists only programmed rows (a separate
+  "unseen" continuation mode exists in the session but is not entered by these requests).
+  **[F]**
+- After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`). `?ZL` has
+  no fill, and `?Zi` ends in `----` (both from the finalizers' length arithmetic, inferred).
+  **[F]**
+- Areas 1–32, zones 1–999, outputs 001–999, devices 01–96. **[F]**
+- Ranges of firmware levels below are Remote Link's; L also lists 6xx/7xx tables, a separate
+  firmware line not covered here. The firmware proves only v213: one field per page is gated
+  at level `> 0xca` (203) by the v213 emitter but at 211 by L (`COMPWIRE` on `?ZL`,
+  `FREQ1100T` on `?ZF`). L's boundary is used; levels 203–210 cannot be checked on an XR150.
 
-**`?ZL<NNN>` one zone / `?Zl<NNN>` list** (98 fixed chars on v213, name at 98):
-number(3), type(2), area(2), swinger bypass, prewarn(8), retard, fire panel slave, priority,
-armed areas(8), wireless, report account(2), four message/output(3)/action groups
-(disarmed-open, disarmed-short, armed-open, armed-short), entry delay, fast response,
-cross zone, check-in, internal contact, EOL, normally open, wireless serial at 58–65,
-contact, supervision, LED, disarm disable, PIR pulse, PIR sensitivity, real-time status,
-follow area(2), audit days(3), traffic count, chime, pet immunity, lockdown, competitor
-wireless, expander serial(10), name.
-Zone type codes: `NT DY EX FI PN EM SV A1 A2 FV AR CO IN DB`; `UN` unused; `--` blank. This
-is the only source of zone **type** on the command port.
+**Fixed width by firmware level** (name offset = fixed width) **[F+L]**:
 
-**`?Zi<NNN>` outputs** (14 fixed): number(3), serial(8), supervision, real-time status, trip
-with bell, name.
+| Page | Levels → fixed width |
+|---|---|
+| `?ZL`/`?Zl` | 1–108: 82; 109–171: 83; 172–180: 85; 181–190: 86; 191–210: 87; 211–212: 88; 213–599: 98 |
+| `?Za` | 100–180: 23; 181: 24; 182–190: 24; 191–201: 27; 202–599: 28 (no table below 100) |
+| `?Zi` | 1–599: 14 |
+| `?ZF` | 1–201: 50; 202–210: 51; 211–599: 52 |
 
-**`?ZF<NN>` device setup** (name at 52): number(2), type, fire exit, public door, access
-areas(8), egress areas(8), strike time(3), …, serial(8), supervision, comm type, private
-door, 1100T frequency, name. (Remote Link's "max partitions" use of `?ZF01` applies only to
-another panel family.)
+v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0xc9` +1;
+`?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10.
+
+Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
+reversed within each nibble (as in `?U<NNN>` profiles). **[F]**
+
+**`?ZL<NNN>` one zone / `?Zl<NNN>` list.** `?ZL<NNN>` returns zone `NNN`'s row; an
+unprogrammed zone reads type `UN`. `?Zl<NNN>` lists programmed zones from `NNN`: at most 2
+rows, then `---`; loop `?Zl<last+1>` until a page has no row or last ≥ 999. **[F]**
+Zone type codes **[F]**, names **[name: L]**: `NT` Night, `DY` Day, `EX` Exit, `FI` Fire,
+`PN` Panic, `EM` Emergency, `SV` Supervisory, `A1` Auxiliary 1, `A2` Auxiliary 2, `FV` Fire
+Verify, `AR` Arming, `CO` Carbon Monoxide, `IN` Instant, `DB` Doorbell; `--` Blank; `UN`
+unused. This is the only source of zone **type** on the command port.
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Zone number (`NUMBER`) | `%03u` | all |
+| 3 | 2 | Type (`TYPE`) | type code | all |
+| 5 | 2 | Area (`AREA_LIST`) | `%02u`; `AR` zones always `01` [F] | all |
+| 7 | 1 | Swinger bypass (`SWGR_BYPS`) | Y/N | all |
+| 8 | 8 | Prewarn keypads (`PREWARN`) | 8-char mask | all |
+| 16 | 1 | Retard (`RETARD`) | Y/N | all |
+| 17 | 1 | Fire panel slave (`FACPSLAVE`) | Y/N | all |
+| 18 | 1 | Priority zone (`PRIOR_ZN`) | Y/N | all |
+| 19 | 8 | Armed areas (`ARMD_AREAS`) | area mask; written for `AR` zones only, else `-` [F] | all |
+| 27 | 1 | Wireless (`WIRELESS`) | Y/N; written for zones above 137 only, else `-` [F] | all |
+| 28 | 2 | Report with account for area (`RPTAREAACC`) | `%02u` | all |
+| 30 | 5 | Disarmed open: message, output(3), output action (`DO_ACT_MSG`, `DO_OUT_NUM`, `DO_OUT_ACT`) | message `-`/`A`/`T`; output selector; action letter | all |
+| 35 | 5 | Disarmed short (`DS_ACT_MSG`, `DS_OUT_NUM`, `DS_OUT_ACT`) | same | all |
+| 40 | 5 | Armed open (`AO_ACT_MSG`, `AO_OUT_NUM`, `AO_OUT_ACT`) | same | all |
+| 45 | 5 | Armed short (`AS_ACT_MSG`, `AS_OUT_NUM`, `AS_OUT_ACT`) | same | all |
+| 50 | 1 | Entry delay number (`ENT_DLY`) | digit | all |
+| 51 | 1 | Fast response (`FST_RESPNS`) | Y/N | all |
+| 52 | 1 | unused (v213 writes `1`) | | all |
+| 53 | 1 | Cross zone (`CROSS_ZN`) | Y/N | all |
+| 54 | 1 | Check-in time (`WL_CHK_IN`) | list letter | all |
+| 55 | 1 | Internal contact (`INTRNL_CON`) | Y/N | all |
+| 56 | 1 | End-of-line resistor (`EOL_RES`) | Y/N | all |
+| 57 | 1 | Normally open (`NORM_OPN`) | Y/N | all |
+| 58 | 8 | Wireless serial number (`SERIAL_NO`) | 8 decimal digits [F] | all |
+| 66 | 1 | Contact (`CONTACT_NO`) | digit | all |
+| 67 | 1 | Supervision time (`SUPV_TM_SE`) | digit | all |
+| 68 | 1 | LED enabled (`WL_LED_EN`) | Y/N | all |
+| 69 | 1 | Normally open, wireless (`WL_CON_NO`) | Y/N | all |
+| 70 | 1 | Disarm disable (`WL_DIS_DIS`) | Y/N | all |
+| 71 | 1 | PIR pulse count (`WL_PULSE`) | `2`/`4` | all |
+| 72 | 1 | PIR sensitivity (`WL_SENSE`) | `L`/`H` | all |
+| 73 | 1 | Real-time status (`RT_STAT`) | Y/N | all |
+| 74 | 3 | unused | | all |
+| 77 | 2 | Follow area (`FOLOW_AREA`) | `%02u` | all |
+| 79 | 3 | Zone audit days (`ZN_ACT_DYS`) | `%03u` | all |
+| 82 | 1 | Traffic count (`TRAFFIC_CT`) | Y/N | ≥ 109 |
+| 83 | 1 | Chime sound (`CHIME_SND`) | digit | ≥ 172 |
+| 84 | 1 | PIR pet immunity (`WL_PET_IMM`) | `F`/`N` | ≥ 172 |
+| 85 | 1 | Lockdown (`LOCKDOWN`) | Y/N, panic zones only | ≥ 181 |
+| 86 | 1 | unused | | ≥ 191 |
+| 87 | 1 | Competitor wireless (`COMPWIRE`) | Y/N | ≥ 211 (F: ≥ 203) |
+| 88 | 10 | Expander serial number (`EXP_SN`) | 10 decimal digits | ≥ 213 |
+
+**`?Za<NN>` area information.** Lists programmed areas from `NN`: at most 6 rows, then `--`;
+loop `?Za<last+1>` until a page has no row or last ≥ 32. **[F]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 2 | Area number (`NUMBER`) | `%02u` | all |
+| 2 | 5 | Account number (`ACCT_NUM`) | `%05u` | all |
+| 7 | 1 | Auto arming (`AUTO_ARM`) | Y/N | all |
+| 8 | 1 | Bad zones (`BAD_ZN`) | `B` bypass, `F` force arm, `R` refuse arm [F+L] | all |
+| 9 | 1 | Auto disarm (`AUTO_DISRM`) | Y/N | all |
+| 10 | 3 | Armed output (`STATUS_OUT`) | output selector | all |
+| 13 | 1 | Bank safe and vault (`BNK_SF_VLT`) | Y/N | all |
+| 14 | 1 | Common area (`COMN_AREA`) | Y/N | all |
+| 15 | 1 | Two man rule (`TWO_MAN`) | Y/N | < 182 |
+| 15 | 1 | Dual authority (`DUAL_AUTH`) | `N` No, `R` Arm, `D` Disarm, `A` All [F+L] | ≥ 182 |
+| 16 | 1 | Arm first (`ARM_FIRST`) | Y/N | all |
+| 17 | 3 | Late output (`LATE_OUT`) | output selector | all |
+| 20 | 3 | Late/arm delay (`LATEARMDLY`) | `%03u` | all |
+| 23 | 1 | Open/close reports (`OP_CL_RPT`) | Y/N | ≥ 181 |
+| 24 | 3 | Burglary bell output (`BURG_OUT`) | output selector | ≥ 191 |
+| 27 | 1 | Card + PIN (`CARD_PIN`) | Y/N | ≥ 202 |
+
+**`?Zi<NNN>` outputs.** `NNN` is a 3-digit output number. Rows run from that output in the
+panel's output order, each keyed by its 3-digit number; there is no fixed row count, the page
+is cut at a 150-byte budget, and a request whose number is not a listed output returns no row.
+Loop: re-send `?Zi<last number>` (that row comes back first; drop it) until a page brings
+nothing new. The walk and its namespace are **inferred, medium confidence** from the v213
+finalizer **[F]**; whether `?Zi` accepts a `Dnn`/`Fnn` selector is open item 7 **[bench]**.
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Output number (`NUMBER`) | `%03u` | all |
+| 3 | 8 | Serial number (`SERIAL_NUM`) | 8 decimal digits for wireless rows; others unwritten | all |
+| 11 | 1 | Supervision time (`OUT_SUPV`) | digit | all |
+| 12 | 1 | Real-time status (`RT_STAT`) | Y/N | all |
+| 13 | 1 | Trip with panel bell (`TRIPWBELL`) | Y/N | all |
+
+**`?ZF<NN>` device setup.** Lists devices from `NN` (01–96): at most 4 rows, then `--`; loop
+`?ZF<last+1>` until a page has no row or last ≥ 96. **[F]** (Remote Link's "max partitions"
+use of `?ZF01` applies only to another panel family.)
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 2 | Device number (`NUMBER`) | `%02u` | all |
+| 2 | 1 | Device type (`TYPE`) | digit | all |
+| 3 | 1 | Fire exit (`FIRE_EXIT`) | Y/N | all |
+| 4 | 1 | Public door (`PUBLIC_DR`) | Y/N | all |
+| 5 | 8 | Access areas (`ACC_AREAS`) | area mask | all |
+| 13 | 8 | Egress areas (`EGR_AREAS`) | area mask | all |
+| 21 | 3 | Strike time (`STRK_TIME`) | `%03u` | all |
+| 24 | 1 | Output group (`OUTPUT_GRP`) | Y/N | all |
+| 25 | 1 | Override (`OVERRIDE`) | Y/N | all |
+| 26 | 1 | Auto force arm (`AUTO_FORCE`) | Y/N | all |
+| 27 | 8 | Display areas (`DISP_AREAS`) | area mask | all |
+| 35 | 1 | Strike delay (`STRIKE_DLY`) | 1 hex digit | all |
+| 36 | 1 | Door real-time status (`DOOR_RTS`) | Y/N | all |
+| 37 | 1 | Send door forced message (`DOOR_FORCE`) | Y/N | all |
+| 38 | 1 | Program 734 options (`PRG_734`) | Y/N | all |
+| 39 | 1 | unused | | all |
+| 40 | 8 | Serial number (`SERIAL_NUM`) | 8 digits | all |
+| 48 | 1 | Supervision time (`SUPV_TIME`) | digit | all |
+| 49 | 1 | Device communication type (`COMM_TYPE`) | letter (`K` AX bus, …) | all |
+| 50 | 1 | Private door (`PRIVATE_DR`) | Y/N | ≥ 202 |
+| 51 | 1 | 1100T frequency (`FREQ1100T`) | digit | ≥ 211 (F: ≥ 203) |
 
 Others, existence confirmed, layouts partly decoded: `?ZG<NNN>` output groups, `?ZK<NNN>` key
 fobs, `?ZH1`/`?ZH2` holidays, `?Zr<NN>` schedules, `?ZY1` feature flags, `?ZQ` output options,
@@ -625,5 +756,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 5. `?P=` seed with short, lowercase and non-hex keys; `?U` area-mask bit order against known
    profile programming.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
-7. `?ZL001`, `?Za01`, `?ZF01` against known programming.
+7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
+   selector, and how does a `?Zi` walk terminate (page cut, fill length).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

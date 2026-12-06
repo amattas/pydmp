@@ -8,7 +8,8 @@ length only. Both marks survive ``functools.wraps``, so a sync facade member car
 """
 
 import functools
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
+from dataclasses import dataclass
 from typing import Concatenate, Final, Protocol
 
 from ._log import sensitive_scope
@@ -122,6 +123,29 @@ def tier_of(member: object) -> Tier:
     """
     tier = getattr(_unwrap(member), TIER_MARK, Tier.NORMAL)
     return tier if isinstance(tier, Tier) else Tier.NORMAL
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class TieredMember:
+    """One public class member that is hazardous or sensitive.
+
+    Attributes:
+        name: The member's name.
+        tier: Its tier.
+        spec: The spec a hazardous member sends; ``None`` for a sensitive-only member.
+        sensitive: Whether its result carries secrets.
+    """
+
+    name: str
+    tier: Tier
+    spec: CommandSpec | None
+    sensitive: bool
+
+
+def iter_tiered(cls: type[object]) -> Iterator[TieredMember]:
+    """Yield the public members of ``cls`` that are ``@hazardous`` or ``@sensitive`` (stub: none yet)."""
+    del cls
+    return iter(())
 
 
 def is_sensitive(member: object) -> bool:

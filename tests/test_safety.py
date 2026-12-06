@@ -18,12 +18,13 @@ from typing import TYPE_CHECKING, Final, Protocol, cast
 import pytest
 from click.testing import CliRunner
 
+import pydmp
 import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
 from pydmp.exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.model.users import UserCode
-from pydmp.safety import hazardous
+from pydmp.safety import hazardous, iter_tiered
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
@@ -34,6 +35,7 @@ from pydmp.testing.obfuscation import render_user_row
 from pydmp.wire import registry
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
+from tests.safety_support import secret_returning_methods, undecorated_references
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -302,3 +304,72 @@ async def test_wire_logging_redacts_secrets(
     assert [secret for secret in case.secrets if secret in shown] == []
     assert any(record.getMessage().startswith(">>> ") for record in caplog.records)
     assert [pattern for pattern in case.required if not re.search(pattern, caplog.text)] == []
+
+
+class _ProbePanel(DMPPanel):
+    probe = hazardous(SPEC)(_probe)
+
+
+_SYNTHETIC: Final = """
+class Panel:
+    @hazardous(registry.SET_CLOCK)
+    async def set_clock(self, when):
+        return await self._session.expect_ack(registry.SET_CLOCK.build(when=when))
+
+    async def sneaky(self):
+        return await self._session.expect_ack(registry.SET_CLOCK.build(when=0))
+"""
+
+
+def _hazardous_specs_match() -> None:
+    specs = sorted(spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS)
+    marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
+    assert marked == specs
+    # Positive control: a hazardous member is enumerated with the very spec it sends.
+    assert [m.spec for m in iter_tiered(_ProbePanel) if m.tier is Tier.HAZARDOUS] == [SPEC]
+
+
+def _ast_references_decorated() -> None:
+    names = frozenset(
+        name
+        for name, value in vars(registry).items()
+        if isinstance(value, CommandSpec) and value.tier is Tier.HAZARDOUS
+    )
+    root = Path(pydmp.__file__).parent
+    sources = sorted([*root.glob("panel/*.py"), *root.glob("entities/*.py")])
+    assert sources
+    assert [f"{path.name}:{hit}" for path in sources for hit in undecorated_references(path.read_text(), names)] == []
+
+
+def _synthetic_undecorated() -> None:
+    # Guards the AST checker while the 2.0 registry has no hazardous spec (ast-references-decorated is then vacuous).
+    assert undecorated_references(_SYNTHETIC, frozenset({"SET_CLOCK"})) == ["sneaky:7"]
+
+
+def _sensitive_returns_marked() -> None:
+    returning = secret_returning_methods(DMPPanel)
+    assert returning["get_user_codes"] == ["UserCode.code", "UserCode.pin"]
+    marked = {m.name for m in iter_tiered(DMPPanel) if m.sensitive}
+    assert sorted(set(returning) - marked) == []
+
+
+def _sync_marks_equal() -> None:
+    members = list(iter_tiered(DMPPanel))
+    assert members
+    assert list(iter_tiered(DMPPanelSync)) == members
+
+
+_MARKING_CHECKS: Final[dict[str, Callable[[], None]]] = {
+    "hazardous-specs-match": _hazardous_specs_match,
+    "ast-references-decorated": _ast_references_decorated,
+    "synthetic-undecorated": _synthetic_undecorated,
+    "sensitive-returns-marked": _sensitive_returns_marked,
+    "sync-marks-equal": _sync_marks_equal,
+}
+
+
+@pytest.mark.parametrize("check", list(_MARKING_CHECKS))
+def test_tier_marking_is_complete(check: str) -> None:
+    # D3a: every hazardous spec is sent only from an @hazardous member, every method returning secrets is
+    # @sensitive, and the sync facade carries the same marks.
+    _MARKING_CHECKS[check]()

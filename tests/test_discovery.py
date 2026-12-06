@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import DMPPanelSync, discover_sync
-from pydmp.discovery.scanner import SddpListener, discover
+from pydmp.discovery.scanner import SddpListener, _collect, discover
 from pydmp.discovery.sddp import (
     MAX_PANELS,
     SDDP_GROUP,
@@ -197,6 +197,21 @@ async def test_active_search_outcomes(
     assert len(fake_sddp.requests) == 1
     assert re.fullmatch(rb"SEARCH dmp:security SDDP/1\.0\r\nTran: \d{1,9}\r\n", fake_sddp.requests[0])
     assert fake_sddp.address[1] not in fake_sddp.reply_ports
+
+
+async def test_search_drops_a_mac_answered_from_two_hosts() -> None:
+    # SDDP is unauthenticated: a second host answering for a MAC (a late forged reply) must not replace the
+    # panel's address, so the MAC is left out of the result instead of the last reply winning.
+    def reply(source: str, mac: bytes) -> tuple[bytes, str]:
+        ok = NOTIFY.replace(b"NOTIFY ALIVE SDDP/1.0", b"SDDP/1.0 200 OK").replace(b"Max-Age", b"Tran: 7\r\nMax-Age")
+        return ok.replace(PANEL_IP.encode(), source.encode()).replace(MAC.encode(), mac), source
+
+    replies: asyncio.Queue[tuple[bytes, str]] = asyncio.Queue()
+    for datagram in (reply("10.0.0.5", MAC.encode()), reply("10.0.0.6", MAC.encode()), reply("10.0.0.7", OTHER_MAC)):
+        replies.put_nowait(datagram)
+    assert [(found.host, found.mac) for found in await _collect(replies, "7", 0.05)] == [
+        ("10.0.0.7", OTHER_MAC.decode())
+    ]
 
 
 async def _next(listener: SddpListener) -> DiscoveryChange:

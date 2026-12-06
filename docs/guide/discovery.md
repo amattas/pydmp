@@ -10,7 +10,8 @@ announcements panels send on their own. The datagram format is in the
 
 `discover()` sends one `SEARCH dmp:security SDDP/1.0` with a random `Tran` id and collects the `SDDP/1.0 200 OK`
 replies for `timeout` seconds (default 3). It returns one `DiscoveredPanel` per MAC, sorted by MAC, or `[]`
-when nothing answers.
+when nothing answers. A MAC that answers from two addresses is left out, with a warning (see
+[Security](#security)).
 
 ```python
 import asyncio
@@ -100,9 +101,11 @@ lowercase.
 
 ## Security
 
-Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. pydmp takes
+Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. The listener
+binds port 1902 on every local address, so a routed host that can reach that port can do the same. pydmp takes
 `host` from the datagram's source and requires the echoed `Tran` on search replies, but that does not prove
-the sender is the panel. Connecting sends the remote key in clear text, so a host change for a configured
+the sender is the panel. A search that hears one MAC from two addresses leaves it out of the result rather
+than pick either. Connecting sends the remote key in clear text, so a host change for a configured
 panel must be confirmed by the user before the key is sent to the new address.
 
 pydmp also drops a datagram whose `From` header names another address than the one it came from or whose

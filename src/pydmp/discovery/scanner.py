@@ -131,7 +131,8 @@ async def discover(
 
     Replies are accepted from any source port (the panel answers from the requester's port number, not
     1902) and only when they echo this search's ``Tran``. SDDP is unauthenticated: ``host`` is the reply's
-    source address, which a host on the LAN can forge.
+    source address, which a host on the LAN can forge; a MAC that answers from two addresses is left out of
+    the result (logged as a warning) rather than taking either.
 
     Args:
         timeout: Seconds to collect replies.
@@ -141,8 +142,7 @@ async def discover(
             would be resolved by a blocking lookup on the event loop.
 
     Returns:
-        The panels found (one per MAC, the last reply wins, at most ``MAX_PANELS``), sorted by MAC; ``[]``
-        when nothing answers.
+        The panels found (one per MAC, at most ``MAX_PANELS``), sorted by MAC; ``[]`` when nothing answers.
 
     Raises:
         DMPDiscoveryError: If ``target`` is not an IPv4 address and port, the socket cannot be created,
@@ -175,14 +175,24 @@ def _check_target(target: tuple[str, int]) -> None:
 
 
 async def _collect(queue: asyncio.Queue[_Datagram], tran: str, seconds: float) -> list[DiscoveredPanel]:
-    found = PanelTable()  # one entry per MAC, the last reply wins, at most MAX_PANELS; never expired here
+    found = PanelTable()  # one entry per MAC, at most MAX_PANELS; never expired here
+    conflicted: set[str] = set()  # MACs answered from more than one address
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(seconds):
             while True:
                 data, source = await queue.get()
                 if (panel := _search_reply(data, source, tran)) is not None:
-                    found.observe(panel)
-    return sorted(found.panels.values(), key=lambda panel: panel.mac)
+                    _observe_reply(found, conflicted, panel)
+    return sorted((p for p in found.panels.values() if p.mac not in conflicted), key=lambda panel: panel.mac)
+
+
+def _observe_reply(found: PanelTable, conflicted: set[str], panel: DiscoveredPanel) -> None:
+    """Record a search reply; a MAC already found at another address joins ``conflicted`` (warned once)."""
+    known = found.panels.get(panel.mac)
+    if known is not None and known.host != panel.host and panel.mac not in conflicted:
+        conflicted.add(panel.mac)
+        _LOGGER.warning("SDDP search: MAC %s answered from %s and %s; left out", panel.mac, known.host, panel.host)
+    found.observe(panel)
 
 
 def _search_reply(data: bytes, source: str, tran: str) -> DiscoveredPanel | None:
@@ -206,8 +216,9 @@ class SddpListener:
     Use as ``async with SddpListener() as listener: async for change in listener: ...``. A panel joins on its
     first announcement and expires ``Max-Age`` seconds after its last one (the panel never announces that it
     leaves); a known MAC that announces a different host, model or type is ``CHANGED``. SDDP is
-    unauthenticated: a ``CHANGED`` host is a claim any host on the LAN can make, so confirm it before
-    sending a panel's remote key to the new address.
+    unauthenticated: a ``CHANGED`` host is a claim any host that can reach UDP port 1902 here can make (the
+    socket is bound to every local address, so that includes routed hosts), so confirm it before sending a
+    panel's remote key to the new address.
 
     Changes wait in a queue of 256; when it is full the oldest is dropped (logged once). Each ``async with``
     block starts with no panels and no pending change; the listener cannot be entered twice at once. There is

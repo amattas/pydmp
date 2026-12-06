@@ -580,6 +580,9 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
     "check_code": ("1234",),  # an empty cache is read first
+    "door_access": (1,),
+    "keypad_message": (1, "HI"),
+    "get_clock": (),
 }
 _LOCAL_METHODS = frozenset(
     {

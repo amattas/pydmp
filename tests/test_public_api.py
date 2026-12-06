@@ -141,6 +141,8 @@ DOCUMENTED_ALL: Final = frozenset(
         *("DMPArmRefusedError", "DMPZoneError", "DMPOutputError", "DMPProtocolError", "DMPInvalidResponseError"),
         *("DMPUnsupportedFirmwareError", "DMPInvalidParameterError", "DMPHazardousDisabledError"),
         *("DMPDiscoveryError", "const", "exceptions", "__version__"),
+        # 2.1 (additive, release notes): the get_clock() value.
+        "PanelClock",
     }
 )
 

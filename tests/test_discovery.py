@@ -108,8 +108,10 @@ def _discovered(datagram: bytes) -> DiscoveredPanel | None:
         ),
         # "Datagrams over 512 bytes are dropped."
         pytest.param(NOTIFY + b"X-Pad: " + b"a" * (512 - len(NOTIFY)), None, id="oversize-512"),
-        # Host is <prefix>-<MAC as 12 hex>: a datagram cut inside it carries a short MAC.
-        pytest.param(NOTIFY[: NOTIFY.index(b"c5a9")], None, id="truncated-host-mac"),
+        # Host is <prefix>-<MAC as 12 hex>; every other header is intact, so only Host can reject these.
+        pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5"), None, id="short-host-mac"),
+        pytest.param(NOTIFY.replace(b"-000b9402c5a9", b"-000b9402c5zz"), None, id="non-hex-host-mac"),
+        pytest.param(NOTIFY.replace(b"xr150-", b"xr 150-"), None, id="non-alnum-host-prefix"),
         pytest.param(
             NOTIFY.replace(b"Max-Age: 90\r\n", b"Max-Age 90\r\n"),
             None,

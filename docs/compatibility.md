@@ -38,6 +38,9 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 | Outputs | `get_outputs()`, `set_output()` | [F]; paging past 11 outputs [bench] (4); `!QD01S` [bench] (6) |
 | Alarm silence | `silence_alarm()` | [F+L]; `!Q000O` on a real panel [bench] (6) |
 | Sensor reset | `sensor_reset()` | [F+L] |
+| Door access | `door_access()` | [F+L]; `+J`/`-JA` on a real panel (`!J01`) [bench] (6) |
+| Keypad message | `keypad_message()` | [F+L]; `+M` on a real panel (`!M01…`) [bench] (6) |
+| Panel clock | `get_clock()`, `set_clock()` (hazardous) | [F] (`!D` encoding, `zz` shift, year 2000 + `YY`), [F+L] (`!D` always answered `+D`); the `!D` + `?EM` round trip [bench] (6) |
 | User codes | `get_user_codes()`, `check_code()` | [F] rows, [F+L] obfuscation; the seed with short, lowercase or non-hex keys [bench] (5) |
 | Profiles | `get_user_profiles()` | [F]; the area-mask bit order [bench] (5) |
 | Realtime events (Serial 3) | `DMPStatusServer` | [F+L] (CRC-16/ARC), [L] (ACK/NAK reply) |

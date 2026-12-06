@@ -17,6 +17,18 @@ from ._log import sensitive_scope
 from .exceptions import DMPHazardousDisabledError
 from .wire.spec import CommandSpec, Tier
 
+__all__ = [
+    "HazardGate",
+    "Method",
+    "TieredMember",
+    "hazardous",
+    "is_sensitive",
+    "iter_tiered",
+    "refuse_unless_allowed",
+    "sensitive",
+    "tier_of",
+]
+
 # The marks, in the wrapper's __dict__ (functools.wraps copies them onto sync facade members).
 _TIER_MARK: Final = "__pydmp_tier__"
 _SPEC_MARK: Final = "__pydmp_spec__"

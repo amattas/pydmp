@@ -11,6 +11,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+__all__ = ["AckCode", "AuthFailure", "NakCode"]
+
 
 class AckCode(StrEnum):
     """``+`` tokens answering an allow-listed command."""

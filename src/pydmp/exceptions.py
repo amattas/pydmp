@@ -13,6 +13,27 @@ if TYPE_CHECKING:
     from .wire.codes import AuthFailure, NakCode
     from .wire.replies import Nak, Reply
 
+__all__ = [
+    "DMPAreaError",
+    "DMPArmRefusedError",
+    "DMPAuthenticationError",
+    "DMPCommandError",
+    "DMPCommandNAKError",
+    "DMPCommandRejectedError",
+    "DMPConnectionError",
+    "DMPDiscoveryError",
+    "DMPError",
+    "DMPHazardousDisabledError",
+    "DMPInvalidParameterError",
+    "DMPInvalidResponseError",
+    "DMPOutputError",
+    "DMPProtocolError",
+    "DMPSessionExpiredError",
+    "DMPTimeoutError",
+    "DMPUnsupportedFirmwareError",
+    "DMPZoneError",
+]
+
 
 class DMPError(Exception):
     """Base exception for DMP errors."""

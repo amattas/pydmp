@@ -123,6 +123,17 @@ _SKIP_PAGE = (
 )
 
 
+async def _users_raise_invalid(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError):
+        await panel.get_user_codes()
+
+
+def _user_page(number: int) -> str:
+    """A scripted ``*P=`` page holding only user ``number`` (the test user's fields)."""
+    return "*P=" + render_user_row(replace(TEST_USER, number=number), level=213, account=1, key="ABCD1234") + "\x1e----"
+
+
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
     return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
 
@@ -440,6 +451,15 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 sent={"?P=": ("?P=0000", "?P=0006")},
                 scripts=(("?P=0000", _SKIP_PAGE),),
                 warning="*P= scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "users-pager-backwards (?P=<NNNN>: a page whose last row is before its start raises, never loops)",
+            ScanCase(
+                Scenario(),
+                read=_users_raise_invalid,
+                sent={"?P=": ("?P=0000", "?P=0006")},
+                scripts=(("?P=0000", _user_page(5)), ("?P=0006", _user_page(1))),
             ),
         ),
         _scan(

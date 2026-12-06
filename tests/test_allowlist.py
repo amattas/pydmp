@@ -5,6 +5,7 @@ import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from string import Formatter
+from typing import cast
 
 import pytest
 from hypothesis import given
@@ -123,6 +124,17 @@ def _on_panel(call: Callable[[DMPPanel], Awaitable[object]]) -> Callable[[], obj
     return attempt
 
 
+def _naming(field: str, attempt: Callable[[], object]) -> Callable[[], object]:
+    """Run ``attempt``; its ``DMPInvalidParameterError`` must name ``field``, the argument the caller passed."""
+
+    def checked() -> object:
+        with pytest.raises(DMPInvalidParameterError, match=rf"\.{field}:") as exc_info:
+            attempt()
+        raise exc_info.value
+
+    return checked
+
+
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
 
@@ -204,6 +216,19 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
             DMPInvalidParameterError,
             "HELLO",
             id="keypad-text-caret (Keypad message: clear sentinel)",
+        ),
+        # Keypad message: the text is checked before LL is measured, so its error names the caller's ``text``.
+        pytest.param(
+            _naming("text", _on_panel(lambda panel: panel.keypad_message(1, "A" * 17))),
+            DMPInvalidParameterError,
+            "A" * 17,
+            id="keypad-text-17 (Keypad message: text padded to 16)",
+        ),
+        pytest.param(
+            _naming("text", _on_panel(lambda panel: panel.keypad_message(1, cast("str", None)))),
+            DMPInvalidParameterError,
+            None,
+            id="keypad-text-not-str (Keypad message)",
         ),
         # "Set time !D": zz is 00-23; the hour is 0-23 (Hour12 encodes it), and the panel replies +D to anything.
         pytest.param(_build("SET_CLOCK", **_SET_TIME, zz=24), DMPInvalidParameterError, None, id="set-time-zz-24"),

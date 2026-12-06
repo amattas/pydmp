@@ -193,6 +193,7 @@ _ZONE_V213_TAIL: Pairs = (
 )
 _ZONE_501 = (*_zone_pairs("501", "EX", area="02", armed="--------", wireless="Y", serial="01234567"), *_ZONE_V213_TAIL)
 _ZONE_502 = (*_zone_pairs("502", "ZZ", area="02", armed="--------", wireless="Y", serial="01234568"), *_ZONE_V213_TAIL)
+_ZONE_000 = (*_zone_pairs("000", "NT", area="01", armed="--------", wireless="-", serial="--------"), *_ZONE_V213_TAIL)
 _ZONE_007 = _zone_pairs("007", "AR", area="01", armed="C8000001", wireless="-", serial="--------")  # 83 wide
 
 
@@ -307,10 +308,10 @@ _DEVICE_02 = _device_pairs("02", "--------")
         ),
         pytest.param(
             "decode_zone_page",
-            Data("Zl", _row(_ZONE_501, "BACK DOOR") + _row(_ZONE_502, "ODD") + "---"),
+            Data("Zl", _row(_ZONE_000, "NONE") + _row(_ZONE_501, "BACK DOOR") + _row(_ZONE_502, "ODD") + "---"),
             213,
-            NumberedPage(records=(_zone_501(),), last_number=502, skipped=1),
-            id="zl-unknown-type-skipped",
+            NumberedPage(records=(_zone_501(),), last_number=502, skipped=2),
+            id="zl-malformed-skipped (zone 000, unknown type code)",
         ),
         pytest.param(
             "decode_area_page",

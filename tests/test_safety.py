@@ -14,6 +14,7 @@ import re
 import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
+from unittest import mock
 
 import pytest
 from click.testing import CliRunner
@@ -22,7 +23,7 @@ import pydmp
 import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
-from pydmp.exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
+from pydmp.exceptions import DMPConnectionError, DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.model.users import UserCode
 from pydmp.safety import hazardous, iter_tiered
 from pydmp.session.session import Session
@@ -253,6 +254,17 @@ async def _check_code(panel: DMPPanel, fake: FakePanel) -> UserCode | None:
     return user
 
 
+async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionError:
+    del fake
+
+    def broken(frame: bytes) -> Data:
+        raise ValueError(f"invalid literal: {frame.decode()}")  # a decoder bug echoing the frame it choked on
+
+    with mock.patch("pydmp.session._pump.decode_reply", broken), pytest.raises(DMPConnectionError) as caught:
+        await panel.get_user_codes()
+    return caught.value
+
+
 @dataclasses.dataclass(frozen=True)
 class _LogCase:
     scenario: Scenario
@@ -282,6 +294,8 @@ _LOG_CASES: Final = {
     "u-rows": _LogCase(Scenario(), _profiles, (_PROFILE_PAYLOAD,), (_sensitive(">>>", "?U"), _sensitive("<<<", "*U"))),
     # Session: no command carries a user code on a !V2 session, so check_code compares locally.
     "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
+    # Audit: a reader-task crash ends the session; the error it hands the caller names the failure, not the frame.
+    "reader-failure": _LogCase(_USERS, _reader_failure, (_WIRE_SECRET,)),
 }
 
 

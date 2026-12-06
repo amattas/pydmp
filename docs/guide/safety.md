@@ -19,7 +19,7 @@ the dangerous ones hard to reach by accident.
 ```python
 from pydmp import DMPPanel, DMPPanelSync
 
-panel = DMPPanel(allow_hazardous=True)          # async
+panel = DMPPanel(allow_hazardous=True)  # async
 sync_panel = DMPPanelSync(allow_hazardous=True)  # blocking
 ```
 

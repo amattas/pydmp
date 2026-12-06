@@ -48,6 +48,8 @@ def _registry_offenders() -> dict[str, list[str]]:
         ],
         "not Tier.NORMAL": [s.name for s in specs if s.tier is not Tier.NORMAL],
         "frame control byte": [s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")],
+        # The key and the user codes travel in these frames: frame logging must treat them as secret-bearing.
+        "secret-bearing spec not sensitive": [s.name for s in (registry.LOGIN, registry.USER_CODES) if not s.sensitive],
     }
     return {key: offenders for key, offenders in report.items() if offenders}
 

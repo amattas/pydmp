@@ -30,7 +30,7 @@ from pydmp.exceptions import (
     DMPInvalidResponseError,
 )
 from pydmp.model.users import UserCode
-from pydmp.safety import hazardous, iter_tiered, sensitive
+from pydmp.safety import hazardous, iter_tiered, refuse_unless_allowed, sensitive
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
@@ -177,9 +177,30 @@ async def _mis_tiered_spec(fake: FakePanel) -> None:
         hazardous(registry.SYSTEM_STATUS)
 
 
+async def _session_non_bool(fake: FakePanel) -> None:
+    # A truthy string from a config file ("0", "false") must not open the gate: the constructor rejects it.
+    with pytest.raises(DMPInvalidParameterError, match="allow_hazardous"):
+        Session(account=fake.scenario.account, allow_hazardous=cast("bool", "0"))
+
+
+async def _async_non_bool(fake: FakePanel) -> None:
+    with pytest.raises(DMPInvalidParameterError, match="allow_hazardous"):
+        DMPPanel(port=fake.port, allow_hazardous=cast("bool", "false"))
+
+
+async def _gate_fails_closed(fake: FakePanel) -> None:
+    # The one raise site, for any other HazardGate: only True opens it.
+    del fake
+    with pytest.raises(DMPHazardousDisabledError):
+        refuse_unless_allowed(SPEC, allowed=cast("bool", "0"))
+
+
 _REFUSALS: Final[dict[str, Callable[[FakePanel], Coroutine[object, object, None]]]] = {
     "session-unregistered-spec": _unregistered_spec,
     "mis-tiered-spec-rejected-at-decoration": _mis_tiered_spec,
+    "session-truthy-non-bool": _session_non_bool,
+    "async-truthy-non-bool": _async_non_bool,
+    "gate-truthy-non-bool": _gate_fails_closed,
 }
 
 

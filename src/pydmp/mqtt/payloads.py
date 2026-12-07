@@ -8,7 +8,7 @@ and ``normal``/``trouble``/``null`` per ``?WS`` item ("System status ``?WS``").
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import fields
 from enum import Enum
 from typing import Final, Protocol
@@ -130,13 +130,22 @@ def encode_output(output: OutputInfo) -> bytes:
     return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
 
 
-def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot) -> Iterator[tuple[str, bytes]]:
+def snapshot_payloads(
+    topics: Topics,
+    identity: PanelIdentity,
+    snapshot: PanelSnapshot,
+    *,
+    areas: Iterable[AreaView],
+    zones: Iterable[ZoneView],
+) -> Iterator[tuple[str, bytes]]:
     """Every retained state topic of one refresh with its payload: identity, system, areas, zones, outputs.
 
     Args:
         topics: The bridge's topics.
         identity: The panel's identity (read at connect).
-        snapshot: The refresh.
+        snapshot: The refresh (its system status and outputs).
+        areas: The refresh's areas; each is encoded only when its pair is taken.
+        zones: The refresh's zones, likewise.
 
     Yields:
         ``(topic, payload)`` pairs.
@@ -144,9 +153,9 @@ def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSn
     yield topics.identity, encode_identity(identity)
     if snapshot.system is not None:
         yield topics.system, encode_system(snapshot.system)
-    for area in snapshot.areas:
+    for area in areas:
         yield topics.area(area.number), encode_area(area)
-    for zone in snapshot.zones:
+    for zone in zones:
         yield topics.zone(zone.number), encode_zone(zone)
     for output in snapshot.outputs:
         yield topics.output(output.selector), encode_output(output)

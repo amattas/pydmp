@@ -78,6 +78,7 @@ class MqttBridge:
         self._running = False
         self._terminal: DMPError | None = None
         self._panel_calls: set[Awaitable[object]] = set()
+        self._applied_during: list[list[ParsedEvent]] = []  # one list per refresh in flight
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -168,8 +169,20 @@ class MqttBridge:
         future.add_done_callback(self._panel_calls.discard)
         return await asyncio.shield(future)
 
+    async def _refreshed(self) -> PanelSnapshot:
+        """``refresh()``, shielded; Serial 3 events applied meanwhile are applied again over its older scan."""
+        applied: list[ParsedEvent] = []
+        self._applied_during.append(applied)
+        try:
+            snapshot = await self._shielded(self._panel.refresh())
+        finally:
+            self._applied_during.remove(applied)
+        for event in applied:
+            self._panel.apply_event(event)
+        return snapshot
+
     async def _resync(self) -> None:
-        self._changes.put_nowait(await self._shielded(self._panel.refresh()))
+        self._changes.put_nowait(await self._refreshed())
 
     async def _panel_loop(self) -> None:
         if not await self._start_panel():
@@ -224,14 +237,17 @@ class MqttBridge:
 
     async def _refresh(self, *, force: bool) -> None:
         try:
-            snapshot = await self._shielded(self._panel.refresh())
+            snapshot = await self._refreshed()
         except DMPError as exc:
             _LOG.warning("Panel refresh failed (%s); the supervisor reconnects a lost session", type(exc).__name__)
             return
         await self._publish_snapshot(snapshot, force=force)
 
     async def _publish_snapshot(self, snapshot: PanelSnapshot, *, force: bool) -> None:
-        for topic, payload in snapshot_payloads(self._topics, self._panel.identity, snapshot):
+        # Areas and zones from the live handles, read as each is published: never older than an event since.
+        areas = (self._panel.area(area.number) for area in snapshot.areas)
+        zones = (self._panel.zone(zone.number) for zone in snapshot.zones)
+        for topic, payload in snapshot_payloads(self._topics, self._panel.identity, snapshot, areas=areas, zones=zones):
             await self._publisher.update(topic, payload, force=force)
 
     async def _event_loop(self) -> None:
@@ -241,6 +257,8 @@ class MqttBridge:
             await self._publisher.publish_event(encode_event(event))
             if not self._panel.apply_event(event):
                 continue
+            for applied in self._applied_during:
+                applied.append(event)
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
                 area = self._panel.area(event.area_number)
                 await self._publisher.update(self._topics.area(area.number), encode_area(area))

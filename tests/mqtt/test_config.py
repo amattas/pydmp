@@ -146,6 +146,14 @@ def _ha(extra: str, *, commands: bool = True) -> str:
             1,
             id="mode-subset",
         ),
+        # Two modes with one area set could never be shown: the state would always be the fallback.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_home: [1], armed_night: [1]}}, fallback_state: armed_away}}]"),
+            f"{_P0}.modes.armed_night' must differ from every other mode's areas",
+            1,
+            id="duplicate-mode-areas",
+        ),
         pytest.param(
             "K",
             _ha(f"alarm_panels: [{_P}, modes: {{armed_party: [1]}}, fallback_state: armed_custom_bypass}}]"),

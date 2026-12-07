@@ -10,7 +10,7 @@ from ..model.users import UserCode, UserProfile
 from ..safety import hazardous, sensitive
 from ..wire import registry
 from ..wire.encoders.profiles import encode_profile_row
-from ..wire.encoders.users import encode_user_row, validate_user_write
+from ..wire.encoders.users import encode_user_row, require_decoded, validate_user_write
 from ..wire.fields import Digits
 from ..wire.pages.users import decode_user_page
 from ..wire.rows import EncodedRow
@@ -111,7 +111,7 @@ class HazardousMixin(UsersMixin):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidResponseError: If a reply is malformed or answers another command, or a user row cannot
-                be read (nothing is written).
+                be read or did not decode (nothing is written).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         self._require_session()
@@ -143,7 +143,8 @@ class HazardousMixin(UsersMixin):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPConnectionError: If not connected, or the connection fails.
             DMPInvalidResponseError: If a reply is malformed or answers another command, or the page starting at
-                the user has a row that cannot be read before any row of the user (nothing is written).
+                the user has a row that cannot be read before any row of the user, or the user's row did not decode
+                (a row seed mismatch would store other values than the delete fill; nothing is written).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
@@ -158,6 +159,7 @@ class HazardousMixin(UsersMixin):
                 raise DMPInvalidResponseError("delete_user: the user's row could not be read; nothing is written")
             if current is None or current.number != number:
                 raise DMPInvalidParameterError("delete_user.number: no such user")
+            require_decoded((current,), "delete_user")
             row = self._user_row(replace(current, code="", pin="", profiles=(), name=""))
             _LOGGER.info("Deleting user %d", number)
             await self._send_user_write(registry.WRITE_USER.build(row=row))

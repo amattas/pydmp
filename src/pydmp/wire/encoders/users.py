@@ -11,6 +11,7 @@ from collections.abc import Iterable
 from typing import Final
 
 from ...crypto import row_seed, xor_secret_block
+from ...exceptions import DMPInvalidResponseError
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserCode
 from ..fields import Digits, Flag
@@ -28,6 +29,8 @@ _DATE_DIGITS: Final = 6
 _CODE_LENGTHS: Final = range(4, 7)  # project rule: a user code or PIN is 4-6 digits
 _FORBIDDEN_CODES: Final = frozenset({0, 984, 6653, 2313, 8144})  # "Writes": the panel's own forbidden values
 _FLAGS: Final = ("active", "send_code_to_locks", "temporary")
+_STORED_DIGITS: Final = frozenset("0123456789" + _FILL)  # "?P=": stored codes and PINs are BCD with F fill
+_MAX_PROFILE: Final = 100
 
 
 def _digits(field: str, text: str, width: int) -> str:
@@ -99,13 +102,36 @@ def encode_user_row(user: UserCode, *, level: FirmwareLevel, account: int, key_t
     return place(layout, rendered, name_text("user.name", user.name), "user")
 
 
-def _code_value(code: str) -> int | str:
-    """The value the panel compares: BCD with ``F`` digits skipped, as a number (``0123``, ``12F3`` = ``123``).
+def _code_value(code: str) -> int:
+    """The value the panel compares: BCD with ``F`` digits skipped, as a number (``0123``, ``12F3`` = ``123``)."""
+    return int(code.replace(_FILL, "") or "0")  # all F (no code) is 0, a forbidden code no write carries
 
-    A code with any other non-decimal digit is returned as read, so it never equals a written code.
+
+def require_decoded(users: Iterable[UserCode], caller: str) -> None:
+    """Refuse users whose row cannot be a stored record, before anything is encoded from them.
+
+    The panel stores codes and PINs as BCD digits with ``F`` fill and profiles 0-100 (255 is no profile), so an
+    ``A``-``E`` digit or a profile 101-254 means the row did not decode: a row seed mismatch (docs/protocol.md
+    "?P=" > Obfuscation; short, lowercase and non-hex keys are open item 5 **[bench]**) never makes a row
+    unreadable, since XOR output is always hex. Such a row's true code is unknown, and a row encoded with the
+    same keystream would store other values than the ones sent.
+
+    Args:
+        users: Users decoded from the panel.
+        caller: The operation, for the message.
+
+    Raises:
+        DMPInvalidResponseError: If any user cannot be a stored record (the message names no user or value).
     """
-    digits = code.replace(_FILL, "")
-    return int(digits) if digits.isascii() and digits.isdigit() else code
+    for user in users:
+        if not (
+            _STORED_DIGITS.issuperset(user.code)
+            and _STORED_DIGITS.issuperset(user.pin)
+            and all(profile <= _MAX_PROFILE for profile in user.profiles)
+        ):
+            raise DMPInvalidResponseError(
+                f"{caller}: a user row did not decode (row seed mismatch?); nothing is written"
+            )
 
 
 def validate_user_write(user: UserCode, existing: Iterable[UserCode]) -> None:
@@ -113,7 +139,8 @@ def validate_user_write(user: UserCode, existing: Iterable[UserCode]) -> None:
 
     Code: 4-6 decimal digits (so neither the ``AA…`` keep sentinel nor the all-``F`` delete fill is
     representable), not one of the panel's forbidden values, and no other user's code. PIN: empty or 4-6 digits.
-    The same user re-writing its own code is allowed.
+    The same user re-writing its own code is allowed. A row in ``existing`` that did not decode stops the
+    write (:func:`require_decoded`), since its code could be the duplicate.
 
     Args:
         user: The user about to be written.
@@ -121,6 +148,7 @@ def validate_user_write(user: UserCode, existing: Iterable[UserCode]) -> None:
 
     Raises:
         DMPInvalidParameterError: Naming the field and the rule only, never a code, a PIN or another user.
+        DMPInvalidResponseError: If a row in ``existing`` did not decode.
     """
     code, pin = user.code, user.pin
     if not (isinstance(code, str) and code.isascii() and code.isdigit() and len(code) in _CODE_LENGTHS):
@@ -129,5 +157,7 @@ def validate_user_write(user: UserCode, existing: Iterable[UserCode]) -> None:
         raise invalid("write_user.code", "is a code the panel forbids")
     if pin and not (isinstance(pin, str) and pin.isascii() and pin.isdigit() and len(pin) in _CODE_LENGTHS):
         raise invalid("write_user.pin", "must be empty or 4-6 decimal digits")
+    existing = tuple(existing)
+    require_decoded(existing, "write_user")
     if any(other.number != user.number and other.code and _code_value(other.code) == int(code) for other in existing):
         raise invalid("write_user.code", "already assigned to another user")

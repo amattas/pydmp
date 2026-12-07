@@ -23,7 +23,10 @@ RUFF_TOML: Final = ROOT / "ruff.toml"
 
 # The only ``src/`` per-file ignores allowed in ``ruff.toml``: policy, never grandfathered debt. Each entry
 # carries a one-line reason and is added in the same commit as its ``ruff.toml`` line.
-POLICY_SRC_IGNORES: Final[Mapping[str, frozenset[str]]] = {}
+POLICY_SRC_IGNORES: Final[Mapping[str, frozenset[str]]] = {
+    # Sole aiomqtt importer behind BrokerClient (spec §3.14).
+    "src/pydmp/mqtt/client.py": frozenset({"TID251"}),
+}
 
 
 def _sources() -> Iterator[tuple[str, str]]:

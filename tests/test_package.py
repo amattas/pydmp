@@ -8,20 +8,12 @@ import pytest
 
 import pydmp
 
-_MQTT_MODULES = (
-    "[name for name in sys.modules if name.partition('.')[0] in ('aiomqtt', 'paho')]"
-)
+_MQTT_MODULES = "[name for name in sys.modules if name.partition('.')[0] in ('aiomqtt', 'paho')]"
 
 
 def test_package_imports() -> None:
     assert pydmp.__name__ == "pydmp"
-    assert (
-        sum(
-            isinstance(h, logging.NullHandler)
-            for h in logging.getLogger("pydmp").handlers
-        )
-        == 1
-    )
+    assert sum(isinstance(h, logging.NullHandler) for h in logging.getLogger("pydmp").handlers) == 1
 
 
 @pytest.mark.parametrize(
@@ -43,7 +35,6 @@ def test_package_imports() -> None:
     ],
 )
 def test_core_import_is_mqtt_free(script: str, expected: str) -> None:
-    result = subprocess.run(
-        [sys.executable, "-c", script], capture_output=True, text=True, check=True
-    )  # noqa: S603
+    command = [sys.executable, "-c", script]
+    result = subprocess.run(command, capture_output=True, text=True, check=True)  # noqa: S603
     assert expected in result.stdout

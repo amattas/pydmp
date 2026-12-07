@@ -24,14 +24,13 @@ from .. import (
     PanelCredentials,
     PanelSnapshot,
     PanelSupervisor,
-    ParsedEvent,
 )
 from .._config import ConfigError
 from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerFactory
 from .config import MqttConfig
 from .connection import broker_settings, stay_connected
-from .inbox import EventInbox
+from .inbox import EventInbox, RefreshOverlay
 from .payloads import OFFLINE, ONLINE, encode_area, encode_event, encode_zone, snapshot_payloads
 from .state import StatePublisher
 from .topics import Topics
@@ -75,7 +74,7 @@ class MqttBridge:
         self._running = False
         self._terminal: DMPError | None = None
         self._panel_calls: set[Awaitable[object]] = set()
-        self._applied_during: list[list[ParsedEvent]] = []  # one list per refresh in flight
+        self._overlay = RefreshOverlay()
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -155,12 +154,8 @@ class MqttBridge:
 
     async def _refreshed(self) -> PanelSnapshot:
         """``refresh()``, shielded; Serial 3 events applied meanwhile are applied again over its older scan."""
-        applied: list[ParsedEvent] = []
-        self._applied_during.append(applied)
-        try:
+        with self._overlay.during() as applied:
             snapshot = await self._shielded(self._panel.refresh())
-        finally:
-            self._applied_during.remove(applied)
         for event in applied:
             self._panel.apply_event(event)
         return snapshot
@@ -242,8 +237,7 @@ class MqttBridge:
             await self._publisher.publish_event(encode_event(event))
             if not self._panel.apply_event(event):
                 continue
-            for applied in self._applied_during:
-                applied.append(event)
+            self._overlay.record(event)
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
                 area = self._panel.area(event.area_number)
                 await self._publisher.update(self._topics.area(area.number), encode_area(area))

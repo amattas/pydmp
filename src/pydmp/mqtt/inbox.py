@@ -1,4 +1,4 @@
-"""``EventInbox``: the Serial 3 events of the bridge's panel account, waiting to be published.
+"""The bridge's Serial 3 events: ``EventInbox`` (waiting to be published) and ``RefreshOverlay``.
 
 Serial 3 is unauthenticated (docs/protocol.md "Realtime events": a frame carries only an account and a CRC), so
 another account's frame is dropped before it can take a slot; the account check is a consistency check, not
@@ -6,10 +6,13 @@ access control. The inbox is bounded: when full, the oldest event is dropped, li
 """
 
 import asyncio
+import contextlib
 import logging
+from collections.abc import Iterator, ValuesView
 from typing import Final, final
 
 from .. import ParsedEvent, account_matches
+from ..const.events import DMPEventType
 
 _LOG = logging.getLogger(__name__)
 
@@ -63,3 +66,42 @@ class EventInbox:
             The event.
         """
         return await self._events.get()
+
+
+@final
+class RefreshOverlay:
+    """The events applied while each refresh is in flight, to apply again over its older scan.
+
+    ``apply_event`` sets an area's or zone's whole state, so only the last event per entity is kept: memory stays
+    bounded by the panel's area and zone ranges, however many frames a peer sends during one slow refresh.
+    """
+
+    def __init__(self) -> None:
+        """Create an overlay with no refresh in flight."""
+        self._open: list[dict[tuple[bool, int], ParsedEvent]] = []
+
+    @contextlib.contextmanager
+    def during(self) -> Iterator[ValuesView[ParsedEvent]]:
+        """Collect the events recorded until the block ends (blocks may overlap and end in any order).
+
+        Yields:
+            The collected events, the last per area or zone; read them after the block.
+        """
+        applied: dict[tuple[bool, int], ParsedEvent] = {}
+        self._open.append(applied)
+        try:
+            yield applied.values()
+        finally:
+            self._open = [other for other in self._open if other is not applied]  # by identity: equal ones differ
+
+    def record(self, event: ParsedEvent) -> None:
+        """Record an applied event for every refresh in flight.
+
+        Args:
+            event: An event that changed an area (``Zq``) or a zone.
+        """
+        is_area = event.category is DMPEventType.ARMING_STATUS
+        number = event.area_number if is_area else event.zone_number
+        if number is not None:
+            for applied in self._open:
+                applied[is_area, number] = event

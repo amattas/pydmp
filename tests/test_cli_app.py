@@ -344,8 +344,11 @@ _IDENTITY = PanelIdentity(
 _SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
 _INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
 _CLOCK = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
+# The type code is panel text holding a stray Rich closing tag: it must print literally, never as markup.
 _HISTORY_EVENT = replace(
-    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)), is_replay=True
+    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)),
+    is_replay=True,
+    type_code="[/x]",
 )
 _HISTORY = EventHistory(window=HistoryWindow(older_minutes=60), count=2, events=(_HISTORY_EVENT,))
 
@@ -444,7 +447,9 @@ _AREAS_JSON = [
         pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
         # Get time / event history: the panel's count and the events read, each a replay.
         pytest.param(
-            ["event-history", "--older", "60"], ("1 of 2 events", "replay, 12 min ago"), id="event-history-text"
+            ["event-history", "--older", "60"],
+            ("1 of 2 events", "[/x] a=", "replay, 12 min ago"),
+            id="event-history-text",
         ),
         pytest.param(
             ["event-history", "--older", "60", "--json"],

@@ -155,6 +155,10 @@ def _set_clock_saturday(panel: DMPPanel) -> Awaitable[object]:
     return panel.set_clock(datetime.fromisoformat("2026-12-05T13:00:00"), offset_code=5)
 
 
+def _get_clock(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_clock()
+
+
 def _event_history(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_event_history(HistoryWindow(older_minutes=60))
 
@@ -297,7 +301,15 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             ("!D810000120526705",),
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
         ),
-        # Get time / event history: a refused window raises; no ?EI is sent.
+        # Get time / event history: a refused clock read or window raises under its own name; no ?EI is sent.
+        pytest.param(
+            _get_clock,
+            ("?EMS0000000001", "--"),
+            DMPCommandRejectedError,
+            {"command": "get_clock"},
+            None,
+            id="?EMS0000000001 -> -- (get_clock)",
+        ),
         pytest.param(
             _event_history,
             ("?EMS0006000000", "--"),

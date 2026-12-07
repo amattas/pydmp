@@ -18,6 +18,7 @@ from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
 from pydmp.testing.s3 import s3_body, s3_frame
 
+from . import history_rows
 from .bench import PanelTarget, select_bench_target
 from .fake_client import (
     BANNER,
@@ -122,6 +123,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             [BANNER, b"\x02@     1--\r\x00"],
             0,
             id="Framing/Reply: unhandled -> --",
+        ),
+        pytest.param(
+            replace(ONE_AREA, history_rows=(history_rows.ALARM,)),
+            True,
+            [LOGIN, b"@    1?EMX0006000000\r"],
+            [BANNER, b"\x02@     1+EM00001143005120426605\r\x00"],
+            0,
+            id="Get time / event history ?EM<m>: a letter other than D selects the standard buffer",
         ),
         pytest.param(
             ONE_AREA,

@@ -193,6 +193,7 @@ async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
 # Get time / event history: five rows inside a 60-minute window (four fill the first ?EI page), one outside it.
 _HISTORY = (rows.ALARM, rows.ARMED, rows.AGE_ZERO, rows.ESCAPED, rows.DOOR, rows.OLD)
 _LAST_HOUR = HistoryWindow(older_minutes=60)
+_BLANK_ACCOUNT = " " * 5 + rows.AGE_ZERO[5:]  # splits by its LLL, but an all-space account does not parse
 
 
 def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Read:
@@ -664,20 +665,30 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "history-bad-row-skipped (an unsplittable row is skipped with one count-only WARNING)",
+            "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
+            " rows short of the count page on until the index reaches the count)",
             ScanCase(
-                Scenario(history_rows=(rows.ALARM, rows.AGE_ZERO, rows.with_lll(rows.ARMED, "0x9"))),
-                read=_history(_LAST_HOUR, 3, (rows.ALARM, rows.AGE_ZERO)),
+                Scenario(history_rows=(rows.ALARM, _BLANK_ACCOUNT, rows.with_lll(rows.ARMED, "0x9"))),
+                read=_history(_LAST_HOUR, 3, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000", "?EI00003")},
+                warning="Event history read 1 of 3 events: unreadable rows skipped",
+            ),
+        ),
+        _scan(
+            "history-capped-at-count (a page with more rows than the ?EM count: only count rows are kept)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM,)),
+                read=_history(_LAST_HOUR, 1, (rows.ALARM,)),
                 sent={"?EI": ("?EI00000",)},
-                warning="Event history read 2 of 3 events: unreadable rows skipped",
+                scripts=(("?EI00000", "+EI00000" + rows.ALARM + rows.ARMED + rows.AGE_ZERO),),
             ),
         ),
         _scan(
             "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
             ScanCase(
                 Scenario(history_rows=(rows.AGE_ZERO,)),
-                read=_history(HistoryWindow(older_minutes=0), 1, (rows.AGE_ZERO,)),
-                sent={"?EM": ("?EMS0000000000",), "?EI": ("?EI00000",)},
+                read=_history(HistoryWindow(older_minutes=5), 1, (rows.AGE_ZERO,)),
+                sent={"?EM": ("?EMS0000500000",), "?EI": ("?EI00000",)},
             ),
         ),
         _scan(

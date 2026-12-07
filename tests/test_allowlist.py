@@ -5,6 +5,7 @@ import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from string import Formatter
+from typing import Any, cast
 
 import pytest
 from hypothesis import given
@@ -12,6 +13,7 @@ from hypothesis import strategies as st
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPInvalidParameterError
+from pydmp.model.history import HistoryWindow
 from pydmp.testing import FakePanel
 from pydmp.wire import fields, registry
 from pydmp.wire.fields import Choice, Digits
@@ -195,6 +197,13 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
             _build("EVENT_WINDOW", buffer="X", older=60, newer=0), DMPInvalidParameterError, None, id="event-buffer-X"
         ),
         pytest.param(_build("EVENT_ROWS", index=100000), DMPInvalidParameterError, "100000", id="event-rows-100000"),
+        # Panel path, nothing sent (not even ?EM): a plain-str buffer letter is checked like the enum's value.
+        pytest.param(
+            _on_panel(lambda panel: panel.get_event_history(HistoryWindow(older_minutes=60, buffer=cast("Any", "X")))),
+            DMPInvalidParameterError,
+            None,
+            id="event-history-buffer-str-X (Get time / event history: m = S or D)",
+        ),
         # "Door access !J<NN>": never !J00 (out-of-bounds write); 2-digit doors up to 96.
         pytest.param(_build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"),
         pytest.param(_build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"),

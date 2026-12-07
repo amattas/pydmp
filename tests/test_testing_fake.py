@@ -189,6 +189,37 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             1,
             id="Writes: profile above 100 -> violation",
         ),
+        # "?U" [F]: a profile with no area, no menu bit (0x40 aside) and no audit days is unpopulated; !U stores it
+        # with menu byte 3 = 0x40 and no schedules, and ?U skips it (the output group does not count). A schedule
+        # cell of 00 is stored as none.
+        pytest.param(
+            ONE_AREA,
+            True,
+            [
+                LOGIN,
+                b"@    1!U099"
+                + b"0" * 16
+                + b"005"
+                + b"0" * 8
+                + b"01"
+                + b"-" * 14
+                + b"000000"
+                + b"0" * 12
+                + b"Z\x1e---\r",
+                b"@    1?U099\r",
+                b"@    1!U098" + b"0" * 27 + b"0001" + b"-" * 12 + b"000030" + b"0" * 12 + b"A\x1e---\r",
+                b"@    1?U098\r",
+            ],
+            [
+                BANNER,
+                b"\x02@     1+U\r\x00",
+                b"\x02@     1*U----\r\x00",
+                b"\x02@     1+U\r\x00",
+                b"\x02@     1*U098" + b"0" * 27 + b"01" + b"-" * 14 + b"000030" + b"0" * 12 + b"A\x1e----\r\x00",
+            ],
+            0,
+            id="?U/Writes [F]: an unpopulated profile is stored cleared and skipped; a 00 schedule is none",
+        ),
         pytest.param(
             ONE_AREA,
             True,

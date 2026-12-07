@@ -20,8 +20,8 @@ shows the 1.x code, the 2.0 code, and the exception or value that changed.
   the getters after `refresh()`); `update_status()` warns in every 2.x release and is removed in 3.0.
 - Build area lists from `get_areas()` (`?WA`) instead of `[1, 2, 3]`.
 - `arm_areas()` now returns `ArmResult` (1.x: `None`): wrap it where a callback is typed `Awaitable[None]`
-  (`async def _arm() -> None: await panel.arm_areas(...)`) or widen `_async_command` to `Awaitable[object]`
-  (`alarm_control_panel.py`).
+  (`async def _arm() -> None: await panel.arm_areas(...)`) in `alarm_control_panel.py`, or widen
+  `_async_command` (defined in `entity.py`) to `Awaitable[object]`.
 - Fix the `S` area-state fixture in `tests/test_init_dmp_listener.py:470`.
 - In tests, build `DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)`: `reason` is now required, so
   `DMPAuthenticationError("rejected")` raises `TypeError` (the module-level parametrize lists, from

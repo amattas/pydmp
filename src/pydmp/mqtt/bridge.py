@@ -81,7 +81,10 @@ class MqttBridge:
             DMPAuthenticationError: If the panel refuses the login for good (wrong key or account); the bridge
                 publishes ``offline`` and stops instead of retrying, so the key is never locked out.
             DMPInvalidParameterError: If no login can carry the key or account (refused before any I/O), likewise.
+            RuntimeError: If this bridge has already run or is running (a bridge runs once).
         """
+        if self._running or self._finished.is_set():
+            raise RuntimeError("MqttBridge.run() can be called once")
         self._running = True
         unsubscribe = self._supervisor.on_availability_change(lambda *change: self._changes.put_nowait(change))
         stopping = asyncio.create_task(self._stopping.wait())
@@ -135,11 +138,7 @@ class MqttBridge:
         return await asyncio.shield(future)
 
     async def _refreshed(self) -> PanelSnapshot:
-        """``refresh()``, shielded; Serial 3 events applied meanwhile are applied again over its older scan."""
-        return await self._shielded(self._refresh_over_events())
-
-    async def _refresh_over_events(self) -> PanelSnapshot:
-        # Re-applied in the step that stored the scan: an event taken before it would be lost under an older one.
+        """``refresh()``; events applied meanwhile are applied again over its scan in the step that stored it."""
         with self._overlay.during() as applied:
             snapshot = await self._panel.refresh()
         for event in applied:
@@ -147,7 +146,7 @@ class MqttBridge:
         return snapshot
 
     async def _resync(self) -> None:
-        self._changes.put_nowait(await self._refreshed())
+        self._changes.put_nowait(await self._shielded(self._refreshed()))
 
     async def _panel_loop(self) -> None:
         if not await self._start_panel():
@@ -203,7 +202,7 @@ class MqttBridge:
 
     async def _refresh(self, *, force: bool) -> None:
         try:
-            snapshot = await self._refreshed()
+            snapshot = await self._shielded(self._refreshed())
         except DMPError as exc:
             _LOG.warning("Panel refresh failed (%s); the supervisor reconnects a lost session", type(exc).__name__)
             return

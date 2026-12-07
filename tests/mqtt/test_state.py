@@ -17,7 +17,7 @@ from pydmp import Backoff
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
 from pydmp.mqtt.client import Will
-from pydmp.mqtt.inbox import EVENT_QUEUE
+from pydmp.mqtt.inbox import EVENT_QUEUE, RefreshOverlay
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
 from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
@@ -292,3 +292,21 @@ async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytes
         assert h.bridge._inbox.qsize() == EVENT_QUEUE
     assert sum("event queue full" in record.getMessage() for record in caplog.records) == 4
 
+
+def test_refresh_overlay() -> None:
+    """Each refresh in flight keeps only the last event per area or zone, and ends without touching another's.
+
+    A peer's flood of alternating Zq frames stays one entry per area. Refreshes overlap (a poll and a resync), and
+    an inner one that ends first, holding equal events, must not take the outer one's record with it.
+    """
+    closing, opening, bypass = (
+        parse_s3_message(message_from_body("    1", body)) for body in (_ZQ_PERIMETER, _ZQ_PERIMETER_OPEN, _ZX_FRONT)
+    )
+    overlay = RefreshOverlay()
+    with overlay.during() as outer:
+        with overlay.during() as inner:
+            for event in (closing, opening, closing):
+                overlay.record(event)
+        overlay.record(opening)
+        overlay.record(bypass)
+    assert (list(inner), list(outer)) == ([closing], [opening, bypass])

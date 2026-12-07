@@ -455,10 +455,15 @@ BENCH_ENV = {"PYDMP_BENCH_HOST": "192.0.2.10", "PYDMP_BENCH_ACCOUNT": "1", "PYDM
     ],
 )
 def test_bench_target_selection(
-    *, bench: bool, marked: bool, environ: dict[str, str], expected: PanelTarget | type[BaseException] | None
+    *,
+    bench: bool,
+    marked: bool,
+    environ: dict[str, str],
+    expected: PanelTarget | type[BaseException] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if isinstance(expected, type):
         with pytest.raises(expected):
-            select_bench_target(bench=bench, marked=marked, environ=environ)
+            select_bench_target(bench=bench, marked=marked, environ=environ, monkeypatch=monkeypatch)
         return
-    assert select_bench_target(bench=bench, marked=marked, environ=environ) == expected
+    assert select_bench_target(bench=bench, marked=marked, environ=environ, monkeypatch=monkeypatch) == expected

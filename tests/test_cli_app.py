@@ -227,7 +227,9 @@ def test_cli_help_sections() -> None:
             id="mqtt-config-invalid",
         ),
         # ...and a refused key ends the bridge with the DMPAuthenticationError exit code.
-        pytest.param(_MQTT_WRONG_KEY, "Error: Invalid remote key.", _MQTT, 4, id="mqtt-auth-failed"),
+        pytest.param(
+            _MQTT_WRONG_KEY, "Error: login refused by panel (-VC): Invalid remote key.", _MQTT, 4, id="mqtt-auth-failed"
+        ),
     ],
 )
 def test_cli_config_errors(

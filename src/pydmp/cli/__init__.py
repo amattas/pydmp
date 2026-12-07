@@ -13,7 +13,7 @@ try:
     import click
 
     from .._config import ConfigError, ConfigNotFoundError, load_settings
-    from . import actions, control, discover, events, program, status, system, users
+    from . import actions, control, discover, events, mqtt, program, status, system, users
     from ._render import SectionedGroup
     from ._runner import CliState
 except ImportError as exc:
@@ -32,7 +32,7 @@ class _PydmpGroup(SectionedGroup):
         ("Zones", ("set-zone-bypass", "set-zone-restore")),
         ("Outputs", ("set-output",)),
         ("Doors, Keypads & Clock", ("door-access", "keypad-message", "get-clock", "set-clock")),
-        ("Realtime", ("listen",)),
+        ("Realtime", ("listen", "mqtt")),
         ("System", ("system",)),
         ("Programming", ("program",)),
         ("Discovery", ("discover",)),
@@ -44,7 +44,7 @@ class _PydmpGroup(SectionedGroup):
 @click.option(
     "--config",
     "-c",
-    # Not required to exist: 'listen' and 'discover' run without a config file.
+    # Not required to exist: 'listen' and 'discover' run without a config file ('mqtt' reports it itself).
     type=click.Path(path_type=Path),
     default="config.yaml",
     help="Configuration file path",
@@ -83,6 +83,7 @@ for _command in (
     *status.COMMANDS,
     *users.COMMANDS,
     *events.COMMANDS,
+    *mqtt.COMMANDS,
     *system.COMMANDS,
     *program.COMMANDS,
     *discover.COMMANDS,

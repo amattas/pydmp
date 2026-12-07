@@ -3,8 +3,8 @@
 import asyncio
 import os
 import socket
+from typing import Self
 
-import aiomqtt
 import pytest
 
 from pydmp.mqtt.client import AiomqttClient, BrokerConnectionError, BrokerSettings, Will
@@ -52,7 +52,7 @@ class _HeldHandshake:
     def __init__(self) -> None:
         self.entered, self.done, self.closed = asyncio.Event(), asyncio.Event(), False
 
-    async def __aenter__(self) -> "_HeldHandshake":
+    async def __aenter__(self) -> Self:
         self.entered.set()
         await self.done.wait()
         return self
@@ -68,7 +68,7 @@ async def test_cancelled_connect_is_closed(monkeypatch: pytest.MonkeyPatch) -> N
     overwrite a later bridge's ``online`` when that bridge takes the client id over.
     """
     handshake = _HeldHandshake()
-    monkeypatch.setattr(aiomqtt, "Client", lambda *args, **kwargs: handshake)
+    monkeypatch.setattr("pydmp.mqtt.client.aiomqtt.Client", lambda *_args, **_kwargs: handshake)
     will = Will(topic="t/availability", payload=b"offline", qos=1, retain=True)
     settings = BrokerSettings(
         host="broker.test", port=1883, client_id="c", username=None, password=None, tls=None, will=will

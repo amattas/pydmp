@@ -14,7 +14,6 @@ from ._pages import (
     EMPTY_WB,
     identity_reply,
     inventory_reply,
-    profile_page,
     programming_page,
     record_page,
     user_page,
@@ -23,6 +22,7 @@ from ._pages import (
     wb_pages,
     wq_page,
 )
+from ._profiles import profile_page
 from .frames import page
 from .scenario import Scenario, fixed_digits
 

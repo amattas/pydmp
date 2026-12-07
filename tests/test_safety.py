@@ -50,7 +50,7 @@ from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
 from pydmp.testing import Scenario
-from pydmp.testing._pages import profile_page
+from pydmp.testing._profiles import profile_page
 from pydmp.testing.frames import page
 from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER

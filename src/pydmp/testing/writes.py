@@ -18,7 +18,7 @@ from dataclasses import replace
 from typing import Final
 
 from ..model.users import UserCode, UserProfile
-from ._pages import populated, read_profile_row
+from ._profiles import populated, read_profile_row
 from .obfuscation import read_user_row
 from .scenario import Scenario, fixed_digits
 

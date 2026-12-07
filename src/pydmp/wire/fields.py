@@ -338,10 +338,7 @@ class Row:
 
     There is no raw-string path: an :class:`EncodedRow` checks its bytes when it is made, and :meth:`render`
     checks them again, so ``build`` sends only validated bytes even from a row mutated past its frozen slots.
-
-    Attributes:
-        name: Template placeholder.
-        kind: The row kind the field takes.
+    ``name`` is the template placeholder, ``kind`` the row kind the field takes.
     """
 
     name: str

@@ -329,6 +329,7 @@ async def test_never_publishes_sensitive(bridge_harness: BridgeHarness, caplog: 
     messages += [
         (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"}}'.encode()),  # what an HA template may add
         (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"'.encode()),  # a parse error over it
+        (f"{BASE}/command/zone_bypass", f'{{"zone":1,"{_CODE}":true}}'.encode()),  # a code as an unknown key
         (f"{BASE}/command/arm", b'{"areas":[1]}'),  # scripted -CS below: a NAK
     ]
     commands = {"enabled": True, "hazardous": ["set_clock"], "queue_size": len(messages)}

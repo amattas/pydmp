@@ -2,6 +2,7 @@ from itertools import pairwise
 
 import pytest
 
+from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model import programming as model
 from pydmp.model.programming import (
     AreaProgramming,
@@ -114,6 +115,12 @@ _AREA_WIDTHS = [
                 | {"action_b3": (63, 2), "out_act_b3": (77, 1)},
             },
             id="ZK [Programming pages ?ZK]",
+        ),
+        pytest.param(
+            "HOLIDAY_LAYOUTS",
+            [(100, 600, 5)],
+            {213: {"class": (0, 1), "date": (1, 4)}},
+            id="ZH [Programming pages ?ZH]",
         ),
     ],
 )
@@ -315,6 +322,10 @@ _FOB_401 = "".join(
     )
 )
 _FOB_402 = "402" + "32000" + "00000000" + "0" + "1" + ("00" + "00000000" + "0" + "000" + "O") * 4
+
+
+# ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 is malformed.
+_HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "A0000" * 16
 
 
 def _key_fob_401() -> object:
@@ -533,6 +544,27 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             id="zk-truncated-skipped (user 32000 and serial 00000000 read as none)",
         ),
         pytest.param(
+            "decode_holiday_half",
+            Data("ZH1", _HOLIDAYS_1),
+            213,
+            lambda: NumberedPage(
+                records=(
+                    model.Holiday(number=1, holiday_class="A", month=12, day=25),
+                    model.Holiday(number=3, holiday_class="B", month=7, day=4),
+                ),
+                last_number=20,
+                skipped=1,
+            ),
+            id="ZH1-v213 [Programming pages ?ZH] (A0000 empty, day 32 skipped)",
+        ),
+        pytest.param(
+            "decode_holiday_half",
+            Data("ZH2", _HOLIDAYS_1[:95]),
+            213,
+            DMPInvalidResponseError,
+            id="zh-short-raises",
+        ),
+        pytest.param(
             "decode_device_page",
             Data("ZF", _row(_numbered(_DEVICE_01, "00"), "ZERO") + _row(_numbered(_DEVICE_01, "97"), "HIGH") + "--"),
             211,
@@ -543,8 +575,13 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
 )
 def test_programming_page_decode(decoder: str, reply: object, level: int, expected: object) -> None:
     # PR 19 rows give the expected value as a thunk so a missing record class fails the row, not collection.
+    decode = getattr(programming, decoder)
+    if expected is DMPInvalidResponseError:
+        with pytest.raises(DMPInvalidResponseError):
+            decode(reply, level=FirmwareLevel(level))
+        return
     want = expected() if callable(expected) else expected
-    assert getattr(programming, decoder)(reply, level=FirmwareLevel(level)) == want
+    assert decode(reply, level=FirmwareLevel(level)) == want
 
 
 # Remote Link layout templates (docs/protocol.md "Programming pages ``?Z…``") run-length encoded; a letter

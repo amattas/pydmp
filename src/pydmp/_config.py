@@ -4,13 +4,15 @@ Imports only the standard library, ``yaml`` and public ``pydmp`` names (no click
 both front ends can use it.
 """
 
+import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
-import yaml
+if TYPE_CHECKING:
+    import yaml
 
 from . import DEFAULT_PORT
 from . import exceptions as exc_
@@ -61,6 +63,10 @@ _INVALID_SHAPE: Final = (
     "panel:\n  host: 192.168.1.100\n  account: '00001'\n  remote_key: 'YOURKEY'"
 )
 _INVALID_NUMBER: Final = "Invalid config: 'port' must be an integer and 'timeout' a number"
+_REF_KINDS: Final = frozenset({"env", "file"})
+
+type SecretRef = str | Mapping[str, str]
+"""A secret in the config: a literal, ``{env: NAME}`` (an environment variable) or ``{file: PATH}``."""
 
 
 class ConfigError(ValueError):
@@ -87,6 +93,59 @@ class PanelSettings:
     timeout: float
 
 
+def resolve_secret(ref: object, *, key: str) -> str:
+    """Return the secret a config value names: a literal, ``{env: NAME}`` or ``{file: PATH}``.
+
+    A file is read once; its trailing line break is removed. No error message carries the secret.
+
+    Args:
+        ref: The config value.
+        key: Its key path for error messages, e.g. ``"mqtt.broker.password"``.
+
+    Returns:
+        The secret.
+
+    Raises:
+        ConfigError: The value is neither a string nor one ``env``/``file`` reference, the variable is not set,
+            or the file cannot be read.
+    """
+    if isinstance(ref, str):
+        return ref
+    if not isinstance(ref, Mapping) or len(ref) != 1 or not set(ref) <= _REF_KINDS:
+        raise ConfigError(f"Invalid config: '{key}' must be a string, {{env: NAME}} or {{file: PATH}}")
+    (kind, name), *_ = ref.items()
+    if not isinstance(name, str) or not name:
+        raise ConfigError(f"Invalid config: '{key}' {kind} reference must name a {kind}")
+    if kind == "env":
+        value = os.environ.get(name)
+        if value is None:
+            raise ConfigError(f"Invalid config: '{key}' names environment variable {name}, which is not set")
+        return value
+    try:
+        return Path(name).read_text(encoding="utf-8").rstrip("\r\n")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"Invalid config: cannot read the '{key}' file {name} ({type(exc).__name__})") from None
+
+
+def load_mapping(path: Path) -> Mapping[str, object]:
+    """Read the YAML file at ``path``, which must hold a mapping at the top.
+
+    Args:
+        path: The configuration file.
+
+    Returns:
+        The top-level mapping.
+
+    Raises:
+        ConfigNotFoundError: The file does not exist.
+        ConfigError: As for :func:`load_settings`, or the top level is not a mapping.
+    """
+    raw = _read_yaml(path)
+    if not isinstance(raw, dict):
+        raise ConfigError(_INVALID_SHAPE)
+    return raw
+
+
 def load_settings(path: Path) -> PanelSettings:
     """Read the panel settings from the YAML file at ``path``.
 
@@ -100,9 +159,33 @@ def load_settings(path: Path) -> PanelSettings:
         ConfigNotFoundError: The file does not exist (a missing file or directory on its path).
         ConfigError: The file is unreadable (a directory, no permission on it or its directory, not UTF-8), is
             not valid YAML (the message names only the line and column, never the offending text, which may
-            hold the remote key), holds a value that cannot be built (an impossible date, nesting too deep)
-            or has an unknown shape.
+            hold the remote key), holds a value that cannot be built (an impossible date, nesting too deep),
+            has an unknown shape or a ``remote_key`` reference that cannot be resolved.
     """
+    return settings_from(_read_yaml(path))
+
+
+def settings_from(raw: object) -> PanelSettings:
+    """Build the panel settings from a parsed config document.
+
+    Args:
+        raw: ``{panel: {...}}``, a top-level panel mapping or a one-element list of either.
+
+    Returns:
+        The settings.
+
+    Raises:
+        ConfigError: The document has an unknown shape, a bad number or an unresolvable ``remote_key``.
+    """
+    settings = _normalize_config(raw)
+    if settings is None:
+        raise ConfigError(_INVALID_SHAPE)
+    return settings
+
+
+def _read_yaml(path: Path) -> object:
+    import yaml
+
     try:
         with path.open(encoding="utf-8") as stream:
             raw: object = yaml.safe_load(stream)
@@ -115,13 +198,12 @@ def load_settings(path: Path) -> PanelSettings:
     except (ValueError, RecursionError):
         # Valid YAML whose value cannot be built, e.g. a timestamp in month 13; never echo the text.
         raise ConfigError("Error parsing config") from None
-    settings = _normalize_config(raw)
-    if settings is None:
-        raise ConfigError(_INVALID_SHAPE)
-    return settings
+    return raw
 
 
-def _parse_error(exc: yaml.YAMLError) -> str:
+def _parse_error(exc: "yaml.YAMLError") -> str:
+    import yaml
+
     mark = exc.problem_mark if isinstance(exc, yaml.MarkedYAMLError) else None
     if mark is None:
         return "Error parsing config"
@@ -142,11 +224,13 @@ def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
     host, account, remote_key = mapping.get("host"), mapping.get("account"), mapping.get("remote_key")
     if host is None or account is None or not str(host).strip() or not str(account).strip():
         return None
+    key = remote_key if isinstance(remote_key, Mapping) else "" if remote_key is None else str(remote_key)
+    key = resolve_secret(key, key="panel.remote_key")
     try:
         return PanelSettings(
             host=str(host),
             account=str(account),
-            remote_key="" if remote_key is None else str(remote_key),
+            remote_key=key,
             port=_port(mapping.get("port")),
             timeout=float(str(mapping.get("timeout", DEFAULT_TIMEOUT))),
         )

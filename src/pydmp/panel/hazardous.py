@@ -9,11 +9,7 @@ from ..exceptions import DMPInvalidParameterError
 from ..model.users import UserCode, UserProfile
 from ..safety import hazardous, sensitive
 from ..wire import registry
-from ..wire.encoders.users import (
-    encode_profile_row,
-    encode_user_row,
-    validate_user_write,
-)
+from ..wire.encoders.users import encode_profile_row, encode_user_row, validate_user_write
 from ..wire.fields import Digits, EncodedRow
 from ..wire.pages.users import decode_user_page
 from ..wire.spec import Request
@@ -71,11 +67,7 @@ class HazardousMixin(UsersMixin):
             w=when.isoweekday() % 7 + 1,
             zz=offset_code,
         )
-        _LOGGER.info(
-            "Setting the panel clock to %s (offset code %d)",
-            when.isoformat(timespec="seconds"),
-            offset_code,
-        )
+        _LOGGER.info("Setting the panel clock to %s (offset code %d)", when.isoformat(timespec="seconds"), offset_code)
         await session.expect_ack(request)
 
     def _user_row(self, user: UserCode) -> EncodedRow:

@@ -156,6 +156,12 @@ level; `?Za` needs level 100 or later. Field meanings are not yet checked agains
 area lists (`armed_areas`, `access_areas`, `egress_areas`) read mask bit `a-1` as area `a` (**[bench]**, open
 items 5 and 7).
 
+`get_output_groups()`, `get_key_fobs()` and `get_holidays()` return a `ProgrammingScan` too (`OutputGroup`,
+`KeyFob` with four `KeyFobButton`s, `Holiday` slots 1-40; empty `A0000` slots are left out), and
+`get_output_options()` returns the one `OutputOptions` record, whose `assignments` name the output for each panel
+condition (`None` when none is assigned or the firmware level does not send that role). Codes such as a button's
+`action` stay as sent; the protocol reference lists them.
+
 ## Realtime Status
 
 Use the realtime S3 server to receive events as they happen. See the [Realtime Status (S3)](realtime-status.md) guide for details.

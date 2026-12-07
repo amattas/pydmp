@@ -117,17 +117,27 @@ pydmp program zones [--json|-j]
 pydmp program areas [--json|-j]
 pydmp program outputs [--json|-j]
 pydmp program devices [--json|-j]
+pydmp program output-groups [--json|-j]
+pydmp program key-fobs [--json|-j]
+pydmp program holidays [--json|-j]
+pydmp program output-options [--json|-j]
 ```
 Reads the programming pages (protocol reference "Programming pages"): `zones` lists every programmed zone with
 its type, area, armed areas and wireless serial (`?Zl`, one round trip per 2 zones, so a large panel takes a
 while); `areas` lists areas with their bad-zones and dual-authority settings (`?Za`); `outputs` lists outputs
 and their serial numbers (`?Zi`, walk inferred from firmware, **[bench]** open item 7); `devices` lists doors
-and keypads with their access and egress areas (`?ZF`). Nothing is written to the panel. Field meanings are not
+and keypads with their access and egress areas (`?ZF`); `output-groups` lists output groups 1-20 that have an
+output, with their outputs as sent (`001`, `Dnn`, `Gnn`, `Fnn`; `?ZG`); `key-fobs` lists key fobs with their user,
+serial and button actions (`?ZK`); `holidays` lists the programmed holiday slots 1-40 with their class and date
+(`?ZH1`, `?ZH2`); `output-options` shows the cutoff outputs, saver temperatures and the output assigned to each
+panel condition (`?ZQ`). Nothing is written to the panel. Field meanings are not
 yet checked against known programming, and the armed, access and egress areas read mask bit `a-1` as area `a`
 (**[bench]**, open items 5 and 7).
 
-With `--json` each prints `{"ok": true, "zones"|"areas"|"outputs"|"devices": [...], "skipped": <n>}`: one
-object per row with its typed fields and a `fields` object holding every field of the row as sent. `skipped`
+With `--json` each prints `{"ok": true, "zones"|"areas"|"outputs"|"devices"|"output_groups"|"key_fobs"|"holidays":
+[...], "skipped": <n>}`: one object per row with its typed fields (zone, area, output and device rows also carry a
+`fields` object holding every field of the row as sent), and `output-options` prints
+`{"ok": true, "output_options": {...}}`. `skipped`
 counts malformed rows that were dropped (text mode prints a line when it is not 0); when it is not 0 the list may
 be incomplete. The per-area account
 number identifies the panel, so it is left out unless the global `--show-secrets` flag is given.

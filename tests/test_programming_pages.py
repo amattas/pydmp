@@ -343,8 +343,8 @@ _FOB_401 = "".join(
 _FOB_402 = "402" + "32000" + "00000000" + "0" + "1" + ("00" + "00000000" + "0" + "000" + "O") * 4
 
 
-# ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 is malformed.
-_HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "A0000" * 16
+# ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 and class Q are malformed.
+_HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "Q0101" + "A0000" * 15
 
 
 # ?ZQ: cutoff mask (2 hex, ?U digit rule), cutoff minutes, 17 output selectors, heat and cool temperatures (00 off),
@@ -603,10 +603,10 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
         ),
         pytest.param(
             "decode_key_fob_page",
-            Data("ZK", _FOB_401 + "---"),
+            Data("ZK", _FOB_401 + "402" + _FOB_401[3:-1] + "Z" + "---"),
             213,
-            lambda: NumberedPage(records=(_key_fob_401(),), last_number=401),
-            id="ZK-v213 [Programming pages ?ZK]",
+            lambda: NumberedPage(records=(_key_fob_401(),), last_number=402, skipped=1),
+            id="ZK-v213 [Programming pages ?ZK] (output action Z, not in OPSMFT, skipped)",
         ),
         pytest.param("decode_key_fob_page", Data("ZK", _FOB_401), 213, DMPInvalidResponseError, id="zk-no-fill-raises"),
         pytest.param(
@@ -652,9 +652,9 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
                     model.Holiday(number=3, holiday_class="B", month=7, day=4),
                 ),
                 last_number=20,
-                skipped=1,
+                skipped=2,
             ),
-            id="ZH1-v213 [Programming pages ?ZH] (A0000 empty, day 32 skipped)",
+            id="ZH1-v213 [Programming pages ?ZH] (A0000 empty, day 32 and class Q skipped)",
         ),
         pytest.param(
             "decode_holiday_half",
@@ -679,6 +679,13 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
         ),
         pytest.param(
             "decode_output_options", Data("ZQ", _ZQ_213[:80]), 213, DMPInvalidResponseError, id="zq-short-raises"
+        ),
+        pytest.param(
+            "decode_output_options",
+            Data("ZQ", "02" + _ZQ_213[2:]),
+            213,
+            DMPInvalidResponseError,
+            id="zq-cutoff-above-6-raises (mask 02 names output 7)",
         ),
         pytest.param(
             "decode_device_page",

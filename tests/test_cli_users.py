@@ -38,9 +38,14 @@ _PROFILE = UserProfile(
 
 
 _WRITTEN: list[UserCode] = []
+_EVENTS: list[str] = []
 
 
 class _UsersPanel(MinimalPanel):
+    async def connect(self, host: str, account_number: str, remote_key: str) -> None:
+        del host, account_number, remote_key
+        _EVENTS.append("connect")
+
     async def get_user_codes(self) -> list[UserCode]:
         return [_USER]
 
@@ -127,10 +132,24 @@ def test_cli_check_code(cli_panel: CliPanel, cli_cfg: ConfigFactory, code: str, 
     ],
 )
 def test_cli_prompts_for_secrets(
-    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, argv: tuple[str, ...], answers: tuple[str, ...], written: object
+    cli_panel: CliPanel,
+    cli_cfg: ConfigFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    argv: tuple[str, ...],
+    answers: tuple[str, ...],
+    written: object,
 ) -> None:
     """PYDMP-015: codes and PINs are never argv values; they are prompted securely."""
     _WRITTEN.clear()
+    _EVENTS.clear()
+    prompt = click.prompt
+
+    def recorded_prompt(*args: object, **kwargs: object) -> object:
+        _EVENTS.append("prompt")
+        return prompt(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(click, "prompt", recorded_prompt)
     cli_panel(_UsersPanel)
     r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv], input="".join(f"{answer}\n" for answer in answers))
     assert r.exit_code == 0, r.output
@@ -138,6 +157,8 @@ def test_cli_prompts_for_secrets(
         assert "Match" in r.output
         return
     assert [written] == _WRITTEN
+    # Typed before the session opens: no secret entry can outlast the panel's idle timeout.
+    assert _EVENTS == ["prompt", "prompt", "connect"]
     assert json.loads(r.stdout) == {"ok": True, "action": "write-user", "user": 1}
     assert [answer for answer in answers if answer in r.output] == []
     command = cli.cli.commands["write-user"]

@@ -49,6 +49,7 @@ from pydmp.wire import registry
 from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
+from tests.fakes import CONNECT_FRAMES
 from tests.safety_support import secret_returning_methods, undecorated_references
 
 if TYPE_CHECKING:
@@ -306,7 +307,8 @@ def test_hazardous_gate(fake_panel: FakePanel, member: str, surface: str | None,
     else:
         with pytest.raises(DMPHazardousDisabledError, match=rf"^{_spec_of(member).name} is hazardous"):
             _run(surface, fake_panel, member, allow=False)
-        assert _sent(fake_panel, sample.wire) == 0
+        # Not even a read: only the connection's own frames (login, identity, logout).
+        assert [frame for frame in fake_panel.requests[CONNECT_FRAMES:] if not frame.endswith(b"!V0\r")] == []
 
 
 _LOG_USER: Final = UserCode(

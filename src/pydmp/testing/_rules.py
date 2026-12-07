@@ -177,13 +177,15 @@ def _keypad_message(scenario: Scenario, session: Connection, body: str, violate:
 def _event_window(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     """``?EM<m><UUUUU><LLLLL>``: ``+EM`` + count + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time / event history).
 
-    The window holds the buffer's rows aged ``L``..``U`` minutes (``?EMS0000000001`` holds none: a clock read)
-    and replaces the session's window. ``?EM`` while a ``?EI`` walk is open is a violation.
+    ``m`` = ``D`` selects the door-access buffer, any other letter the standard one. The window holds the
+    buffer's rows aged ``L``..``U`` minutes (``?EMS0000000001`` holds none: a clock read) and replaces the
+    session's window. ``?EM`` while a ``?EI`` walk is open is a violation; malformed bounds are answered ``--``
+    (fake-only strictness: the reference states no reply for them).
     """
     if session.history_open:
         violate("?EM sent inside a ?EI walk (before its last row)")
     older, newer = fixed_digits(body[4:9], 5), fixed_digits(body[9:], 5)
-    if older is None or newer is None or body[3:4] not in {"S", "D"}:
+    if older is None or newer is None:
         return ["--"]
     buffer = scenario.door_history_rows if body[3] == "D" else scenario.history_rows
     session.history = window_rows(buffer, older=older, newer=newer)

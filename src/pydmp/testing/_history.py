@@ -14,13 +14,17 @@ EMPTY_EI: Final = "+EI-----"
 FIRST_INDEX: Final = 0
 """**[bench]** (open item 6): the ``?EI`` index of a window's first row (``?EI`` pages "from ``00000``")."""
 PAGE_BYTES: Final = 221
-"""**[bench]** (open item 6): the most characters after ``+EI`` (index and rows) one page carries (the v213
-emitter stops adding rows past ``0xdd``); a single longer row is still sent alone."""
+"""Fake-only: the most characters after ``+EI`` (index and rows) one page carries, chosen so the test rows need
+more than one page; a single longer row is still sent alone. The reference gives no page size (open item 6
+**[bench]**), so nothing in the client may depend on it."""
 _AGE: Final = slice(7, 12)
 
 
 def window_rows(rows: Sequence[str], *, older: int, newer: int) -> tuple[str, ...]:
     """The rows of an ``?EM`` window: those aged ``newer``..``older`` minutes (none when ``newer > older``).
+
+    Both bounds are inclusive here; the reference does not say whether the panel's are **[bench]** (open item
+    6), so no test may depend on a row aged exactly a bound.
 
     Args:
         rows: The buffer's rows, oldest first.

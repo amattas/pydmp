@@ -28,6 +28,13 @@ if TYPE_CHECKING:
     from pydmp.entities import CommandSender
 
 _DIRECTORY: Final = "<a directory>"
+_ARM: Final = ["arm", "1"]
+_MQTT: Final = ["mqtt"]
+# The bridge against a fake panel that refuses the key, and a broker port nothing listens on.
+_MQTT_WRONG_KEY: Final = (
+    "panel:\n  host: 127.0.0.1\n  port: FAKE_PORT\n  account: '1'\n  remote_key: WRONGKEY\n"
+    "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n"
+)
 _LOCKED: Final = "<in an unsearchable directory>"
 
 # Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
@@ -119,8 +126,8 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     error: type[Exception],
     exit_code: int,
 ) -> None:
-    # listen and discover need no panel session.
-    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover"}
+    # listen and discover need no panel session; mqtt owns its supervised session (no runner connection).
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover", "mqtt"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
     assert dict(_config.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []
@@ -178,35 +185,64 @@ def test_cli_help_sections() -> None:
 
 
 @pytest.mark.parametrize(
-    ("content", "expected"),
+    ("content", "expected", "argv", "exit_code"),
     [
-        pytest.param("[1, 2, 3]", "Invalid config", id="invalid-shape"),
-        pytest.param(None, "Config file not found", id="missing-file"),
+        pytest.param("[1, 2, 3]", "Invalid config", _ARM, 1, id="invalid-shape"),
+        pytest.param(None, "Config file not found", _ARM, 1, id="missing-file"),
         # A tab-indented key line is a YAML error whose source snippet would echo the remote key or, in the
         # bridge's mqtt: section, the broker password.
         pytest.param(
             "panel:\n  host: h\n  remote_key: SECRET12\nmqtt:\n  broker:\n\tpassword: SECRET12\n",
             "Error parsing config: line 6, column 1",
+            _ARM,
+            1,
             id="bad-yaml",
         ),
-        pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
-        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
-        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", id="empty-host"),
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", id="port-fraction"
+            "panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", _ARM, 1, id="bad-number"
         ),
-        pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
-        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
+        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", _ARM, 1, id="null-host"),
+        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", _ARM, 1, id="empty-host"),
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", _ARM, 1, id="port-fraction"
+        ),
+        pytest.param(_DIRECTORY, "Cannot read config file", _ARM, 1, id="directory"),
+        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", _ARM, 1, id="not-utf8"),
         # Valid YAML whose timestamp-shaped scalar is an impossible date: datetime raises ValueError.
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n", "Error parsing config", id="bad-timestamp"
+            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n",
+            "Error parsing config",
+            _ARM,
+            1,
+            id="bad-timestamp",
         ),
         # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
-        pytest.param(_LOCKED, "Cannot read config file", id="permission-denied"),
+        pytest.param(_LOCKED, "Cannot read config file", _ARM, 1, id="permission-denied"),
+        # pydmp mqtt runs pydmp.mqtt.__main__.main: a bad mqtt: section is a config error (exit 1)...
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: SECRET12\nmqtt:\n  broker:\n    port: 1883\n",
+            "Error: Invalid config: missing required key 'mqtt.broker.host'",
+            _MQTT,
+            1,
+            id="mqtt-config-invalid",
+        ),
+        # ...and a refused key ends the bridge with the DMPAuthenticationError exit code.
+        pytest.param(_MQTT_WRONG_KEY, "Error: Invalid remote key.", _MQTT, 4, id="mqtt-auth-failed"),
     ],
 )
-def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected: str) -> None:
+def test_cli_config_errors(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    *,
+    content: str | bytes | None,
+    expected: str,
+    argv: list[str],
+    exit_code: int,
+) -> None:
     cfg = tmp_path / "cfg.yaml"
+    if isinstance(content, str) and "FAKE_PORT" in content:
+        fake = request.getfixturevalue("make_fake_panel")()
+        content = content.replace("FAKE_PORT", str(fake.port))
     if content == _DIRECTORY:
         cfg.mkdir()
     elif content == _LOCKED:
@@ -221,10 +257,10 @@ def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected
     elif content is not None:
         cfg.write_text(content)
     try:
-        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv])
     finally:
         cfg.parent.chmod(0o700)
-    assert out.exit_code == 1
+    assert out.exit_code == exit_code
     assert out.exc_info is not None
     assert out.exc_info[0] is SystemExit  # a clean exit, never an escaped exception
     assert expected in out.output

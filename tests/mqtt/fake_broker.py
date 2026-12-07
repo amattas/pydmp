@@ -86,14 +86,7 @@ class FakeBroker:
         """Every payload published to ``topic``, oldest first."""
         return [message.payload for message in self.publishes if message.topic == topic]
 
-    async def wait_for(
-        self,
-        topic: str,
-        payload: bytes | None = None,
-        *,
-        count: int = 1,
-        within: float = 2.0,
-    ) -> None:
+    async def wait_for(self, topic: str, payload: bytes | None = None, *, count: int = 1, within: float = 2.0) -> None:
         """Wait until ``topic`` was published ``count`` times (with ``payload``, when given).
 
         Raises:

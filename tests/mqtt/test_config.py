@@ -43,17 +43,9 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
             id="password-env",
         ),
         pytest.param(
-            "{file: REF_FILE}",
-            "mqtt:\n  broker:\n    host: b\n",
-            {"panel.remote_key": "s3cr3t-3"},
-            id="panel-key-file",
+            "{file: REF_FILE}", "mqtt:\n  broker:\n    host: b\n", {"panel.remote_key": "s3cr3t-3"}, id="panel-key-file"
         ),
-        pytest.param(
-            "s3cr3t-4",
-            "mqtt:\n  broker:\n    port: 1883\n",
-            "mqtt.broker.host",
-            id="missing-broker-host",
-        ),
+        pytest.param("s3cr3t-4", "mqtt:\n  broker:\n    port: 1883\n", "mqtt.broker.host", id="missing-broker-host"),
         pytest.param(
             "K",
             "mqtt:\n  broker:\n    host: b\n    password: s3cr3t-5\n",
@@ -66,12 +58,7 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
             "mqtt.base_topic",
             id="wildcard-base-topic",
         ),
-        pytest.param(
-            "s3cr3t-7",
-            "mqtt:\n  broker:\n    host: b\n  retian: false\n",
-            "mqtt.retian",
-            id="unknown-key",
-        ),
+        pytest.param("s3cr3t-7", "mqtt:\n  broker:\n    host: b\n  retian: false\n", "mqtt.retian", id="unknown-key"),
         pytest.param(
             "s3cr3t-8",
             "mqtt:\n  broker:\n    host: b\n  tls:\n    ca_file: /nonexistent/ca.pem\n",

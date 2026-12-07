@@ -102,12 +102,7 @@ class StatePublisher:
                 lost.cancel()
             if self._lost.is_set():  # a failed publish: the clean disconnect that follows fires no last will
                 with contextlib.suppress(BrokerConnectionError):
-                    await client.publish(
-                        self._topics.availability,
-                        OFFLINE,
-                        qos=self._qos,
-                        retain=self._retain,
-                    )
+                    await client.publish(self._topics.availability, OFFLINE, qos=self._qos, retain=self._retain)
         finally:
             self._client = None
 
@@ -120,10 +115,7 @@ class StatePublisher:
                 return
 
     async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
-        client, lost = (
-            self._client,
-            self._lost,
-        )  # a late failure marks only the connection it was sent on
+        client, lost = self._client, self._lost  # a late failure marks only the connection it was sent on
         if client is None or lost.is_set():
             return False
         try:

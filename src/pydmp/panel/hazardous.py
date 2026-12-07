@@ -11,8 +11,9 @@ from ..safety import hazardous, sensitive
 from ..wire import registry
 from ..wire.encoders.profiles import encode_profile_row
 from ..wire.encoders.users import encode_user_row, validate_user_write
-from ..wire.fields import Digits, EncodedRow
+from ..wire.fields import Digits
 from ..wire.pages.users import decode_user_page
+from ..wire.rows import EncodedRow
 from ..wire.spec import Request
 from .actions import read_clock
 from .users import UsersMixin

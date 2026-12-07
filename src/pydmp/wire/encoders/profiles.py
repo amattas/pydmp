@@ -9,8 +9,9 @@ from typing import Final
 
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserProfile
-from ..fields import AREA_MAX, Digits, EncodedRow
+from ..fields import AREA_MAX, Digits
 from ..pages.profiles import PROFILE_ROWS
+from ..rows import EncodedRow
 from ._rows import invalid, name_text, place, present_fields, render, slot_cells
 
 _MENU_MASKS: Final = 4

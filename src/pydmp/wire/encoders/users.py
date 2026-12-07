@@ -13,9 +13,10 @@ from typing import Final
 from ...crypto import row_seed, xor_secret_block
 from ...model.snapshot import FirmwareLevel
 from ...model.users import UserCode
-from ..fields import Digits, EncodedRow, Flag
+from ..fields import Digits, Flag
 from ..layouts import RowLayout
 from ..pages.users import USER_ROWS
+from ..rows import EncodedRow
 from ._rows import invalid, name_text, place, present_fields, render, slot_cells
 
 _PIN_DIGITS: Final = 6

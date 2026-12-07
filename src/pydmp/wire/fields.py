@@ -7,9 +7,9 @@ exact builtin, so its own ``__eq__``/``__format__`` can neither pass a check nor
 """
 
 from collections.abc import Mapping, Sequence
-from dataclasses import KW_ONLY, InitVar, dataclass, field
+from dataclasses import KW_ONLY, dataclass
 from datetime import date
-from typing import Final, Literal, Protocol, final
+from typing import Final, Protocol, final
 
 from ..exceptions import DMPInvalidParameterError
 
@@ -23,10 +23,6 @@ _HOURS: Final = 24
 _PM_FLAG: Final = 80  # set time !D: 81-91 are 1-11 PM, 92 is noon
 RECORD_END: Final = "\x1e"
 """Ends every name in a data reply and in a write row (docs/protocol.md "Framing" > "Reply", "Writes")."""
-_ROW_TOKEN: Final = object()
-
-type RowKind = Literal["user", "profile"]
-"""A write row's kind: a ``!P=`` user row or a ``!U`` profile row."""
 
 
 class Field(Protocol):
@@ -296,64 +292,6 @@ class Text:
         if len(text) > self.width:
             raise _reject(self.name, f"must be at most {self.width} characters")
         return (text.upper() if self.upper else text).ljust(self.width)
-
-
-def _row_text(text: str) -> bool:
-    """Whether ``text`` is printable ASCII ending in exactly one ``0x1E`` (a write row's only non-printable byte)."""
-    return text.endswith(RECORD_END) and _printable(text[: -len(RECORD_END)])
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class EncodedRow:
-    """One ``!P=`` or ``!U`` write row, made only by :mod:`pydmp.wire.encoders` (docs/protocol.md "Writes").
-
-    Attributes:
-        kind: ``"user"`` or ``"profile"``.
-        text: The row as sent, its name ending in ``0x1E``; never shown in ``repr`` (it carries obfuscated codes).
-    """
-
-    kind: RowKind
-    text: str = field(repr=False)
-    # Init-only and never stored: dataclasses.replace() cannot carry it over, so a copy cannot swap the text.
-    _token: InitVar[object]
-
-    def __post_init__(self, _token: object) -> None:
-        """Check the encoder token and the row's bytes.
-
-        Raises:
-            TypeError: If the row was not made by an encoder.
-            DMPInvalidParameterError: If the text is not printable ASCII ending in one ``0x1E``.
-        """
-        if _token is not _ROW_TOKEN:
-            raise TypeError("an EncodedRow is made only by pydmp.wire.encoders")
-        if not _row_text(self.text):
-            raise _reject(f"{self.kind} row", "must be printable ASCII ending in one 0x1E")
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Row:
-    """A write row of one kind (``!P=``, ``!U``), accepted only as an encoder-made :class:`EncodedRow`.
-
-    There is no raw-string path: an :class:`EncodedRow` checks its bytes when it is made, and :meth:`render`
-    checks them again, so ``build`` sends only validated bytes even from a row mutated past its frozen slots.
-    ``name`` is the template placeholder, ``kind`` the row kind the field takes.
-    """
-
-    name: str
-    kind: RowKind
-
-    def render(self, value: object) -> str:
-        """Return the row's text.
-
-        Raises:
-            DMPInvalidParameterError: If the value is not an :class:`EncodedRow` of ``kind`` whose text is
-                printable ASCII ending in one ``0x1E``.
-        """
-        if not isinstance(value, EncodedRow) or value.kind != self.kind or not _row_text(value.text):
-            raise _reject(self.name, f"must be an encoded {self.kind} row")
-        return value.text
 
 
 @final

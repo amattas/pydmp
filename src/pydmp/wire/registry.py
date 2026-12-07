@@ -10,8 +10,9 @@ from typing import Final
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
 from . import _programming_specs as _programming
-from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Row, Text, calendar_date
+from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text, calendar_date
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
+from .rows import Row
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
 _AREAS: Final = AreaList()

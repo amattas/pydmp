@@ -7,8 +7,9 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Final
 
 from ...exceptions import DMPInvalidParameterError, DMPProtocolError
-from ..fields import _ROW_TOKEN, RECORD_END, Digits, EncodedRow, RowKind, Text
+from ..fields import RECORD_END, Digits, Text
 from ..layouts import RowLayout
+from ..rows import _ROW_TOKEN, EncodedRow, RowKind
 
 _UNUSED: Final = "-"
 _NAME_MAX: Final = 32  # "Writes": a row's name is read up to 32 bytes ending at 0x1E

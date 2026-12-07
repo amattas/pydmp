@@ -4,7 +4,7 @@ import importlib
 
 import pytest
 
-from pydmp.exceptions import DMPInvalidParameterError
+from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.replies import Data
 from tests import history_rows as rows
@@ -43,6 +43,34 @@ from tests import history_rows as rows
 def test_decode_history_page(payload: str, expected: NumberedPage[str]) -> None:
     history = importlib.import_module("pydmp.wire.pages.history")
     assert history.decode_history_page(Data("EI", payload)) == expected
+
+
+@pytest.mark.parametrize(
+    ("row", "expected"),
+    [
+        # A history row is the Serial 3 header without STX or CRC: acct5 + " /" + min5, then the body.
+        pytest.param(
+            rows.ALARM,
+            (rows.ACCOUNT.encode(), True, 12, 42, rows.ALARM[12:]),
+            id="history-row (Get time / event history: acct5 /min5 Z..., no CRC)",
+        ),
+        # A live frame (STX, CRC4, two spaces) is not a history row.
+        pytest.param(
+            "\x02F14D  " + rows.ALARM,
+            None,
+            id="live-frame-rejected (Realtime events: STX <CRC4> SP SP <acct5>)",
+        ),
+    ],
+)
+def test_parse_history_row(row: str, expected: tuple[object, ...] | None) -> None:
+    frame_module = importlib.import_module("pydmp.events.frame")
+    if expected is None:
+        with pytest.raises(DMPInvalidResponseError) as caught:
+            frame_module.parse_history_row(row)
+        assert rows.ACCOUNT.strip() not in str(caught.value)
+        return
+    frame = frame_module.parse_history_row(row)
+    assert (frame.account_field, frame.crc_valid, frame.minutes_ago, frame.length, frame.body) == expected
 
 
 def test_history_window_bounds() -> None:

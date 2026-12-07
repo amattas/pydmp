@@ -10,6 +10,7 @@ panel side, and the bridge sends no wire request of its own: only ``refresh()`` 
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Coroutine
 from typing import Final, final
 
 from .. import (
@@ -76,7 +77,7 @@ class MqttBridge:
         self._finished = asyncio.Event()
         self._running = False
         self._terminal: DMPError | None = None
-        self._refreshing: asyncio.Task[PanelSnapshot] | None = None
+        self._panel_calls: set[Awaitable[object]] = set()
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -132,10 +133,10 @@ class MqttBridge:
         if self._listener is not None:
             await self._listener.stop()
         await _cancel(others)
-        if self._refreshing is not None:  # an interrupted poll ends first, so the logout below still goes out
-            await asyncio.gather(self._refreshing, return_exceptions=True)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
-        await self._supervisor.stop()
+        while self._panel_calls:  # interrupted panel calls end first, so the logout below still goes out
+            await asyncio.gather(*self._panel_calls, return_exceptions=True)
+        await self._supervisor.stop()  # no await since the drain: no panel call can have started in between
         await _cancel(broker)
 
     async def _stay_connected(self) -> None:
@@ -157,8 +158,18 @@ class MqttBridge:
                 _LOG.warning("MQTT event queue full (%d): %d oldest events dropped", EVENT_QUEUE, self._dropped_events)
         self._events.put_nowait(event)
 
+    async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:
+        """Await a panel call that a cancel cannot interrupt; :meth:`_shutdown` waits for it instead.
+
+        A cancelled request closes the session (fail-closed), which would lose the logout.
+        """
+        future = asyncio.ensure_future(call)
+        self._panel_calls.add(future)
+        future.add_done_callback(self._panel_calls.discard)
+        return await asyncio.shield(future)
+
     async def _resync(self) -> None:
-        self._changes.put_nowait(await self._panel.refresh())
+        self._changes.put_nowait(await self._shielded(self._panel.refresh()))
 
     async def _panel_loop(self) -> None:
         if not await self._start_panel():
@@ -178,7 +189,7 @@ class MqttBridge:
         delays = Backoff().delays()
         while True:
             try:
-                await self._supervisor.start()
+                await self._shielded(self._supervisor.start())
             except DMPError as exc:
                 if self._supervisor.availability is Availability.AUTH_FAILED:
                     self._terminal = exc
@@ -212,10 +223,8 @@ class MqttBridge:
             self._terminal = error
 
     async def _refresh(self, *, force: bool) -> None:
-        # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() waits instead.
-        self._refreshing = asyncio.ensure_future(self._panel.refresh())
         try:
-            snapshot = await asyncio.shield(self._refreshing)
+            snapshot = await self._shielded(self._panel.refresh())
         except DMPError as exc:
             _LOG.warning("Panel refresh failed (%s); the supervisor reconnects a lost session", type(exc).__name__)
             return

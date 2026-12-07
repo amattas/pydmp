@@ -225,6 +225,10 @@ _IGNORE: Final = ' = ["C901"]'
         pytest.param("ruff.toml", "", 'extend-exclude = ["."]', id="root-dot"),
         pytest.param("ruff.toml", "", 'extend-exclude = ["./"]', id="root-dot-slash"),
         pytest.param("ruff.toml", "", 'extend-exclude = ["{root}"]', id="root-absolute"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["../**"]', id="parent-glob"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["../*/src/**"]', id="parent-star-src"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["{parent}/**"]', id="abs-parent-glob"),
+        pytest.param("ruff.toml", "[lint.per-file-ignores]", f'"/**"{_IGNORE}', id="fs-root-glob"),
         pytest.param("ruff.toml", "", 'extend = "base.toml"', id="extend-config"),
         pytest.param(".ruff.toml", "", "", id="shadowing-root-config"),
         pytest.param("src/pydmp/ruff.toml", "", "", id="nested-config"),
@@ -243,6 +247,7 @@ def test_src_ruff_baseline_guard_sees_every_form(
     (tmp_path / "src/pydmp/panel/core.py").touch()
     text = RUFF_TOML.read_text(encoding="utf-8")
     line = line.replace("{rootname}", tmp_path.name).replace("{root}", tmp_path.as_posix())
+    line = line.replace("{parent}", tmp_path.parent.as_posix())
     if file == "ruff.toml" and not header:
         text = f"{line}\n{text}"
     elif file == "ruff.toml":

@@ -6,6 +6,7 @@ from dataclasses import asdict
 from typing import Final
 
 import click
+from rich.markup import escape
 
 from .. import DMPPanel, DMPStatusServer, HistoryBuffer, HistoryWindow, ParsedEvent
 from ._render import Reporter, console
@@ -13,12 +14,10 @@ from ._runner import panel_command
 
 
 def _line(evt: ParsedEvent) -> str:
-    """One event as a text line (rich markup)."""
+    """One event as a text line (rich markup); every panel-supplied value is escaped, never read as markup."""
     replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
-    return (
-        f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
-        f"{evt.system_text or ''}{replay}"
-    )
+    text = escape(f"{evt.type_code} a={evt.area} z={evt.zone} v={evt.device} {evt.system_text or ''}")
+    return f"[blue]{escape(str(evt.category))}[/blue] {text}{replay}"
 
 
 @click.command("listen")

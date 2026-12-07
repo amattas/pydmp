@@ -1,7 +1,8 @@
 """Home Assistant MQTT discovery: the alarm-panel state rule, payloads, command routing and lifecycle."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state, build_devic
 from pydmp.mqtt.topics import Topics
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.scenario import DEFAULT_AREAS
+from tests.mqtt.conftest import BASE, BridgeHarness
 
 # The HSA example of the MQTT guide: Home arms 01, Sleep 0102, Away 010203 (docs/protocol.md "Arm !C").
 _HOUSE = AlarmPanelConfig(
@@ -144,3 +146,130 @@ async def test_ha_discovery_payloads(
     )
     expected = json.loads((_GOLDEN / f"{golden}.json").read_text().replace("PYDMP_VERSION", __version__))
     assert built == expected
+
+
+_ON: Mapping[str, object] = {"enabled": True}
+_THREE_AREAS = Scenario(areas=(*DEFAULT_AREAS, FakeArea(3, "GARAGE")))
+_HOUSE_SET = f"{BASE}/ha/alarm/house/set"
+_BARRIER = (
+    f"{BASE}/command/sensor_reset",
+    b"[]",
+)  # an invalid command: its result follows every earlier message
+
+
+def _ha(**arm_flags: bool) -> dict[str, object]:
+    house = {
+        "id": "house",
+        "name": "House",
+        "areas": [1, 2, 3],
+        "modes": {"armed_home": [1], "armed_night": [1, 2], "armed_away": [1, 2, 3]},
+        "fallback_state": "armed_custom_bypass",
+        "arm_flags": arm_flags,
+    }
+    return {"enabled": True, "alarm_panels": [house]}
+
+
+@dataclass(frozen=True)
+class CommandRow:
+    """One HA command message, the replies scripted for it, the request bodies and the result it must add."""
+
+    topic: str
+    payload: bytes
+    requests: tuple[bytes, ...] = ()
+    result: tuple[str, Mapping[str, object]] | None = None  # (command, result fields); None: no result at all
+    ha_discovery: Mapping[str, object] = field(default_factory=_ha)
+    script: tuple[tuple[str, str], ...] = ()
+    retain: bool = False
+
+
+_ARM_OK = {"id": "ha:house", "ok": True, "ack": "+C"}
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # "Arm !C": Home is area 01; flags <B><F><I> default NNN (refuse on a fault).
+        pytest.param(
+            CommandRow(
+                _HOUSE_SET,
+                b"ARM_HOME",
+                (b"!C01,NNN",),
+                ("arm", _ARM_OK),
+                script=(("!C01,NNN", "+C"),),
+            ),
+            id="arm-home",
+        ),
+        # Away is 010203 (areas concatenated 2-digit); arm_flags.bypass sets B; +CB = armed with zones bypassed.
+        pytest.param(
+            CommandRow(
+                _HOUSE_SET,
+                b"ARM_AWAY",
+                (b"!C010203,YNN",),
+                ("arm", {**_ARM_OK, "ack": "+CB"}),
+                _ha(bypass=True),
+                (("!C010203,YNN", "+CB"),),
+            ),
+            id="arm-away-bypass",
+        ),
+        # "Disarm !O": every covered area.
+        pytest.param(
+            CommandRow(
+                _HOUSE_SET,
+                b"DISARM",
+                (b"!O010203",),
+                ("disarm", {"id": "ha:house", "ok": True}),
+                script=(("!O010203", "+O"),),
+            ),
+            id="disarm",
+        ),
+        # A mode the panel does not configure, HA's TRIGGER and garbage: dropped with a warning, no result.
+        pytest.param(CommandRow(_HOUSE_SET, b"ARM_VACATION"), id="unconfigured-mode"),
+        pytest.param(CommandRow(_HOUSE_SET, b"TRIGGER"), id="trigger"),
+        pytest.param(CommandRow(_HOUSE_SET, "ARM_HOMEé".encode() * 3 + b"!!!"), id="garbage"),
+        # The dispatcher drops a retained command (it would run again on every reconnect).
+        pytest.param(CommandRow(_HOUSE_SET, b"DISARM", retain=True), id="retained"),
+        # A bypass switch's one topic: ON -> zone_bypass (!X<ZZZ>), OFF -> zone_restore (!Y<ZZZ>).
+        pytest.param(
+            CommandRow(
+                f"{BASE}/ha/zone/1/bypass/set",
+                b"ON",
+                (b"!X001",),
+                ("zone_bypass", {"id": "ha:zone_1_bypass", "ok": True}),
+                script=(("!X001", "+X"),),
+            ),
+            id="zone-bypass-on",
+        ),
+        pytest.param(
+            CommandRow(
+                f"{BASE}/ha/zone/1/bypass/set",
+                b"OFF",
+                (b"!Y001",),
+                ("zone_restore", {"id": "ha:zone_1_bypass", "ok": True}),
+                script=(("!Y001", "+Y"),),
+            ),
+            id="zone-bypass-off",
+        ),
+        # The zone level must be 1-3 digits: no command is built from other text.
+        pytest.param(
+            CommandRow(f"{BASE}/ha/zone/x1/bypass/set", b"ON"),
+            id="zone-level-not-digits",
+        ),
+    ],
+)
+async def test_alarm_panel_commands(bridge_harness: BridgeHarness, row: CommandRow) -> None:
+    async with bridge_harness(_THREE_AREAS, commands=_ON, ha_discovery=row.ha_discovery) as h:
+        await h.broker.wait_for(f"{BASE}/availability", b"online")
+        for prefix, reply in row.script:
+            h.fake.script(prefix, reply)
+        before = len(h.fake.requests)
+        assert h.broker.inject(row.topic, row.payload, retain=row.retain)
+        if row.result is None:
+            assert h.broker.inject(*_BARRIER)
+            await h.broker.wait_for(f"{_BARRIER[0]}/result")
+            assert [m.topic for m in h.broker.publishes if m.topic.endswith("/result")] == [f"{_BARRIER[0]}/result"]
+        else:
+            command, fields = row.result
+            await h.broker.wait_for(f"{BASE}/command/{command}/result")
+            published = h.broker.payloads(f"{BASE}/command/{command}/result")
+            assert [json.loads(payload) for payload in published] == [{"command": command, **fields}]
+        assert [request[6:-1] for request in h.fake.requests[before:]] == list(row.requests)

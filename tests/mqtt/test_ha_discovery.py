@@ -1,10 +1,18 @@
 """Home Assistant MQTT discovery: the alarm-panel state rule, payloads, command routing and lifecycle."""
 
+import json
+from collections.abc import Callable
+from pathlib import Path
+
 import pytest
 
-from pydmp import AreaInfo, AreaState
+from pydmp import AreaInfo, AreaState, DMPPanel, __version__
+from pydmp.mqtt.config import MqttConfig, load_bridge_config
 from pydmp.mqtt.ha_config import AlarmPanelConfig
-from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state
+from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state, build_device_config
+from pydmp.mqtt.topics import Topics
+from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
+from pydmp.testing.scenario import DEFAULT_AREAS
 
 # The HSA example of the MQTT guide: Home arms 01, Sleep 0102, Away 010203 (docs/protocol.md "Arm !C").
 _HOUSE = AlarmPanelConfig(
@@ -54,3 +62,85 @@ def test_alarm_panel_state(
 ) -> None:
     areas = {n: _area(n, armed=n in armed or n == 4, alarm=n == alarm) for n in present}
     assert alarm_panel_state(_HOUSE, areas) == expected
+
+
+_GOLDEN = Path(__file__).parent.parent / "data" / "ha_discovery"
+_HSA_PANEL = (
+    "{id: house, name: House, areas: [1, 2, 3], fallback_state: armed_custom_bypass,"
+    " modes: {armed_home: [1], armed_night: [1, 2], armed_away: [1, 2, 3]}}"
+)
+
+
+def _config(tmp_path: Path, fake: FakePanel, mqtt: str) -> MqttConfig:
+    scenario = fake.scenario
+    panel = f"panel:\n  host: {fake.host}\n  port: {fake.port}\n  account: '{scenario.account}'\n"
+    path = tmp_path / "bridge.yaml"
+    path.write_text(f"{panel}  remote_key: {scenario.key}\nmqtt:\n  broker:\n    host: b\n{mqtt}")
+    return load_bridge_config(path)
+
+
+@pytest.mark.parametrize(
+    ("golden", "scenario", "mqtt"),
+    [
+        # Commands off (the default): every entity read-only, no button, no command_topic anywhere. Zone 2 is
+        # bypassed (X hides its electrical state: unknown, never closed), zone 3 and output 002 are unnamed,
+        # the door D01 has no component, and wireless ('-' in ?WS) is not used, so it has none either.
+        pytest.param(
+            "minimal",
+            Scenario(
+                zones=(
+                    FakeZone(1, "FRONT DOOR"),
+                    FakeZone(2, "BACK DOOR", status="X"),
+                    FakeZone(3, "", area=2),
+                ),
+                outputs=(
+                    FakeOutput("001", "SIREN"),
+                    FakeOutput("002"),
+                    FakeOutput("D01", "STRIKE"),
+                ),
+                system="---N-TN-NN---N",
+            ),
+            "  ha_discovery:\n    enabled: true\n",
+            id="minimal",
+        ),
+        # Commands on, with the hazardous set_clock opted in: switches, the two buttons and the configured
+        # alarm panel appear, nothing hazardous does, and no component carries a code.
+        pytest.param(
+            "hsa",
+            Scenario(areas=(*DEFAULT_AREAS, FakeArea(3, "GARAGE")), system="-----NN-------"),
+            "  commands:\n    enabled: true\n    hazardous: [set_clock]\n"
+            "  ha_discovery:\n    enabled: true\n    device_name: Home alarm\n"
+            f"    zone_device_classes: {{1: door, 3: motion}}\n    alarm_panels: [{_HSA_PANEL}]\n",
+            id="hsa",
+        ),
+    ],
+)
+async def test_ha_discovery_payloads(
+    make_fake_panel: Callable[..., FakePanel],
+    rate_limit_off: None,
+    tmp_path: Path,
+    *,
+    golden: str,
+    scenario: Scenario,
+    mqtt: str,
+) -> None:
+    del rate_limit_off
+    fake = make_fake_panel(scenario)
+    config = _config(tmp_path, fake, mqtt)
+    panel = DMPPanel(port=fake.port)
+    await panel.connect(fake.host, scenario.account, scenario.key)
+    try:
+        snapshot, identity = await panel.refresh(), panel.identity
+    finally:
+        await panel.disconnect()
+    topics = Topics(config.base_topic, ha_prefix=config.ha_discovery.prefix)
+    built = build_device_config(
+        identity,
+        snapshot,
+        config.ha_discovery,
+        topics,
+        qos=config.qos,
+        commands_enabled=config.commands.enabled,
+    )
+    expected = json.loads((_GOLDEN / f"{golden}.json").read_text().replace("PYDMP_VERSION", __version__))
+    assert built == expected

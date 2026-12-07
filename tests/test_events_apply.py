@@ -167,10 +167,12 @@ async def _queued_then_detached(panel: DMPPanel, fake: FakePanel, server: DMPSta
     source = _HeldSource()
     panel.attach_status_server(source)
     # A thread-hosted listener's events reach the panel loop through call_soon_threadsafe: one queued before
-    # the detach runs after it, and must change nothing nor start a ?P= refresh.
+    # the detach runs after it, and must change nothing nor start a ?P= refresh, even once the same listener
+    # is attached again (the new subscription's token is not the queued delivery's).
     for body in (ZX_BODY, ZU_BODY):
         source.callbacks[0](parse_s3_message(message_from_body("    1", body)))
     panel.detach_status_server(source)
+    panel.attach_status_server(source)
     await asyncio.sleep(0.2)
     assert (panel.zone(1).state, _user_scans(fake)) == (None, 1)
 

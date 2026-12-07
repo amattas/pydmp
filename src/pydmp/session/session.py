@@ -16,7 +16,6 @@ from .._log import in_sensitive_scope
 from ..exceptions import (
     DMPAuthenticationError,
     DMPConnectionError,
-    DMPError,
     DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPSessionExpiredError,
@@ -50,9 +49,9 @@ class Session(ExpectReplies, CursorLocks):
 
     A request interrupted after its frame was sent (timeout or cancellation), or answered by a reply that
     cannot be decoded or answers another command, leaves the session closed, because its real reply could
-    otherwise be read as the next request's. A keep-alive timeout leaves it open instead: the next other
-    request first waits for that late reply (any kind), and closes the session without sending if it never
-    comes.
+    otherwise be read as the next request's. A keep-alive timeout leaves it open instead and counts one late
+    reply owed: the next frames pay that debt (any kind) before any request can take one, and the next other
+    request first waits until all of it is paid, closing the session without sending if it never is.
     """
 
     def __init__(
@@ -260,35 +259,36 @@ class Session(ExpectReplies, CursorLocks):
             reply = await asyncio.wait_for(future, timeout)
             check_reply(spec, reply)
         except TimeoutError as exc:
-            if KeepAlive not in spec.expects:
+            if KeepAlive in spec.expects:
+                pump.owe()  # its late reply goes to the debt, never to a later request (see _settle)
+            else:
                 await self.close()
             raise DMPTimeoutError("No reply from panel within the timeout") from exc
         except (asyncio.CancelledError, DMPInvalidResponseError):
             # Out of step with the panel: the real reply may still come and must never answer the next request.
             await self.close()
             raise
-        finally:  # a !H timeout leaves its slot open: the late reply goes there (see _settle)
+        finally:
             if future.done() and not future.cancelled():
                 future.exception()  # the reader failed it while send() raised: mark it retrieved
         return reply
 
     async def _settle(self) -> None:
-        """Take the late reply a timed-out ``!H`` still owes, so it cannot answer the request about to go.
+        """Wait for every late reply timed-out ``!H`` requests still owe, so none answers the request about to go.
+
+        A ``+V`` or EOF among them ends the session; :meth:`_live` reports it next.
 
         Raises:
-            DMPTimeoutError: If it does not come in time (the session is then closed; nothing is sent).
+            DMPTimeoutError: If they do not all come in time (the session is then closed; nothing is sent).
         """
         transport, pump = self._live()
         if not pump.owed:
             return
-        late = pump.expect(registry.KEEP_ALIVE, sensitive=False)  # only the keep-alive's *H is owed
         try:
-            await asyncio.wait_for(late, transport.timeout)
+            await asyncio.wait_for(pump.paid(), transport.timeout)
         except TimeoutError as exc:
             await self.close()
             raise DMPTimeoutError("No late reply to a timed-out keep-alive; nothing was sent") from exc
-        except DMPError:  # an undecodable late reply settles it too; a +V or EOF is reported by _live() next
-            _LOGGER.debug("Late keep-alive reply was undecodable, or the session ended")
 
     def _live(self) -> tuple[Transport, Pump]:
         """The open transport and its reader.

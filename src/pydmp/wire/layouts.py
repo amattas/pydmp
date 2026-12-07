@@ -3,8 +3,9 @@
 A page whose row shape changed across firmware versions declares one :class:`RowLayout` per shape and a
 :class:`LayoutTable` mapping firmware ranges to them; :meth:`LayoutTable.select` picks the layout for the
 panel's level, so no code branches on a level. A level newer than the newest range uses the newest layout
-(the panel layer warns once per connection above :data:`NEWEST_VERIFIED_LEVEL`); an older or unknown level
-raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure and never log payloads.
+(the panel layer warns once per connection above :data:`NEWEST_VERIFIED_LEVEL`) unless the table opts out
+of that fallback; an older or unknown level raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`.
+Decoders are pure and never log payloads.
 """
 
 import contextlib
@@ -133,14 +134,18 @@ class LayoutTable[T]:
         name: The page, e.g. ``"profiles"``.
         entries: ``(firmware range, layout)`` pairs, oldest first, ranges ascending.
         build: Converts a row's field texts into the page's value type.
+        fallback: Whether a level at or past the last stop uses the newest layout; ``False`` refuses it.
     """
 
     name: str
     entries: tuple[tuple[range, RowLayout], ...]
     build: Callable[[Mapping[str, str]], T]
+    fallback: bool = True
 
     def select(self, level: FirmwareLevel) -> RowLayout:
         """The layout for ``level``: the entry whose range holds it, or the newest at or past the last stop.
+
+        A table without ``fallback`` refuses a level at or past the last stop.
 
         Args:
             level: The panel's firmware level.
@@ -149,9 +154,10 @@ class LayoutTable[T]:
             The layout.
 
         Raises:
-            DMPUnsupportedFirmwareError: If ``level`` is below the oldest range or in a gap between ranges.
+            DMPUnsupportedFirmwareError: If ``level`` is below the oldest range, in a gap between ranges, or
+                at or past the last stop of a table without ``fallback``.
         """
-        if level >= self.entries[-1][0].stop:
+        if self.fallback and level >= self.entries[-1][0].stop:
             return self.entries[-1][1]
         for levels, layout in self.entries:
             if level in levels:

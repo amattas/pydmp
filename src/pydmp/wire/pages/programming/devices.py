@@ -45,8 +45,9 @@ DEVICE_LAYOUTS: Final = LayoutTable(
         (range(211, _STOP), fixed_layout("devices_v211", *_V202, ("freq1100t", 1))),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZF`` row layouts by firmware level (levels 600 and above use the newest)."""
+"""``?ZF`` row layouts by firmware level (the 6xx line, levels 600 and up, has its own layouts and is refused)."""
 
 
 def _device(fields: Mapping[str, str]) -> DeviceProgramming:

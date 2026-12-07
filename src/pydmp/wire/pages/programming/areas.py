@@ -40,8 +40,12 @@ AREA_LAYOUTS: Final = LayoutTable(
         (range(202, _STOP), fixed_layout("areas_v202", *_V191, ("card_pin", 1))),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?Za`` row layouts by firmware level (none below 100; levels 600 and above use the newest)."""
+"""``?Za`` row layouts by firmware level.
+
+None below 100; the 6xx line, levels 600 and up, has its own layouts and is refused.
+"""
 
 
 def _dual_authority(fields: Mapping[str, str]) -> DualAuthority | None:

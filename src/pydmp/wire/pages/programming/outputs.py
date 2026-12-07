@@ -32,8 +32,9 @@ OUTPUT_LAYOUTS: Final = LayoutTable(
         ),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?Zi`` row layout (levels 600 and above use it too)."""
+"""``?Zi`` row layout (the 6xx line, levels 600 and up, has its own layouts and is refused)."""
 
 
 def _output(fields: Mapping[str, str]) -> OutputProgramming:

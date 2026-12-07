@@ -102,6 +102,15 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             1,
             id="commands-insecure-warning",
         ),
+        # Credentials without TLS: the password and every command cross the network in cleartext.
+        pytest.param(
+            "K",
+            "mqtt:\n  broker:\n    host: b\n    username: bridge\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n"
+            "  commands:\n    enabled: true\n",
+            {"commands.enabled": True, "broker.username": "bridge"},
+            1,
+            id="commands-plaintext-credentials-warning",
+        ),
     ],
 )
 def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns

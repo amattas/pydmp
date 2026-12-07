@@ -207,6 +207,23 @@ async def _cancel_logout(p: DMPPanel, fake: FakePanel, *, paced: bool) -> None:
     await _until(lambda: not old.is_connected)
 
 
+async def _restart_keepalive_during_disconnect(p: DMPPanel, fake: FakePanel, lost: list[Exception]) -> None:
+    """``start_keepalive()`` again while the old keep-alive's ``!H`` is on the wire, and ``disconnect()`` meanwhile.
+
+    The restarted keep-alive then watches the session ``disconnect()`` let go; when that session ends it neither
+    notifies nor touches the panel (``lost()`` checks it still watches the panel's session).
+    """
+    fake.script("!H")  # recorded, never answered: the restart waits for it (up to the 0.5 s reply timeout)
+    await p.start_keepalive(1.0, on_disconnect=lost.append)
+    await _until(lambda: b"@    1!H\r" in fake.requests)
+    restart = asyncio.create_task(p.start_keepalive(1.0, on_disconnect=lost.append))
+    await asyncio.sleep(0)  # the restart now waits for the old keep-alive
+    await p.disconnect()
+    await restart
+    watcher = p._keepalive
+    await _until(lambda: watcher is None or watcher._task is None or watcher._task.done())
+
+
 async def _lose_connection(
     p: DMPPanel, fake: FakePanel, path: str, lost: list[Exception], *, monkeypatch: pytest.MonkeyPatch
 ) -> asyncio.Task[None] | None:
@@ -239,6 +256,9 @@ async def _lose_connection(
     if path.startswith("logout-"):
         await _cancel_logout(p, fake, paced=path == "logout-paced-cancelled")
         return None
+    if path == "restart-keepalive-during-disconnect":
+        await _restart_keepalive_during_disconnect(p, fake, lost)
+        return None
     if path == "under-keepalive":
         await p.start_keepalive(1.0, on_disconnect=lost.append)
     fake.expire_session() if path == "reconnect-after-+V" else fake.drop()
@@ -267,6 +287,7 @@ async def _lose_connection(
         pytest.param("disconnect-during-!H", [], id="disconnect-during-!H"),
         pytest.param("logout-cancelled", [], id="logout-cancelled"),
         pytest.param("logout-paced-cancelled", [], id="logout-paced-cancelled"),
+        pytest.param("restart-keepalive-during-disconnect", [], id="restart-keepalive-during-disconnect"),
         pytest.param("reconnect-during-logout", [], id="reconnect-during-logout"),
         pytest.param("reconnect-during-close", [], id="reconnect-during-close"),
     ],

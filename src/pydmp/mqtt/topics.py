@@ -13,15 +13,7 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Final, Protocol, final
 
-from .. import (
-    AreaState,
-    OutputInfo,
-    PanelIdentity,
-    PanelSnapshot,
-    ParsedEvent,
-    SystemStatus,
-    ZoneState,
-)
+from .. import AreaState, OutputInfo, PanelIdentity, PanelSnapshot, ParsedEvent, SystemStatus, ZoneState
 
 ONLINE: Final = b"online"
 OFFLINE: Final = b"offline"

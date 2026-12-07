@@ -5,12 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Self
 
-from pydmp.mqtt.client import (
-    BrokerClient,
-    BrokerConnectionError,
-    BrokerSettings,
-    InboundMessage,
-)
+from pydmp.mqtt.client import BrokerClient, BrokerConnectionError, BrokerSettings, InboundMessage
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,10 +69,7 @@ class FakeBroker:
             self._refusals -= 1
             raise BrokerConnectionError("connection refused")
         self._connected, self._lost = True, asyncio.Event()
-        self._filters, self._inbox = (
-            [],
-            asyncio.Queue(),
-        )  # a clean session: no subscription survives a reconnect
+        self._filters, self._inbox = [], asyncio.Queue()  # a clean session: no subscription survives a reconnect
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -113,14 +105,7 @@ class FakeBroker:
         """Every payload published to ``topic``, oldest first."""
         return [message.payload for message in self.publishes if message.topic == topic]
 
-    async def wait_for(
-        self,
-        topic: str,
-        payload: bytes | None = None,
-        *,
-        count: int = 1,
-        within: float = 2.0,
-    ) -> None:
+    async def wait_for(self, topic: str, payload: bytes | None = None, *, count: int = 1, within: float = 2.0) -> None:
         """Wait until ``topic`` was published ``count`` times (with ``payload``, when given).
 
         Raises:

@@ -73,10 +73,7 @@ class StatePublisher:
         if await self._send(self._topics.event, payload, retain=False):
             return True
         self._dropped_events += 1
-        _LOG.debug(
-            "event not published (no broker connection): %d dropped so far",
-            self._dropped_events,
-        )
+        _LOG.debug("event not published (no broker connection): %d dropped so far", self._dropped_events)
         return False
 
     async def publish(self, topic: str, payload: bytes) -> bool:

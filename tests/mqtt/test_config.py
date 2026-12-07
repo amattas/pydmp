@@ -55,13 +55,7 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             0,
             id="panel-key-file",
         ),
-        pytest.param(
-            "s3cr3t-4",
-            "mqtt:\n  broker:\n    port: 1883\n",
-            "mqtt.broker.host",
-            0,
-            id="missing-broker-host",
-        ),
+        pytest.param("s3cr3t-4", "mqtt:\n  broker:\n    port: 1883\n", "mqtt.broker.host", 0, id="missing-broker-host"),
         pytest.param(
             "K",
             "mqtt:\n  broker:\n    host: b\n    password: s3cr3t-5\n",
@@ -77,11 +71,7 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             id="wildcard-base-topic",
         ),
         pytest.param(
-            "s3cr3t-7",
-            "mqtt:\n  broker:\n    host: b\n  retian: false\n",
-            "mqtt.retian",
-            0,
-            id="unknown-key",
+            "s3cr3t-7", "mqtt:\n  broker:\n    host: b\n  retian: false\n", "mqtt.retian", 0, id="unknown-key"
         ),
         pytest.param(
             "s3cr3t-8",
@@ -100,20 +90,10 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
         ),
         # A normal command needs no opt-in: naming one is a mistake, not a no-op.
         pytest.param(
-            "K",
-            _COMMANDS.format(name="arm"),
-            "arm is a normal command",
-            0,
-            id="commands-hazardous-normal-tier",
+            "K", _COMMANDS.format(name="arm"), "arm is a normal command", 0, id="commands-hazardous-normal-tier"
         ),
         # Neither a bound hazardous command nor a command at all: the message lists the valid names.
-        pytest.param(
-            "K",
-            _COMMANDS.format(name="initialize"),
-            "valid: set_clock",
-            0,
-            id="commands-hazardous-unknown",
-        ),
+        pytest.param("K", _COMMANDS.format(name="initialize"), "valid: set_clock", 0, id="commands-hazardous-unknown"),
         # Commands on a broker with neither TLS nor credentials: anyone who can publish could disarm.
         pytest.param(
             "K",

@@ -27,11 +27,7 @@ import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp._config import FALLBACK_EXIT_CODE, exit_code_for
 from pydmp.cli._runner import panel_command
-from pydmp.exceptions import (
-    DMPConnectionError,
-    DMPHazardousDisabledError,
-    DMPInvalidParameterError,
-)
+from pydmp.exceptions import DMPConnectionError, DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.model.users import UserCode
 from pydmp.mqtt.commands import BINDINGS, NOT_EXPOSED
 from pydmp.safety import hazardous, is_sensitive, iter_tiered, tier_of
@@ -107,16 +103,7 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
         args=(datetime.fromisoformat("2026-12-06T00:05:09"),),
         kwargs={"offset_code": 5},
         cli_argv=("set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "5"),
-        spec_values={
-            "hh": 0,
-            "mm": 5,
-            "ss": 9,
-            "month": 12,
-            "day": 6,
-            "yy": 26,
-            "w": 1,
-            "zz": 5,
-        },
+        spec_values={"hh": 0, "mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5},
         wire=b"!D120509120626105\r",
     ),
 }
@@ -189,10 +176,7 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     name = _spec_of(member).name
     assert result.exit_code == exit_code_for(DMPHazardousDisabledError(name))
     assert result.exit_code not in {2, FALLBACK_EXIT_CODE}
-    assert payload == {
-        "ok": False,
-        "error": f"refused: {name} is hazardous; re-run with --allow-hazardous",
-    }
+    assert payload == {"ok": False, "error": f"refused: {name} is hazardous; re-run with --allow-hazardous"}
     raise DMPHazardousDisabledError(name)
 
 
@@ -323,10 +307,7 @@ async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionErro
     def broken(frame: bytes) -> Data:
         raise ValueError(f"invalid literal: {frame.decode()}")  # a decoder bug echoing the frame it choked on
 
-    with (
-        mock.patch("pydmp.session._pump.decode_reply", broken),
-        pytest.raises(DMPConnectionError) as caught,
-    ):
+    with mock.patch("pydmp.session._pump.decode_reply", broken), pytest.raises(DMPConnectionError) as caught:
         await panel.get_user_codes()
     return caught.value
 
@@ -357,12 +338,7 @@ _LOG_CASES: Final = {
         (r"\*P= scan skipped 1 malformed rows",),
     ),
     # ?U<NNN> profiles: the rows are logged as root and length.
-    "u-rows": _LogCase(
-        Scenario(),
-        _profiles,
-        (_PROFILE_PAYLOAD,),
-        (_sensitive(">>>", "?U"), _sensitive("<<<", "*U")),
-    ),
+    "u-rows": _LogCase(Scenario(), _profiles, (_PROFILE_PAYLOAD,), (_sensitive(">>>", "?U"), _sensitive("<<<", "*U"))),
     # Session: no command carries a user code on a !V2 session, so check_code compares locally.
     "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
     # Audit: a reader-task crash ends the session; the error it hands the caller names the failure, not the frame.
@@ -373,9 +349,7 @@ _LOG_CASES: Final = {
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize("row", list(_LOG_CASES))
 async def test_wire_logging_redacts_secrets(
-    make_fake_panel: Callable[..., FakePanel],
-    caplog: pytest.LogCaptureFixture,
-    row: str,
+    make_fake_panel: Callable[..., FakePanel], caplog: pytest.LogCaptureFixture, row: str
 ) -> None:
     case = _LOG_CASES[row]
     fake = make_fake_panel(case.scenario)

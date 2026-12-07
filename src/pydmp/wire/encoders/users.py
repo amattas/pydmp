@@ -98,8 +98,12 @@ def encode_user_row(user: UserCode, *, level: FirmwareLevel, account: int, key_t
 
 
 def _code_value(code: str) -> int | str:
-    """The value the panel compares: BCD read as a number (``0123`` = ``123``); a non-decimal code as sent."""
-    return int(code) if code.isascii() and code.isdigit() else code
+    """The value the panel compares: BCD with ``F`` digits skipped, as a number (``0123``, ``12F3`` = ``123``).
+
+    A code with any other non-decimal digit is returned as read, so it never equals a written code.
+    """
+    digits = code.replace(_FILL, "")
+    return int(digits) if digits.isascii() and digits.isdigit() else code
 
 
 def validate_user_write(user: UserCode, existing: Iterable[UserCode]) -> None:

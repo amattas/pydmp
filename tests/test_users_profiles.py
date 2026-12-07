@@ -515,6 +515,8 @@ async def test_hazardous_write_round_trip(
 # from the cache, and refuses to write when a user row cannot be read (its code could be the duplicate).
 _TEST_USER_ROW = render_user_row(TEST_USER, level=213, account=1, key="ABCD1234")
 _UNREADABLE_PAGE = "*P=" + _TEST_USER_ROW[:4] + "G" + _TEST_USER_ROW[5:] + "\x1e----"  # a non-hex code digit
+# "Writes": the panel compares codes as BCD with F digits skipped, so a stored 12F34 is 1234.
+_INTERIOR_F_PAGE = "*P=" + render_user_row(replace(TEST_USER, code="12F34"), level=213, account=1, key="ABCD1234")
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -526,6 +528,12 @@ _UNREADABLE_PAGE = "*P=" + _TEST_USER_ROW[:4] + "G" + _TEST_USER_ROW[5:] + "\x1e
             None,
             (DMPInvalidParameterError, r"^write_user\.code: already assigned"),
             id="other-users-code",
+        ),
+        pytest.param(
+            replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
+            _INTERIOR_F_PAGE + "\x1e----",
+            (DMPInvalidParameterError, r"^write_user\.code: already assigned"),
+            id="other-users-code-with-interior-F",
         ),
         pytest.param(replace(TEST_USER, pin="", name="RENAMED"), None, None, id="same-user-own-code"),
         pytest.param(

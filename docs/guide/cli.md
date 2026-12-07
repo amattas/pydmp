@@ -100,6 +100,19 @@ Fetches and prints decrypted user codes and user profiles. User code decryption 
 `pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
 `--code <value>` is visible in the process list and shell history.
 
+```bash
+pydmp --allow-hazardous write-user <N> [--name TEXT] [--profile P ...] [--pin] [--json|-j]
+pydmp --allow-hazardous delete-user <N> [--json|-j]
+pydmp --allow-hazardous write-profile <N> [--name TEXT] [--arm-areas 1,2] [--access-areas 1,2] [--output-group G] [--json|-j]
+pydmp --allow-hazardous forgive-user <N> [--json|-j]
+```
+These verbs are hazardous ([Safety](safety.md#user-and-profile-writes)): without the global `--allow-hazardous`
+flag they exit with code 18 and send no write. `write-user` changes an existing user: it asks for the new code
+at a hidden prompt, twice, and with `--pin` for the new PIN the same way; no option takes a code or PIN, so
+neither reaches the process list or shell history. Every field not given is kept. `delete-user` clears a user's
+code, PIN, profiles and name. `write-profile` changes an existing profile's name, areas (`""` for none) or output
+group and keeps the rest. `forgive-user` sends `!E009` for one user.
+
 ### System
 ```bash
 pydmp system identity [--json|-j]

@@ -8,9 +8,11 @@ the dangerous ones hard to reach by accident.
 
 1. **Normal.** Everything the panel API exposes by default: status, arming, zone bypass, outputs, sensor
    reset, user and profile reads.
-2. **Hazardous (opt-in).** User and profile writes, lockdown, forgive user and setting the panel clock. A
-   hazardous method refuses to run unless the panel was built with `allow_hazardous=True`. The first, the
-   set-time `set_clock()`, arrived in 2.1; 2.0 has none.
+2. **Hazardous (opt-in).** User and profile writes, forgive user and setting the panel clock. A hazardous
+   method refuses to run unless the panel was built with `allow_hazardous=True`. The set-time `set_clock()`
+   arrived in 2.1; `write_user()`, `delete_user()`, `write_profile()` and `forgive_user()` in 2.6. Lockdown
+   (`!E014`) is in this tier too but is not implemented until a capture from a real panel pins its effect
+   (protocol reference, open item 10).
 3. **Never implemented.** Initialize (`!E004`–`!E007`), firmware and Z-Wave transfer, and every `=`
    programming write. pydmp has no way to build these commands.
 
@@ -44,7 +46,8 @@ command exits with code 18 and reports
 The MQTT bridge (`pip install pydmp[mqtt]`) runs no command until `mqtt.commands.enabled: true`, and a
 hazardous command only when it is named in `mqtt.commands.hazardous` (for example `[set_clock]`): naming one
 does not open the others. A `@sensitive` method is never exposed as an MQTT command, and command payloads are
-never logged.
+never logged. The user, profile and forgive-user writes have no MQTT command at all: naming one in
+`mqtt.commands.hazardous` fails at load.
 
 ## What is marked
 
@@ -79,16 +82,43 @@ them on the wire. The list follows the protocol reference's [Do not send](../pro
 
 - any `=` command (programming writes, including the remote key, lockout code, network settings, feature
   keys and MAC/serial);
-- `!E004`–`!E007` (initialize users, schedules, zones, areas), `!E008`, `!E009` (forgive user), `!E010`,
-  `!E011`, `!E014` (lockdown), `!E015`–`!E023`, and any other `!E` selector except sensor reset `!E001`
-  (the panel truncates the selector to 8 bits, so `!E257` would run `!E001` and `!E260` would run `!E004`);
+- `!E004`–`!E007` (initialize users, schedules, zones, areas), `!E008`, `!E010`, `!E011`, `!E014`
+  (lockdown), `!E015`–`!E023`, and any other `!E` selector except sensor reset `!E001` and forgive user
+  `!E009` (the panel truncates the selector to 8 bits, so `!E257` would run `!E001` and `!E260` would run
+  `!E004`);
 - `!J00`;
 - `!RU`, `!RZ…`, `!RL…`, `!G0`–`!G3`, `!T0`;
-- `!P=`, `!U`, `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`.
+- `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`.
 
-User and profile writes (`!P=`, `!U`), lockdown and forgive user are planned as hazardous methods; until
-then they stay on this list. `!D` (set time) is sent only by the hazardous `set_clock()` (2.1), with every
-field validated client-side: the panel answers `+D` to anything, so read the clock back with `get_clock()`.
+`!D` (set time) is sent only by the hazardous `set_clock()` (2.1), with every field validated client-side: the
+panel answers `+D` to anything, so read the clock back with `get_clock()`. `!P=`, `!U` and `!E009` are sent
+only by the hazardous writes below, each through one exact registry spec.
+
+## User and profile writes
+
+All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`).
+
+- **`write_user(user)`** adds or replaces one user with an `!P=` row that mirrors the `?P=` read row, code, PIN
+  and profiles obfuscated with the same keystream ([Encryption & User Data](encryption.md)). On a remote-key
+  session the panel skips its own duplicate-code and forbidden-code checks, so pydmp makes them: the code must be
+  4-6 digits, not one the panel forbids (0, 984, 6653, 2313, 8144), and not another user's code, checked against
+  a full `get_user_codes()` read made just before the write. The read, the check and the write run under one
+  lock, so two writes from the same `DMPPanel` never both pass the check; writes from other clients (a keypad,
+  Remote Link) cannot be excluded. The PIN is empty or 4-6 digits. Errors name the field and the rule, never a
+  code, a PIN or the other user.
+- **`delete_user(number)`** reads the user's row first, then writes it back with the code and PIN all `F`, no
+  profiles and a blank name. Whether the panel still lists a deleted user is not yet checked against a real
+  panel (**[bench]**, protocol reference open item 9).
+- **`write_profile(profile)`** adds or replaces one profile with an `!U` row. Profiles above 100 are refused:
+  the panel would desynchronise.
+- **`forgive_user(number)`** sends `!E009` for one user 1-9999. User `0000` would clear every user and is
+  refused. The panel firmware reads the command as a volatile mask clear; its effect on a real panel is open
+  item 10 (**[bench]**).
+
+A user or profile write must carry exactly the fields the panel's firmware level has (`None` for the others);
+pydmp invents no value for a missing field. The panel answers `+P`, `+U` or `+E`; `-E` raises
+`DMPCommandNAKError`. After a user write or delete the cache behind `check_code()` is dropped. The write rows
+are logged by root and length only, and `!P=` and `!U` bodies are redacted.
 
 ## Secrets in logs and output
 

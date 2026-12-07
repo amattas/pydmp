@@ -50,10 +50,15 @@ class Pump:
         self._pending = (spec, future)
         return future
 
-    def owe(self) -> None:
-        """Close the pending slot of a timed-out keep-alive and count the late reply it still owes."""
-        self._pending = None
-        self._debt += 1
+    def owe(self, future: asyncio.Future[Reply]) -> None:
+        """Close the slot of ``future``, a timed-out keep-alive, and count the late reply it still owes.
+
+        If the reader already took a frame into that slot (it came in the same loop turn as the timeout), the
+        keep-alive's reply is spent and nothing is owed.
+        """
+        if self._pending is not None and self._pending[1] is future:
+            self._pending = None
+            self._debt += 1
 
     @property
     def owed(self) -> bool:

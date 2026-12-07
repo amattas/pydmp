@@ -15,7 +15,7 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, Output, PanelSnapshot, __version__, exceptions
 from pydmp.cli import _config, _render, _runner
 from pydmp.exceptions import DMPError
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
@@ -175,6 +175,8 @@ def test_cli_help_sections() -> None:
     assert r.exit_code == 0
     assert "Panel Control" in r.output
     assert "Status & Query" in r.output
+    # Every command sits in a named section, so none falls through to "Other Commands".
+    assert "Other Commands" not in r.output
 
 
 @pytest.mark.parametrize(
@@ -275,17 +277,6 @@ class _Zone:
         return {"number": self.number, "name": self.name, "state": self.state}
 
 
-class _Output:
-    def __init__(self, n: int) -> None:
-        self.number = n
-        self.selector = f"{n:03d}"
-        self.name = f"Out{n}"
-        self.state = OutputState.STEADY
-
-    def to_dict(self) -> dict[str, object]:
-        return {"number": self.number, "name": self.name, "state": self.state}
-
-
 _IDENTITY = PanelIdentity(
     mac="000b9402c5a9",
     serial="00035FE1",
@@ -322,8 +313,9 @@ class _StatusPanel(MinimalPanel):
     async def get_zones(self) -> list[_Zone]:
         return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
 
-    async def get_outputs(self) -> list[_Output]:
-        return [_Output(1), _Output(2)]
+    async def get_outputs(self) -> list[Output]:
+        panel = cast("CommandSender", self)
+        return [Output(panel, n, name=f"Out{n}", state=OutputState.STEADY) for n in (1, 2)]
 
     async def sensor_reset(self) -> None:
         return None
@@ -347,8 +339,15 @@ class _StatusPanel(MinimalPanel):
     async def get_clock(self) -> PanelClock:
         return _CLOCK
 
+    async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
+        del when, offset_code
 
-_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
+
+# get-outputs --json rows are Output.to_dict() (migration: outputs, entry 7).
+_OUTPUTS_JSON = [
+    {"selector": f"{n:03d}", "number": n, "name": f"Out{n}", "state": "S", "is_on": True, "is_off": False}
+    for n in (1, 2)
+]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
 _AREAS_JSON = [
     {
@@ -366,7 +365,7 @@ _AREAS_JSON = [
     [
         pytest.param(["arm", "1,2"], "Arming areas", id="arm-text"),
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
-        pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
+        pytest.param(["get-outputs"], ("Outputs", "001", "Steady"), id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
         pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
@@ -386,6 +385,23 @@ _AREAS_JSON = [
         pytest.param(["door-access", "1"], "Door 1 access granted", id="door-access-text"),
         pytest.param(["keypad-message", "1", "hi"], "Message sent to keypad 1", id="keypad-message-text"),
         pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
+        # Set time !D: the panel always answers +D and a zz other than its own shifts the time written, so the verb
+        # reports what it sent (time and offset code), never a claimed result.
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": 3},
+            id="set-clock-offset-json",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3"],
+            "Sent !D for 2026-12-06T00:05:09 with offset code 3",
+            id="set-clock-offset-text",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": None},
+            id="set-clock-echo-json",
+        ),
     ],
 )
 def test_cli_command_success(

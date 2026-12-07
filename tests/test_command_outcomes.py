@@ -7,6 +7,7 @@ answered by the fake itself (or, under ``--bench``, by the bench panel) and name
 
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -27,6 +28,7 @@ from pydmp.exceptions import (
 from pydmp.model.programming import ZoneType
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire.codes import NakCode
 from tests.fakes import CONNECT_FRAMES
 
@@ -62,6 +64,20 @@ async def _door_temporal(panel: DMPPanel) -> object:
     door = panel.output("D01")
     await door.temporal()
     return door.state
+
+
+async def _set_output_read_back(panel: DMPPanel) -> object:
+    handle = panel.output(1)
+    await panel.set_output("001", "M")  # type: ignore[arg-type]  # the 1.x letter shape still works at run time
+    return handle.state
+
+
+async def _set_output_refused_keeps_handle(panel: DMPPanel) -> object:
+    handle = panel.output(1)
+    handle.update_state(OutputState.OFF)
+    with contextlib.suppress(DMPOutputError):
+        await panel.set_output(1, OutputState.STEADY)
+    return handle.state
 
 
 def _silence(panel: DMPPanel) -> Awaitable[object]:
@@ -118,9 +134,22 @@ def _profiles(panel: DMPPanel) -> Awaitable[object]:
 _ZL_005 = "*ZL005NT01" + "-" * 91 + "FRONT\x1e"
 
 
-async def _zone_programming_5(panel: DMPPanel) -> object:
-    scan = await panel.get_zone_programming(zone=5)
-    return [(zone.number, zone.zone_type, zone.name) for zone in scan.records], scan.skipped
+async def _zone_programming(panel: DMPPanel, zone: int) -> object:
+    """The read zones, the skipped count and the zone handles the read left (none existed before it)."""
+    scan = await panel.get_zone_programming(zone=zone)
+    return [(row.number, row.zone_type, row.name) for row in scan.records], scan.skipped, sorted(panel.zones)
+
+
+def _zone_programming_5(panel: DMPPanel) -> Awaitable[object]:
+    return _zone_programming(panel, 5)
+
+
+def _zone_programming_15(panel: DMPPanel) -> Awaitable[object]:
+    return _zone_programming(panel, 15)
+
+
+def _devices(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_device_programming()
 
 
 def _door_1(panel: DMPPanel) -> Awaitable[object]:
@@ -196,6 +225,9 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(_bypass, ("!X001", "--"), DMPCommandRejectedError, {"command": "bypass_zone"}, None, id="--"),
         pytest.param(_sensor_reset, ("!E001", "+V"), DMPSessionExpiredError, {}, None, id="+V"),
         pytest.param(_arm, ("!C01,NNN", "+X"), DMPInvalidResponseError, {}, None, id="arm answered +X (desync)"),
+        pytest.param(
+            _bypass, ("!X001", "-CS" + _FAULTED), DMPInvalidResponseError, {}, None, id="bypass answered -CS (desync)"
+        ),
         pytest.param(_zone_handle_bypass, ("!X001", None), DMPConnectionError, {}, None, id="Zone.bypass after drop"),
         pytest.param(_zone_5_bypass, ("!X005", "+X"), None, {}, None, id="zone-bypass-ack (Zone.bypass sends !X005)"),
         pytest.param(
@@ -204,10 +236,32 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         # An accepted arm or disarm invents no state: Area.state changes only on the next read (unread: None).
         pytest.param(_area_arm_state, ("!C01,YNY", "+C"), None, {}, None, id="Area.arm +C keeps state"),
         pytest.param(_area_disarm_state, ("!O01", "+O"), None, {}, None, id="Area.disarm +O keeps state"),
-        # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode.
+        # Outputs !Q: the handle's state becomes the read-back letter once the panel accepted the mode (a door
+        # answering +Q is docs/protocol.md open item 6 **[bench]**).
         pytest.param(_door_temporal, ("!QD01T", "+Q"), OutputState.TEMPORAL, {}, None, id="d01_temporal"),
-        # Status tokens: -Q also refuses an alarm silence; it is not an output command, so the base error.
-        pytest.param(_silence, ("!Q000O", "-Q"), DMPCommandNAKError, {"code": NakCode.Q}, None, id="silence_nak"),
+        # DMPPanel.set_output updates the live handle too; momentary, also as the 1.x letter "M", reads back O
+        # ("Outputs ?WQ<sss>"). A refused mode leaves the handle as it was: the state changes only after +Q.
+        pytest.param(
+            _set_output_read_back, ("!Q001M", "+Q"), OutputState.OFF, {}, None, id="set_output-updates-handle"
+        ),
+        pytest.param(
+            _set_output_refused_keeps_handle,
+            ("!Q001S", "-Q"),
+            OutputState.OFF,
+            {},
+            None,
+            id="set_output -Q keeps the handle state (state only after +Q)",
+        ),
+        # Status tokens: -Q also refuses an alarm silence, with its own Remote Link text; it is not an output
+        # command, so the base error.
+        pytest.param(
+            _silence,
+            ("!Q000O", "-Q"),
+            DMPCommandNAKError,
+            {"code": NakCode.Q, "text": "Unable to silence alarm."},
+            None,
+            id="silence_nak",
+        ),
         # User codes and profiles: a rejected page raises (no partial list); a foreign root is a desync.
         pytest.param(_profiles, ("?U000", "--"), DMPCommandRejectedError, {}, None, id="?U -> -- (get_user_profiles)"),
         pytest.param(_users, ("?P=0000", "*U----"), DMPInvalidResponseError, {}, None, id="?P= -> foreign *U"),
@@ -215,7 +269,7 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(
             _zone_programming_5,
             ("?ZL005", _ZL_005),
-            ([(5, ZoneType.NIGHT, "FRONT")], 0),
+            ([(5, ZoneType.NIGHT, "FRONT")], 0, [5]),
             {},
             None,
             id="zone-programming-ZL005 (?ZL<NNN>)",
@@ -240,20 +294,24 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             id="?ZL005 answered with zone 7's malformed row (?ZL<NNN> returns zone NNN's row)",
         ),
         pytest.param(
-            _zone_programming_5,
-            ("?ZL005", "*ZL"),
-            DMPInvalidResponseError,
-            {},
+            _zone_programming_15,
             None,
-            id="?ZL005 answered with no row (?ZL<NNN> returns zone NNN's row)",
+            ([], 0, []),
+            {},
+            ("?ZL015",),
+            id="zone-programming-no-slot (?ZL<NNN>: a number with no zone slot, 015 with 8 devices, has no row)",
         ),
         pytest.param(
             _zone_programming_5,
             None,
-            ([(5, ZoneType.UNUSED, "")], 0),
+            ([(5, ZoneType.UNUSED, "")], 0, []),
             {},
             ("?ZL005",),
             id="zone-programming-unprogrammed (?ZL<NNN>: an unprogrammed zone reads type UN)",
+        ),
+        # ?ZF: only a -- past the first request below 17 is the short reply; a rejected ?ZF01 raises.
+        pytest.param(
+            _devices, ("?ZF01", "--"), DMPCommandRejectedError, {}, None, id="?ZF01 -> -- (?ZF<NN> device setup)"
         ),
         # Door access !J<NN>: answered by the fake (8 devices): +J for door 1, -JA for door 9.
         pytest.param(_door_1, None, None, {}, ("!J01",), id="door-access-J (Door access !J<NN>)"),
@@ -282,7 +340,12 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             id="set-time-sunday-w1 (Set time !D: zz echoed from ?EM)",
         ),
         pytest.param(
-            _set_clock_offset_3, None, None, {}, ("!D120509120626103",), id="set-time-offset-given (Set time !D)"
+            _set_clock_offset_3,
+            None,
+            None,
+            {},
+            ("!D120509120626103",),
+            id="set-time-offset-given (Set time !D: zz 03 vs the panel's 05, so a real panel writes 2 h earlier)",
         ),
         pytest.param(
             _set_clock_saturday,
@@ -291,6 +354,14 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             {},
             ("!D810000120526705",),
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
+        ),
+        pytest.param(
+            _users,
+            ("?P=0000", "*P=" + KAT_ROWS[1].row),
+            DMPInvalidResponseError,
+            {},
+            None,
+            id="?P= page without its ---- fill",
         ),
         pytest.param(
             _silence_and_door,

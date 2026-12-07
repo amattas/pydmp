@@ -12,9 +12,12 @@ from pydmp import ParsedEvent, parse_s3_message
 from pydmp.events.frame import message_from_body
 from pydmp.testing.s3 import s3_body
 
-# Realtime events: a Zc output-on event re-sent 3 minutes late (a replay).
+# Realtime events: a Zc output-on event re-sent 3 minutes late (a replay). Frames are not authenticated, so its
+# area field carries Rich markup and an ESC byte: the text output must print both inertly.
 EVENT = parse_s3_message(
-    message_from_body("    1", s3_body("Zc", 't "ON', 'v 002"OUT2', 'a 001"MAIN', 'z 003"HALL'), minutes_ago=3)
+    message_from_body(
+        "    1", s3_body("Zc", 't "ON', 'v 002"OUT2', 'a [link=x]1\x1b"MAIN', 'z 003"HALL'), minutes_ago=3
+    )
 )
 
 
@@ -71,5 +74,5 @@ def test_cli_listen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ending: str
         assert (obj["category"], obj["type_code"], obj["device_name"]) == ("Zc", "ON", "OUT2")
         assert (obj["minutes_ago"], obj["is_replay"], obj["zone_number"]) == (3, True, 3)
     else:
-        assert first.split() == ["Zc", "ON", "a=001", "z=003", "v=002", "(replay,", "3", "min", "ago)"]
+        assert first.split() == ["Zc", "ON", "a=[link=x]1\\x1b", "z=003", "v=002", "(replay,", "3", "min", "ago)"]
     assert _Srv.instances[0].stopped is True

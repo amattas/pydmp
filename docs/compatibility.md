@@ -38,6 +38,9 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 | Outputs | `get_outputs()`, `set_output()` | [F]; paging past 11 outputs [bench] (4); `!QD01S` [bench] (6) |
 | Alarm silence | `silence_alarm()` | [F+L]; `!Q000O` on a real panel [bench] (6) |
 | Sensor reset | `sensor_reset()` | [F+L] |
+| Door access | `door_access()` | [F+L]; `+J`/`-JA` on a real panel (`!J01`) [bench] (6) |
+| Keypad message | `keypad_message()` | [F+L]; `+M` on a real panel (`!M01…`) [bench] (6) |
+| Panel clock | `get_clock()`, `set_clock()` (hazardous) | [F] (`!D` encoding, `zz` shift, year 2000 + `YY`), [F+L] (`!D` always answered `+D`); the `!D` + `?EM` round trip [bench] (6) |
 | User codes | `get_user_codes()`, `check_code()` | [F] rows, [F+L] obfuscation; the seed with short, lowercase or non-hex keys [bench] (5) |
 | Profiles | `get_user_profiles()` | [F]; the area-mask bit order [bench] (5) |
 | Zone, area and device programming | `get_zone_programming()`, `get_area_programming()`, `get_device_programming()` | [F+L] widths and offsets; field meanings [bench] (7); the area-mask bit order [bench] (5) |
@@ -125,7 +128,8 @@ Users are numbered 0001–9999 and profiles 000–100 on every model.
 Row layouts of the user-code and profile pages depend on the panel's firmware level, so older firmware
 returns narrower rows. pydmp selects the layout from the level the panel reports at connect; a panel older
 than every layout pydmp knows raises `DMPUnsupportedFirmwareError`, and a panel newer than v213 (the newest
-the evidence covers) is read with the newest layouts and logs one warning per connection.
+the evidence covers) is read with the newest layouts and logs one warning per connection; the programming
+pages have no newest-layout fallback and refuse levels 600 and up (the 6xx line) before sending.
 
 ## Network Topologies
 

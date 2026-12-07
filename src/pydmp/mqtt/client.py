@@ -15,7 +15,9 @@ import aiomqtt
 _LOG = logging.getLogger(__name__)
 
 INBOX: Final = 64
-"""Inbound messages held until the bridge reads them; more are dropped (the bridge reads at once)."""
+"""Inbound messages held until the bridge reads them; more are dropped (the reader runs after each message)."""
+MAX_INBOUND: Final = 4096
+"""Longest inbound payload kept: the rest is cut at intake (still longer than any command payload accepted)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +216,11 @@ class AiomqttClient(BrokerClient):
 
     @override
     async def wait_closed(self) -> None:
-        """Read the connection's messages into :meth:`messages` (at most ``INBOX`` waiting) until it is lost.
+        """Read the connection's messages into :meth:`messages` until it is lost.
+
+        aiomqtt hands over one socket read's messages without yielding, so this yields after each one: the
+        reader takes it at once and the dispatcher's bounded queue, not this inbox, answers a burst (``busy``).
+        At most ``INBOX`` messages wait and each payload is cut to ``MAX_INBOUND`` bytes.
 
         Raises:
             BrokerConnectionError: If not connected.
@@ -227,8 +233,9 @@ class AiomqttClient(BrokerClient):
                     _LOG.debug("MQTT inbox full: %d inbound messages dropped so far", self._dropped)
                     continue
                 payload = message.payload
-                data = bytes(payload) if isinstance(payload, bytes | bytearray) else b""
+                data = bytes(payload[:MAX_INBOUND]) if isinstance(payload, bytes | bytearray) else b""
                 inbox.put_nowait(InboundMessage(topic=message.topic.value, payload=data, retain=message.retain))
+                await asyncio.sleep(0)
         except aiomqtt.MqttError:
             _LOG.debug("MQTT connection to %s:%d lost", self._settings.host, self._settings.port)
         finally:

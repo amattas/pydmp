@@ -410,7 +410,9 @@ def _zero_rights_profile(level: FirmwareLevel) -> UserProfile:
     )
 
 
-def _test_user(level: FirmwareLevel) -> UserCode:
+def _test_user(level: FirmwareLevel, dates: UserCode) -> UserCode:
+    # The blank date encoding is not established (open item 9 [bench]): the dates are copied from a user the panel
+    # itself wrote, never invented.
     names = {spec.name for spec in USER_ROWS.select(level).fields}
     flags = {
         flag: (flag == "active") if flag in names else None for flag in ("active", "send_code_to_locks", "temporary")
@@ -420,8 +422,8 @@ def _test_user(level: FirmwareLevel) -> UserCode:
         code=f"{secrets.randbelow(900000) + 100000}",  # never printed: UserCode hides it from repr
         pin="",
         profiles=(_TEST_PROFILE_NUMBER,),
-        expiration_date="000000",
-        start_date="000000" if "start_date" in names else None,
+        expiration_date=dates.expiration_date,
+        start_date=dates.start_date,
         name="PYDMP TEST",
         **flags,
     )
@@ -455,9 +457,13 @@ def _deleted(user: UserCode) -> bool:
 
 async def _user_written_read_and_deleted(panel: DMPPanel) -> None:
     await _ensure_test_profile(panel)
-    user = _test_user(panel.identity.firmware_level)
-    if not all(_deleted(u) for u in await panel.get_user_codes() if u.number == user.number):
-        pytest.skip(f"user {user.number} is in use")
+    users = await panel.get_user_codes()
+    if not all(_deleted(u) for u in users if u.number == _TEST_USER_NUMBER):
+        pytest.skip(f"user {_TEST_USER_NUMBER} is in use")
+    dates = next((u for u in users if u.number != _TEST_USER_NUMBER and not _deleted(u)), None)
+    if dates is None:
+        pytest.skip("no user to copy the dates from")
+    user = _test_user(panel.identity.firmware_level, dates)
     try:
         await panel.write_user(user)
         assert [u for u in await panel.get_user_codes() if u.number == user.number] == [user]

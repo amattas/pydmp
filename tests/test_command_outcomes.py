@@ -163,7 +163,8 @@ def _event_history(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_event_history(HistoryWindow(older_minutes=60))
 
 
-# Writes (hazardous): a new user 9990 with profile 99, and profile 99 with no rights (the B3 bench values).
+# Writes (hazardous): a new user 9990 with profile 99, and profile 99 with no rights (the B3 bench values; the
+# bench user copies its dates from an existing user, as "000000" for a blank date is not established: open item 9).
 _NEW_USER = UserCode(
     number=9990,
     code="482913",

@@ -58,7 +58,88 @@ def _invalid(name: str) -> dict[str, object]:
     return {"ok": False, "error": "invalid_payload", "field": name}
 
 
+_OK: Mapping[str, object] = {"ok": True}
+_HALL = "003" + "HALL MOTION".ljust(16)
+
+
+def _nak(code: str, text: str, **fields: object) -> dict[str, object]:
+    return {"ok": False, "error": "nak", "code": code, "text": text, **fields}
+
+
+def _scripted(*script: tuple[str, ...]) -> Drive:
+    """Script the fake panel's replies (``(prefix, reply…)``), then publish the row's command."""
+
+    async def drive(h: Harness, row: "Row") -> None:
+        for prefix, *replies in script:
+            h.fake.script(prefix, *replies)
+        await _inject(h, row)
+
+    return drive
+
+
 _ROWS = [
+    # Arm !C: always 3 flags; +CB = armed with zones bypassed.
+    pytest.param(
+        Row(
+            "arm",
+            {"areas": [1, 2], "bypass": True},
+            {**_OK, "ack": "+CB"},
+            (b"!C0102,YNN",),
+            drive=_scripted(("!C0102,YNN", "+CB")),
+        ),
+        id="arm-bypass",
+    ),
+    # Arm !C, Status tokens: -CS + faulted zone rows; nothing armed.
+    pytest.param(
+        Row(
+            "arm",
+            {"areas": [1]},
+            _nak("-CS", "Unable to arm.", faulted_zones=[{"zone": 3, "name": "HALL MOTION"}]),
+            (b"!C01,NNN",),
+            drive=_scripted(("!C01,NNN", "-CS" + _HALL)),
+        ),
+        id="arm-refused",
+    ),
+    # Disarm !O.
+    pytest.param(Row("disarm", {"areas": [1]}, _OK, (b"!O01",), drive=_scripted(("!O01", "+O"))), id="disarm"),
+    # Disarm !O: -OO = Remote Disarm turned off in the panel.
+    pytest.param(
+        Row(
+            "disarm",
+            {"areas": [1]},
+            _nak("-OO", "Command disabled in panel."),
+            (b"!O01",),
+            drive=_scripted(("!O01", "-OO")),
+        ),
+        id="disarm-disabled",
+    ),
+    # Zone bypass !X<ZZZ>; a valid id is echoed.
+    pytest.param(
+        Row("zone_bypass", {"zone": 12, "id": "ha-1"}, _OK, (b"!X012",), drive=_scripted(("!X012", "+X"))),
+        id="zone-bypass",
+    ),
+    # Zone reset !Y<ZZZ>.
+    pytest.param(
+        Row("zone_restore", {"zone": 12}, _OK, (b"!Y012",), drive=_scripted(("!Y012", "+Y"))), id="zone-restore"
+    ),
+    # Outputs !Q<SSS><M>: door selector, mode name -> letter.
+    pytest.param(Row("output_set", {"output": "D01", "mode": "steady"}, _OK, (b"!QD01S",)), id="output-set"),
+    # Sensor reset !E001; an empty payload is {}.
+    pytest.param(
+        Row("sensor_reset", b"", _OK, (b"!E001",), drive=_scripted(("!E001", "+E"))), id="sensor-reset"
+    ),
+    # Door access !J<NN>.
+    pytest.param(Row("door_access", {"door": 3}, _OK, (b"!J03",)), id="door-access"),
+    # Outputs !Q (Alarm silence): !Q000O.
+    pytest.param(Row("silence_alarm", b"", _OK, (b"!Q000O",)), id="silence-alarm"),
+    # A panel status gate answers -- (generic reject).
+    pytest.param(
+        Row("arm", {"areas": [1]}, {"ok": False, "error": "rejected"}, (b"!C01,NNN",), drive=_scripted(("!C01", "--"))),
+        id="rejected",
+    ),
+    # Door access: never !J00; the method's CommandSpec.build refuses door 0 before a byte is sent, and the
+    # result has no field (only shape errors name one).
+    pytest.param(Row("door_access", {"door": 0}, {"ok": False, "error": "invalid_payload"}), id="field-reject"),
     # Shape errors: the payload must be a JSON object of the command's keys with exact types (bool is not int).
     pytest.param(Row("zone_bypass", b"{", _invalid("payload")), id="not-json"),
     pytest.param(Row("zone_bypass", {"zone": True}, _invalid("zone")), id="bool-as-int"),

@@ -821,6 +821,7 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "door_access": (1,),
     "keypad_message": (1, "HI"),
     "get_clock": (),
+    "get_event_history": (HistoryWindow(older_minutes=60),),
     "get_zone_programming": (),
     "get_area_programming": (),
     "get_output_programming": (),

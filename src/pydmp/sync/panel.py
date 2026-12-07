@@ -79,6 +79,7 @@ class DMPPanelSync:
     keypad_message = _sync(DMPPanel.keypad_message)
     get_clock = _sync(DMPPanel.get_clock)
     set_clock = _sync(DMPPanel.set_clock)
+    get_event_history = _sync(DMPPanel.get_event_history)
     get_user_codes = _sync(DMPPanel.get_user_codes)
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
     check_code = _sync(DMPPanel.check_code)

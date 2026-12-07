@@ -33,7 +33,7 @@ from . import _log as _log
 from . import const, exceptions
 from .discovery import DiscoveredPanel, SddpListener, discover
 from .entities import Area, Output, Zone
-from .events.model import ParsedEvent, S3Message, account_matches
+from .events.model import EventHistory, ParsedEvent, S3Message, account_matches
 from .events.parser import parse_s3_message
 from .events.server import DMPStatusServer
 from .exceptions import (
@@ -56,6 +56,7 @@ from .exceptions import (
     DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
+from .model.history import HistoryBuffer, HistoryWindow
 from .model.output_options import OutputAssignments, OutputOptions
 from .model.programming import (
     AreaProgramming,
@@ -166,8 +167,11 @@ __all__ = [
     "DeviceProgramming",
     "DiscoveredPanel",
     "DualAuthority",
+    "EventHistory",
     "FaultedZone",
     "FobButton",
+    "HistoryBuffer",
+    "HistoryWindow",
     "Holiday",
     "Inventory",
     "KeyFob",

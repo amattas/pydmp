@@ -26,7 +26,7 @@ _HEADER: Final = 12  # acct5 + " /" + 5-digit age
 _ACCOUNT_CHARS: Final = frozenset("0123456789 ")
 _AGE: Final = slice(7, _HEADER)
 _SEPARATOR: Final = slice(5, 7)
-_LENGTH: Final = slice(_HEADER + 3, _HEADER + 6)  # Z<e>\ then LLL
+_LENGTH_FIELD: Final = slice(_HEADER + 2, _HEADER + 7)  # \LLL\ after Z<e>
 _MIN_ROW: Final = _HEADER + len("Z?\\LLL\\")
 
 
@@ -47,12 +47,10 @@ def _starts_row(text: str) -> bool:
 
 def _row_length(text: str) -> int | None:
     r"""The length of the row ``text`` starts with, from its ``LLL``; ``None`` when there is no valid header."""
-    lll = text[_LENGTH]
-    if not _starts_row(text) or text[_LENGTH.start - 1] != "\\" or text[_LENGTH.stop : _LENGTH.stop + 1] != "\\":
+    field = text[_LENGTH_FIELD]
+    if not _starts_row(text) or field[:1] != "\\" or field[4:] != "\\" or not _digits(field[1:4], 3):
         return None
-    if not _digits(lll, 3):
-        return None
-    length = _HEADER + int(lll) - (1 if _LLL_COUNTS_CR else 0)
+    length = _HEADER + int(field[1:4]) - (1 if _LLL_COUNTS_CR else 0)
     return length if length >= _MIN_ROW else None
 
 
@@ -77,11 +75,10 @@ def split_history_rows(rows: str) -> tuple[tuple[str, ...], bool]:
     start = 0
     while rows[start:].strip("-"):
         length = _row_length(rows[start:])
-        end = start + (length or 0)
-        if length is None or end > len(rows) or not _boundary(rows[end:]):
+        if length is None or start + length > len(rows) or not _boundary(rows[start + length :]):
             return tuple(found), False
-        found.append(rows[start:end])
-        start = end
+        found.append(rows[start : start + length])
+        start += length
     return tuple(found), True
 
 

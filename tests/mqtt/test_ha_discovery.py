@@ -155,6 +155,7 @@ async def test_ha_discovery_payloads(
 
 _ON: Mapping[str, object] = {"enabled": True}
 _THREE_AREAS = Scenario(areas=(*DEFAULT_AREAS, FakeArea(3, "GARAGE")))
+_HOME = Scenario(areas=(FakeArea(1, DEFAULT_AREAS[0].name, armed=True), *_THREE_AREAS.areas[1:]))
 _ALARMED = Scenario(
     areas=(
         FakeArea(1, DEFAULT_AREAS[0].name, armed=True, alarm=True),
@@ -283,7 +284,8 @@ async def test_alarm_panel_commands(bridge_harness: BridgeHarness, row: CommandR
             await h.broker.wait_for(f"{BASE}/command/{command}/result")
             published = h.broker.payloads(f"{BASE}/command/{command}/result")
             assert [json.loads(payload) for payload in published] == [{"command": command, **fields}]
-        assert [request[6:-1] for request in h.fake.requests[before:]] == list(row.requests)
+        commands = [request[6:-1] for request in h.fake.requests[before:] if request[6:7] == b"!"]  # not a refresh
+        assert commands == list(row.requests)
 
 
 _DEVICE = "homeassistant/device/pydmp_000b9402c5a9/config"
@@ -400,6 +402,40 @@ async def _disarmed_after_alarm(h: Harness) -> None:
     await h.broker.wait_for(state, b"disarmed")  # from a refresh the event queued, not the next poll
 
 
+def _scans(h: Harness) -> int:
+    return sum(request.startswith(b"@    1?WA01") for request in h.fake.requests)
+
+
+async def _alarm_event_burst(h: Harness) -> None:
+    await h.broker.wait_for(f"{BASE}/ha/alarm/house/state", b"triggered")
+    before = _scans(h)
+    armed, disarmed = (
+        s3_frame(s3_body("Zq", f't "{code}', 'u 00001"ADMIN', 'a 002"INTERIOR')) for code in ("CL", "OP")
+    )
+    await h.send_s3(*[armed, disarmed] * 4)  # each one changes area 2
+    await h.broker.wait_for(f"{BASE}/event", count=8)
+    await h.until(lambda: h.bridge._events.empty() and h.bridge._changes.empty())
+    await h.waiting(2)
+    assert _scans(h) - before <= 2  # merged: not one full refresh per event
+
+
+async def _triggered_by_alarm_event(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"armed_home")
+    h.fake.scenario = _ALARMED  # the ?WA alarm flag; the Za event itself carries none
+    await h.send_s3(s3_frame(s3_body("Za", 't "BU', 'z 001"FRONT', 'a 001"PERIMETER')))
+    await h.broker.wait_for(state, b"triggered")  # from a refresh the event queued, not the next poll
+
+
+async def _state_after_command(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"disarmed")
+    h.fake.script("!C01,NNN", "+C")
+    h.fake.scenario = _HOME
+    assert h.broker.inject(_HOUSE_SET, b"ARM_HOME")
+    await h.broker.wait_for(state, b"armed_home")  # from a refresh the command queued, not the next poll
+
+
 async def _purge(h: Harness) -> None:
     await h.broker.wait_for(_DEVICE)
     await h.bridge.stop()  # pydmp-mqtt --purge-ha-discovery runs with the bridge stopped
@@ -468,6 +504,21 @@ class LifecycleRow:
         pytest.param(
             LifecycleRow(_disarmed_after_alarm, _ha(), _ON, listener=True, scenario=_ALARMED),
             id="alarm-state-disarmed-after-alarm",
+        ),
+        # ...and a burst of them queues one refresh, not one each (the Serial 3 port has no authentication).
+        pytest.param(
+            LifecycleRow(_alarm_event_burst, _ha(), _ON, listener=True, scenario=_ALARMED),
+            id="alarm-state-event-burst",
+        ),
+        # A Za alarm event changes no state itself: it queues a refresh, which reads the ?WA alarm flag.
+        pytest.param(
+            LifecycleRow(_triggered_by_alarm_event, _ha(), _ON, listener=True, scenario=_HOME),
+            id="alarm-state-triggered-by-alarm-event",
+        ),
+        # A successful command queues a refresh: HA's non-optimistic controls do not wait for the next poll.
+        pytest.param(
+            LifecycleRow(_state_after_command, _ha(), _ON, scenario=_THREE_AREAS),
+            id="alarm-state-after-command",
         ),
     ],
 )

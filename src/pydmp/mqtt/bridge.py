@@ -133,6 +133,8 @@ class MqttBridge:
         await _cancel(others)
         if self._refreshing is not None:  # an interrupted poll ends first, so the logout below still goes out
             await asyncio.gather(self._refreshing, return_exceptions=True)
+        if self._dispatcher is not None:  # ...and so does an interrupted command
+            await self._dispatcher.settle()
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         await self._supervisor.stop()
         await _cancel([broker])

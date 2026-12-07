@@ -217,6 +217,9 @@ BINDINGS: Final[Mapping[CommandName, Binding]] = {
 }
 """Every command a broker client may send, by name."""
 
+NOT_EXPOSED: Final[Mapping[str, str]] = {}
+"""Hazardous ``DMPPanel`` members with no command, and why (``tests/test_safety.py`` row ``mqtt-bindings``)."""
+
 
 def _reject_constant(name: str) -> object:
     raise ValueError(name)

@@ -2,8 +2,10 @@
 
 Per message, in :meth:`CommandDispatcher.submit` (never blocks): a retained message is dropped (it would run
 again on every reconnect); a topic level that names no command is dropped (no result topic is built from it);
-a full queue answers ``busy``. The single worker then parses the payload. No payload byte is ever logged:
-a client may put a user code in it.
+a full queue answers ``busy``. The single worker then parses the payload and calls the bound ``DMPPanel``
+method, which builds and checks the request. The worker plus the session's wire lock keep one request on the
+wire at a time (docs/protocol.md "Framing"). No payload byte is ever logged: a client may put a user code in
+it, and a result carries structured fields only, never an exception's text.
 """
 
 import asyncio
@@ -12,9 +14,18 @@ from collections.abc import Callable, Mapping
 from enum import StrEnum
 from typing import Final, final
 
-from .. import DMPPanel
+from .. import (
+    ArmResult,
+    DMPArmRefusedError,
+    DMPCommandNAKError,
+    DMPCommandRejectedError,
+    DMPError,
+    DMPHazardousDisabledError,
+    DMPInvalidParameterError,
+    DMPPanel,
+)
 from .client import InboundMessage
-from .commands import CommandName, CommandPayloadError, parse_command
+from .commands import BINDINGS, CommandName, CommandPayloadError, Invocation, PanelCall, PanelResult, parse_command
 from .config import CommandsConfig
 from .state import StatePublisher
 from .topics import Topics, encode_result
@@ -27,6 +38,10 @@ class ResultError(StrEnum):
     """The ``error`` of a failed command's result."""
 
     INVALID_PAYLOAD = "invalid_payload"
+    HAZARDOUS_DISABLED = "hazardous_disabled"
+    NAK = "nak"
+    REJECTED = "rejected"
+    UNAVAILABLE = "unavailable"
     BUSY = "busy"
 
 
@@ -35,6 +50,30 @@ type Outcome = Mapping[str, object]
 
 def _failed(error: ResultError, **fields: object) -> Outcome:
     return {"ok": False, "error": error.value, **fields}
+
+
+def _succeeded(result: PanelResult) -> Outcome:
+    if not isinstance(result, ArmResult):
+        return {"ok": True}
+    ack = "+CB" if result.bypassed else "+CF" if result.forced else "+C"  # docs/protocol.md "Arm !C" replies
+    return {"ok": True, "ack": ack}
+
+
+def _refused(exc: DMPError) -> Outcome:
+    """The result of a panel method that raised (docs/protocol.md "Status tokens")."""
+    if isinstance(exc, DMPArmRefusedError):
+        zones = [{"zone": zone.zone, "name": zone.name} for zone in exc.faulted_zones]
+        return _failed(ResultError.NAK, code=f"-{exc.code}", text=exc.text, faulted_zones=zones)
+    if isinstance(exc, DMPCommandNAKError):
+        return _failed(ResultError.NAK, code=f"-{exc.code}", text=exc.text)
+    if isinstance(exc, DMPCommandRejectedError):
+        return _failed(ResultError.REJECTED)
+    if isinstance(exc, DMPInvalidParameterError):  # a range or width the method's CommandSpec.build refused
+        return _failed(ResultError.INVALID_PAYLOAD)
+    if isinstance(exc, DMPHazardousDisabledError):
+        return _failed(ResultError.HAZARDOUS_DISABLED)
+    _LOG.warning("MQTT command not carried out: %s", type(exc).__name__)  # connection lost, timeout, bad reply
+    return _failed(ResultError.UNAVAILABLE)
 
 
 @final
@@ -63,6 +102,7 @@ class CommandDispatcher:
         self._config, self._is_available = config, is_available
         self._queue: asyncio.Queue[tuple[CommandName, bytes]] = asyncio.Queue(config.queue_size)
         self._busy: asyncio.Queue[CommandName] = asyncio.Queue(config.queue_size)
+        self._running: asyncio.Future[PanelResult] | None = None
 
     def submit(self, message: InboundMessage) -> None:
         """Queue one command message (never blocks).
@@ -85,23 +125,44 @@ class CommandDispatcher:
                 self._busy.put_nowait(command)
 
     async def run(self) -> None:
-        """Run the worker until cancelled."""
+        """Run the worker until cancelled; a command already sent to the panel finishes (see :meth:`settle`)."""
         async with asyncio.TaskGroup() as group:
             group.create_task(self._answer_busy())
             while True:
                 name, payload = await self._queue.get()
-                await self._execute(name, payload)
+                request_id, outcome = await self._execute(name, payload)
+                await self._publish(name, request_id, outcome)
+
+    async def settle(self) -> None:
+        """Wait for the panel call a cancelled :meth:`run` left running, so the session stays usable."""
+        if self._running is not None:
+            await asyncio.gather(self._running, return_exceptions=True)
 
     async def _answer_busy(self) -> None:
         while True:
             name = await self._busy.get()
             await self._publish(name, None, _failed(ResultError.BUSY))
 
-    async def _execute(self, name: CommandName, payload: bytes) -> None:
+    async def _execute(self, name: CommandName, payload: bytes) -> tuple[str | None, Outcome]:
         try:
-            parse_command(name, payload)
+            parsed = parse_command(name, payload)
         except CommandPayloadError as exc:
-            await self._publish(name, exc.request_id, _failed(ResultError.INVALID_PAYLOAD, field=exc.field))
+            return exc.request_id, _failed(ResultError.INVALID_PAYLOAD, field=exc.field)
+        if not self._is_available():
+            return parsed.request_id, _failed(ResultError.UNAVAILABLE)
+        method = getattr(self._panel, BINDINGS[name].method)
+        return parsed.request_id, await self._call(name, parsed.invoke, method)
+
+    async def _call(self, name: CommandName, invoke: Invocation, method: PanelCall) -> Outcome:
+        # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() settles it.
+        self._running = asyncio.ensure_future(invoke(method))
+        try:
+            return _succeeded(await asyncio.shield(self._running))
+        except DMPError as exc:
+            return _refused(exc)
+        except Exception:  # noqa: BLE001 - task boundary: one bad command must not stop the worker
+            _LOG.exception("mqtt command %s failed", name)
+            return _failed(ResultError.UNAVAILABLE)
 
     async def _publish(self, name: CommandName, request_id: str | None, outcome: Outcome) -> None:
         _LOG.info("mqtt command %s id=%s -> %s", name, request_id, outcome.get("error", "ok"))

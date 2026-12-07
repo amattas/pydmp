@@ -136,8 +136,12 @@ class MqttBridge:
 
     async def _refreshed(self) -> PanelSnapshot:
         """``refresh()``, shielded; Serial 3 events applied meanwhile are applied again over its older scan."""
+        return await self._shielded(self._refresh_over_events())
+
+    async def _refresh_over_events(self) -> PanelSnapshot:
+        # Re-applied in the step that stored the scan: an event taken before it would be lost under an older one.
         with self._overlay.during() as applied:
-            snapshot = await self._shielded(self._panel.refresh())
+            snapshot = await self._panel.refresh()
         for event in applied:
             self._panel.apply_event(event)
         return snapshot

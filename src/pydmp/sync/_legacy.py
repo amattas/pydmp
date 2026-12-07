@@ -2,7 +2,9 @@
 
 Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only properties mirror the live
 handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Each ``*_sync``
-action runs the panel method its warning names; ``DMPPanel.set_output`` updates the output handle's state
+action runs the panel method its warning names, except ``AreaSync``/``ZoneSync.get_state_sync``: their
+warning names ``DMPPanelSync.refresh()``, but they keep the 1.x ``?WA`` + ``?WB`` scope (no ``?WQ``)
+through the handle's ``get_state()``. ``DMPPanel.set_output`` updates the output handle's state
 (which ``toggle_sync``, through ``Output.toggle``, reads), as the 1.x local state did. A shim holds the
 facade's connection owner, never the facade: the facade's shim cache must not form a reference cycle, so the
 connection is torn down at once on the dropping thread when the last of the facade and its shims goes, and a

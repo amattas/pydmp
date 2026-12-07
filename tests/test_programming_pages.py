@@ -566,11 +566,38 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             id="ZG-v213 [Programming pages ?ZG]",
         ),
         pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "---G"),
+            213,
+            lambda: NumberedPage(
+                records=(model.OutputGroup(number=1, outputs=("001", "D01"), name="LIGHTS"),), last_number=1
+            ),
+            id="zg-tail-selector (4th tail byte: the last examined group's first selector)",
+        ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", "---0"),
+            213,
+            NumberedPage(records=(), last_number=None),
+            id="zg-empty",
+        ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "--0-"),
+            213,
+            DMPInvalidResponseError,
+            id="zg-tail-raises",
+        ),
+        pytest.param(
             "decode_key_fob_page",
             Data("ZK", _FOB_401 + "---"),
             213,
             lambda: NumberedPage(records=(_key_fob_401(),), last_number=401),
             id="ZK-v213 [Programming pages ?ZK]",
+        ),
+        pytest.param("decode_key_fob_page", Data("ZK", _FOB_401), 213, DMPInvalidResponseError, id="zk-no-fill-raises"),
+        pytest.param(
+            "decode_key_fob_page", Data("ZK", _FOB_401 + "XYZ"), 213, DMPInvalidResponseError, id="zk-tail-raises"
         ),
         pytest.param(
             "decode_key_fob_page",

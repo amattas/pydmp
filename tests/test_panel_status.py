@@ -603,6 +603,15 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "holidays-other-half-raises (?ZH1 answered *ZH2: the reply echoes the request's half)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                sent={"?ZH": ("?ZH1",)},
+                scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
+            ),
+        ),
+        _scan(
             "output-options-programming (?ZQ: one record)",
             ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
         ),

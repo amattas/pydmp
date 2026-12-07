@@ -105,8 +105,8 @@ async def test_disconnect_releases_guard_after_socket_drop(
 async def test_disconnect_while_connecting_leaves_nothing_open(
     fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # A disconnect() during the TCP open wins: connect() fails and leaves neither a logged-in socket nor
-    # a guard entry behind, so the next connect() logs in again.
+    # A disconnect() during the TCP open wins: connect() fails without sending !V2 and leaves neither a
+    # socket nor a guard entry behind, so the next connect() logs in.
     import pydmp.panel.core as panel_mod
 
     _delay(monkeypatch, "open", 0.2)
@@ -119,7 +119,7 @@ async def test_disconnect_while_connecting_leaves_nothing_open(
     assert not p.is_connected
     assert (fake_panel.host, fake_panel.port, "1") not in panel_mod._ACTIVE_CONNECTIONS
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    assert fake_panel.requests == (b"@    1!V2ABCD1234\r",) * 2
+    assert fake_panel.requests == (b"@    1!V2ABCD1234\r",)
     await p.disconnect()
 
 

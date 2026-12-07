@@ -43,13 +43,13 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
 | `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `pages.scans` (`ScanPage`, `decode_wb_page`, `decode_wa_page`, `RECORD_END`) |
-| `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory`; `paging` (`iter_cursor_pages`, `ResendWalk`/`iter_resend_last`) |
+| `session/` | `transport` (`Transport`: one request on the wire under the wire lock, read to one frame, fail-closed; `Pacer`/`IntervalPacer`, `ConnectionFactory`), `session` (`Session`: login/logout, wire lock, `request`), private `_pump` (`Pump`: single reader, pending slot, counted late keep-alive replies, `SessionState`), `_cursor` (`CursorLocks`: `?WA`/`?WB`/`?WX` cursor groups), `_expect` (`ExpectReplies`: `expect_ack`/`expect_data`), `_outcome` (`check_reply`, `error_for`), `keepalive` (`KeepAlive`: `!H` with `*H` checked, 3-miss rule; `Clock`, `MonotonicClock`), `paging` (`iter_cursor_pages`, `ResendWalk`/`iter_resend_last`), `supervisor` (`PanelSupervisor`: reconnect with backoff, re-login after `+V`, shielded reconnect attempt), `_supervision` (`Availability`, `PanelCredentials`, `Backoff`, `SupervisedPanel`, `AvailabilityReporter`, re-exported by `supervisor`) |
 | `crypto.py` | `DMPCrypto` LFSR obfuscation |
 | `panel/` | `DMPPanel` controller |
 | `sync/` | Blocking facades on a private loop thread: `LoopThread` (`_runner`), `_sync`/`_sync_property` (`_adapter`), `DMPPanelSync` (`panel`), `DMPTransportSync` (`session`), deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`) |
 | `_compat.py` | `deprecated`, `Deprecation`, `iter_deprecated`: the only deprecation mechanism |
 | `entities/` | `Area`, `Zone`, `Output` handles (`area`, `zone`, `output`), the `CommandSender` protocol (`sender`) and `EntityRegistry` (`registry`: one live `Area`/`Zone`/`Output` per number, copy-on-write read-only mappings) |
-| `model/` | Frozen values: `results` (`ArmResult`, `FaultedZone`), `state` (`AreaState`/`ZoneState`, `parse_state`), `snapshot` (`AreaInfo`/`ZoneInfo`/`PanelSnapshot`) |
+| `model/` | Frozen values: `results` (`ArmResult`, `FaultedZone`), `state` (`AreaState`/`ZoneState`, `parse_state`), `snapshot` (`AreaInfo`/`ZoneInfo`/`PanelSnapshot`), `types` (`Unsubscribe`) |
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |

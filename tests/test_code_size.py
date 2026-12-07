@@ -6,7 +6,9 @@ excluded). There is no exemption list: an oversize item fails the gate. ``ruff.t
 ignores that reach ``src/`` (by path, glob, basename, negation, brace alternation, a trailing ``/``, ``.``
 or ``..`` segments, an absolute path, the ``extend-`` table, under ``[lint]`` or the deprecated top level)
 only for the policy codes in ``POLICY_SRC_IGNORES``; it may not exclude ``src/`` files or ``extend``
-another config, and no ``.ruff.toml`` at the root or ruff config under ``src/`` may exist.
+another config, and no ``.ruff.toml`` at the root or ruff config under ``src/`` may exist. A key or
+exclude entry naming the root or anything outside it (``../**``, an absolute parent, ``/**``) counts as
+reaching ``src/``.
 """
 
 import ast
@@ -76,14 +78,15 @@ def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
     assert not oversize, f"oversize (item: lines): {oversize}"
 
 
-def _normalise(pattern: str) -> str:
+def _normalise(pattern: str) -> str | None:
     # Ruff resolves patterns against the project root, so a trailing ``/``, ``.``/``..`` segments (also one
     # that leaves the root and re-enters through its own name) and an absolute path under the root all
-    # name the same files as their plain relative form (``.`` is the root).
+    # name the same files as their plain relative form. ``None``: the root itself or a pattern outside it
+    # (``../**``, ``/**``, an absolute parent), which can glob back down into ``src/``.
     root = ROOT.as_posix()
     resolved = posixpath.normpath(posixpath.join(root, pattern))
-    if resolved == root:
-        return "."
+    if not resolved.startswith(f"{root}/"):
+        return None
     return resolved.removeprefix(f"{root}/")
 
 
@@ -94,9 +97,9 @@ def _applies_to_src(pattern: str) -> bool:
     # towards flagging.
     if pattern.startswith("!") or "{" in pattern:
         return True
-    pattern = _normalise(pattern)
-    return pattern == "." or any(
-        fnmatch(path.relative_to(ROOT).as_posix(), pattern) or fnmatch(path.name, pattern)
+    relative = _normalise(pattern)
+    return relative is None or any(
+        fnmatch(path.relative_to(ROOT).as_posix(), relative) or fnmatch(path.name, relative)
         for path in (ROOT / "src", *(ROOT / "src").rglob("*"))
         if "__pycache__" not in path.parts
     )
@@ -225,6 +228,10 @@ _IGNORE: Final = ' = ["C901"]'
         pytest.param("ruff.toml", "", 'extend-exclude = ["."]', id="root-dot"),
         pytest.param("ruff.toml", "", 'extend-exclude = ["./"]', id="root-dot-slash"),
         pytest.param("ruff.toml", "", 'extend-exclude = ["{root}"]', id="root-absolute"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["../**"]', id="parent-glob"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["../*/src/**"]', id="parent-star-src"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["{parent}/**"]', id="abs-parent-glob"),
+        pytest.param("ruff.toml", "[lint.per-file-ignores]", f'"/**"{_IGNORE}', id="fs-root-glob"),
         pytest.param("ruff.toml", "", 'extend = "base.toml"', id="extend-config"),
         pytest.param(".ruff.toml", "", "", id="shadowing-root-config"),
         pytest.param("src/pydmp/ruff.toml", "", "", id="nested-config"),
@@ -243,6 +250,7 @@ def test_src_ruff_baseline_guard_sees_every_form(
     (tmp_path / "src/pydmp/panel/core.py").touch()
     text = RUFF_TOML.read_text(encoding="utf-8")
     line = line.replace("{rootname}", tmp_path.name).replace("{root}", tmp_path.as_posix())
+    line = line.replace("{parent}", tmp_path.parent.as_posix())
     if file == "ruff.toml" and not header:
         text = f"{line}\n{text}"
     elif file == "ruff.toml":

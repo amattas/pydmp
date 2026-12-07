@@ -6,6 +6,8 @@ password must be a ``{env: NAME}`` or ``{file: PATH}`` reference; no secret reac
 message.
 """
 
+import logging
+import math
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -14,6 +16,8 @@ from typing import Final, Literal
 
 from .._config import ConfigError, PanelSettings, load_mapping, resolve_secret, settings_from
 from .topics import validate_topic_prefix
+
+_LOG = logging.getLogger(__name__)
 
 type QoS = Literal[0, 1, 2]
 
@@ -32,11 +36,11 @@ _TLS_KEYS: Final = frozenset({"ca_file", "cert_file", "key_file"})
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BrokerConfig:
-    """Where the broker is and how to log in; the password never appears in ``repr``."""
+    """Where the broker is and how to log in; neither the username nor the password appears in ``repr``."""
 
     host: str
     port: int
-    username: str | None = None
+    username: str | None = field(default=None, repr=False)
     password: str | None = field(default=None, repr=False)
 
 
@@ -152,6 +156,10 @@ def _broker(mapping: Mapping[object, object], *, tls: bool) -> BrokerConfig:
     if password is not None and not isinstance(password, Mapping):
         raise ConfigError("Invalid config: 'mqtt.broker.password' must be {env: NAME} or {file: PATH}, not a literal")
     username = mapping.get("username")
+    if password is not None and username is None:
+        raise ConfigError("Invalid config: 'mqtt.broker.password' needs 'mqtt.broker.username'")
+    if password is not None and not tls:
+        _LOG.warning("Config: the MQTT broker password is sent without TLS; add an 'mqtt.tls' section")
     return BrokerConfig(
         host=_text(mapping["host"], "mqtt.broker.host"),
         port=_int(mapping.get("port", MQTTS_PORT if tls else MQTT_PORT), "mqtt.broker.port", 1, _MAX_PORT),
@@ -208,7 +216,7 @@ def _qos(value: object) -> QoS:
 def _poll(mapping: Mapping[object, object]) -> PollConfig:
     _check_keys(mapping, frozenset({"refresh"}), "mqtt.poll")
     refresh = mapping.get("refresh", DEFAULT_POLL)
-    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or refresh < MIN_POLL:
+    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or not math.isfinite(refresh) or refresh < MIN_POLL:
         raise ConfigError(f"Invalid config: 'mqtt.poll.refresh' must be a number of seconds, at least {MIN_POLL:g}")
     return PollConfig(refresh=float(refresh))
 

@@ -33,7 +33,7 @@ class Will:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BrokerSettings:
-    """One broker connection's settings; the password never appears in ``repr``.
+    """One broker connection's settings; neither the username nor the password appears in ``repr``.
 
     Attributes:
         host: Broker host.
@@ -49,7 +49,7 @@ class BrokerSettings:
     host: str
     port: int
     client_id: str
-    username: str | None
+    username: str | None = field(repr=False)
     password: str | None = field(repr=False)
     tls: ssl.SSLContext | None
     will: Will

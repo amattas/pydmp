@@ -240,6 +240,7 @@ FORGIVE_USER: Final = CommandSpec(
     tier=Tier.HAZARDOUS,
     expects=_ACK,
     reply_codes=_codes("E"),
+    length=10,
 )
 """Forgive user ``!E009<p><uuuu>`` (Do not send): ``<p>`` is Remote Link's unpadded partition, sent as ``1`` (v213
 ignores the byte); the user is 0001-9999, never ``0000`` (which clears every user). Hazardous."""

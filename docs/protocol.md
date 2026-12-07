@@ -481,10 +481,17 @@ Common rules:
 - Normal mode scans from the requested number and lists only programmed rows (a separate
   "unseen" continuation mode exists in the session but is not entered by these requests).
   **[F]**
-- After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`). `?ZL` has
-  no fill, and `?Zi` ends in `----` (both from the finalizers' length arithmetic, inferred).
-  **[F]**
-- Areas 1–32, zones 1–999, outputs 001–999, devices 01–96. **[F]**
+- After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`, `?ZK`). `?ZL`
+  has no fill, and `?Zi` and `?ZG` end in `----` (both from the finalizers' length arithmetic,
+  inferred). `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
+- None of these handlers touches the `?WB` zone cursor (session `+0xbc`/`+0xbe`): they keep
+  their position in the reply row-family state (`+0x3e`/`+0x40`/`+0x44`, `0x80033fbc`), which
+  every request in normal mode resets. They can run between `?WB` pages. **[F]**
+- Areas 1–32, zones 1–999, outputs 001–999, devices 01–96, output groups 001–020. **[F]**
+- **Output selector** (3 chars, Remote Link kind 9): the output's visible number as `%03u`,
+  then a leading `2` is written `D` (door, `Dnn`), a leading `3` `G` (output group, `Gnn`), and
+  a leading `4` with a second digit `0`–`4` `F` (favorite, `Fnn`) (formatter `0x800364e4`).
+  `000` is no output. **[F]**
 - Ranges of firmware levels below are Remote Link's; L also lists 6xx/7xx tables, a separate
   firmware line not covered here. The firmware proves only v213: one field per page is gated
   at level `> 0xca` (203) by the v213 emitter but at 211 by L (`COMPWIRE` on `?ZL`,
@@ -498,9 +505,16 @@ Common rules:
 | `?Za` | 100–180: 23; 181: 24; 182–190: 24; 191–201: 27; 202–599: 28 (no table below 100) |
 | `?Zi` | 1–599: 14 |
 | `?ZF` | 1–201: 50; 202–210: 51; 211–599: 52 |
+| `?ZG` | 1–599: 27 |
+| `?ZK` | 1–599: 78 per record, no name |
+| `?ZH` | 100–599: 20 cells of 5, no name (no table below 100) |
+| `?ZQ` | 1–113: 59; 114–182: 74; 183–190: 77; 191: 80; 192–599: 83; no name |
 
 v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0xc9` +1;
-`?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10.
+`?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10;
+`?ZQ` 59 base, `> 0xaa` +15, `> 0xb6` +3, `> 0xbe` +3, `> 0xbf` +3 (`0x80035e40`). `?ZQ`'s +15
+gate is at 171 in v213 but 114 in L; L's boundary is used, and levels 114–170 cannot be
+checked on an XR150. `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
 
 Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
 reversed within each nibble (as in `?U<NNN>` profiles). **[F]**
@@ -623,9 +637,111 @@ use of `?ZF01` applies only to another panel family.)
 | 50 | 1 | Private door (`PRIVATE_DR`) | Y/N | ≥ 202 |
 | 51 | 1 | 1100T frequency (`FREQ1100T`) | digit | ≥ 211 (F: ≥ 203) |
 
-Others, existence confirmed, layouts partly decoded: `?ZG<NNN>` output groups, `?ZK<NNN>` key
-fobs, `?ZH1`/`?ZH2` holidays, `?Zr<NN>` schedules, `?ZY1` feature flags, `?ZQ` output options,
-`?Zw` `?Zs` `?ZP` `?ZV` Z-Wave.
+**`?ZG<NNN>` output groups.** Lists groups from `NNN` (001–020) in number order, skipping a
+group whose eight outputs are all `000`; there is no fixed row count, the page is cut at a
+150-byte budget, then `----`. Loop `?ZG<last+1>` until a page has no row or last ≥ 20. Handler
+`0x80032098`. **[F]** Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Output group number (`NUMBER`) | `%03u` | all |
+| 3 | 3 | 1st output (`OUT_NUM1`) | output selector; `000` none | all |
+| 6–24 | 3 each | 2nd–8th outputs (`OUT_NUM2`–`OUT_NUM8`) | same | all |
+| 27 | … | Group name (`NAME`) + `0x1E` | | all |
+
+**`?ZK<NNN>` key fobs.** Lists programmed key fobs from `NNN`: at most 2 records, then `---`;
+loop `?ZK<last+1>` until a page has no record. A record is exactly 78 characters with no name
+and no `0x1E`; the next record follows at once. Its number is the panel's key-fob base plus the
+record index, and a request at or below the base starts at the first fob. Handler
+`0x800342a8`. **[F]** Remote Link layout
+`aaaUUUUUPPPPPPPPRcAAEEEEEEEEWIIIMDDHHHHHHHHZLLLQBBFFFFFFFFXJJJNCCGGGGGGGGYKKKO` (all levels).
+**[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Key fob number (`NUMBER`) | `%03u` | all |
+| 3 | 5 | User number (`USER_NUM`) | `%05u`; `32000` = no user [name: L] | all |
+| 8 | 8 | Serial number (`KF_SERIAL`) | 8 decimal digits; `00000000` = none [name: L] | all |
+| 16 | 1 | Supervision time (`SUP_TIME`) | digit (list code; `0` none) | all |
+| 17 | 1 | Number of buttons (`BUTTONS`) | digit, `1`/`2`/`4` [name: L] | all |
+| 18 | 15 | Top button (`ACTION_B1`, `AREAS_B1`, `PRESS_TM1`, `OUTPUT_B1`, `OUT_ACT_B1`) | button | all |
+| 33 | 15 | Bottom button (`ACTION_B4`, `AREAS_B4`, `PRESS_TM4`, `OUTPUT_B4`, `OUT_ACT_B4`) | button | all |
+| 48 | 15 | Left button (`ACTION_B2`, `AREAS_B2`, `PRESS_TM2`, `OUTPUT_B2`, `OUT_ACT_B2`) | button | all |
+| 63 | 15 | Right button (`ACTION_B3`, `AREAS_B3`, `PRESS_TM3`, `OUTPUT_B3`, `OUT_ACT_B3`) | button | all |
+
+Each button, in wire order **[F]**, names **[name: L]**:
+
+| Off | Len | Field | Encoding |
+|---|---|---|---|
+| +0 | 2 | Action | `%02u` list code: `00` unused, `01` arming, `02` disarming, `03` toggle arm/disarm, `04` status, `05` panic, `06` panic 2 button, others per Remote Link's list |
+| +2 | 8 | Areas | area mask (the `?U` encoding, formatter `0x80031060`) |
+| +10 | 1 | Press time | `0` short, `1` long |
+| +11 | 3 | Output | output selector; `000` none |
+| +14 | 1 | Output action | letter from `OPSMFT` (`0x80036228`); L names `O` off, `P` pulse, `S` steady, `M` momentary, `T` toggle |
+
+**`?ZH1` / `?ZH2` holidays.** Exactly `*ZH1` or `*ZH2` (the request's variant echoed; any
+variant other than `1` reads the second half) + 20 cells of 5 characters, no fill: `?ZH1` holds
+holiday slots 1–20, `?ZH2` slots 21–40. Handler `0x80032458`. **[F]** Remote Link layout `bcccc`
+with `FIXED_REPEAT 40`, `SPLIT 100,100`, `EMPTY_STRING "A0000"` (levels 100–999). **[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 1 | Class (`CLASS`) | `A` + class index; Remote Link offers `A`, `B`, `C` | ≥ 100 |
+| 1 | 2 | Day of month (`DATE`) | `%02u` | ≥ 100 |
+| 3 | 2 | Month (`DATE`) | `%02u`, 1–12 | ≥ 100 |
+
+A cell is a 16-bit word: day in the high byte, class in bits 4–7, month in bits 0–3. The
+schedule check `0x8009cb58` matches the high byte against the RTC day of month (`0x4002402c`)
+and the low nibble against the RTC month (`0x40024038`), so the order is day, then month. A date
+of `0000` (`A0000`) is an empty slot. **[F]**
+
+**`?ZQ` output options.** One fixed record, no name, no fill: `*ZQ` + the fixed part. Handler
+`0x80035e40`. **[F]** Remote Link layouts **[F+L]**, by level: 1–113
+`ddeefffhhhiiirrrkkklllmmmnnnooopppqqqIIIJJJKKKLLLMMMNNNOOPP`; 114–182 the same +
+`------SSSTTTUUU`; 183–190 + `sssRRRSSSTTTUUUVVV`; 191 + `sssRRRSSSTTTUUUVVVWWW`; 192–599 +
+`sssRRRSSSTTTUUUVVVWWWXXX`.
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 2 | Cutoff outputs (`CUTOFF_OUT`) | 2 hex: output `n` (1–6) is mask bit `n-1`, digit `(n-1) // 4`, value `0x8 >> ((n-1) % 4)` (the `?U` digit rule) [F] | all |
+| 2 | 2 | Cutoff time, minutes (`CUTOFF_TIM`) | `%02u` | all |
+| 4 | 3 | Communication fail output (`COMM_FAIL`) | output selector | all |
+| 7 | 3 | Fire alarm output (`FIRE`) | same | all |
+| 10 | 3 | Fire trouble output (`FIRE_TRBL`) | same | all |
+| 13 | 3 | Ambush output (`AMBUSH`) | same | all |
+| 16 | 3 | Entry output (`ENT_DLY`) | same | all |
+| 19 | 3 | Exit output (`EXIT_DLY`) | same | all |
+| 22 | 3 | Ready output (`READY`) | same | all |
+| 25 | 3 | Phone trouble output (`PHN_TRBL`) | same | all |
+| 28 | 3 | Late to close output (`LATE_CLOSE`) | same | all |
+| 31 | 3 | Device fail output (`DEV_MISS`) | same | all |
+| 34 | 3 | Sensor reset output (`SNSR_RESET`) | same | all |
+| 37 | 3 | Panic alarm output (`PANIC_OUT`) | same | all |
+| 40 | 3 | Closing wait output (`CLS_WT_OUT`) | same | all |
+| 43 | 3 | Arm-alarm output (`ARM_ALMOUT`) | same | all |
+| 46 | 3 | Supervisory alarm output (`SU_ALM_OUT`) | same | all |
+| 49 | 3 | End exit output (`END_EXIT`) | same | all |
+| 52 | 3 | Disarmed output (`DISARM_OUT`) | same | all |
+| 55 | 2 | Heat saver temperature (`HEAT_SAVER`) | `%02u`; `00` off | all |
+| 57 | 2 | Cool saver temperature (`COOL_SAVER`) | `%02u`; `00` off | all |
+| 59 | 3 | Burglary output (`BURGLARY`) | output selector; never written by v213 (reads `---`) [F] | ≥ 183 |
+| 62 | 3 | AC fail output (`AC_FAIL`) | same, never written by v213 [F] | ≥ 183 |
+| 65 | 3 | Home/Perimeter output (`HM_PER_OUT`) | output selector | ≥ 114 |
+| 68 | 3 | All/Away output (`ALL_AW_OUT`) | same | ≥ 114 |
+| 71 | 3 | Sleep output (`SLEEP_OUT`) | same | ≥ 114 |
+| 74 | 3 | Carbon monoxide output (`CO_OUT`) | same | ≥ 183 |
+| 77 | 3 | Lockdown output (`LOCKDN_OUT`) | same | ≥ 191 |
+| 80 | 3 | Zone monitor output (`ZONEMN_OUT`) | same | ≥ 192 |
+
+Offsets 59–73 are one 15-character block in v213: 59–64 are never written, and what fills
+65–73 depends on a panel mode byte (`0xa00227b8` + 0x12): modes 2 and 3 write three outputs,
+mode 1 writes only 65 and 68 (from other record fields), and any other mode leaves the block
+`-`. **[F]** Which arming mode each value is, and so which of Remote Link's paired names
+(home or perimeter, all or away) applies, is not established; the fields are output selectors
+under Remote Link's names.
+
+Others, existence confirmed, layouts partly decoded: `?Zr<NN>` schedules, `?ZY1` feature
+flags, `?Zw` `?Zs` `?ZP` `?ZV` Z-Wave.
 
 Sensitive — never log: `?ZZ` (programmer lockout code, plaintext), `?ZI1`/`?ZI2`/`?Zn`/`?Zn2`
 (network settings; key material in hex, or AES decryptable with the remote key).
@@ -757,5 +873,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
    profile programming.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
-   selector, and how does a `?Zi` walk terminate (page cut, fill length).
+   selector, and how does a `?Zi` walk terminate (page cut, fill length). `?ZG001`, `?ZK001`,
+   `?ZH1`, `?ZH2` and `?ZQ` against known programming, and the `?ZQ` mode byte's values.
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

@@ -128,8 +128,10 @@ All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`
 A user or profile write must carry exactly the fields the panel's firmware level has (`None` for the others);
 pydmp invents no value for a missing field. The panel answers `+P`, `+U` or `+E`; `-E` raises
 `DMPCommandNAKError` (for `!E009` that reply is Remote Link's reading; the firmware sends only `+E`). After a
-user write or delete the cache behind `check_code()` is dropped, even when the reply is lost. The write rows
-are logged by root and length only, and `!P=` and `!U` bodies are redacted.
+user write or delete the cache behind `check_code()` is dropped, even when the reply is lost. A `check_code()`
+whose read of the users overlaps a write reads them again; when a write lands during each of three reads it
+raises `DMPInvalidResponseError`, never answering `None` from a discarded read. The write rows are logged by
+root and length only, and `!P=` and `!U` bodies are redacted.
 
 ## Secrets in logs and output
 

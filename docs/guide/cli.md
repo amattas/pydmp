@@ -170,6 +170,12 @@ pydmp listen [--host|-H 127.0.0.1] [--port|-p 5001] [--duration|-t 0] [--json|-j
 ```
 Starts the S3 listener and prints parsed events. Use `Ctrl+C` to stop or `--duration` to exit after N seconds. With `--json`, each event is printed as a single line of JSON (NDJSON). See [Realtime Status (S3)](realtime-status.md) for more information on event types and parsing.
 
+### MQTT Bridge
+```bash
+pydmp mqtt
+```
+Runs the MQTT bridge (`pip install pydmp[mqtt]`; also `pydmp-mqtt --config FILE`) from the config file's `mqtt:` section until `Ctrl+C` or SIGTERM: retained panel state under `pydmp/<account>/…`, with an `availability` topic. See `config.yaml.example` for the section. A config error exits 1; a refused remote key exits 4 without retrying.
+
 ## Examples
 ```bash
 # View areas with a custom config and debug logs

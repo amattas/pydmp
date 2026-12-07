@@ -28,6 +28,7 @@ HA_PREFIX: Final = "homeassistant"
 """Home Assistant's default MQTT discovery prefix."""
 OFFLINE: Final = b"offline"
 _FORBIDDEN: Final = frozenset("+#\x00")
+_ZONE_DIGITS: Final = 3
 
 
 def validate_topic_prefix(prefix: str) -> str:
@@ -140,11 +141,15 @@ class Topics:
         """``<base>/ha/zone/+/bypass/set``: the one subscription of every HA bypass switch."""
         return f"{self.base}/ha/zone/+/bypass/set"
 
+    def is_ha_command(self, topic: str) -> bool:
+        """Whether ``topic`` is under ``<base>/ha/``, the bridge-owned HA command topics."""
+        return topic.startswith(f"{self.base}/ha/")
+
     def ha_bypass_zone(self, topic: str) -> int | None:
         """The ``<n>`` of a ``<base>/ha/zone/<n>/bypass/set`` topic (1-3 digits); ``None`` for any other topic."""
         head, tail = f"{self.base}/ha/zone/", "/bypass/set"
         level = topic.removeprefix(head).removesuffix(tail)
-        matched = topic.startswith(head) and topic.endswith(tail) and len(level) <= 3  # noqa: PLR2004
+        matched = topic.startswith(head) and topic.endswith(tail) and len(level) <= _ZONE_DIGITS
         return int(level) if matched and level.isascii() and level.isdigit() else None
 
 

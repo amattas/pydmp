@@ -111,7 +111,7 @@ class HaDiscoveryPublisher:
             if message.payload == ONLINE:
                 self._schedule_republish()
             return True
-        if self._dispatcher is None or not message.topic.startswith(f"{self._topics.base}/ha/"):
+        if self._dispatcher is None or not self._topics.is_ha_command(message.topic):
             return False
         command = self._command(message)
         if command is None:

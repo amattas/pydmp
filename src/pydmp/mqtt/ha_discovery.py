@@ -13,8 +13,16 @@ from dataclasses import fields
 from itertools import chain
 from typing import Final, Literal
 
-from .. import AreaState, OutputState, PanelIdentity, PanelSnapshot, SystemStatus, ZoneState, __version__
-from ..model.state import SystemItemState
+from .. import (
+    AreaState,
+    OutputState,
+    PanelIdentity,
+    PanelSnapshot,
+    SystemItemState,
+    SystemStatus,
+    ZoneState,
+    __version__,
+)
 from .commands import CommandName
 from .ha_config import ARM_STATES, AlarmPanelConfig, HaArmState, HaDiscoveryConfig
 from .topics import OFFLINE, ONLINE, AreaView, Topics, encode_json
@@ -49,7 +57,9 @@ _ZONE_FAULT: Final = (
 )
 _BYPASSED: Final = _on_if("value_json.bypassed")
 # "Outputs ?WQ<sss>": O off; every other letter is an active output.
-_OUTPUT_ON: Final = f"{{{{ 'OFF' if value_json.state == '{OutputState.OFF.name.lower()}' else 'ON' }}}}"
+_OFF: Final = OutputState.OFF.name.lower()
+_STEADY: Final = OutputState.STEADY.name.lower()
+_OUTPUT_ON: Final = f"{{{{ 'OFF' if value_json.state == '{_OFF}' else 'ON' }}}}"
 _SYSTEM_NAMES: Final[Mapping[str, str]] = {
     "telephone_line_1": "Telephone line 1",
     "ac_power": "AC power",
@@ -290,16 +300,12 @@ def _outputs(snapshot: PanelSnapshot, topics: Topics, *, commands: bool) -> _Com
         if commands:  # "Outputs !Q": one output_set topic; ON steady, OFF off (state_on/off: the template's)
             component |= {
                 "command_topic": topics.command_topic(CommandName.OUTPUT_SET),
-                "payload_on": _command_text(id=f"ha:{cid}", output=output.selector, mode=_mode(OutputState.STEADY)),
-                "payload_off": _command_text(id=f"ha:{cid}", output=output.selector, mode=_mode(OutputState.OFF)),
+                "payload_on": _command_text(id=f"ha:{cid}", output=output.selector, mode=_STEADY),
+                "payload_off": _command_text(id=f"ha:{cid}", output=output.selector, mode=_OFF),
                 "state_on": "ON",
                 "state_off": "OFF",
             }
         yield cid, component
-
-
-def _mode(state: OutputState) -> str:
-    return state.name.lower()
 
 
 def _system(status: SystemStatus | None, topics: Topics) -> _Components:

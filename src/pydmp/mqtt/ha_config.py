@@ -178,9 +178,13 @@ def _alarm_panels(value: object) -> tuple[AlarmPanelConfig, ...]:
     return tuple(panels)
 
 
+def _missing(path: str) -> ConfigError:
+    return ConfigError(f"Invalid config: missing required key '{path}'")
+
+
 def _required(section: Mapping[object, object], key: str, path: str) -> object:
     if section.get(key) is None:
-        raise ConfigError(f"Invalid config: missing required key '{path}.{key}'")
+        raise _missing(f"{path}.{key}")
     return section[key]
 
 
@@ -193,7 +197,7 @@ def _alarm_panel(section: Mapping[object, object], path: str) -> AlarmPanelConfi
     modes = _modes(mapping(section.get("modes"), f"{path}.modes"), frozenset(areas), f"{path}.modes")
     fallback = section.get("fallback_state", None if modes else "armed_custom_bypass")
     if fallback is None:
-        raise ConfigError(f"Invalid config: missing required key '{path}.fallback_state'")
+        raise _missing(f"{path}.fallback_state")
     if not _is_arm_state(fallback):
         raise _invalid(f"{path}.fallback_state", f"must be {_arm_state_list()}")
     return AlarmPanelConfig(

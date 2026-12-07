@@ -12,7 +12,7 @@ import asyncio
 import functools
 import logging
 from collections.abc import Awaitable, Coroutine
-from typing import final
+from typing import Final, final
 
 from .. import (
     Availability,
@@ -40,6 +40,13 @@ from .state import StatePublisher
 from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
+
+PANEL_CALL_WAIT_SECONDS: Final = 3 * 10.0
+"""How long the shutdown waits for panel calls in flight (a poll, a resync, a command) before cancelling them.
+
+The bound the supervisor gives a reconnect attempt in ``stop()``: a call still running then (a ``resync`` that
+never returns) is cancelled, which closes its session if a request is on the wire (no ``!V0`` then).
+"""
 
 type _Change = tuple[Availability, DMPError | None] | PanelSnapshot | None
 """An availability change and its error, a resync snapshot, or ``None``: time to poll."""
@@ -178,15 +185,30 @@ class MqttBridge:
             await self._listener.stop()
         await _cancel(others)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
-        while self._panel_calls:  # interrupted panel calls end first, so the logout below still goes out
-            await asyncio.gather(*self._panel_calls, return_exceptions=True)
-        if self._dispatcher is not None:  # ...and so does an interrupted command
-            await self._dispatcher.settle()
+        await self._end_panel_calls()  # interrupted panel calls and commands end first, so the logout still goes out
         if self._ha is not None:
             await self._ha.aclose()
         await self._panel.stop_keepalive()  # a !H on the wire ends too: disconnect() would cancel it, losing !V0
-        await self._supervisor.stop()  # it lets its own reconnect in flight finish too, then logs out
+        await self._supervisor.stop()  # its reconnect in flight gets the same bound, then it logs out
         await _cancel(broker)
+
+    async def _end_panel_calls(self) -> None:
+        """Wait up to ``PANEL_CALL_WAIT_SECONDS`` for the panel calls in flight, then cancel what still runs."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + PANEL_CALL_WAIT_SECONDS
+        while (calls := self._in_flight()) and (remaining := deadline - loop.time()) > 0:
+            await asyncio.wait(calls, timeout=remaining)  # a resync may add one meanwhile
+        if hung := self._in_flight():
+            _LOG.warning("Panel call still running after %.1f s; cancelling it", PANEL_CALL_WAIT_SECONDS)
+            for call in hung:
+                call.cancel()
+            await asyncio.wait(hung, timeout=PANEL_CALL_WAIT_SECONDS)
+
+    def _in_flight(self) -> set[asyncio.Future[object]]:
+        calls: list[Awaitable[object]] = [*self._panel_calls]
+        if self._dispatcher is not None and (command := self._dispatcher.in_flight) is not None:
+            calls.append(command)  # an MQTT command gets the same bound
+        return {future for call in calls if not (future := asyncio.ensure_future(call)).done()}  # each a future
 
     async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:
         """Await a panel call no cancel interrupts (that would close the session and lose the logout)."""

@@ -1,8 +1,8 @@
 """The allow-list: every command pydmp may send, one frozen :class:`CommandSpec` each.
 
-Each spec cites its docs/protocol.md section. Nothing outside this module describes a sendable body;
-commands the reference lists under "Do not send" or "Not for general use" have no spec, so they cannot
-be built.
+Each spec cites its docs/protocol.md section. Nothing outside this module and the programming-page specs it
+imports (``_programming_specs``) describes a sendable body; commands the reference lists under "Do not send"
+or "Not for general use" have no spec, so they cannot be built.
 """
 
 from collections.abc import Mapping
@@ -11,6 +11,7 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
+from . import _programming_specs as _programming
 from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request, Tier
@@ -51,6 +52,7 @@ LOGIN: Final = CommandSpec(
     fields=(Key8(),),
     sensitive=True,
     expects=frozenset({LoginAccepted, LoginRefused}),
+    length=11,
 )
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
 LOGOUT: Final = CommandSpec(name="logout", template="!V0", expects=frozenset({SessionClosed}))
@@ -81,6 +83,7 @@ AREA_STATUS: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WA"),
+    length=5,
 )
 """Areas ``?WA<aa>``: 2-digit start cursor 01-99, not an area capacity; there is no bare continuation.
 
@@ -93,6 +96,7 @@ ZONE_SCAN_START: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WB"),
+    length=9,
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(
@@ -109,6 +113,7 @@ OUTPUT_STATUS: Final = CommandSpec(
     fields=(OutputSelector(favorites=False),),
     expects=_DATA,
     reply_codes=_codes("WQ"),
+    length=6,
 )
 """Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; paged by re-sending the last selector
 (docs/protocol.md open item 4 **[bench]**)."""
@@ -136,6 +141,7 @@ BYPASS_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("X"),
+    length=5,
 )
 """Zone bypass ``!X<ZZZ>``."""
 RESTORE_ZONE: Final = CommandSpec(
@@ -144,6 +150,7 @@ RESTORE_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("Y"),
+    length=5,
 )
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
@@ -152,6 +159,7 @@ SET_OUTPUT: Final = CommandSpec(
     fields=(OutputSelector(favorites=True), Choice("mode", OUTPUT_COMMAND_MODES)),
     expects=_ACK,
     reply_codes=_codes("Q"),
+    length=6,
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it.
 
@@ -166,6 +174,7 @@ SENSOR_RESET: Final = CommandSpec(
     fields=(Choice("selector", frozenset({"001"})),),
     expects=_ACK,
     reply_codes=_codes("E"),
+    length=5,
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
 DOOR_ACCESS: Final = CommandSpec(
@@ -174,6 +183,7 @@ DOOR_ACCESS: Final = CommandSpec(
     fields=(Digits("door", 2, 1, 96),),
     expects=_ACK,
     reply_codes=_codes("J"),
+    length=4,
 )
 """Door access ``!J<NN>``: 2-digit door 01-96; ``!J00`` writes outside the door table, so it is unrepresentable."""
 KEYPAD_MESSAGE: Final = CommandSpec(
@@ -182,6 +192,7 @@ KEYPAD_MESSAGE: Final = CommandSpec(
     fields=(_KEYPAD, Digits("length", 2, 1, _KEYPAD_TEXT), Text("text", _KEYPAD_TEXT, forbidden="^")),
     expects=_ACK,
     reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
 )
 """Keypad message ``!M<NN><LL><text>``: keypad 01-16, ``LL`` the unpadded length, text upper-case padded to 16."""
 KEYPAD_CLEAR: Final = CommandSpec(
@@ -190,6 +201,7 @@ KEYPAD_CLEAR: Final = CommandSpec(
     fields=(_KEYPAD,),
     expects=_ACK,
     reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
 )
 """Keypad message: ``^`` + 15 spaces clears the keypad's message.
 
@@ -204,6 +216,7 @@ USER_CODES: Final = CommandSpec(
     sensitive=True,
     expects=_DATA,
     reply_codes=_codes("P="),
+    length=7,
 )
 """``?P=<NNNN>`` user codes: 4-digit user number, wire limit 9999 ("Panel prerequisites and limits";
 the loop ends at 9999)."""
@@ -214,87 +227,20 @@ USER_PROFILES: Final = CommandSpec(
     sensitive=True,
     expects=_DATA,
     reply_codes=_codes("U"),
+    length=5,
 )
 """``?U<NNN>`` profiles; never send above 100."""
 
-# Programming pages (read-only; the page letter is case-sensitive: ?Zi is not the sensitive ?ZI)
-ZONE_PROGRAMMING: Final = CommandSpec(
-    name="zone_programming",
-    template="?ZL{zone}",
-    fields=(Digits("zone", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("ZL"),
-)
-"""``?ZL<NNN>``: one zone's programming row (an unprogrammed zone reads type ``UN``)."""
-ZONE_PROGRAMMING_LIST: Final = CommandSpec(
-    name="zone_programming_list",
-    template="?Zl{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("Zl"),
-)
-"""``?Zl<NNN>``: programmed zones from ``NNN``, at most 2 per page."""
-AREA_PROGRAMMING: Final = CommandSpec(
-    name="area_programming",
-    template="?Za{start}",
-    fields=(Digits("start", 2, 1, 32),),
-    expects=_DATA,
-    reply_codes=_codes("Za"),
-)
-"""``?Za<NN>``: programmed areas from ``NN``, at most 6 per page."""
-OUTPUT_PROGRAMMING: Final = CommandSpec(
-    name="output_programming",
-    template="?Zi{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("Zi"),
-)
-"""``?Zi<NNN>``: outputs from output ``NNN`` (3 digits only; a ``Dnn``/``Fnn`` form is open item 7)."""
-DEVICE_PROGRAMMING: Final = CommandSpec(
-    name="device_programming",
-    template="?ZF{start}",
-    fields=(Digits("start", 2, 1, 96),),
-    expects=_DATA,
-    reply_codes=_codes("ZF"),
-)
-"""``?ZF<NN>``: devices from ``NN`` (01-96), at most 4 per page."""
-OUTPUT_GROUP_PROGRAMMING: Final = CommandSpec(
-    name="output_group_programming",
-    template="?ZG{start}",
-    fields=(Digits("start", 3, 1, 20),),
-    expects=_DATA,
-    reply_codes=_codes("ZG"),
-)
-"""``?ZG<NNN>``: output groups from ``NNN`` (001-020), up to a 150-byte page."""
-KEY_FOB_PROGRAMMING: Final = CommandSpec(
-    name="key_fob_programming",
-    template="?ZK{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("ZK"),
-)
-"""``?ZK<NNN>``: programmed key fobs from ``NNN``, at most 2 per page.
-
-A fob's number is a zone number, so ``NNN`` takes the zone range 1-999 (docs/protocol.md "Programming pages
-``?Z…``"); Remote Link places XR150/XR550 key fobs at zones 400-449, and the numbers a panel sends are
-**[bench]** (open item 7).
-"""
-HOLIDAY_PROGRAMMING: Final = CommandSpec(
-    name="holiday_programming",
-    template="?ZH{half}",
-    fields=(Choice("half", frozenset({"1", "2"})),),
-    expects=_DATA,
-    reply_codes=_codes("ZH1", "ZH2"),
-)
-"""``?ZH1``/``?ZH2``: holiday slots 1-20 or 21-40 (``?ZH``, not the ``?Zh`` open item)."""
-OUTPUT_OPTIONS_PROGRAMMING: Final = CommandSpec(
-    name="output_options_programming",
-    template="?ZQ",
-    fields=(),
-    expects=_DATA,
-    reply_codes=_codes("ZQ"),
-)
-"""``?ZQ``: the output options record."""
+# Programming pages: read-only, defined (with their docstrings) in _programming_specs.
+ZONE_PROGRAMMING: Final = _programming.ZONE_PROGRAMMING
+ZONE_PROGRAMMING_LIST: Final = _programming.ZONE_PROGRAMMING_LIST
+AREA_PROGRAMMING: Final = _programming.AREA_PROGRAMMING
+OUTPUT_PROGRAMMING: Final = _programming.OUTPUT_PROGRAMMING
+DEVICE_PROGRAMMING: Final = _programming.DEVICE_PROGRAMMING
+OUTPUT_GROUP_PROGRAMMING: Final = _programming.OUTPUT_GROUP_PROGRAMMING
+KEY_FOB_PROGRAMMING: Final = _programming.KEY_FOB_PROGRAMMING
+HOLIDAY_PROGRAMMING: Final = _programming.HOLIDAY_PROGRAMMING
+OUTPUT_OPTIONS_PROGRAMMING: Final = _programming.OUTPUT_OPTIONS_PROGRAMMING
 
 # Panel clock
 GET_CLOCK: Final = CommandSpec(
@@ -322,6 +268,7 @@ SET_CLOCK: Final = CommandSpec(
     expects=_ACK,
     reply_codes=_codes("D"),
     check=_calendar_date,
+    length=17,
 )
 """Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field, the date and its weekday are
 validated here."""

@@ -101,10 +101,14 @@ class MqttBridge:
             await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopping.cancel()
-            await self._shutdown(tasks)
-            unsubscribe()
-            self._running = False
-            self._finished.set()
+            try:
+                await _to_the_end(self._shutdown(tasks))  # a second cancel must not skip the logout
+            finally:
+                for task in tasks:
+                    task.cancel()  # a no-op unless the shutdown failed
+                unsubscribe()
+                self._running = False
+                self._finished.set()
         for task in tasks:
             if not task.cancelled() and (error := task.exception()) is not None:
                 raise error
@@ -252,3 +256,16 @@ async def _cancel(tasks: list[asyncio.Task[None]]) -> None:
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)  # waits only; run() reads each task's outcome
+
+
+async def _to_the_end(call: Coroutine[object, object, None]) -> None:
+    """Await ``call`` to its end even when cancelled meanwhile; then raise that cancel."""
+    task, cancelled = asyncio.ensure_future(call), False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError

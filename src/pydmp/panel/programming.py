@@ -10,6 +10,7 @@ import logging
 from collections.abc import AsyncIterator, Callable
 from typing import Final
 
+from ..exceptions import DMPInvalidResponseError
 from ..model.programming import (
     AreaProgramming,
     DeviceProgramming,
@@ -77,7 +78,8 @@ class ProgrammingMixin(_PanelCore):
             DMPInvalidParameterError: If ``zone`` is outside 1-999 (nothing is sent).
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
-            DMPInvalidResponseError: If a reply is not a zone page or the pager does not advance.
+            DMPInvalidResponseError: If a reply is not a zone page, the pager does not advance, or ``?ZL``
+                answers with another zone's row (no handle is updated).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         if zone is None:
@@ -85,6 +87,8 @@ class ProgrammingMixin(_PanelCore):
         else:
             spec, start, limit = registry.ZONE_PROGRAMMING, zone, zone
         scan = await self._numbered(spec, start, limit, decode_zone_page)
+        if zone is not None and any(record.number != zone for record in scan.records):
+            raise DMPInvalidResponseError(f"?ZL{zone:03d}: a row for another zone")
         for record in scan.records:
             self._registry.zone(record.number).update_from_programming(record)
         return scan

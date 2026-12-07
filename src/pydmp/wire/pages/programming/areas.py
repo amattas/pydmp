@@ -11,9 +11,10 @@ from ....model.programming import AreaProgramming, BadZones, DualAuthority
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout
 from ...replies import Data
-from ._rows import convert, decode_page, number, raw
+from ._rows import bounded, convert, decode_page, number, raw
 
 _STOP: Final = 600
+_AREA_NUMBER: Final = bounded(32)
 _HEAD: Final = (
     ("number", 2),
     ("acct_num", 5),
@@ -49,7 +50,7 @@ def _dual_authority(fields: Mapping[str, str]) -> DualAuthority | None:
 
 def _area(fields: Mapping[str, str]) -> AreaProgramming:
     return AreaProgramming(
-        number=convert(fields, "Za", "number", number),
+        number=convert(fields, "Za", "number", _AREA_NUMBER),
         name=fields["name"],
         account=fields["acct_num"],
         bad_zones=convert(fields, "Za", "bad_zn", BadZones),
@@ -67,8 +68,8 @@ def decode_area_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[AreaPr
         level: The panel's firmware level, which selects the layout (once per page).
 
     Returns:
-        The page; a malformed row (short, non-digit number or delay, unknown bad-zones or dual-authority
-        letter) is counted in ``skipped`` and its number still sets ``last_number``.
+        The page; a malformed row (short, number not 1-32, non-digit delay, unknown bad-zones or
+        dual-authority letter) is counted in ``skipped`` and its number still sets ``last_number``.
 
     Raises:
         DMPUnsupportedFirmwareError: If ``level`` is below 100 (no ``?Za`` layout).

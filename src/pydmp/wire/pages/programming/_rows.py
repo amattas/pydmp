@@ -29,15 +29,18 @@ def number(text: str) -> int:
     return int(text)
 
 
-def positive(text: str) -> int:
-    """A decimal object number (1 or more; a zone, area, output or device is never numbered 0).
+def bounded(last: int) -> Callable[[str], int]:
+    """A decimal object number parser for 1..``last`` (zones 999, areas 32, outputs 999, devices 96).
 
-    Raises:
-        ValueError: If ``text`` is not all ASCII digits or is all zeros.
+    The returned parser raises ``ValueError`` if its text is not all ASCII digits or is outside 1..``last``.
     """
-    if (value := number(text)) == 0:
-        raise ValueError("zero")
-    return value
+
+    def parse(text: str) -> int:
+        if not 1 <= (value := number(text)) <= last:
+            raise ValueError("out of range")
+        return value
+
+    return parse
 
 
 def areas(text: str) -> tuple[int, ...]:

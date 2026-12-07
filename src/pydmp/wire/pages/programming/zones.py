@@ -10,9 +10,10 @@ from ....model.programming import ZoneProgramming, ZoneType
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout
 from ...replies import Data
-from ._rows import areas, convert, decode_page, flag, number, positive, raw
+from ._rows import areas, bounded, convert, decode_page, flag, number, raw
 
 _STOP: Final = 600
+_ZONE_NUMBER: Final = bounded(999)
 _OUTPUT_ACTION: Final = (("act_msg", 1), ("out_num", 3), ("out_act", 1))
 _BASE: Final = (
     ("number", 3),
@@ -75,7 +76,7 @@ _ROOTS: Final = ("ZL", "Zl")
 
 def _zone(fields: Mapping[str, str]) -> ZoneProgramming:
     return ZoneProgramming(
-        number=convert(fields, "ZL", "number", positive),
+        number=convert(fields, "ZL", "number", _ZONE_NUMBER),
         name=fields["name"],
         zone_type=convert(fields, "ZL", "type", ZoneType),
         area=convert(fields, "ZL", "area_list", number),
@@ -94,7 +95,7 @@ def decode_zone_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[ZonePr
         level: The panel's firmware level, which selects the layout (once per page).
 
     Returns:
-        The page; a malformed row (short, non-digit number or area, unknown type code, bad area mask) is
+        The page; a malformed row (short, number 000, non-digit area, unknown type code, bad area mask) is
         counted in ``skipped`` and its number still sets ``last_number``.
 
     Raises:

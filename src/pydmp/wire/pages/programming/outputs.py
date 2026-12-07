@@ -11,7 +11,9 @@ from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, fixed_layout
 from ...replies import Data
 from ..scans import ScanPage
-from ._rows import convert, decode_page, number, raw
+from ._rows import bounded, convert, decode_page, raw
+
+_OUTPUT_NUMBER: Final = bounded(999)
 
 OUTPUT_LAYOUTS: Final = LayoutTable(
     name="outputs",
@@ -35,7 +37,7 @@ OUTPUT_LAYOUTS: Final = LayoutTable(
 
 def _output(fields: Mapping[str, str]) -> OutputProgramming:
     return OutputProgramming(
-        number=convert(fields, "Zi", "number", number),
+        number=convert(fields, "Zi", "number", _OUTPUT_NUMBER),
         name=fields["name"],
         serial=fields["serial_num"],
         fields=raw(fields),
@@ -53,7 +55,7 @@ def decode_output_page(payload: str, *, level: FirmwareLevel) -> ScanPage[Output
         level: The panel's firmware level, which selects the layout.
 
     Returns:
-        The page; a malformed row (short, non-digit number) is counted in ``skipped``.
+        The page; a malformed row (short, non-digit number or 000) is counted in ``skipped``.
 
     Raises:
         DMPUnsupportedFirmwareError: If no layout covers ``level``.

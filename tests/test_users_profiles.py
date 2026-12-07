@@ -568,38 +568,56 @@ _INTERIOR_F_PAGE = "*P=" + render_user_row(replace(TEST_USER, code="12F34"), lev
 # decodes to a code with A-E digits, which the panel never stores, so the row's true code is unknown.
 _OTHER_KEY = "WXYZ9876"
 _MISDECODED_PAGE = "*P=" + render_user_row(TEST_USER, level=213, account=1, key=_OTHER_KEY) + "\x1e----"
+# An empty scan leaves no row to check the row seed against; with a key outside the proven uppercase-hex form
+# (open item 5 **[bench]**) the user's own code would be stored XOR a wrong keystream, so nothing is written.
+_EMPTY_PAGE = "*P=----"
 
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("user", "page", "error"),
+    ("fake_panel", "user", "page", "error"),
     [
         pytest.param(
+            None,
             replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
             None,
             (DMPInvalidParameterError, r"^write_user\.code: already assigned"),
             id="other-users-code",
         ),
         pytest.param(
+            None,
             replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
             _INTERIOR_F_PAGE + "\x1e----",
             (DMPInvalidParameterError, r"^write_user\.code: already assigned"),
             id="other-users-code-with-interior-F",
         ),
-        pytest.param(replace(TEST_USER, pin="", name="RENAMED"), None, None, id="same-user-own-code"),
+        pytest.param(None, replace(TEST_USER, pin="", name="RENAMED"), None, None, id="same-user-own-code"),
         pytest.param(
+            None,
             replace(TEST_USER, number=_TEST_USER_NUMBER, code="482913", pin="", name="PYDMP TEST"),
             _UNREADABLE_PAGE,
             (DMPInvalidResponseError, r"^write_user: 1 row\(s\) could not be read"),
             id="unreadable-user-row",
         ),
         pytest.param(
+            None,
             replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
             _MISDECODED_PAGE,
             (DMPInvalidResponseError, r"^write_user: a user row did not decode"),
             id="misdecoded-user-row",
         ),
+        *(
+            pytest.param(
+                Scenario(key=key),
+                replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
+                _EMPTY_PAGE,
+                (DMPInvalidResponseError, r"^write_user: no user row to check the row seed against"),
+                id=f"empty-scan-{name}-key",
+            )
+            for name, key in (("lowercase", "abcd1234"), ("short", "ABCD    "))
+        ),
     ],
+    indirect=["fake_panel"],
 )
 async def test_write_user_rejects_conflicting_codes(
     fake_panel: FakePanel, user: UserCode, page: str | None, error: tuple[type[Exception], str] | None

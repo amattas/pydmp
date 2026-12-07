@@ -3,17 +3,67 @@
 Every entity reads a state topic the bridge already publishes (``topics.py``), in its lower-case vocabulary,
 never a wire letter. An ``alarm_control_panel`` exists only for an area set configured under
 ``mqtt.ha_discovery.alarm_panels``: the panel reports armed or disarmed per area (docs/protocol.md "Areas
-``?WA<aa>``"), so an HA mode is exactly the set of covered areas it arms.
+``?WA<aa>``"), so an HA mode is exactly the set of covered areas it arms. Command-bearing components (switches,
+buttons, alarm panels) appear only with ``mqtt.commands.enabled``, and only for normal-tier commands: nothing
+hazardous is ever advertised, and no ``code`` is ever placed in a (retained) discovery payload.
 """
 
-from collections.abc import Mapping
-from typing import Literal
+from collections.abc import Iterator, Mapping
+from dataclasses import fields
+from itertools import chain
+from typing import Final, Literal
 
-from .. import AreaInfo, AreaState
-from .ha_config import AlarmPanelConfig, HaArmState
+from .. import AreaInfo, AreaState, OutputState, PanelIdentity, PanelSnapshot, SystemStatus, ZoneState, __version__
+from ..model.state import SystemItemState
+from .commands import CommandName
+from .ha_config import ARM_STATES, AlarmPanelConfig, HaArmState, HaDiscoveryConfig
+from .topics import OFFLINE, ONLINE, Topics, encode_json
 
 type HaAlarmState = HaArmState | Literal["disarmed", "triggered"]
 """A state published for an HA alarm panel (never ``arming`` or ``pending``: the panel reports neither)."""
+type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
+type JsonObject = dict[str, JsonValue]
+type _Components = Iterator[tuple[str, JsonObject]]
+
+SUPPORT_URL: Final = "https://amattas.github.io/pydmp/"
+
+
+def _names(*members: ZoneState) -> list[str]:
+    return sorted(member.name.lower() for member in members)
+
+
+def _on_if(condition: str) -> str:
+    return f"{{{{ 'ON' if {condition} else 'OFF' }}}}"
+
+
+# "Areas ?WA<aa>": Y/B armed, N disarmed (published as armed/disarmed); flags f2 alarm, f4 late.
+_ARMED: Final = _on_if(f"value_json.state == '{AreaState.ARMED.name.lower()}'")
+# "Zones ?WB": open/short/missing faulted, normal/low battery not; X (bypassed) hides the electrical state and
+# '-' (unused) has none, so both read unknown ('None'), never closed.
+_FAULTED: Final = _names(ZoneState.OPEN, ZoneState.SHORT, ZoneState.MISSING)
+_CLEAR: Final = _names(ZoneState.NORMAL, ZoneState.LOW_BATTERY)
+_ZONE_FAULT: Final = (
+    f"{{{{ 'ON' if value_json.state in {_FAULTED} else 'OFF' if value_json.state in {_CLEAR} else 'None' }}}}"
+)
+_BYPASSED: Final = _on_if("value_json.bypassed")
+# "Outputs ?WQ<sss>": O off; every other letter is an active output.
+_OUTPUT_ON: Final = f"{{{{ 'OFF' if value_json.state == '{OutputState.OFF.name.lower()}' else 'ON' }}}}"
+_SYSTEM_NAMES: Final[Mapping[str, str]] = {
+    "telephone_line_1": "Telephone line 1",
+    "ac_power": "AC power",
+    "battery": "Battery",
+    "tamper": "Tamper",
+    "printer": "Printer",
+    "wireless": "Wireless",
+    "telephone_line_2": "Telephone line 2",
+}
+_BUTTONS: Final = ((CommandName.SENSOR_RESET, "Sensor reset"), (CommandName.SILENCE_ALARM, "Silence alarm"))
+"""The only HA buttons, both normal tier ("Sensor reset ``!E001``"; "Outputs ``!Q``" alarm silence)."""
+
+
+def node_id(identity: PanelIdentity) -> str:
+    """The HA device id and ``unique_id`` stem: ``pydmp_<mac>`` (``?ZX1``, 12 lowercase hex digits)."""
+    return f"pydmp_{identity.mac}"
 
 
 def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaInfo]) -> HaAlarmState | None:
@@ -38,3 +88,156 @@ def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaInfo]) ->
         return "disarmed"
     matches = [mode for mode, mode_areas in panel.modes.items() if mode_areas == armed]
     return matches[0] if len(matches) == 1 else panel.fallback_state
+
+
+def build_device_config(
+    identity: PanelIdentity,
+    snapshot: PanelSnapshot,
+    cfg: HaDiscoveryConfig,
+    topics: Topics,
+    *,
+    qos: int,
+    commands_enabled: bool,
+) -> JsonObject:
+    """The HA single-topic device discovery payload (``dev``, ``o``, availability and every component).
+
+    Args:
+        identity: The panel's identity (``?ZX1`` MAC keys every ``unique_id``).
+        snapshot: The latest refresh: one entity set per area, zone, numeric output and used ``?WS`` item.
+        cfg: The ``mqtt.ha_discovery`` settings.
+        topics: The bridge's topics.
+        qos: QoS of every entity's subscriptions.
+        commands_enabled: ``mqtt.commands.enabled``; without it every entity is read-only.
+
+    Returns:
+        The payload, to be JSON-encoded to ``topics.ha_device_config(node_id(identity))``.
+    """
+    node = node_id(identity)
+    families = chain(
+        _areas(snapshot, topics),
+        _zones(snapshot, cfg, topics, commands=commands_enabled),
+        _outputs(snapshot, topics, commands=commands_enabled),
+        _system(snapshot.system, topics),
+        _buttons(topics) if commands_enabled else (),
+        _alarm_panels(cfg, topics) if commands_enabled else (),
+    )
+    components: JsonObject = {cid: {**component, "unique_id": f"{node}_{cid}"} for cid, component in families}
+    available: JsonObject = {
+        "topic": topics.availability,
+        "payload_available": ONLINE.decode(),
+        "payload_not_available": OFFLINE.decode(),
+    }
+    return {
+        "dev": _device(identity, cfg),
+        "o": {"name": "pydmp", "sw_version": __version__, "support_url": SUPPORT_URL},
+        "availability": [available],
+        "qos": qos,
+        "cmps": components,
+    }
+
+
+def _device(identity: PanelIdentity, cfg: HaDiscoveryConfig) -> JsonObject:
+    return {
+        "identifiers": [node_id(identity)],
+        "name": cfg.device_name or f"DMP {identity.model}",
+        "manufacturer": "DMP",
+        "model": identity.model,
+        "sw_version": str(identity.firmware_level),
+        "serial_number": identity.serial,
+    }
+
+
+def _entity(platform: str, name: str, state_topic: str, template: str) -> JsonObject:
+    return {"p": platform, "name": name, "state_topic": state_topic, "value_template": template}
+
+
+def _areas(snapshot: PanelSnapshot, topics: Topics) -> _Components:
+    for area in snapshot.areas:
+        name, topic = area.name or f"Area {area.number}", topics.area(area.number)
+        yield f"area_{area.number}_armed", _entity("binary_sensor", f"{name} armed", topic, _ARMED)
+        yield f"area_{area.number}_alarm", _entity("binary_sensor", f"{name} alarm", topic, _on_if("value_json.alarm"))
+        yield f"area_{area.number}_late", _entity("binary_sensor", f"{name} late", topic, _on_if("value_json.late"))
+
+
+def _zones(snapshot: PanelSnapshot, cfg: HaDiscoveryConfig, topics: Topics, *, commands: bool) -> _Components:
+    for zone in snapshot.zones:
+        name, topic = zone.name or f"Zone {zone.number}", topics.zone(zone.number)
+        fault = _entity("binary_sensor", name, topic, _ZONE_FAULT)
+        if (device_class := cfg.zone_device_classes.get(zone.number)) is not None:
+            fault["device_class"] = device_class
+        yield f"zone_{zone.number}_fault", fault
+        bypass = _entity("switch" if commands else "binary_sensor", f"{name} bypass", topic, _BYPASSED)
+        if commands:  # "Zone bypass / reset !X !Y": ON -> zone_bypass, OFF -> zone_restore (bridge-owned topic)
+            bypass["command_topic"] = topics.ha_zone_bypass_command(zone.number)
+        yield f"zone_{zone.number}_bypass", bypass
+
+
+def _command_text(**fields: str) -> str:
+    return encode_json(fields).decode()
+
+
+def _outputs(snapshot: PanelSnapshot, topics: Topics, *, commands: bool) -> _Components:
+    for output in snapshot.outputs:
+        if not output.selector.isdigit():  # doors (Dnn) and favorites have no component
+            continue
+        cid, name = f"output_{output.selector}", output.name or f"Output {output.selector}"
+        component = _entity("switch" if commands else "binary_sensor", name, topics.output(output.selector), _OUTPUT_ON)
+        if commands:  # "Outputs !Q": one output_set topic; ON steady, OFF off (state_on/off: the template's)
+            component |= {
+                "command_topic": topics.command_topic(CommandName.OUTPUT_SET),
+                "payload_on": _command_text(id=f"ha:{cid}", output=output.selector, mode=_mode(OutputState.STEADY)),
+                "payload_off": _command_text(id=f"ha:{cid}", output=output.selector, mode=_mode(OutputState.OFF)),
+                "state_on": "ON",
+                "state_off": "OFF",
+            }
+        yield cid, component
+
+
+def _mode(state: OutputState) -> str:
+    return state.name.lower()
+
+
+def _system(status: SystemStatus | None, topics: Topics) -> _Components:
+    if status is None:
+        return
+    trouble = SystemItemState.TROUBLE.name.lower()
+    for item in fields(status):
+        if getattr(status, item.name) is None:  # '-': the panel does not use the item
+            continue
+        component = _entity(
+            "binary_sensor",
+            _SYSTEM_NAMES[item.name],
+            topics.system,
+            _on_if(f"value_json.{item.name} == '{trouble}'"),
+        )
+        yield f"system_{item.name}", component | {"device_class": "problem", "entity_category": "diagnostic"}
+
+
+def _buttons(topics: Topics) -> _Components:
+    for command, name in _BUTTONS:
+        yield (
+            command.value,
+            {
+                "p": "button",
+                "name": name,
+                "command_topic": topics.command_topic(command),
+                "payload_press": _command_text(id=f"ha:{command.value}"),
+            },
+        )
+
+
+def _alarm_panels(cfg: HaDiscoveryConfig, topics: Topics) -> _Components:
+    for panel in cfg.alarm_panels:
+        features: list[JsonValue] = [f"arm_{mode.removeprefix('armed_')}" for mode in ARM_STATES if mode in panel.modes]
+        yield (
+            f"alarm_{panel.id}",
+            {
+                "p": "alarm_control_panel",
+                "name": panel.name,
+                "state_topic": topics.ha_alarm_state(panel.id),
+                "command_topic": topics.ha_alarm_command(panel.id),
+                "code_arm_required": False,
+                "code_disarm_required": False,
+                "supported_features": features,
+            },
+        )

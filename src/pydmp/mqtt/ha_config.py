@@ -13,7 +13,7 @@ from typing import Final, Literal, TypeGuard, final
 
 from .._config import ConfigError
 from ._validate import boolean, check_keys, mapping, text
-from .topics import validate_topic_prefix
+from .topics import HA_PREFIX, validate_topic_prefix
 
 type HaArmState = Literal["armed_home", "armed_away", "armed_night", "armed_vacation", "armed_custom_bypass"]
 """An armed state of an HA alarm panel, and the name of a configured mode."""
@@ -29,7 +29,6 @@ MAX_AREA: Final = 32
 """Highest area number (docs/protocol.md "Panel prerequisites and limits": XR550, 32 areas)."""
 MAX_JITTER: Final = 60.0
 DEFAULT_JITTER: Final = 5.0
-DEFAULT_PREFIX: Final = "homeassistant"
 _PATH: Final = "mqtt.ha_discovery"
 _KEYS: Final = frozenset(
     {"enabled", "prefix", "retain", "jitter", "device_name", "zone_device_classes", "alarm_panels"}
@@ -95,7 +94,7 @@ class HaDiscoveryConfig:
     """
 
     enabled: bool = False
-    prefix: str = DEFAULT_PREFIX
+    prefix: str = HA_PREFIX
     retain: bool = True
     jitter: float = DEFAULT_JITTER
     device_name: str | None = None
@@ -124,7 +123,7 @@ def parse_ha_discovery(section: Mapping[object, object], *, commands_enabled: bo
     name = section.get("device_name")
     return HaDiscoveryConfig(
         enabled=boolean(section.get("enabled", False), f"{_PATH}.enabled"),
-        prefix=_prefix(section.get("prefix", DEFAULT_PREFIX)),
+        prefix=_prefix(section.get("prefix", HA_PREFIX)),
         retain=boolean(section.get("retain", True), f"{_PATH}.retain"),
         jitter=_jitter(section.get("jitter", DEFAULT_JITTER)),
         device_name=None if name is None else text(name, f"{_PATH}.device_name"),

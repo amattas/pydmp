@@ -24,6 +24,8 @@ from .. import (
 )
 
 ONLINE: Final = b"online"
+HA_PREFIX: Final = "homeassistant"
+"""Home Assistant's default MQTT discovery prefix."""
 OFFLINE: Final = b"offline"
 _FORBIDDEN: Final = frozenset("+#\x00")
 
@@ -57,9 +59,11 @@ class Topics:
 
     Attributes:
         base: The base topic, e.g. ``"pydmp/00001"``.
+        ha_prefix: Home Assistant's discovery prefix (checked the same way).
     """
 
     base: str
+    ha_prefix: str = HA_PREFIX
 
     @property
     def availability(self) -> str:
@@ -110,6 +114,38 @@ class Topics:
     def result_topic(self, name: str) -> str:
         """``<base>/command/<name>/result``: one JSON result per command, never retained."""
         return f"{self.command_topic(name)}/result"
+
+    @property
+    def ha_birth(self) -> str:
+        """``<ha_prefix>/status``: Home Assistant's birth (``online``) and last will (``offline``)."""
+        return f"{self.ha_prefix}/status"
+
+    def ha_device_config(self, node_id: str) -> str:
+        """``<ha_prefix>/device/<node_id>/config``: the HA discovery payload of the whole device."""
+        return f"{self.ha_prefix}/device/{node_id}/config"
+
+    def ha_alarm_state(self, panel_id: str) -> str:
+        """``<base>/ha/alarm/<id>/state``: the derived state of a configured HA alarm panel, retained."""
+        return f"{self.base}/ha/alarm/{panel_id}/state"
+
+    def ha_alarm_command(self, panel_id: str) -> str:
+        """``<base>/ha/alarm/<id>/set``: HA alarm-panel commands (outside the ``<base>/command/+`` filter)."""
+        return f"{self.base}/ha/alarm/{panel_id}/set"
+
+    def ha_zone_bypass_command(self, zone: int) -> str:
+        """``<base>/ha/zone/<n>/bypass/set``: an HA bypass switch's ``ON``/``OFF`` (one topic, two commands)."""
+        return f"{self.base}/ha/zone/{zone}/bypass/set"
+
+    def ha_zone_bypass_filter(self) -> str:
+        """``<base>/ha/zone/+/bypass/set``: the one subscription of every HA bypass switch."""
+        return f"{self.base}/ha/zone/+/bypass/set"
+
+    def ha_bypass_zone(self, topic: str) -> int | None:
+        """The ``<n>`` of a ``<base>/ha/zone/<n>/bypass/set`` topic (1-3 digits); ``None`` for any other topic."""
+        head, tail = f"{self.base}/ha/zone/", "/bypass/set"
+        level = topic.removeprefix(head).removesuffix(tail)
+        matched = topic.startswith(head) and topic.endswith(tail) and len(level) <= 3  # noqa: PLR2004
+        return int(level) if matched and level.isascii() and level.isdigit() else None
 
 
 class AreaView(Protocol):
@@ -165,7 +201,15 @@ class ZoneView(Protocol):
         ...
 
 
-def _json(value: object) -> bytes:
+def encode_json(value: object) -> bytes:
+    """The bridge's one JSON encoding: sorted keys, no spaces, so equal values give equal bytes.
+
+    Args:
+        value: A JSON-serialisable value.
+
+    Returns:
+        The UTF-8 JSON bytes.
+    """
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
@@ -175,17 +219,17 @@ def _name(member: Enum | None) -> str | None:
 
 def encode_identity(identity: PanelIdentity) -> bytes:
     """``<base>/identity`` payload: ``PanelIdentity.to_dict()``."""
-    return _json(identity.to_dict())
+    return encode_json(identity.to_dict())
 
 
 def encode_system(status: SystemStatus) -> bytes:
     """``<base>/system`` payload: each item ``normal``, ``trouble`` or ``null`` (not used)."""
-    return _json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
+    return encode_json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
 
 
 def encode_area(area: AreaView) -> bytes:
     """``<base>/area/<n>`` payload: ``{number, name, state, alarm, late, schedule}``."""
-    return _json(
+    return encode_json(
         {
             "number": area.number,
             "name": area.name,
@@ -199,7 +243,7 @@ def encode_area(area: AreaView) -> bytes:
 
 def encode_zone(zone: ZoneView) -> bytes:
     """``<base>/zone/<n>`` payload: ``{number, name, state, bypassed}``."""
-    return _json(
+    return encode_json(
         {
             "number": zone.number,
             "name": zone.name,
@@ -211,7 +255,7 @@ def encode_zone(zone: ZoneView) -> bytes:
 
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
-    return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
+    return encode_json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
 
 
 def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot) -> Iterator[tuple[str, bytes]]:
@@ -247,12 +291,12 @@ def encode_result(command: str, request_id: str | None, outcome: Mapping[str, ob
     Returns:
         The JSON bytes.
     """
-    return _json({**outcome, "command": command, "id": request_id})
+    return encode_json({**outcome, "command": command, "id": request_id})
 
 
 def encode_event(event: ParsedEvent) -> bytes:
     """``<base>/event`` payload: the event's category, codes, area, zone, user, age and qualifiers."""
-    return _json(
+    return encode_json(
         {
             "category": event.category,
             "type_code": event.type_code,

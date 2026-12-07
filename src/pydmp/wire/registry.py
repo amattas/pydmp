@@ -9,17 +9,7 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import (
-    AREA_MAX,
-    AreaList,
-    Choice,
-    Digits,
-    Flag,
-    Hour12,
-    Key8,
-    OutputSelector,
-    Text,
-)
+from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
@@ -85,11 +75,7 @@ ZONE_SCAN_START: Final = CommandSpec(
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(
-    name="zone_scan_next",
-    template="?WB",
-    cursor=CursorGroup.STATUS,
-    expects=_DATA,
-    reply_codes=_codes("WB"),
+    name="zone_scan_next", template="?WB", cursor=CursorGroup.STATUS, expects=_DATA, reply_codes=_codes("WB")
 )
 """Zones ``?WB`` bare continuation."""
 OUTPUT_STATUS: Final = CommandSpec(
@@ -111,27 +97,15 @@ ARM: Final = CommandSpec(
 )
 """Arm ``!C``: concatenated 2-digit areas, then all three flags."""
 DISARM: Final = CommandSpec(
-    name="disarm",
-    template="!O{areas}",
-    fields=(_AREAS,),
-    expects=_ACK,
-    reply_codes=_codes("O"),
+    name="disarm", template="!O{areas}", fields=(_AREAS,), expects=_ACK, reply_codes=_codes("O")
 )
 """Disarm ``!O``: the trailing comma is optional and not sent."""
 BYPASS_ZONE: Final = CommandSpec(
-    name="bypass_zone",
-    template="!X{zone}",
-    fields=(_ZONE,),
-    expects=_ACK,
-    reply_codes=_codes("X"),
+    name="bypass_zone", template="!X{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("X")
 )
 """Zone bypass ``!X<ZZZ>``."""
 RESTORE_ZONE: Final = CommandSpec(
-    name="restore_zone",
-    template="!Y{zone}",
-    fields=(_ZONE,),
-    expects=_ACK,
-    reply_codes=_codes("Y"),
+    name="restore_zone", template="!Y{zone}", fields=(_ZONE,), expects=_ACK, reply_codes=_codes("Y")
 )
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
@@ -163,11 +137,7 @@ DOOR_ACCESS: Final = CommandSpec(
 KEYPAD_MESSAGE: Final = CommandSpec(
     name="keypad_message",
     template="!M{keypad}{length}{text}",
-    fields=(
-        _KEYPAD,
-        Digits("length", 2, 1, _KEYPAD_TEXT),
-        Text("text", _KEYPAD_TEXT, forbidden="^"),
-    ),
+    fields=(_KEYPAD, Digits("length", 2, 1, _KEYPAD_TEXT), Text("text", _KEYPAD_TEXT, forbidden="^")),
     expects=_ACK,
     reply_codes=_codes("M"),
 )

@@ -29,7 +29,6 @@ _LOGGER = logging.getLogger(__name__)
 
 _LAST_ZONE: Final = 999
 _LAST_AREA: Final = 32
-_LAST_OUTPUT: Final = 999
 _LAST_DEVICE: Final = 96
 _OUTPUT_PAGES: Final = 200
 

@@ -124,15 +124,7 @@ def _on_panel(call: Callable[[DMPPanel], Awaitable[object]]) -> Callable[[], obj
 
 
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
-_SET_TIME: dict[str, object] = {
-    "hh": 0,
-    "mm": 0,
-    "ss": 0,
-    "month": 1,
-    "day": 1,
-    "yy": 26,
-    "w": 1,
-}
+_SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
 
 
 @pytest.mark.parametrize(
@@ -140,127 +132,38 @@ _SET_TIME: dict[str, object] = {
     [
         # "Do not send": initialise, lockdown and any !E selector off the allow-list (8-bit truncation).
         pytest.param(
-            _build("SENSOR_RESET", selector="004"),
-            DMPInvalidParameterError,
-            "004",
-            id="e004-initialise-users",
+            _build("SENSOR_RESET", selector="004"), DMPInvalidParameterError, "004", id="e004-initialise-users"
         ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="014"),
-            DMPInvalidParameterError,
-            "014",
-            id="e014-lockdown",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="257"),
-            DMPInvalidParameterError,
-            "257",
-            id="e257-aliases-e001",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="260"),
-            DMPInvalidParameterError,
-            "260",
-            id="e260-aliases-e004",
-        ),
-        pytest.param(
-            _build("SENSOR_RESET", selector="1"),
-            DMPInvalidParameterError,
-            None,
-            id="e1-not-zero-padded",
-        ),
+        pytest.param(_build("SENSOR_RESET", selector="014"), DMPInvalidParameterError, "014", id="e014-lockdown"),
+        pytest.param(_build("SENSOR_RESET", selector="257"), DMPInvalidParameterError, "257", id="e257-aliases-e001"),
+        pytest.param(_build("SENSOR_RESET", selector="260"), DMPInvalidParameterError, "260", id="e260-aliases-e004"),
+        pytest.param(_build("SENSOR_RESET", selector="1"), DMPInvalidParameterError, None, id="e1-not-zero-padded"),
         # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
-        pytest.param(
-            _build("USER_CODES", user=10000),
-            DMPInvalidParameterError,
-            "10000",
-            id="user-10000",
-        ),
-        pytest.param(
-            _build("USER_PROFILES", profile=101),
-            DMPInvalidParameterError,
-            "101",
-            id="profile-101",
-        ),
+        pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
+        pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
-        pytest.param(
-            _build("SET_OUTPUT", output="F21", mode="S"),
-            DMPInvalidParameterError,
-            "F21",
-            id="favorite-F21",
-        ),
-        pytest.param(
-            _build("SET_OUTPUT", output="D00", mode="S"),
-            DMPInvalidParameterError,
-            "D00",
-            id="door-D00",
-        ),
+        pytest.param(_build("SET_OUTPUT", output="F21", mode="S"), DMPInvalidParameterError, "F21", id="favorite-F21"),
+        pytest.param(_build("SET_OUTPUT", output="D00", mode="S"), DMPInvalidParameterError, "D00", id="door-D00"),
         # "Arm !C" / "Disarm !O": 2-digit areas, 00 matches nothing, capacity 32.
+        pytest.param(_build("DISARM", areas=[1, 0]), DMPInvalidParameterError, "[1, 0]", id="area-00"),
         pytest.param(
-            _build("DISARM", areas=[1, 0]),
-            DMPInvalidParameterError,
-            "[1, 0]",
-            id="area-00",
-        ),
-        pytest.param(
-            _build("ARM", areas=[1, 33], instant=False, **_NO_FLAGS),
-            DMPInvalidParameterError,
-            "33",
-            id="area-33",
+            _build("ARM", areas=[1, 33], instant=False, **_NO_FLAGS), DMPInvalidParameterError, "33", id="area-33"
         ),
         pytest.param(_build("DISARM", areas=[]), DMPInvalidParameterError, None, id="area-empty"),
-        pytest.param(
-            _build("DISARM", areas=[2, 2]),
-            DMPInvalidParameterError,
-            "[2, 2]",
-            id="area-duplicate",
-        ),
+        pytest.param(_build("DISARM", areas=[2, 2]), DMPInvalidParameterError, "[2, 2]", id="area-duplicate"),
         # "Login !V2": the key is exactly 8 bytes; a trailing CR would end the frame ("Framing").
-        pytest.param(
-            _build("LOGIN", key="ABCDEFGHI"),
-            DMPInvalidParameterError,
-            "ABCDEFGHI",
-            id="key-9-chars",
-        ),
-        pytest.param(
-            _build("LOGIN", key="ABCD123\r"),
-            DMPInvalidParameterError,
-            "ABCD123",
-            id="key-control-char",
-        ),
+        pytest.param(_build("LOGIN", key="ABCDEFGHI"), DMPInvalidParameterError, "ABCDEFGHI", id="key-9-chars"),
+        pytest.param(_build("LOGIN", key="ABCD123\r"), DMPInvalidParameterError, "ABCD123", id="key-control-char"),
         # "Outputs !Q": the panel never rejects on M, so the client validates it.
+        pytest.param(_build("SET_OUTPUT", output=1, mode="X"), DMPInvalidParameterError, "X", id="output-mode-X"),
         pytest.param(
-            _build("SET_OUTPUT", output=1, mode="X"),
-            DMPInvalidParameterError,
-            "X",
-            id="output-mode-X",
-        ),
-        pytest.param(
-            _build("SET_OUTPUT", output=1, mode="W"),
-            DMPInvalidParameterError,
-            "W",
-            id="output-mode-W-read-only",
+            _build("SET_OUTPUT", output=1, mode="W"), DMPInvalidParameterError, "W", id="output-mode-W-read-only"
         ),
         # "Outputs !Q": 000 is the alarm-silence selector, sent only as SILENCE_ALARM; Gnn groups reply -Q.
-        pytest.param(
-            _build("SET_OUTPUT", output="000", mode="O"),
-            DMPInvalidParameterError,
-            "000",
-            id="output-000",
-        ),
-        pytest.param(
-            _build("SET_OUTPUT", output="G01", mode="S"),
-            DMPInvalidParameterError,
-            "G01",
-            id="group-G01",
-        ),
+        pytest.param(_build("SET_OUTPUT", output="000", mode="O"), DMPInvalidParameterError, "000", id="output-000"),
+        pytest.param(_build("SET_OUTPUT", output="G01", mode="S"), DMPInvalidParameterError, "G01", id="group-G01"),
         # "Arm !C": always send three flags; no other field exists.
-        pytest.param(
-            _build("ARM", areas=[1], **_NO_FLAGS),
-            DMPInvalidParameterError,
-            None,
-            id="arm-missing-instant",
-        ),
+        pytest.param(_build("ARM", areas=[1], **_NO_FLAGS), DMPInvalidParameterError, None, id="arm-missing-instant"),
         pytest.param(
             _build("ARM", areas=[1], instant=False, delay=True, **_NO_FLAGS),
             DMPInvalidParameterError,
@@ -268,12 +171,7 @@ _SET_TIME: dict[str, object] = {
             id="arm-unknown-field",
         ),
         # No path around CommandSpec.build: direct construction, or a copy that swaps the body or values.
-        pytest.param(
-            lambda: Request(registry.LOGOUT, (), object()),
-            TypeError,
-            None,
-            id="request-direct-construction",
-        ),
+        pytest.param(lambda: Request(registry.LOGOUT, (), object()), TypeError, None, id="request-direct-construction"),
         pytest.param(
             lambda: dataclasses.replace(registry.LOGOUT.build(), body="!E004"),
             ValueError,
@@ -281,10 +179,7 @@ _SET_TIME: dict[str, object] = {
             id="request-replace-body",
         ),
         pytest.param(
-            lambda: dataclasses.replace(
-                registry.SENSOR_RESET.build(selector="001"),
-                values=(("selector", "260"),),
-            ),
+            lambda: dataclasses.replace(registry.SENSOR_RESET.build(selector="001"), values=(("selector", "260"),)),
             DMPInvalidParameterError,
             "260",
             id="request-replace-values",
@@ -293,24 +188,13 @@ _SET_TIME: dict[str, object] = {
         pytest.param(_build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"),
         pytest.param(_build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"),
         # "Panel prerequisites and limits" / "Programming pages": areas 1-32, devices 01-96.
+        pytest.param(_build("AREA_PROGRAMMING", start=33), DMPInvalidParameterError, "33", id="area-programming-33"),
         pytest.param(
-            _build("AREA_PROGRAMMING", start=33),
-            DMPInvalidParameterError,
-            "33",
-            id="area-programming-33",
-        ),
-        pytest.param(
-            _build("DEVICE_PROGRAMMING", start=97),
-            DMPInvalidParameterError,
-            "97",
-            id="device-programming-97",
+            _build("DEVICE_PROGRAMMING", start=97), DMPInvalidParameterError, "97", id="device-programming-97"
         ),
         # "Keypad message": 00 is the printer (-MC on v213), not offered; keypads are 01-16.
         pytest.param(
-            _build("KEYPAD_MESSAGE", keypad=0, length=2, text="HI"),
-            DMPInvalidParameterError,
-            None,
-            id="keypad-00",
+            _build("KEYPAD_MESSAGE", keypad=0, length=2, text="HI"), DMPInvalidParameterError, None, id="keypad-00"
         ),
         # Panel path, nothing sent: a CR in keypad text would end the frame (Framing > Request); "^" is the
         # keypad clear sentinel (Keypad message).
@@ -327,17 +211,9 @@ _SET_TIME: dict[str, object] = {
             id="keypad-text-caret (Keypad message: clear sentinel)",
         ),
         # "Set time !D": zz is 00-23; the hour is 0-23 (Hour12 encodes it), and the panel replies +D to anything.
+        pytest.param(_build("SET_CLOCK", **_SET_TIME, zz=24), DMPInvalidParameterError, None, id="set-time-zz-24"),
         pytest.param(
-            _build("SET_CLOCK", **_SET_TIME, zz=24),
-            DMPInvalidParameterError,
-            None,
-            id="set-time-zz-24",
-        ),
-        pytest.param(
-            _build("SET_CLOCK", **{**_SET_TIME, "hh": 24}, zz=5),
-            DMPInvalidParameterError,
-            None,
-            id="set-time-hh-24",
+            _build("SET_CLOCK", **{**_SET_TIME, "hh": 24}, zz=5), DMPInvalidParameterError, None, id="set-time-hh-24"
         ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(
@@ -401,12 +277,7 @@ def _text_property(data: st.DataObject) -> None:
     forbidden = data.draw(st.text(alphabet="^~|#", max_size=2))
     field = fields.Text("text", width, forbidden=forbidden)
     value = data.draw(
-        st.one_of(
-            st.text(_PRINTABLE, max_size=width + 2),
-            st.text(max_size=width + 2),
-            st.integers(),
-            st.none(),
-        )
+        st.one_of(st.text(_PRINTABLE, max_size=width + 2), st.text(max_size=width + 2), st.integers(), st.none())
     )
     if (
         isinstance(value, str)
@@ -424,10 +295,7 @@ def _text_property(data: st.DataObject) -> None:
         assert isinstance(exc_info.value, ValueError)
 
 
-_FIELD_PROPERTIES: dict[str, Callable[[st.DataObject], None]] = {
-    "digits": _digits_property,
-    "text": _text_property,
-}
+_FIELD_PROPERTIES: dict[str, Callable[[st.DataObject], None]] = {"digits": _digits_property, "text": _text_property}
 
 
 @pytest.mark.parametrize("kind", list(_FIELD_PROPERTIES))

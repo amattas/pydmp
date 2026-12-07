@@ -193,12 +193,7 @@ class NumberedPage[T]:
 
 
 def decode_numbered_page[T](
-    data: Data,
-    root: str,
-    *,
-    number_width: int,
-    decode: Callable[[str], T],
-    fill: str | None = _FILL,
+    data: Data, root: str, *, number_width: int, decode: Callable[[str], T], fill: str | None = _FILL
 ) -> NumberedPage[T]:
     """Split a numbered page (``*P=``, ``*U``, ``*Z…``) into rows and decode each.
 

@@ -211,11 +211,7 @@ DEFAULT_ZONES: Final = (
     FakeZone(2, "BACK DOOR", area=1),
     FakeZone(3, "HALL MOTION", area=2),
 )
-DEFAULT_OUTPUTS: Final = (
-    FakeOutput("001", "SIREN"),
-    FakeOutput("002", "STROBE"),
-    FakeOutput("D01", "STRIKE"),
-)
+DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
 TEST_USER: Final = UserCode(
     number=1,
     code="1234",
@@ -246,9 +242,7 @@ DEFAULT_PROFILES: Final = (
 
 
 DEFAULT_CLOCK: Final = PanelClock(
-    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)),
-    weekday=6,
-    offset_code=5,
+    local_time=datetime.combine(date(2026, 12, 4), time(14, 30, 5)), weekday=6, offset_code=5
 )
 """The ``?EM`` clock: Friday 2026-12-04 14:30:05 (weekday 6, Sunday = 1), hour-offset code 05."""
 

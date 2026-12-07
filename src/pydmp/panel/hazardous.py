@@ -147,9 +147,11 @@ class HazardousMixin(UsersMixin):
                 (a row seed mismatch would store other values than the delete fill; nothing is written).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
+        self._require_session()
         _USER_NUMBER.render(number)
         async with self._write_lock:
+            # Resolved under the lock: a delete queued across a reconnect reads and writes on the new connection.
+            session = self._require_session()
             level, account, term = self._row_seed_inputs()
             data = await session.expect_data(registry.USER_CODES.build(user=number))
             page = decode_user_page(data, level=level, account=account, key_term=term)

@@ -9,7 +9,8 @@ stored.
 
 The stored PIN follows the firmware rule with panel feature 6 off **[F]**: the sent PIN is kept only if one of the
 user's profiles has menu byte 4 bit 2 set, otherwise it is cleared. Feature 6 (a PIN derived from the code) is not
-modelled; the read-back on a real panel is open item 9 **[bench]**.
+modelled. The temporary flag is cleared when the row's name is empty or the expiration date's middle 2 digits are
+``00`` **[F]**. The read-back of both on a real panel is open item 9 **[bench]**.
 """
 
 from collections.abc import Callable
@@ -30,6 +31,7 @@ _MAX_ROWS: Final = 6
 _LAST_PROFILE: Final = 100
 _BUS_DOORS: Final = 16
 _PIN_ALLOWED: Final = 0x04  # menu byte 4 bit 2
+_NO_DATE: Final = "000000"
 
 
 def _rows(body: str, root: str, tail: str, violate: Violate) -> list[str]:
@@ -50,14 +52,16 @@ def _write_users(scenario: Scenario, body: str, violate: Violate) -> tuple[list[
         except ValueError:
             violate("!P= row does not fit the ?P= layout")
             continue
-        users[user.number] = _stored_pin(scenario.profiles, user)
+        users[user.number] = _committed(scenario.profiles, user)
     return ["+P"], _checked(
         scenario, violate, lambda: replace(scenario, users=tuple(sorted(users.values(), key=_number)))
     )
 
 
-def _stored_pin(profiles: tuple[UserProfile, ...], user: UserCode) -> UserCode:
-    """``user`` with the PIN the panel keeps: the sent one only if a profile of the user allows a PIN."""
+def _committed(profiles: tuple[UserProfile, ...], user: UserCode) -> UserCode:
+    """``user`` as the panel commits it: the PIN rule, and no temporary flag without a name or a middle date cell."""
+    if user.temporary and (not user.name or (user.expiration_date or _NO_DATE)[2:4] == "00"):
+        user = replace(user, temporary=False)
     allowed = any(p.number in user.profiles and p.menu_options[3] & _PIN_ALLOWED for p in profiles)
     return user if allowed else replace(user, pin="")
 

@@ -7,6 +7,7 @@ import secrets
 import traceback
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -630,26 +631,36 @@ async def test_delete_user_writes_only_the_users_own_row(
 
 
 # "Writes" [F], panel feature 6 off (the fake's model): the sent PIN is kept only if one of the user's profiles has
-# menu byte 4 bit 2 set, otherwise it is cleared. The read-back on a real panel is open item 9 [bench].
+# menu byte 4 bit 2 set, otherwise it is cleared; the temporary flag is cleared when the name is empty or the
+# expiration date's middle cell is 00. The read-back on a real panel is open item 9 [bench].
 _PIN_PROFILE = replace(DEFAULT_PROFILES[0], number=2, menu_options=(0, 0, 0, 0x04), name="PIN")
+_TEMPORARY = {"temporary": True, "expiration_date": "150627"}
 
 
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("fake_panel", "profile", "pin"),
+    ("changes", "stored"),
     [
-        pytest.param(Scenario(profiles=(*DEFAULT_PROFILES, _PIN_PROFILE)), 2, "7531", id="profile-allows-pin"),
-        pytest.param(Scenario(profiles=(*DEFAULT_PROFILES, _PIN_PROFILE)), 1, "", id="pin-cleared"),
+        pytest.param({"profiles": (2,)}, {}, id="profile-allows-pin"),
+        pytest.param({"profiles": (1,)}, {"pin": ""}, id="pin-cleared"),
+        pytest.param(_TEMPORARY, {}, id="temporary-kept"),
+        pytest.param({**_TEMPORARY, "name": ""}, {"temporary": False}, id="temporary-cleared-by-empty-name"),
+        pytest.param(
+            {**_TEMPORARY, "expiration_date": "150027"}, {"temporary": False}, id="temporary-cleared-by-00-cell"
+        ),
     ],
-    indirect=["fake_panel"],
 )
-async def test_fake_stores_a_written_pin_by_the_profile_rule(fake_panel: FakePanel, profile: int, pin: str) -> None:
-    user = replace(TEST_USER, number=6, code="482913", pin="7531", profiles=(profile,), name="PIN TEST")
+@pytest.mark.parametrize("fake_panel", [Scenario(profiles=(*DEFAULT_PROFILES, _PIN_PROFILE))], indirect=True)
+async def test_fake_stores_a_written_user_by_the_firmware_rules(
+    fake_panel: FakePanel, changes: dict[str, Any], stored: dict[str, Any]
+) -> None:
+    base = replace(TEST_USER, number=6, code="482913", pin="7531", profiles=(2,), name="PIN TEST")
+    user = replace(base, **changes)
     panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
     try:
         await panel.write_user(user)
-        assert [u for u in await panel.get_user_codes() if u.number == 6] == [replace(user, pin=pin)]
+        assert [u for u in await panel.get_user_codes() if u.number == 6] == [replace(user, **stored)]
     finally:
         await panel.disconnect()
 

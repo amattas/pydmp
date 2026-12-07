@@ -492,6 +492,9 @@ Profile 000 is always listed, as an all-zero row. **[F]**
   (per-level gates at 111, 113, 180 and 181), so a write cannot clear them. **[F]**
 - `!P=` send-code-to-locks (levels above 181) is applied only to users 2–20 and only as `Y`; any
   other user reads `N` whatever was sent, and `N` never clears it. **[F]**
+- `!P=` clears the temporary flag (offset 46) when the row's name is empty or the middle 2 digits
+  of the expiration date are `00`, so such a row reads back `N` whatever was sent. **[F]** The
+  read-back is **[bench]** (open item 9).
 - Not established: the blank (unset) encoding of the expiration and start dates, whether a
   deleted user still lists on `?P=`, and whether a schedule or private-door cell's position
   matters (pydmp's models keep only the set cells, so a profile write packs them first)
@@ -936,6 +939,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
    blank date encoding; whether a deleted user still lists on `?P=`; the PIN read back after a
    write; whether schedule and private-door cell positions matter; writing a wireless private
-   door; whether `!U000` stores anything; the read-back of menu byte 4 bits 3–6 and of
-   send-code-to-locks after a write.
+   door; whether `!U000` stores anything; the read-back of menu byte 4 bits 3–6, of
+   send-code-to-locks and of the temporary flag after a write.
 10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

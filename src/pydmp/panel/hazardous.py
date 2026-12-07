@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Final
 
-from ..exceptions import DMPInvalidParameterError
+from ..exceptions import DMPInvalidParameterError, DMPInvalidResponseError
 from ..model.users import UserCode, UserProfile
 from ..safety import hazardous, sensitive
 from ..wire import registry
@@ -138,7 +138,8 @@ class HazardousMixin(UsersMixin):
             DMPCommandNAKError: If the panel refuses the read or the write.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPConnectionError: If not connected, or the connection fails.
-            DMPInvalidResponseError: If a reply is malformed or answers another command.
+            DMPInvalidResponseError: If a reply is malformed or answers another command, or the page starting at
+                the user has a row that cannot be read before any row of the user (nothing is written).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
@@ -148,6 +149,9 @@ class HazardousMixin(UsersMixin):
             data = await session.expect_data(registry.USER_CODES.build(user=number))
             page = decode_user_page(data, level=level, account=account, key_term=term)
             current = page.records[0] if page.records else None
+            if page.skipped and (current is None or current.number != number):
+                # The unreadable row may be user n's own: never report it as missing, never write past it.
+                raise DMPInvalidResponseError("delete_user: the user's row could not be read; nothing is written")
             if current is None or current.number != number:
                 raise DMPInvalidParameterError("delete_user.number: no such user")
             row = self._user_row(replace(current, code="", pin="", profiles=(), name=""))

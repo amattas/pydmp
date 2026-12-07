@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import functools
 import logging
@@ -18,7 +19,7 @@ from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
-from pydmp.testing.scenario import TEST_USER
+from pydmp.testing.scenario import TEST_USER, Scenario
 from pydmp.wire.encoders.profiles import encode_profile_row
 from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.layouts import NumberedPage
@@ -547,6 +548,67 @@ async def test_write_user_rejects_conflicting_codes(
     roots = [frame[6:9] for frame in fake_panel.requests[mark:]]
     assert roots.count(b"!P=") == (error is None)
     assert roots[0] == b"?P="  # a fresh scan after the cache was loaded
+
+
+# The scan, the duplicate check and the write run under one lock: two writes of one code from one panel never both
+# pass the check, whatever order the session interleaves them in.
+@pytest.mark.usefixtures("rate_limit_off")
+async def test_concurrent_writes_never_both_pass_the_duplicate_check(fake_panel: FakePanel) -> None:
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    try:
+        results = await asyncio.gather(
+            *(panel.write_user(replace(TEST_USER, number=n, code="777123", pin="")) for n in (2, 3)),
+            return_exceptions=True,
+        )
+    finally:
+        await panel.disconnect()
+    refused = [result for result in results if isinstance(result, DMPInvalidParameterError)]
+    assert len(refused) == 1
+    assert str(refused[0]).startswith("write_user.code: already assigned")
+    assert results.count(None) == 1
+    assert [frame[6:9] for frame in fake_panel.requests].count(b"!P=") == 1
+
+
+# delete_user reads ?P=<n>, which answers with the first users at or after n: only user n's own row is deleted. A
+# page led by another user means no such user; a row it cannot read may be user n's, so it writes nothing.
+_SEVEN = replace(TEST_USER, number=7, code="7777", name="SEVEN")
+_TWO_USERS = Scenario(users=(TEST_USER, _SEVEN))
+_FIVE_ROW = render_user_row(replace(TEST_USER, number=5), level=213, account=1, key="ABCD1234")
+_SEVEN_ROW = render_user_row(_SEVEN, level=213, account=1, key="ABCD1234")
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("fake_panel", "page", "error"),
+    [
+        pytest.param(
+            _TWO_USERS, None, (DMPInvalidParameterError, r"^delete_user\.number: no such user"), id="next-user-kept"
+        ),
+        pytest.param(
+            _TWO_USERS,
+            "*P=" + _FIVE_ROW[:4] + "G" + _FIVE_ROW[5:] + "\x1e" + _SEVEN_ROW + "\x1e----",
+            (DMPInvalidResponseError, r"^delete_user: the user's row could not be read"),
+            id="unreadable-row",
+        ),
+    ],
+    indirect=["fake_panel"],
+)
+async def test_delete_user_writes_only_the_users_own_row(
+    fake_panel: FakePanel, page: str | None, error: tuple[type[Exception], str]
+) -> None:
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    mark = len(fake_panel.requests)
+    try:
+        if page is not None:
+            fake_panel.script("?P=0005", page)
+        with pytest.raises(error[0], match=error[1]):
+            await panel.delete_user(5)
+    finally:
+        await panel.disconnect()
+    assert [frame[6:] for frame in fake_panel.requests[mark:-1]] == [b"?P=0005\r"]  # then only the !V0 logout
+    assert fake_panel.scenario.users == (TEST_USER, _SEVEN)
 
 
 # A write whose ack never arrives may still have landed: the user cache behind check_code() is dropped anyway, so

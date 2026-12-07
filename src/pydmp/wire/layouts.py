@@ -215,9 +215,7 @@ def decode_numbered_page[T](
         decode: Decodes one row (without its ``0x1E``); raises ``DMPInvalidResponseError`` when malformed.
         fill: The exact fill after the last row (``----`` by default); ``None`` accepts any run of ``-``,
             including none.
-        final_row: For a walk that re-sends the last row's own number (``?Zi``): ``last_number`` is the page's
-            final row's number, ``None`` when that row has none (the walk cannot step past it), and a page
-            whose rows have no number is not an error.
+        final_row: For the ``?Zi`` walk: ``last_number`` is the final row's number or ``None``, never an error.
 
     Returns:
         The page.

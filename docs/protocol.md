@@ -461,6 +461,20 @@ Profile 000 is always listed, as an all-zero row. **[F]**
 - On a `!V2` session the panel **skips** its duplicate-code and forbidden-code checks, so the
   client must validate. A user number above 9999 hangs the panel's parse loop; a profile
   number above 100 desynchronises it. **[F]**
+- Both writes read at most 6 rows and reply `+P`/`+U` after the 6th even without the tail. Each
+  row's name is read up to 32 bytes ending at `0x1E`. **[F]**
+- `!P=` row fields are parsed in read order: the code (N hex pairs XOR the keystream, N = 6, or 5
+  below firmware 103), the PIN (3 pairs), the 4 profile triplets, the expiration date (3 x `%02d`),
+  the 4-character pad, then the flags and start date the level has, then the name. **[F]**
+- The panel's own checks, run only off a plain `!V2` session: the code decoded as BCD with `F`
+  digits skipped must not be 0, 984, 6653, 2313 or 8144, nor belong to another user; otherwise
+  `-PA` and the remaining rows are dropped (earlier rows stay written). **[F]**
+- `-PV` (no user-code rights) and `-PA` answer `!P=`, `-UV` (no profile rights) answers `!U`;
+  none can occur on a `!V2` session (Session). **[F]**
+- `!U` stores a schedule cell of `00` as "none" (`0xFF`), so a read-modify-write of a `00`
+  cell is not idempotent. **[F]**
+- Not established: the blank (unset) encoding of the expiration and start dates, and whether a
+  deleted user still lists on `?P=` **[bench]** (open item 9).
 
 ## Programming pages `?Z…`
 
@@ -769,6 +783,17 @@ per-command opt-in:
   (harmless `-E` on v213, destructive elsewhere).
 - `!E014` lockdown; `!E009<p><uuuu>` forgive user; `!E010` (changes reply layouts and re-auth
   requirements); `!E011`; `!E015`–`!E023`; `!E008`.
+  - `!E014` → `+E` success, `-E` failure; `-EV` without the session privilege bit; `-VV` only
+    after `!E010` announced a protocol level above 200 (never sent). Remote Link names it
+    LOCKDOWN and sends exactly `!E014` to one panel family (internal family `0x21`; for the
+    others it turns public doors off with `!QD<nn>O`) **[L]**. The firmware reads it as
+    a privileged runtime reset whose effect is not established **[F]**; its effect needs a
+    capture **[bench]** (open item 10).
+  - `!E009<p><uuuu>` → `+E` (forgiven) / `-E`. Remote Link (FORGIVE_USER) sends `!E009` + the
+    partition as unpadded decimal + the user as 4 digits **[L]**; v213 ignores byte `<p>` and reads
+    the 4 digits after it, so a one-digit partition lines up **[F]**. User `0000` clears every
+    user (all 10000 entries). The firmware reads it as clearing a volatile per-user runtime
+    word, not the stored user record **[F]**; its effect needs a capture **[bench]** (open item 10).
 - **Any `!E` selector not on an allow-list.** The selector is parsed without digit validation
   and truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`.
 - `!J00` (out-of-bounds write).
@@ -886,3 +911,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
    selector, and how does a `?Zi` walk terminate (page cut, fill length). `?ZG001`, `?ZK001`,
    `?ZH1`, `?ZH2` and `?ZQ` against known programming, and the `?ZQ` mode byte's values.
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.
+9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
+   blank date encoding; whether a deleted user still lists on `?P=`.
+10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

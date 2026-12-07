@@ -11,6 +11,7 @@ import pytest
 
 from pydmp.exceptions import DMPAuthenticationError, DMPError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
+from pydmp.session import supervisor as supervisor_mod
 from pydmp.session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
 from pydmp.session.transport import Transport
 from pydmp.wire.codes import AuthFailure
@@ -30,7 +31,7 @@ A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH
 class Row:
     """One supervisor scenario: login replies scripted after (or before) start, a trigger, what follows."""
 
-    trigger: str  # none | drop | expire | stop | restart | restart-in-resync | stop-in-resync
+    trigger: str  # none | drop | expire | stop | restart | restart-in-resync | stop-in-resync | stop-in-hung-resync
     states: tuple[Availability, ...]
     sleeps: tuple[float, ...] = ()
     resyncs: int = 0
@@ -38,7 +39,7 @@ class Row:
     scripted: tuple[str, ...] = ()
     start_refused: AuthFailure | None = None
     idle: float = 0.0  # seconds the session lived before the trigger
-    fault: str = ""  # drop-, raise-, block-, slow-in-resync | drop-, stop-in-callback | stop-in-connect
+    fault: str = ""  # drop-, raise-, block-, slow-, hang-in-resync | drop-, stop-in-callback | stop-in-connect
 
 
 ROWS = {
@@ -61,6 +62,8 @@ ROWS = {
     "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
     # stop() while the reconnect's resync has a request on the wire: the attempt finishes, then !V0 logs out.
     "stop-in-resync": Row("stop-in-resync", (A, U, S), (10.0,), resyncs=1, logins=2, fault="slow-in-resync"),
+    # stop() while the reconnect's resync never returns: stop() waits ATTEMPT_WAIT_SECONDS, then cancels it.
+    "stop-in-hung-resync": Row("stop-in-hung-resync", (A, U, S), (10.0,), 1, 2, fault="hang-in-resync"),
 }
 
 
@@ -108,6 +111,8 @@ class _Observer:
             # refresh() may have sent its scans after it, so look for an !H since the reconnect's login.
             await _until(lambda: b"@    1!H\r" in _since_last_login(self.fake))
             await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
+        if self.resyncs == 1 and self.row.fault == "hang-in-resync":
+            await asyncio.Event().wait()  # never returns
         return snapshot
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
@@ -135,7 +140,7 @@ async def _start(supervisor: PanelSupervisor, fake: FakePanel, row: Row) -> None
 
 async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: ManualClock) -> None:
     row, fake = observer.row, observer.fake
-    if row.trigger in {"drop", "stop", "restart", "restart-in-resync", "stop-in-resync"}:
+    if row.trigger in {"drop", "stop", "restart", "restart-in-resync", "stop-in-resync", "stop-in-hung-resync"}:
         fake.drop()
     elif row.trigger == "expire":
         clock.now += row.idle
@@ -152,6 +157,10 @@ async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: Manu
         await _until(lambda: b"@    1!E001\r" in fake.requests)
         await supervisor.stop()
         assert fake.requests[-2:] == (b"@    1!E001\r", b"@    1!V0\r")
+    if row.trigger == "stop-in-hung-resync":
+        await _until(lambda: observer.resyncs == 1)
+        async with asyncio.timeout(2):  # bounded by ATTEMPT_WAIT_SECONDS (0.2 s here)
+            await supervisor.stop()
     if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
         await _until(lambda: observer.states.count(A) == 2)
         fake.drop()
@@ -189,6 +198,8 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
         monkeypatch.setattr(panel, "connect", stopped_then_connect)
     if row.fault == "slow-in-resync":
         monkeypatch.setattr(Transport, "send", _lingering_send(Transport.send))
+    if row.fault == "hang-in-resync":
+        monkeypatch.setattr(supervisor_mod, "ATTEMPT_WAIT_SECONDS", 0.2)
     unhandled: list[dict[str, object]] = []
     asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))
     await _start(supervisor, fake_panel, row)

@@ -143,7 +143,7 @@ class CommandDispatcher:
                 self._busy.put_nowait((command, request_id_of(message.payload)))
 
     async def run(self) -> None:
-        """Run the worker until cancelled; a command already sent to the panel finishes (see :meth:`settle`)."""
+        """Run the worker until cancelled; a command already sent to the panel finishes (see :attr:`in_flight`)."""
         async with asyncio.TaskGroup() as group:
             group.create_task(self._answer_busy())
             while True:
@@ -151,10 +151,10 @@ class CommandDispatcher:
                 request_id, outcome = await self._execute(name, payload)
                 await self._publish(name, request_id, outcome)
 
-    async def settle(self) -> None:
-        """Wait for the panel call a cancelled :meth:`run` left running, so the session stays usable."""
-        if self._running is not None:
-            await asyncio.gather(self._running, return_exceptions=True)
+    @property
+    def in_flight(self) -> asyncio.Future[PanelResult] | None:
+        """The panel call a cancelled :meth:`run` may have left running (the bridge's shutdown ends it first)."""
+        return self._running
 
     async def _answer_busy(self) -> None:
         while True:
@@ -176,7 +176,7 @@ class CommandDispatcher:
         return parsed.request_id, await self._call(name, parsed.invoke, getattr(self._panel, method_name))
 
     async def _call(self, name: CommandName, invoke: Invocation, method: PanelCall) -> Outcome:
-        # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() settles it.
+        # Shielded: a request whose caller is cancelled closes the session (fail-closed); the bridge's shutdown ends it.
         self._running = asyncio.ensure_future(invoke(method))
         try:
             return _succeeded(await asyncio.shield(self._running))

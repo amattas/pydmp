@@ -57,6 +57,8 @@ class CommandSpec:
         check: Cross-field validator run on the rendered fields after each passed its own check; it
             raises ``DMPInvalidParameterError`` (``"<field>: <constraint>"``) for a combination the panel
             would accept but mis-apply.
+        length: Exact body length of a fixed-width command, checked on every render, so no field can shift
+            the fields after it or append text; ``None`` for a variable-width body.
     """
 
     name: str
@@ -69,6 +71,7 @@ class CommandSpec:
     expects: frozenset[type[Reply]] = frozenset()
     reply_codes: frozenset[str] = frozenset()
     check: Callable[[Mapping[str, str]], None] | None = None
+    length: int | None = None
 
     def build(self, **values: object) -> "Request":
         """Validate ``values`` and build the request.
@@ -116,7 +119,10 @@ class CommandSpec:
                 self.check(rendered)
         except DMPInvalidParameterError as exc:
             raise DMPInvalidParameterError(f"{self.name}.{exc}") from exc
-        return self.template.format_map(rendered)
+        body = self.template.format_map(rendered)
+        if self.length is not None and len(body) != self.length:
+            raise DMPInvalidParameterError(f"{self.name}: must render exactly {self.length} characters")
+        return body
 
 
 def _freeze(value: object) -> object:

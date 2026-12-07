@@ -146,6 +146,10 @@ class MqttBridge:
         self._changes.put_nowait((availability, error))
 
     def _on_event(self, event: ParsedEvent) -> None:
+        if not account_matches(event.account, self._config.panel.account):  # before the queue: no slot taken
+            self._foreign_events += 1
+            _LOG.debug("Serial 3 event of another account dropped (%d so far)", self._foreign_events)
+            return
         if self._events.full():
             self._events.get_nowait()
             self._dropped_events += 1
@@ -225,10 +229,6 @@ class MqttBridge:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
         while True:
             event = await self._events.get()
-            if not account_matches(event.account, self._config.panel.account):
-                self._foreign_events += 1
-                _LOG.debug("Serial 3 event of another account dropped (%d so far)", self._foreign_events)
-                continue
             await self._publisher.publish_event(encode_event(event))
             if not self._panel.apply_event(event):
                 continue

@@ -212,6 +212,38 @@ DEVICE_PROGRAMMING: Final = CommandSpec(
     reply_codes=_codes("ZF"),
 )
 """``?ZF<NN>``: devices from ``NN`` (01-96), at most 4 per page."""
+OUTPUT_GROUP_PROGRAMMING: Final = CommandSpec(
+    name="output_group_programming",
+    template="?ZG{start}",
+    fields=(Digits("start", 3, 1, 20),),
+    expects=_DATA,
+    reply_codes=_codes("ZG"),
+)
+"""``?ZG<NNN>``: output groups from ``NNN`` (001-020), up to a 150-byte page."""
+KEY_FOB_PROGRAMMING: Final = CommandSpec(
+    name="key_fob_programming",
+    template="?ZK{start}",
+    fields=(Digits("start", 3, 1, 999),),
+    expects=_DATA,
+    reply_codes=_codes("ZK"),
+)
+"""``?ZK<NNN>``: programmed key fobs from ``NNN``, at most 2 per page."""
+HOLIDAY_PROGRAMMING: Final = CommandSpec(
+    name="holiday_programming",
+    template="?ZH{half}",
+    fields=(Choice("half", frozenset({"1", "2"})),),
+    expects=_DATA,
+    reply_codes=_codes("ZH1", "ZH2"),
+)
+"""``?ZH1``/``?ZH2``: holiday slots 1-20 or 21-40 (``?ZH``, not the ``?Zh`` open item)."""
+OUTPUT_OPTIONS_PROGRAMMING: Final = CommandSpec(
+    name="output_options_programming",
+    template="?ZQ",
+    fields=(),
+    expects=_DATA,
+    reply_codes=_codes("ZQ"),
+)
+"""``?ZQ``: the output options record."""
 
 # Panel clock
 GET_CLOCK: Final = CommandSpec(
@@ -270,6 +302,10 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     AREA_PROGRAMMING,
     OUTPUT_PROGRAMMING,
     DEVICE_PROGRAMMING,
+    OUTPUT_GROUP_PROGRAMMING,
+    KEY_FOB_PROGRAMMING,
+    HOLIDAY_PROGRAMMING,
+    OUTPUT_OPTIONS_PROGRAMMING,
     GET_CLOCK,
     SET_CLOCK,
 )

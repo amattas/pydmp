@@ -48,6 +48,8 @@ type _Change = tuple[Availability, DMPError | None] | PanelSnapshot | None
 class MqttBridge:
     """Publish one panel's state and events to an MQTT broker until stopped."""
 
+    _refreshed_areas: frozenset[int] = frozenset()  # the areas of the last published refresh
+
     def __init__(
         self, config: MqttConfig, *, broker_factory: BrokerFactory = AiomqttClient, clock: Clock | None = None
     ) -> None:
@@ -98,7 +100,6 @@ class MqttBridge:
         self._running = False
         self._terminal: DMPError | None = None
         self._refreshing: asyncio.Task[PanelSnapshot] | None = None
-        self._refreshed_areas: frozenset[int] = frozenset()  # the areas of the last published refresh
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.

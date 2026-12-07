@@ -96,7 +96,8 @@ def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaView]) ->
 
     Args:
         panel: The alarm panel.
-        areas: The latest areas by number (``?WA`` rows, or after an event the live handles of the last refresh's areas).
+        areas: The latest areas by number (``?WA`` rows; after an event, the live handles of the last
+            refresh's areas).
 
     Returns:
         ``None`` when a covered area is missing or unread (nothing is published); ``triggered`` when a covered

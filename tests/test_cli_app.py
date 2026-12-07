@@ -5,6 +5,7 @@ import logging
 import os
 import runpy
 import sys
+from dataclasses import asdict, replace
 from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
@@ -17,11 +18,16 @@ import pydmp
 import pydmp.cli as cli
 from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, _config, exceptions
 from pydmp.cli import _render
+from pydmp.events.frame import message_from_body
+from pydmp.events.model import EventHistory
+from pydmp.events.parser import parse_s3_message
 from pydmp.exceptions import DMPError
+from pydmp.model.history import HistoryWindow
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
 from pydmp.model.state import OutputState, SystemItemState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
+from tests import history_rows
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 if TYPE_CHECKING:
@@ -59,6 +65,7 @@ _PANEL_COMMANDS = [
     ("keypad-message", ["1", "hi"]),
     ("get-clock", []),
     ("set-clock", ["--time", "2026-12-06T00:05:09"]),
+    ("event-history", ["--older", "60"]),
     ("program", ["zones"]),
     ("program", ["areas"]),
     ("program", ["outputs"]),
@@ -337,6 +344,10 @@ _IDENTITY = PanelIdentity(
 _SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
 _INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
 _CLOCK = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
+_HISTORY_EVENT = replace(
+    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)), is_replay=True
+)
+_HISTORY = EventHistory(window=HistoryWindow(older_minutes=60), count=2, events=(_HISTORY_EVENT,))
 
 
 class _StatusPanel(MinimalPanel):
@@ -388,6 +399,10 @@ class _StatusPanel(MinimalPanel):
     async def get_clock(self) -> PanelClock:
         return _CLOCK
 
+    async def get_event_history(self, window: HistoryWindow) -> EventHistory:
+        assert window == _HISTORY.window
+        return _HISTORY
+
 
 _OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
@@ -427,6 +442,15 @@ _AREAS_JSON = [
         pytest.param(["door-access", "1"], "Door 1 access granted", id="door-access-text"),
         pytest.param(["keypad-message", "1", "hi"], "Message sent to keypad 1", id="keypad-message-text"),
         pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
+        # Get time / event history: the panel's count and the events read, each a replay.
+        pytest.param(
+            ["event-history", "--older", "60"], ("1 of 2 events", "replay, 12 min ago"), id="event-history-text"
+        ),
+        pytest.param(
+            ["event-history", "--older", "60", "--json"],
+            {"ok": True, "count": 2, "events": [json.loads(json.dumps(asdict(_HISTORY_EVENT)))]},
+            id="event-history-json",
+        ),
     ],
 )
 def test_cli_command_success(

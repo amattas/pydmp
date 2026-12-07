@@ -155,6 +155,12 @@ async def test_ha_discovery_payloads(
 
 _ON: Mapping[str, object] = {"enabled": True}
 _THREE_AREAS = Scenario(areas=(*DEFAULT_AREAS, FakeArea(3, "GARAGE")))
+_ALARMED = Scenario(
+    areas=(
+        FakeArea(1, DEFAULT_AREAS[0].name, armed=True, alarm=True),
+        *_THREE_AREAS.areas[1:],
+    )
+)
 _HOUSE_SET = f"{BASE}/ha/alarm/house/set"
 _BARRIER = (
     f"{BASE}/command/sensor_reset",
@@ -381,7 +387,17 @@ async def _covered_area_gone(h: Harness) -> None:
     h.fake.scenario = dataclasses.replace(h.fake.scenario, areas=areas)
     await h.next_poll(1)
     await h.waiting(2)
+    await h.send_s3(s3_frame(s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 002"INTERIOR')))  # area 2 armed
+    await h.broker.wait_for(f"{BASE}/area/2", count=2)
     assert h.broker.payloads(state) == [b"disarmed"]  # unknown: nothing derived from area 3's last state
+
+
+async def _disarmed_after_alarm(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"triggered")
+    h.fake.scenario = _THREE_AREAS  # the panel clears the alarm flag on the disarm
+    await h.send_s3(s3_frame(s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')))
+    await h.broker.wait_for(state, b"disarmed")  # from a refresh the event queued, not the next poll
 
 
 async def _purge(h: Harness) -> None:
@@ -442,10 +458,16 @@ class LifecycleRow:
             LifecycleRow(_alarm_state, _ha(), _ON, listener=True, scenario=_THREE_AREAS),
             id="alarm-state-on-event",
         ),
-        # A covered area missing from the refresh makes the state unknown: nothing is published.
+        # A covered area missing from the refresh makes the state unknown: nothing is published, after the
+        # refresh or after an event.
         pytest.param(
-            LifecycleRow(_covered_area_gone, _ha(), _ON, scenario=_THREE_AREAS),
+            LifecycleRow(_covered_area_gone, _ha(), _ON, listener=True, scenario=_THREE_AREAS),
             id="alarm-state-area-gone",
+        ),
+        # An event carries no alarm flag: one arriving while a covered area is in alarm queues a refresh.
+        pytest.param(
+            LifecycleRow(_disarmed_after_alarm, _ha(), _ON, listener=True, scenario=_ALARMED),
+            id="alarm-state-disarmed-after-alarm",
         ),
     ],
 )

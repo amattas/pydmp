@@ -129,7 +129,7 @@ async def _start(supervisor: PanelSupervisor, fake: FakePanel, row: Row) -> None
 
 async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: ManualClock) -> None:
     row, fake = observer.row, observer.fake
-    if row.trigger in {"drop", "stop", "restart", "restart-in-resync", "stop-in-resync"}:
+    if row.trigger in {"drop", "stop", "restart", "restart-in-resync", "stop-in-resync", "stop-in-hung-resync"}:
         fake.drop()
     elif row.trigger == "expire":
         clock.now += row.idle
@@ -188,7 +188,7 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
     if row.fault == "slow-in-resync":
         monkeypatch.setattr(Transport, "send", _lingering_send(Transport.send))
     if row.fault == "hang-in-resync":
-        monkeypatch.setattr(supervisor_mod, "ATTEMPT_WAIT_SECONDS", 0.2, raising=False)
+        monkeypatch.setattr(supervisor_mod, "ATTEMPT_WAIT_SECONDS", 0.2)
     unhandled: list[dict[str, object]] = []
     asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))
     await _start(supervisor, fake_panel, row)

@@ -5,14 +5,16 @@ reports lost is reconnected on the supervisor's own task: at once after a ``+V``
 the first backoff delay (idle expiry; availability stays ``AVAILABLE``), else after each :class:`Backoff` delay.
 A loss of the new connection while the reconnect still runs (``resync``, a callback) starts the next round.
 ``-VC``/``-VU`` are terminal (``AUTH_FAILED``); every other error retries. :meth:`PanelSupervisor.stop` ends
-reconnecting, even from a callback or ``resync``; a reconnect's login and ``resync`` already running finish
-first, so a login the panel accepted is logged out with ``!V0`` instead of held until its idle expiry.
+reconnecting, even from a callback or ``resync``. A reconnect's login and ``resync`` already running are given
+up to :data:`ATTEMPT_WAIT_SECONDS` to finish first, so a login the panel accepted is logged out with ``!V0``
+instead of held until its idle expiry; one still running then (a ``resync`` that never returns) is cancelled,
+which closes its socket without ``!V0``. :meth:`PanelSupervisor.start` waits the same way.
 """
 
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Self, final
+from typing import Final, Self, final
 
 from ..exceptions import DMPConnectionError, DMPError, DMPSessionExpiredError
 from ..model.types import Unsubscribe
@@ -40,6 +42,13 @@ __all__ = [
 ]
 
 _LOGGER = logging.getLogger(__name__)
+
+ATTEMPT_WAIT_SECONDS: Final = 3 * 10.0
+"""How long ``stop()``/``start()`` wait for a running reconnect attempt before cancelling it.
+
+Three waits at the default 10 s connection and reply timeout of ``DMPPanel``: the connect, the ``!V2`` login and
+one ``resync`` request; a ``resync`` that takes longer is cancelled (its socket closed, no ``!V0``).
+"""
 
 
 @final
@@ -101,7 +110,8 @@ class PanelSupervisor:
     async def start(self) -> None:
         """Connect once and start the keep-alive; a failure is raised, never retried.
 
-        A reconnect still running is cancelled first (its login and ``resync``, if running, finish); a failed
+        A reconnect still running is cancelled first (its login and ``resync``, if running, get up to
+        :data:`ATTEMPT_WAIT_SECONDS` to finish, as for :meth:`stop`); a failed
         start, or a :meth:`stop` while connecting, leaves the panel disconnected.
 
         Raises:
@@ -129,8 +139,9 @@ class PanelSupervisor:
     async def stop(self) -> None:
         """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent; safe from a callback).
 
-        A reconnect that is logging in or resyncing finishes first: cancelling it would close the socket after
-        a login the panel accepted, with no ``!V0``, and the panel would hold that login until its idle expiry.
+        A reconnect that is logging in or resyncing is given up to :data:`ATTEMPT_WAIT_SECONDS` to finish
+        first: cancelling it would close the socket after a login the panel accepted, with no ``!V0``, and the
+        panel would hold that login until its idle expiry. One still running after that is cancelled.
         """
         self._stopping = True
         await self._cancel_reconnect()
@@ -168,8 +179,15 @@ class PanelSupervisor:
             task.cancel()
             await asyncio.wait([task])
         attempt = self._attempting
-        if attempt is not None and attempt is not asyncio.current_task():
-            await asyncio.gather(attempt, return_exceptions=True)  # its outcome is superseded by the cancel
+        if attempt is None or attempt is asyncio.current_task():
+            return
+        done, _ = await asyncio.wait([attempt], timeout=ATTEMPT_WAIT_SECONDS)
+        if not done:
+            _LOGGER.warning("Reconnect attempt still running after %.1f s; cancelling it", ATTEMPT_WAIT_SECONDS)
+            attempt.cancel()
+            await asyncio.wait([attempt], timeout=ATTEMPT_WAIT_SECONDS)
+        if attempt.done() and not attempt.cancelled():
+            attempt.exception()  # retrieved: its outcome is superseded by the cancel
 
     async def _connect(self) -> None:
         creds = self._credentials

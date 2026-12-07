@@ -482,8 +482,9 @@ Common rules:
   "unseen" continuation mode exists in the session but is not entered by these requests).
   **[F]**
 - After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`, `?ZK`). `?ZL`
-  has no fill, and `?Zi` and `?ZG` end in `----` (both from the finalizers' length arithmetic,
-  inferred). `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
+  has no fill, and `?Zi` ends in `----` (from the finalizer's length arithmetic, inferred).
+  `?ZG` reserves a 4-byte tail whose last byte the firmware may overwrite (see `?ZG<NNN>`).
+  `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
 - None of these handlers touches the `?WB` zone cursor (session `+0xbc`/`+0xbe`): they keep
   their position in the reply row-family state (`+0x3e`/`+0x40`/`+0x44`, `0x80033fbc`), which
   every request in normal mode resets. They can run between `?WB` pages. **[F]**
@@ -649,8 +650,12 @@ use of `?ZF01` applies only to another panel family.)
 
 **`?ZG<NNN>` output groups.** Lists groups from `NNN` (001–020) in number order, skipping a
 group whose eight outputs are all `000`; there is no fixed row count, the page is cut at a
-150-byte budget, then `----`. Loop `?ZG<last+1>` until a page has no row or last ≥ 20. Handler
-`0x80032098`. **[F]** Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
+150-byte budget, then a 4-byte tail. Loop `?ZG<last+1>` until a page has no row or last ≥ 20.
+Handler `0x80032098`. **[F]** The handler reserves the tail's 4 bytes at the start and never
+writes `-` there; it formats every examined group's eight outputs at the insertion point + 3
+before deciding to list the group, so when the last group examined is not listed (all `000`,
+or cut by the budget) the tail's 4th byte is that group's first output character: `---0`, not
+`----`. **[F]** The exact tail on a panel is **[bench]** (open item 7). Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
 
 | Off | Len | Field (L id) | Encoding | Levels |
 |---|---|---|---|---|
@@ -884,5 +889,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
    selector, and how does a `?Zi` walk terminate (page cut, fill length). `?ZG001`, `?ZK001`,
-   `?ZH1`, `?ZH2` and `?ZQ` against known programming, and the `?ZQ` mode byte's values.
+   `?ZH1`, `?ZH2` and `?ZQ` against known programming, the `?ZQ` mode byte's values, and the
+   `?ZG` page tail (`----`, or `---` and an output character).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

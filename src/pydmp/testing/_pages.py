@@ -242,7 +242,8 @@ _PROGRAMMING: Final = {
     "Za": ("Za", 2, 6, "--"),
     "Zi": ("Zi", 3, 3, "----"),
     "ZF": ("ZF", 2, 4, "--"),
-    "ZG": ("ZG", 3, 2, "----"),
+    # ?ZG: a 4-byte tail whose last byte is an unlisted group's first output character (here of 000).
+    "ZG": ("ZG", 3, 2, "---0"),
 }
 
 

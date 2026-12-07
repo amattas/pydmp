@@ -12,7 +12,15 @@ from pydmp.model.state import OutputState
 from pydmp.wire import registry
 from pydmp.wire.framing import encode_request
 
-_CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5}
+_CLOCK: dict[str, object] = {
+    "mm": 5,
+    "ss": 9,
+    "month": 12,
+    "day": 6,
+    "yy": 26,
+    "w": 1,
+    "zz": 5,
+}
 """Set time ``!D`` fields besides ``hh`` (``w`` is an input here: no weekday claim)."""
 
 
@@ -20,25 +28,69 @@ _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, 
     ("spec_name", "values", "expected"),
     [
         # Session commands
-        pytest.param("LOGIN", {"key": "TESTKEY"}, b"@    1!V2TESTKEY \r", id="login-pads-to-8 (Login !V2)"),
-        pytest.param("LOGIN", {"key": "ABCD1234"}, b"@    1!V2ABCD1234\r", id="login-exact-8 (Login !V2)"),
-        pytest.param("LOGIN", {"key": " " * 16}, b"@    1!V2        \r", id="login-blank-16-spaces (Login !V2)"),
+        pytest.param(
+            "LOGIN",
+            {"key": "TESTKEY"},
+            b"@    1!V2TESTKEY \r",
+            id="login-pads-to-8 (Login !V2)",
+        ),
+        pytest.param(
+            "LOGIN",
+            {"key": "ABCD1234"},
+            b"@    1!V2ABCD1234\r",
+            id="login-exact-8 (Login !V2)",
+        ),
+        pytest.param(
+            "LOGIN",
+            {"key": " " * 16},
+            b"@    1!V2        \r",
+            id="login-blank-16-spaces (Login !V2)",
+        ),
         pytest.param("LOGOUT", {}, b"@    1!V0\r", id="logout (Logout !V0)"),
         pytest.param("KEEP_ALIVE", {}, b"@    1!H\r", id="keep-alive (Keep-alive !H)"),
         # Status queries
         pytest.param("VERSION", {}, b"@    1? \r", id="version (Version ? )"),
         pytest.param("IDENTITY", {}, b"@    1?ZX1\r", id="identity (Identity ?ZX1)"),
-        pytest.param("SYSTEM_STATUS", {}, b"@    1?WS\r", id="system-status (System status ?WS)"),
-        pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
-        pytest.param("AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"),
-        pytest.param("AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"),
-        pytest.param("ZONE_SCAN_START", {"start": 1}, b"@    1?WB**Y001\r", id="zones-seed (Zones ?WB)"),
-        pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
-        pytest.param("OUTPUT_STATUS", {"output": 1}, b"@    1?WQ001\r", id="outputs-001 (Outputs ?WQ<sss>)"),
-        pytest.param("OUTPUT_STATUS", {"output": "D01"}, b"@    1?WQD01\r", id="outputs-door (Outputs ?WQ<sss>)"),
-        pytest.param("OUTPUT_STATUS", {"output": "D05"}, b"@    1?WQD05\r", id="outputs-door-05 (Outputs ?WQ<sss>)"),
         pytest.param(
-            "OUTPUT_STATUS", {"output": "005"}, b"@    1?WQ005\r", id="outputs-resend-last (Outputs ?WQ<sss>)"
+            "SYSTEM_STATUS", {}, b"@    1?WS\r", id="system-status (System status ?WS)"
+        ),
+        pytest.param("INVENTORY", {}, b"@    1?WX\r", id="inventory (Inventory ?WX)"),
+        pytest.param(
+            "AREA_STATUS", {"area": 1}, b"@    1?WA01\r", id="areas-01 (Areas ?WA<aa>)"
+        ),
+        pytest.param(
+            "AREA_STATUS", {"area": 32}, b"@    1?WA32\r", id="areas-32 (Areas ?WA<aa>)"
+        ),
+        pytest.param(
+            "ZONE_SCAN_START",
+            {"start": 1},
+            b"@    1?WB**Y001\r",
+            id="zones-seed (Zones ?WB)",
+        ),
+        pytest.param("ZONE_SCAN_NEXT", {}, b"@    1?WB\r", id="zones-next (Zones ?WB)"),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": 1},
+            b"@    1?WQ001\r",
+            id="outputs-001 (Outputs ?WQ<sss>)",
+        ),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": "D01"},
+            b"@    1?WQD01\r",
+            id="outputs-door (Outputs ?WQ<sss>)",
+        ),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": "D05"},
+            b"@    1?WQD05\r",
+            id="outputs-door-05 (Outputs ?WQ<sss>)",
+        ),
+        pytest.param(
+            "OUTPUT_STATUS",
+            {"output": "005"},
+            b"@    1?WQ005\r",
+            id="outputs-resend-last (Outputs ?WQ<sss>)",
         ),
         # Control commands
         pytest.param(
@@ -65,16 +117,45 @@ _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, 
             b"@    1!C32,NYN\r",
             id="arm-area-32-force (Arm !C)",
         ),
-        pytest.param("DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"),
-        pytest.param("DISARM", {"areas": [1, 2]}, b"@    1!O0102\r", id="disarm-two-areas (Disarm !O)"),
-        pytest.param("BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"),
-        pytest.param("RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"),
-        pytest.param("SET_OUTPUT", {"output": 1, "mode": "S"}, b"@    1!Q001S\r", id="output-steady (Outputs !Q)"),
-        pytest.param("SET_OUTPUT", {"output": "D01", "mode": "S"}, b"@    1!QD01S\r", id="output-door (Outputs !Q)"),
         pytest.param(
-            "SET_OUTPUT", {"output": "F20", "mode": "P"}, b"@    1!QF20P\r", id="output-favorite-20 (Outputs !Q)"
+            "DISARM", {"areas": [1]}, b"@    1!O01\r", id="disarm (Disarm !O)"
         ),
-        pytest.param("SET_OUTPUT", {"output": 450, "mode": "T"}, b"@    1!Q450T\r", id="output-wireless (Outputs !Q)"),
+        pytest.param(
+            "DISARM",
+            {"areas": [1, 2]},
+            b"@    1!O0102\r",
+            id="disarm-two-areas (Disarm !O)",
+        ),
+        pytest.param(
+            "BYPASS_ZONE", {"zone": 1}, b"@    1!X001\r", id="bypass (Zone bypass !X)"
+        ),
+        pytest.param(
+            "RESTORE_ZONE", {"zone": 1}, b"@    1!Y001\r", id="restore (Zone reset !Y)"
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": 1, "mode": "S"},
+            b"@    1!Q001S\r",
+            id="output-steady (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "D01", "mode": "S"},
+            b"@    1!QD01S\r",
+            id="output-door (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": "F20", "mode": "P"},
+            b"@    1!QF20P\r",
+            id="output-favorite-20 (Outputs !Q)",
+        ),
+        pytest.param(
+            "SET_OUTPUT",
+            {"output": 450, "mode": "T"},
+            b"@    1!Q450T\r",
+            id="output-wireless (Outputs !Q)",
+        ),
         pytest.param(
             "SET_OUTPUT",
             {"output": 1, "mode": OutputState.TEMPORAL},
@@ -88,11 +169,29 @@ _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, 
             id="output-momentary (Outputs !Q)",
         ),
         pytest.param(
-            "SET_OUTPUT", {"output": "F05", "mode": "P"}, b"@    1!QF05P\r", id="output-favorite-05 (Outputs !Q)"
+            "SET_OUTPUT",
+            {"output": "F05", "mode": "P"},
+            b"@    1!QF05P\r",
+            id="output-favorite-05 (Outputs !Q)",
         ),
-        pytest.param("SILENCE_ALARM", {}, b"@    1!Q000O\r", id="alarm-silence (Outputs !Q: !Q000O)"),
-        pytest.param("SENSOR_RESET", {"selector": "001"}, b"@    1!E001\r", id="sensor-reset (Sensor reset !E001)"),
-        pytest.param("DOOR_ACCESS", {"door": 96}, b"@    1!J96\r", id="door-access-96 (Door access !J<NN>)"),
+        pytest.param(
+            "SILENCE_ALARM",
+            {},
+            b"@    1!Q000O\r",
+            id="alarm-silence (Outputs !Q: !Q000O)",
+        ),
+        pytest.param(
+            "SENSOR_RESET",
+            {"selector": "001"},
+            b"@    1!E001\r",
+            id="sensor-reset (Sensor reset !E001)",
+        ),
+        pytest.param(
+            "DOOR_ACCESS",
+            {"door": 96},
+            b"@    1!J96\r",
+            id="door-access-96 (Door access !J<NN>)",
+        ),
         pytest.param(
             "KEYPAD_MESSAGE",
             {"keypad": 1, "length": 5, "text": "Hello"},
@@ -105,34 +204,126 @@ _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, 
             b"@    1!M0201^" + b" " * 15 + b"\r",
             id="keypad-clear (Keypad message: ^ + 15 spaces clears)",
         ),
-        pytest.param("GET_CLOCK", {}, b"@    1?EMS0000000001\r", id="get-time (Get time ?EM: pure clock read)"),
+        pytest.param(
+            "GET_CLOCK",
+            {},
+            b"@    1?EMS0000000001\r",
+            id="get-time (Get time ?EM: pure clock read)",
+        ),
+        # Event history ?EM<m><UUUUU><LLLLL> (older, then newer bound, minutes ago) and ?EI<NNNNN> from 00000.
+        pytest.param(
+            "EVENT_WINDOW",
+            {"buffer": "S", "older": 60, "newer": 0},
+            b"@    1?EMS0006000000\r",
+            id="event-window-standard-60 (Get time / event history ?EM)",
+        ),
+        pytest.param(
+            "EVENT_WINDOW",
+            {"buffer": "D", "older": 65535, "newer": 0},
+            b"@    1?EMD6553500000\r",
+            id="event-window-door-max (Get time / event history ?EM)",
+        ),
+        pytest.param(
+            "EVENT_ROWS",
+            {"index": 0},
+            b"@    1?EI00000\r",
+            id="event-rows-00000 (Event history ?EI)",
+        ),
         # Set time !D: hh is 12 at midnight, 01-11 AM, 92 at noon, 81-91 for 1-11 PM (field values in, bytes out).
         pytest.param(
-            "SET_CLOCK", {**_CLOCK, "hh": 0}, b"@    1!D120509120626105\r", id="set-time-midnight-12 (Set time !D)"
+            "SET_CLOCK",
+            {**_CLOCK, "hh": 0},
+            b"@    1!D120509120626105\r",
+            id="set-time-midnight-12 (Set time !D)",
         ),
-        pytest.param("SET_CLOCK", {**_CLOCK, "hh": 7}, b"@    1!D070509120626105\r", id="set-time-am-07 (Set time !D)"),
         pytest.param(
-            "SET_CLOCK", {**_CLOCK, "hh": 12}, b"@    1!D920509120626105\r", id="set-time-noon-92 (Set time !D)"
+            "SET_CLOCK",
+            {**_CLOCK, "hh": 7},
+            b"@    1!D070509120626105\r",
+            id="set-time-am-07 (Set time !D)",
         ),
         pytest.param(
-            "SET_CLOCK", {**_CLOCK, "hh": 23}, b"@    1!D910509120626105\r", id="set-time-pm-91 (Set time !D)"
+            "SET_CLOCK",
+            {**_CLOCK, "hh": 12},
+            b"@    1!D920509120626105\r",
+            id="set-time-noon-92 (Set time !D)",
+        ),
+        pytest.param(
+            "SET_CLOCK",
+            {**_CLOCK, "hh": 23},
+            b"@    1!D910509120626105\r",
+            id="set-time-pm-91 (Set time !D)",
         ),
         # User codes and profiles
-        pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
-        pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),
+        pytest.param(
+            "USER_CODES",
+            {"user": 9999},
+            b"@    1?P=9999\r",
+            id="user-codes-9999 (?P=<NNNN>)",
+        ),
+        pytest.param(
+            "USER_PROFILES",
+            {"profile": 100},
+            b"@    1?U100\r",
+            id="profiles-100 (?U<NNN>)",
+        ),
         # Programming pages ?Z… (the page letter is case-sensitive)
-        pytest.param("ZONE_PROGRAMMING", {"zone": 5}, b"@    1?ZL005\r", id="zone-programming-005 (?ZL<NNN>)"),
-        pytest.param("ZONE_PROGRAMMING_LIST", {"start": 1}, b"@    1?Zl001\r", id="zone-list-001 (?Zl<NNN>)"),
-        pytest.param("AREA_PROGRAMMING", {"start": 1}, b"@    1?Za01\r", id="area-programming-01 (?Za<NN>)"),
-        pytest.param("OUTPUT_PROGRAMMING", {"start": 1}, b"@    1?Zi001\r", id="output-programming-001 (?Zi<NNN>)"),
-        pytest.param("DEVICE_PROGRAMMING", {"start": 1}, b"@    1?ZF01\r", id="device-programming-01 (?ZF<NN>)"),
-        pytest.param("OUTPUT_GROUP_PROGRAMMING", {"start": 1}, b"@    1?ZG001\r", id="output-groups-001 (?ZG<NNN>)"),
-        pytest.param("KEY_FOB_PROGRAMMING", {"start": 1}, b"@    1?ZK001\r", id="key-fobs-001 (?ZK<NNN>)"),
-        pytest.param("HOLIDAY_PROGRAMMING", {"half": "1"}, b"@    1?ZH1\r", id="holidays-1 (?ZH1)"),
-        pytest.param("OUTPUT_OPTIONS_PROGRAMMING", {}, b"@    1?ZQ\r", id="output-options (?ZQ)"),
+        pytest.param(
+            "ZONE_PROGRAMMING",
+            {"zone": 5},
+            b"@    1?ZL005\r",
+            id="zone-programming-005 (?ZL<NNN>)",
+        ),
+        pytest.param(
+            "ZONE_PROGRAMMING_LIST",
+            {"start": 1},
+            b"@    1?Zl001\r",
+            id="zone-list-001 (?Zl<NNN>)",
+        ),
+        pytest.param(
+            "AREA_PROGRAMMING",
+            {"start": 1},
+            b"@    1?Za01\r",
+            id="area-programming-01 (?Za<NN>)",
+        ),
+        pytest.param(
+            "OUTPUT_PROGRAMMING",
+            {"start": 1},
+            b"@    1?Zi001\r",
+            id="output-programming-001 (?Zi<NNN>)",
+        ),
+        pytest.param(
+            "DEVICE_PROGRAMMING",
+            {"start": 1},
+            b"@    1?ZF01\r",
+            id="device-programming-01 (?ZF<NN>)",
+        ),
+        pytest.param(
+            "OUTPUT_GROUP_PROGRAMMING",
+            {"start": 1},
+            b"@    1?ZG001\r",
+            id="output-groups-001 (?ZG<NNN>)",
+        ),
+        pytest.param(
+            "KEY_FOB_PROGRAMMING",
+            {"start": 1},
+            b"@    1?ZK001\r",
+            id="key-fobs-001 (?ZK<NNN>)",
+        ),
+        pytest.param(
+            "HOLIDAY_PROGRAMMING",
+            {"half": "1"},
+            b"@    1?ZH1\r",
+            id="holidays-1 (?ZH1)",
+        ),
+        pytest.param(
+            "OUTPUT_OPTIONS_PROGRAMMING", {}, b"@    1?ZQ\r", id="output-options (?ZQ)"
+        ),
     ],
 )
-def test_command_payloads_and_lengths(spec_name: str, values: dict[str, object], expected: bytes) -> None:
+def test_command_payloads_and_lengths(
+    spec_name: str, values: dict[str, object], expected: bytes
+) -> None:
     request = getattr(registry, spec_name).build(**values)
     assert encode_request("1", request.body) == expected
     assert "body=" not in repr(request)

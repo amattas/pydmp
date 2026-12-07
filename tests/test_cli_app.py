@@ -234,6 +234,15 @@ def test_cli_help_sections() -> None:
             1,
             id="mqtt-config-invalid",
         ),
+        # A Serial 3 listener address that cannot be bound (not local here; or a port in use) is a config error.
+        pytest.param(
+            "panel:\n  host: 127.0.0.1\n  port: 1\n  account: '1'\n  remote_key: K\n"
+            "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n  listener:\n    host: 203.0.113.9\n",
+            "Error: Invalid config: cannot listen on 'mqtt.listener' 203.0.113.9:5001",
+            _MQTT,
+            1,
+            id="mqtt-listener-bind",
+        ),
         # ...and a refused key ends the bridge with the DMPAuthenticationError exit code.
         pytest.param(
             _MQTT_WRONG_KEY, "Error: login refused by panel (-VC): Invalid remote key.", _MQTT, 4, id="mqtt-auth-failed"

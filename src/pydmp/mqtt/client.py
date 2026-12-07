@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Final, Protocol, Self, final, override
 
 import aiomqtt
+from paho.mqtt.reasoncodes import ReasonCode
 
 _LOG = logging.getLogger(__name__)
 
@@ -18,6 +19,8 @@ INBOX: Final = 64
 """Inbound messages held until the bridge reads them; more are dropped (the reader runs after each message)."""
 MAX_INBOUND: Final = 4096
 """Longest inbound payload kept: the rest is cut at intake (still longer than any command payload accepted)."""
+_SUBACK_FAILURE: Final = 0x80
+"""The SUBACK return code that refuses a subscription (MQTT 3.1.1); MQTT 5 reason codes from it up refuse too."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,12 +203,16 @@ class AiomqttClient(BrokerClient):
         """Subscribe and wait for the broker's acknowledgement.
 
         Raises:
-            BrokerConnectionError: If not connected, the connection is lost or the subscribe times out.
+            BrokerConnectionError: If not connected, the connection is lost, the subscribe times out or the
+                broker refuses it (a SUBACK failure code, e.g. an ACL that denies the filter).
         """
+        where = f"{self._settings.host}:{self._settings.port}"
         try:
-            await self._connected().subscribe(topic_filter, qos=qos)
+            granted = await self._connected().subscribe(topic_filter, qos=qos)
         except aiomqtt.MqttError as exc:
-            raise BrokerConnectionError(f"subscribe on {self._settings.host}:{self._settings.port} failed") from exc
+            raise BrokerConnectionError(f"subscribe on {where} failed") from exc
+        if any(_refused(code) for code in granted):
+            raise BrokerConnectionError(f"subscribe on {where} refused by the broker")
 
     @override
     async def messages(self) -> AsyncIterator[InboundMessage]:
@@ -245,3 +252,8 @@ class AiomqttClient(BrokerClient):
         if self._client is None:
             raise BrokerConnectionError("not connected to the MQTT broker")
         return self._client
+
+
+def _refused(code: int | ReasonCode) -> bool:
+    """Whether one SUBACK code refuses its filter."""
+    return code.is_failure if isinstance(code, ReasonCode) else code >= _SUBACK_FAILURE

@@ -75,6 +75,7 @@ async def _shutdown_mid_resync(h: Harness) -> None:
 
 
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
+_ZQ_PERIMETER = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
     b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
@@ -83,10 +84,13 @@ _ZA_HALL_EVENT = (
 _FRONT_NORMAL = b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"normal"}'
 
 
-async def _zone_bypassed_by_event(h: Harness) -> None:
-    await h.send_s3(s3_frame(_ZX_FRONT))
-    await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal, then the event's bypassed
-    assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
+def _applied_at_once(body: bytes, topic: str) -> Drive:
+    async def drive(h: Harness) -> None:
+        await h.send_s3(s3_frame(body))
+        await h.broker.wait_for(f"{BASE}/{topic}", count=2)  # the poll's state, then the event's
+        assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
+
+    return drive
 
 
 async def _bypass_during_poll(h: Harness) -> None:
@@ -193,16 +197,27 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
     # ...and while the supervisor's resync after a reconnect waits for one.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
-    # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
+    # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll...
     pytest.param(
         Row(
             Scenario(),
             "zone/1",
             b'{"bypassed":true,"name":"FRONT DOOR","number":1,"state":"bypassed"}',
-            _zone_bypassed_by_event,
+            _applied_at_once(_ZX_FRONT, "zone/1"),
             listener=True,
         ),
         id="s3-zone-immediate",
+    ),
+    # ...and Zq (closing, CL) arms the area at once.
+    pytest.param(
+        Row(
+            Scenario(),
+            "area/1",
+            b'{"alarm":false,"late":false,"name":"PERIMETER","number":1,"schedule":false,"state":"armed"}',
+            _applied_at_once(_ZQ_PERIMETER, "area/1"),
+            listener=True,
+        ),
+        id="s3-area-immediate",
     ),
     # ...also while a poll is scanning: its older scan never overwrites the event's newer state.
     pytest.param(

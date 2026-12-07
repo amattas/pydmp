@@ -58,6 +58,14 @@ async def _panel_drop(h: Harness) -> None:
     assert _logins(h) == 2
 
 
+async def _panel_down_at_start(h: Harness) -> None:
+    h.fake.script("!V2", "-VB")  # busy: the first login is refused, which is retried
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    assert _logins(h) == 2
+
+
 async def _session_expired(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
     since = len(h.broker.publishes)
@@ -132,6 +140,17 @@ async def _auth_failed(h: Harness) -> None:
     assert _logins(h) == 1
 
 
+async def _auth_failed_on_reconnect(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, key="NEWKEY12")  # the key was changed at the panel
+    h.fake.drop()
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    with pytest.raises(DMPAuthenticationError):
+        await asyncio.wait_for(h.run, 2.0)
+    assert _logins(h) == 2
+
+
 @dataclass(frozen=True)
 class Row:
     """One outage: how the test drives it, the configured key and retain, and the retained availability after."""
@@ -147,6 +166,8 @@ class Row:
     [
         # Lost connection: offline, backoff, reconnect, resync, every state topic again, then online.
         pytest.param(Row(_panel_drop, b"online"), id="panel-drop"),
+        # A panel unreachable at start is retried with the same backoff.
+        pytest.param(Row(_panel_down_at_start, b"online"), id="panel-down-at-start"),
         # "Session": the panel's +V expires the session; the supervisor logs in at once and resyncs.
         pytest.param(Row(_session_expired, b"online"), id="session-expired"),
         # Backoff().delays() between attempts, fresh after each connect; the last will on every attempt.
@@ -159,6 +180,8 @@ class Row:
         pytest.param(Row(_stop_mid_connect, b"offline"), id="stop-mid-connect"),
         # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
         pytest.param(Row(_auth_failed, b"offline", key="WRONGKEY"), id="auth-failed-terminal"),
+        # ...also on a re-login after a working session.
+        pytest.param(Row(_auth_failed_on_reconnect, b"offline"), id="auth-failed-on-reconnect"),
     ],
 )
 async def test_resilience(bridge_harness: BridgeHarness, row: Row) -> None:

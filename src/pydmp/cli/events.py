@@ -6,9 +6,22 @@ from dataclasses import asdict
 from typing import Final
 
 import click
+from rich.text import Text
 
 from .. import DMPStatusServer, ParsedEvent
 from ._render import console
+
+
+def _inert(value: object) -> str:
+    """``value`` as text with every non-printable character escaped (frame fields come from the network)."""
+    return "".join(char if char.isprintable() else f"\\x{ord(char):02x}" for char in str(value))
+
+
+def _line(evt: ParsedEvent) -> Text:
+    """One event as plain text: no Rich markup is read from its fields and no control byte reaches the terminal."""
+    replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
+    fields = f" {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} {evt.system_text or ''}"
+    return Text.assemble((_inert(evt.category), "blue"), _inert(fields), replay)
 
 
 @click.command("listen")
@@ -23,11 +36,7 @@ def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
         if as_json:
             click.echo(json.dumps(asdict(evt)))
         else:
-            replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
-            console.print(
-                f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
-                f"{evt.system_text or ''}{replay}"
-            )
+            console.print(_line(evt), highlight=False)
 
     async def run() -> None:
         server = DMPStatusServer(host=host, port=port)

@@ -34,6 +34,6 @@ class CommandSender(Protocol):
     async def set_output(self, selector: int | str, mode: OutputState) -> None:
         """Set an output (``!Q``)."""
 
-    async def refresh(self) -> "PanelSnapshot":
-        """Read area, zone and output state from the panel."""
+    async def _read(self, *, full: bool) -> "PanelSnapshot":
+        """Read area and zone state from the panel, and output and system state when ``full`` is set."""
         ...

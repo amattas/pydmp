@@ -4,12 +4,16 @@ import asyncio
 import concurrent.futures
 import logging
 import threading
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from typing import final
 
-from ..exceptions import DMPConnectionError, DMPTimeoutError
+from ..exceptions import DMPConnectionError, DMPError, DMPTimeoutError
 
 _LOGGER = logging.getLogger(__name__)
+
+type Release = Callable[[], Coroutine[object, object, None]]
+
+_JOIN_MARGIN = 1.0  # seconds past the release bound: a cut release's cleanup (socket close) and the drain
 
 
 @final
@@ -27,8 +31,11 @@ class LoopThread:
             name: Thread name.
         """
         self._loop = asyncio.new_event_loop()
-        self._lock = threading.Lock()
+        # Reentrant: a GC pass inside submit() can run a dropped facade's finalizer, which closes this runner on
+        # the same thread.
+        self._lock = threading.RLock()
         self._closed = False
+        self._release: tuple[Release, float] | None = None
         running = threading.Event()
         self._thread = threading.Thread(target=self._main, args=(running,), name=name, daemon=True)
         self._thread.start()
@@ -38,6 +45,10 @@ class LoopThread:
     def closed(self) -> bool:
         """Whether :meth:`close` was called."""
         return self._closed
+
+    def on_loop_thread(self) -> bool:
+        """Whether the caller runs on the loop thread (a callback), where a blocking wait would deadlock."""
+        return threading.current_thread() is self._thread
 
     def submit[T](self, coro: Coroutine[object, object, T]) -> concurrent.futures.Future[T]:
         """Schedule ``coro`` on the loop without waiting for it.
@@ -49,13 +60,17 @@ class LoopThread:
             A future for its result.
 
         Raises:
-            DMPConnectionError: If the runner is closed.
+            DMPConnectionError: If the runner is closed, also by a close() re-entered during this call.
         """
         with self._lock:
             if self._closed:
                 coro.close()
                 raise DMPConnectionError("sync facade is closed")
-            return asyncio.run_coroutine_threadsafe(coro, self._loop)
+            try:
+                return asyncio.run_coroutine_threadsafe(coro, self._loop)
+            except RuntimeError:  # the loop was closed by a close() re-entered here (a GC finalizer)
+                coro.close()
+                raise DMPConnectionError("sync facade is closed") from None
 
     def run[T](self, coro: Coroutine[object, object, T], *, timeout: float | None = None) -> T:
         """Run ``coro`` on the loop and block until it finishes.
@@ -69,10 +84,11 @@ class LoopThread:
 
         Raises:
             RuntimeError: If called from the loop thread itself (a blocking wait there would deadlock).
-            DMPConnectionError: If the runner is closed.
+            DMPConnectionError: If the runner is closed, or another thread closes it during the call (the
+                coroutine is cancelled).
             DMPTimeoutError: If ``timeout`` expires (the coroutine is cancelled).
         """
-        if threading.current_thread() is self._thread:
+        if self.on_loop_thread():
             coro.close()
             raise RuntimeError("a blocking sync call from the facade's own thread would deadlock")
         future = self.submit(coro)
@@ -84,23 +100,33 @@ class LoopThread:
         if not done:
             future.cancel()
             raise DMPTimeoutError(f"sync call did not finish within {timeout} s")
-        return future.result()
+        try:
+            return future.result()
+        except concurrent.futures.CancelledError as exc:  # only close() cancels a task this call waits on
+            raise DMPConnectionError("sync facade was closed during the call") from exc
 
-    def close(self, *, timeout: float = 5.0) -> None:
-        """Cancel pending tasks, stop the loop and join the thread (idempotent).
+    def close(self, *, timeout: float = 5.0, release: Release | None = None) -> None:
+        """Refuse new calls, run ``release()``, cancel pending tasks, stop the loop and join the thread.
 
-        Called from the loop thread itself (a callback), it only stops the loop and does not wait.
+        Idempotent: only the first call's ``release`` runs. The release runs on the loop thread once the loop
+        stops, whichever thread closes, bounded by ``timeout``; a release that fails or times out is logged at
+        DEBUG (exception type only). Called from the loop thread itself (a callback or a finalizer), it does
+        not wait.
 
         Args:
-            timeout: Seconds to wait for the thread to finish.
+            timeout: Seconds the release may run; the thread gets one more second to finish the release's
+                cleanup after a cut, and the drain.
+            release: Builds the coroutine that releases the connection (it must not reference the facade).
         """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
+            if release is not None:
+                self._release = (release, timeout)
             self._loop.call_soon_threadsafe(self._loop.stop)
-        if threading.current_thread() is not self._thread:
-            self._thread.join(timeout)
+        if not self.on_loop_thread():
+            self._thread.join(timeout + _JOIN_MARGIN)
 
     def _main(self, running: threading.Event) -> None:
         loop = self._loop
@@ -109,9 +135,20 @@ class LoopThread:
         try:
             loop.run_forever()
         finally:
+            if self._release is not None:
+                loop.run_until_complete(_release_quietly(*self._release))
             loop.run_until_complete(_drain(loop))
             loop.close()
             _LOGGER.debug("Sync loop thread stopped")
+
+
+async def _release_quietly(release: Release, timeout: float) -> None:  # noqa: ASYNC109 - the close() bound
+    """Await ``release()`` within ``timeout``; its failure must not stop the loop from closing."""
+    try:
+        async with asyncio.timeout(timeout):
+            await release()
+    except (DMPError, TimeoutError) as exc:
+        _LOGGER.debug("Release on close failed: %s", type(exc).__name__)
 
 
 async def _drain(loop: asyncio.AbstractEventLoop) -> None:

@@ -1,4 +1,4 @@
-"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+"""``?WB``, ``?WA``, ``?WQ``, ``?P=`` and ``?U`` pagers of the fake panel (docs/protocol.md).
 
 Interpretations where the reference is approximate or unconfirmed:
 
@@ -11,6 +11,8 @@ Interpretations where the reference is approximate or unconfirmed:
   bound.
 - ``?WQ`` re-sent with the last selector restarts at that selector, so its first row repeats (open
   item 4 **[bench]**).
+- ``?U`` above 100 is a client violation; the fake truncates the selector to 8 bits and lists nothing for
+  101-255 (the panel's reply is not in the reference).
 - An unprogrammed zone's ``?ZL`` row writes area ``01`` and ``-`` in every other position after its
   type ``UN``; the reference states only the type.
 """
@@ -41,6 +43,19 @@ _NUMBERED_ROWS: Final = 2
 _LAST_PROFILE: Final = 100
 _AUDIT_ABOVE: Final = 171
 _DOORS_ABOVE: Final = 201
+_PROFILE_ZERO: Final = UserProfile(
+    number=0,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(0,) * 8,
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(1, 1, 1, 1),
+    name="",
+)
+"""Profile 000's all-zero record as the panel prints it: ``00`` schedules and a zero door byte as device 001."""
 
 
 def _zone_record(zone: FakeZone) -> str:
@@ -131,7 +146,7 @@ def _output_row(output: FakeOutput) -> str:
 def version_reply(scenario: Scenario) -> str:
     """Render ``? ``: version, a space suffix, model, ``MM/DD/YY`` build date, data version and a space.
 
-    The data version repeats the firmware level, as in the v213 sample ``* 213 X15012/17/21213 ``.
+    The data version is its own field (213 in the v213 sample ``* 213 X15012/17/21213 ``).
 
     Args:
         scenario: Panel state.
@@ -139,8 +154,8 @@ def version_reply(scenario: Scenario) -> str:
     Returns:
         The reply body.
     """
-    level = f"{scenario.firmware:03d}"
-    return page(" ", (), f"{level} {scenario.model}{scenario.build_date:%m/%d/%y}{level} ")
+    built = f"{scenario.build_date:%m/%d/%y}"
+    return page(" ", (), f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ")
 
 
 def identity_reply(scenario: Scenario) -> str:
@@ -164,14 +179,15 @@ def inventory_reply(scenario: Scenario) -> str:
     Returns:
         The reply body.
     """
-    areas, zones, users, first, second = scenario.inventory
+    users, first, second = scenario.inventory
+    areas, zones = len(scenario.areas), len(scenario.zones)
     return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")
 
 
 def user_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?P=<NNNN>``: up to 2 users from ``NNNN`` inclusive, obfuscated, + the ``----`` fill.
 
-    The panel's 150-byte page budget is modelled as its practical result: at most 2 rows.
+    At most 2 rows per page (docs/protocol.md "``?P=<NNNN>`` user codes": 0..2 rows).
 
     Args:
         scenario: Panel state.
@@ -192,8 +208,8 @@ def user_page(scenario: Scenario, args: str) -> str | None:
 def profile_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?U<NNN>``: up to 2 profiles from ``NNN`` (truncated to 8 bits) inclusive + the ``----`` fill.
 
-    A selector above 100 gets the empty page. Profile 000, which a real panel always lists as an all-zero row,
-    is listed only when the scenario has it.
+    A selector whose 8-bit truncation is above 100 gets the empty page. Profile 000 is always listed, as the
+    scenario's profile 0 or else the all-zero record (docs/protocol.md "``?U<NNN>`` profiles").
 
     Args:
         scenario: Panel state.
@@ -206,13 +222,18 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
     if start is None:
         return None
     start &= 0xFF
-    listed = (profile for profile in scenario.profiles if start <= profile.number and start <= _LAST_PROFILE)
+    numbers = {profile.number for profile in scenario.profiles}
+    every = (*scenario.profiles, *(() if 0 in numbers else (_PROFILE_ZERO,)))
+    listed = (profile for profile in every if start <= profile.number and start <= _LAST_PROFILE)
     profiles = sorted(listed, key=lambda profile: profile.number)
     return page("U", (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]), "----")
 
 
 def _mask(areas: tuple[int, ...]) -> str:
-    """Areas as 8 hex digits, least-significant nibble first, each nibble's bits reversed."""
+    """Areas as 8 hex digits, least-significant nibble first, each nibble's bits reversed.
+
+    Bit ``a-1`` is area ``a`` (the bit order is open item 5 **[bench]**).
+    """
     value = sum(1 << (area - 1) for area in areas)
     nibbles = ((value >> (4 * digit)) & 0xF for digit in range(8))
     return "".join(f"{int(f'{nibble:04b}'[::-1], 2):X}" for nibble in nibbles)

@@ -63,14 +63,7 @@ class Reporter:
         self.show_secrets = show_secrets
 
     def reveal[V: Redactable](self, value: V) -> V:
-        """Return ``value`` as this report may show it, in text and JSON alike.
-
-        Args:
-            value: A value carrying secrets.
-
-        Returns:
-            ``value`` itself with ``--show-secrets``, else its masked copy.
-        """
+        """Return ``value`` itself with ``--show-secrets``, else its masked copy (text and JSON alike)."""
         return value if self.show_secrets else value.redacted()
 
     def progress(self, text: str) -> None:

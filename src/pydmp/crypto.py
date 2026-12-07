@@ -19,7 +19,10 @@ _KEY_BYTES: Final = 8
 
 
 def _nibble(char: str) -> int:
-    """The firmware's lookup: the index in uppercase ``0123456789ABCDEF``, ``0xFF`` for any other byte."""
+    """The firmware's lookup: the index in uppercase ``0123456789ABCDEF``, ``0xFF`` for any other byte.
+
+    Short, lowercase and non-hex keys are unconfirmed: docs/protocol.md open item 5 **[bench]**.
+    """
     index = _HEX.find(char)
     return _NOT_HEX if index < 0 else index
 
@@ -34,8 +37,11 @@ def key_term(key8: str) -> int:
     Args:
         key8: The key exactly as ``!V2`` sends it (8 bytes, space-padded by ``Key8``).
 
+    Lowercase and non-hex bytes count as ``0xFF``; a blank key (8 spaces) gives 0 (short, lowercase and
+    non-hex keys: docs/protocol.md open item 5 **[bench]**).
+
     Returns:
-        The key term, 0-255; a blank key (8 spaces) gives 0.
+        The key term, 0-255.
 
     Raises:
         ValueError: If ``key8`` is not 8 characters.

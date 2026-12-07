@@ -10,7 +10,8 @@ announcements panels send on their own. The datagram format is in the
 
 `discover()` sends one `SEARCH dmp:security SDDP/1.0` with a random `Tran` id and collects the `SDDP/1.0 200 OK`
 replies for `timeout` seconds (default 3). It returns one `DiscoveredPanel` per MAC, sorted by MAC, or `[]`
-when nothing answers.
+when nothing answers. A MAC that answers from two addresses is left out, with a warning (see
+[Security](#security)).
 
 ```python
 import asyncio
@@ -37,7 +38,7 @@ panels = discover_sync(timeout=3.0)
 
 On a host with more than one network interface, pass `bind="<local IPv4 address>"` to send from, and listen
 on, the interface that faces the panels. `target=("<panel IP>", 1902)` sends the search to one panel instead
-of the group; whether a panel answers a unicast `SEARCH` is **[bench]** (not yet confirmed on a real panel).
+of the group (an IPv4 address: a host name raises `DMPDiscoveryError`); whether a panel answers a unicast `SEARCH` is **[bench]** (not yet confirmed on a real panel).
 
 The panel answers from the requester's port number, not from 1902, so pydmp does not filter replies on their
 source port. A reply that does not echo the search's `Tran` is dropped.
@@ -72,8 +73,10 @@ async def watch() -> None:
 
 `listener.panels` is a read-only mapping of the panels tracked now, keyed by MAC. The listener sets
 `SO_REUSEADDR` (and `SO_REUSEPORT` where the platform has it), so it can share port 1902 with a Control4
-controller or another listener on the same host. `SddpListener` has no synchronous counterpart; blocking
-code uses `discover_sync()`.
+controller or another listener on the same host. A listener can be entered again after it exits (to restart
+it on a network change, for example); each `async with` block starts with no panels and no pending change.
+Entering one that is already open raises `RuntimeError`. `SddpListener` has no synchronous counterpart;
+blocking code uses `discover_sync()`.
 
 ## Results
 
@@ -83,11 +86,12 @@ code uses `discover_sync()`.
 | `mac` | The MAC from `Host`, 12 lowercase hex digits |
 | `model` | The `Host` prefix, upper-cased, for example `XR150` |
 | `sddp_type` | The `Type` value as sent, for example `dmp:security:XR150` |
-| `max_age` | Seconds the announcement stays valid (1 to 1800) |
+| `max_age` | Seconds the announcement stays valid (1 to 1800; not part of equality or hashing) |
 | `last_seen` | When it was last seen, on the listener's monotonic clock (not part of equality or hashing) |
 
-`DiscoveredPanel` is frozen and hashable. `mac` is the same MAC the panel reports through `?ZX1`, so a
-discovery matches a configured panel by `DiscoveredPanel.mac == panel.identity.mac`.
+`DiscoveredPanel` is frozen and hashable; two discoveries are equal when `host`, `mac`, `model` and
+`sddp_type` are, the rule by which the listener reports `CHANGED`. `mac` is the same MAC the panel reports
+through `?ZX1`, so a discovery matches a configured panel by `DiscoveredPanel.mac == panel.identity.mac`.
 
 `DiscoveredPanel.model` comes from the SDDP `Host` prefix (for example `XR150`), and `PanelIdentity.model` is
 the `? ` token (for example `X150`); they are different strings for the same panel. Match panels by `mac` only.
@@ -98,12 +102,26 @@ lowercase.
 
 ## Security
 
-Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. pydmp takes
-`host` from the datagram's source and requires the echoed `Tran` on search replies, but that does not prove
-the sender is the panel. Connecting sends the remote key in clear text, so a host change for a configured
+Discovery results are unauthenticated: any host on the LAN can announce a known panel's MAC. The listener
+binds the group address, so it hears only datagrams sent to the group, not unicast from a routed host; on
+Windows, which cannot bind a multicast address, it binds port 1902 on every local address, so a routed host
+that can reach that port can announce a MAC too.
+
+`bind` chooses the interface that joins the group. On Linux it is also the only interface the listener hears
+the group on: pydmp turns `IP_MULTICAST_ALL` off, so a join made by another program on the host does not let
+announcements from another segment through (SSDP uses the same group address, and a program such as Home
+Assistant may join it on every interface). On macOS and the BSDs a socket bound to the group may still receive
+the group's datagrams from every interface the host has joined it on, so there `bind` does not filter which
+segment an announcement comes from; keep untrusted segments off the host or apart from the panels' network.
+On Windows the listener binds the wildcard, as above.
+
+pydmp takes `host` from the datagram's source and requires the echoed `Tran` on search replies, but that does
+not prove the sender is the panel. A search that hears one MAC from two addresses leaves it out of the result
+rather than pick either. Connecting sends the remote key in clear text, so a host change for a configured
 panel must be confirmed by the user before the key is sent to the new address.
 
-pydmp also drops a datagram whose `From` header names another address than the one it came from, and never
+pydmp also drops a datagram whose `From` header names another address than the one it came from or whose
+`Type` holds a control character (so `sddp_type` is safe to print, though it is still untrusted text), and never
 logs datagram contents (only the sender, the length and why a datagram was dropped).
 
 ## Limits
@@ -121,7 +139,14 @@ logs datagram contents (only the sender, the length and why a datagram was dropp
 
 `discover()`, `discover_sync()` and entering `SddpListener` raise `DMPDiscoveryError` (a `DMPError`) when the
 socket cannot be created, bound, joined to the group or sent on; the message names the step and the address.
-A malformed or foreign datagram never raises and never ends a search or a listener.
+They raise it too, before any socket is opened, for an argument they refuse: a `timeout` that is not a finite
+number (`discover()`, `discover_sync()`), or a `bind`, `group` or `target` address that is not a dotted-quad
+IPv4 address (a host name, `127.1` shorthand or trailing text, none of which is ever passed to the resolver).
+A malformed or foreign datagram never raises and never ends a search or a listener. A listener whose tracking
+fails (for example a custom clock that raises) logs the error and ends its iteration.
+
+`discover_sync()` also raises `DMPTimeoutError` (a `DMPConnectionError`) if the search has not finished 2 s
+after `timeout`, for example because the host stalled; catch `DMPError` to handle both.
 
 ## Command line
 

@@ -355,6 +355,8 @@ Usable only on a user-code (`!V30`) session. **[F]**
 ```
 - `hh`: `01`–`11` AM, `12` midnight, `92` noon, `81`–`91` = 1–11 PM.
 - `w`: 1–7, Sunday = 1. `zz`: hour-offset code 00–23 — echo the `zz` from `?EM` for no shift.
+- Any other `zz` shifts the written hour by f(`zz`) − f(panel's `zz`), f(x) = x > 11 ? x − 12 : x + 12, rolling
+  day, month, year and weekday with it; `!D` never stores `zz`. **[F]**
 - Year = 2000 + `YY` (in `!D` and in the `?EM` reply's `MMDDYY`). **[F]**
 - Always replies `+D`, even when a non-digit made it a no-op. No range checks. **[F+L]**
 
@@ -387,7 +389,7 @@ Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
 | 16 | 6 | User PIN, hex, obfuscated |
 | 22 | 12 | Profiles 1–4, 3 digits each, obfuscated; 255 = none |
 | 34 | 6 | Expiration date |
-| 40 | 4 | `----` (expire time on v182–190) |
+| 40 | 4 | `----`: the v213 emitter leaves it an untouched pad; the C4 driver reads it as an `HHMM` expire time on v182–190, unconfirmed **[bench]** (open item 5); not decoded |
 | 44 | 1 | Active user, Y/N (firmware > 171) |
 | 45 | 1 | Send code to locks, Y/N (> 181) |
 | 46 | 1 | Temporary user, Y/N (> 190) |
@@ -397,7 +399,7 @@ Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
 Older firmware levels drop fields from the end of the fixed part, so the name moves forward
 **[F]** (the v213 emitter's level gates):
 
-| Firmware level | Code | PIN | Profiles | Expiration | `----` | Flags at 44 | Start date | Name |
+| Firmware level | Code | PIN | Profiles | Expiration | `----` / expire time | Flags at 44 | Start date | Name |
 |---|---|---|---|---|---|---|---|---|
 | < 103 | 4/10 | 14/6 | 20/12 | 32/6 | 38/4 | none | none | 42 |
 | 103–171 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | none | none | 44 |
@@ -406,7 +408,9 @@ Older firmware levels drop fields from the end of the fixed part, so the name mo
 | ≥ 191 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | active, send to locks, temporary | 47/6 | 53 |
 
 Offset/width pairs; the user number is always 0/4. The expiration and start dates are 3 x
-`%02d` in the order the record stores them; their calendar format is not established.
+`%02d` in the order the record stores them; their calendar format is not established. Whether
+the 4 characters at 40 (38 below 103) carry an expire time on v182–190 is unconfirmed
+**[bench]** (open item 5); they are not decoded.
 
 Obfuscation **[F+L]**: 13 keystream bytes per row (6 code bytes, 3 PIN bytes, 4 profile
 bytes; 12 below firmware 103, with 5 code bytes), reseeded per row from the row's clear user
@@ -440,7 +444,7 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none, the stored value 0x60 (a zero door byte is device `001`) (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
@@ -450,7 +454,9 @@ nibble with its 4 bits reversed. So mask bit `b` is digit `b // 4`, value `0x8 >
 Reading bit `a-1` as area `a` (areas 1, 2, 5, 32 → `C8000001`) is not checked against known
 programming **[bench]** (open item 5).
 
-Profile 000 is always listed, as an all-zero row. **[F]**
+Profile 000 is always listed; its record is all zero, so it is sent as `000` + `00000000` x 2 +
+`000` + `00000000` + `00` x 8 + `000` + `000` (> 171) + `001001001001` (> 201, a zero door byte is
+device 1) + an empty name. **[F]**
 
 ### Writes (hazardous)
 - `!P=<rows>----` → `+P`. Rows mirror the read row with the same obfuscation. A decoded code
@@ -782,7 +788,7 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 3. `!C` instant flag with the Instant Arm option on and off; the `--` arm gate.
 4. `?WQ` restart-from-last-selector paging on a panel with more than 11 outputs.
 5. `?P=` seed with short, lowercase and non-hex keys; `?U` area-mask bit order against known
-   profile programming.
+   profile programming; whether `?P=` offset 40 carries an expire time on v182–190.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
    selector, and how does a `?Zi` walk terminate (page cut, fill length); the keypad-bus device

@@ -4,18 +4,18 @@ It needs no config file and no panel session (it does not connect), so it is not
 """
 
 import asyncio
+import ipaddress
+import math
 from typing import Final
 
 import click
 from rich.table import Table
+from rich.text import Text
 
 from .. import DMPError, discover
+from ..const.sddp import ALL_INTERFACES, SDDP_PORT
 from ._render import Reporter
 from ._runner import exit_code_for, failure_text
-
-_ALL_INTERFACES: Final = "0.0.0.0"  # noqa: S104 - a search must reach every interface by default  # nosec B104
-_SDDP_PORT: Final = 1902
-"""docs/protocol.md "Discovery (SDDP)": the port a unicast ``--target`` gets when it names none."""
 
 
 def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tuple[str, int] | None:
@@ -23,25 +23,46 @@ def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tu
     del ctx, param
     if value is None:
         return None
-    host, _, port = value.partition(":")
-    if not host or (port and not port.isdecimal()):
-        raise click.BadParameter("expected HOST or HOST:PORT")
-    return host, int(port or _SDDP_PORT)
+    host, colon, port = value.partition(":")
+    number = int(port) if port.isdecimal() else (0 if port or colon else SDDP_PORT)
+    try:
+        ipaddress.IPv4Address(host)
+    except ValueError:
+        number = 0
+    if not 0 < number < 65536:  # noqa: PLR2004 - the UDP port range
+        raise click.BadParameter("expected IPv4 HOST or HOST:PORT with PORT 1-65535")
+    return host, number
+
+
+def _timeout(ctx: click.Context, param: click.Parameter, value: float) -> float:
+    """Refuse ``nan`` and ``inf``, which click's ``float`` accepts (a NaN search would never end)."""
+    del ctx, param
+    if not math.isfinite(value):
+        raise click.BadParameter("expected a finite number of seconds")
+    return value
 
 
 @click.command("discover")
-@click.option("--timeout", "-t", default=3.0, show_default=True, type=float, help="Seconds to collect replies")
+@click.option(
+    "--timeout",
+    "-t",
+    default=3.0,
+    show_default=True,
+    type=float,
+    callback=_timeout,
+    help="Seconds to collect replies",
+)
 @click.option(
     "--bind",
     "-b",
-    default=_ALL_INTERFACES,
+    default=ALL_INTERFACES,
     show_default=True,
     help="Local address to send from (the multicast interface on a multi-homed host)",
 )
 @click.option(
     "--target",
     callback=_target,
-    help="Send the search unicast to HOST[:PORT] instead of the multicast group (unconfirmed on real panels)",
+    help="Send the search unicast to HOST[:PORT], an IPv4 address, not the multicast group (unconfirmed on panels)",
 )
 @click.option("--json", "-j", "as_json", is_flag=True, help="Output JSON instead of text")
 def discover_command(*, timeout: float, bind: str, target: tuple[str, int] | None, as_json: bool) -> None:
@@ -61,7 +82,8 @@ def discover_command(*, timeout: float, bind: str, target: tuple[str, int] | Non
     for header in ("Host", "MAC", "Model", "Type", "Max-Age"):
         table.add_column(header)
     for panel in panels:
-        table.add_row(panel.host, panel.mac, panel.model, panel.sddp_type, str(panel.max_age))
+        cells = (panel.host, panel.mac, panel.model, panel.sddp_type, str(panel.max_age))
+        table.add_row(*map(Text, cells))  # datagram text: never parsed as Rich markup
     out.table(table, "panels", [panel.to_dict() for panel in panels])
 
 

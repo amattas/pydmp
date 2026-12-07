@@ -241,7 +241,10 @@ files).
 Create the secret files with no secret on a command line or in shell history: `read -s` does not echo, and
 `mosquitto_passwd` without `-b` prompts for the password. On Linux, Compose mounts each file with its host
 owner and mode, so give each to the one container user that reads it (`10001`, the bridge's user in the
-`Dockerfile`; `1883`, Mosquitto's) and make it readable by that user only.
+`Dockerfile`; `1883`, Mosquitto's) and make it readable by that user only. Mosquitto checks the ACL file the
+same way as its password file: Mosquitto 2.0.23 warns at every start when either is readable by others or not
+owned by user and group `mosquitto` (`1883`), and later versions refuse to load it. After the `chown`, editing
+`mosquitto/acl` needs `sudo`.
 
 ```bash
 cd examples/mqtt
@@ -254,14 +257,14 @@ docker run --rm -it -v "$PWD/private:/p" \
   eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9 \
   mosquitto_passwd -c /p/mosquitto_passwd pydmp     # prompts: enter the same broker password
 sudo chown 10001 private/pydmp_remote_key private/mqtt_password
-sudo chown 1883 private/mosquitto_passwd
-sudo chmod 400 private/pydmp_remote_key private/mqtt_password private/mosquitto_passwd
+sudo chown 1883:1883 private/mosquitto_passwd mosquitto/acl
+sudo chmod 400 private/pydmp_remote_key private/mqtt_password private/mosquitto_passwd mosquitto/acl
 # edit config.yaml: panel.host and panel.account
 PANEL_FACING_IP=192.168.1.10 docker compose up -d     # this host's address on the panel's LAN
 ```
 
 Add a user for Home Assistant the same way (`mosquitto_passwd /p/mosquitto_passwd homeassistant`, without
-`-c`), then repeat the `chown 1883` and `chmod 400` of `private/mosquitto_passwd`. The broker listens on
+`-c`), then repeat the `chown 1883:1883` and `chmod 400` of `private/mosquitto_passwd`. The broker listens on
 `127.0.0.1` only; for Home Assistant on another host set `MQTT_BIND_IP` to this host's LAN address, and add TLS
 beyond a trusted LAN. The bridge reaches the broker over the Compose network without TLS, so it logs the
 password-without-TLS warning at start.

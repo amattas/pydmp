@@ -5,13 +5,11 @@ commands the reference lists under "Do not send" or "Not for general use" have n
 be built.
 """
 
-from collections.abc import Mapping
-from datetime import date
 from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
+from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text, calendar_date
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
@@ -26,22 +24,6 @@ _DATA: Final = frozenset({Data})
 
 def _codes(*codes: str) -> frozenset[str]:
     return frozenset(codes)
-
-
-def _calendar_date(rendered: Mapping[str, str]) -> None:
-    """Refuse a ``!D`` date that does not exist, or a ``w`` that is not its weekday (Sunday = 1).
-
-    The panel has no range checks and rolls day, month and weekday on (docs/protocol.md "Set time ``!D``").
-
-    Raises:
-        DMPInvalidParameterError: If the date does not exist or ``w`` is not its weekday.
-    """
-    try:
-        day = date(2000 + int(rendered["yy"]), int(rendered["month"]), int(rendered["day"]))
-    except ValueError:
-        raise DMPInvalidParameterError("day: must exist in the month") from None
-    if int(rendered["w"]) != day.isoweekday() % 7 + 1:
-        raise DMPInvalidParameterError("w: must be the weekday of the date (Sunday = 1)")
 
 
 # Session commands
@@ -346,7 +328,7 @@ SET_CLOCK: Final = CommandSpec(
     tier=Tier.HAZARDOUS,
     expects=_ACK,
     reply_codes=_codes("D"),
-    check=_calendar_date,
+    check=calendar_date,
 )
 """Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field, the date and its weekday are
 validated here."""

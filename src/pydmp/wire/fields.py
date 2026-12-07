@@ -6,8 +6,9 @@ leak through an error. A ``str`` or ``int`` subclass (an enum member included) i
 exact builtin, so its own ``__eq__``/``__format__`` can neither pass a check nor change the rendered text.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
+from datetime import date
 from typing import Final, Protocol, final
 
 from ..exceptions import DMPInvalidParameterError
@@ -317,3 +318,19 @@ class Hour12:
             raise _reject(self.name, f"must be 0-{_HOURS - 1}")
         twelve = value % _NOON or _NOON
         return f"{twelve + (_PM_FLAG if value >= _NOON else 0):02d}"
+
+
+def calendar_date(rendered: Mapping[str, str]) -> None:
+    """Refuse a ``!D`` date that does not exist, or a ``w`` that is not its weekday (Sunday = 1).
+
+    The panel has no range checks and rolls day, month and weekday on (docs/protocol.md "Set time ``!D``").
+
+    Raises:
+        DMPInvalidParameterError: If the date does not exist or ``w`` is not its weekday.
+    """
+    try:
+        day = date(2000 + int(rendered["yy"]), int(rendered["month"]), int(rendered["day"]))
+    except ValueError:
+        raise DMPInvalidParameterError("day: must exist in the month") from None
+    if int(rendered["w"]) != day.isoweekday() % 7 + 1:
+        raise DMPInvalidParameterError("w: must be the weekday of the date (Sunday = 1)")

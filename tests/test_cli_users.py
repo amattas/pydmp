@@ -8,6 +8,7 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
+import pydmp.cli.users as cli_users
 from pydmp.model.users import UserCode, UserProfile
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, make_user_code
 
@@ -143,13 +144,13 @@ def test_cli_prompts_for_secrets(
     """PYDMP-015: codes and PINs are never argv values; they are prompted securely."""
     _WRITTEN.clear()
     _EVENTS.clear()
-    prompt = click.prompt
+    secret = cli_users._secret
 
-    def recorded_prompt(*args: object, **kwargs: object) -> object:
+    def recorded_secret(label: str) -> str:
         _EVENTS.append("prompt")
-        return prompt(*args, **kwargs)  # type: ignore[arg-type]
+        return secret(label)
 
-    monkeypatch.setattr(click, "prompt", recorded_prompt)
+    monkeypatch.setattr(cli_users, "_secret", recorded_secret)
     cli_panel(_UsersPanel)
     r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv], input="".join(f"{answer}\n" for answer in answers))
     assert r.exit_code == 0, r.output

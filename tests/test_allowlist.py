@@ -249,7 +249,9 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         ),
         # ... nor around the encoders: a copy of an encoded row cannot swap its text (user 10000 hangs "Writes").
         pytest.param(
-            lambda: dataclasses.replace(_encode_user()(), text="10000" + "Z" * 40 + "\x1e"),
+            lambda: dataclasses.replace(  # type: ignore[call-arg]  # the forgery under test
+                encode_user_row(_WRITE_USER, level=_V213, account=1, key_term=0), text="10000" + "Z" * 40 + "\x1e"
+            ),
             ValueError,
             None,
             id="row-replace-text",

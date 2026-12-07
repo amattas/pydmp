@@ -38,6 +38,10 @@ _WB_RECORDS: Final = 11
 _WA_ROWS: Final = 10
 _WQ_ROWS: Final = 11
 _NUMBERED_ROWS: Final = 2
+_FOB_ROWS: Final = 2
+_HOLIDAY_SLOTS: Final = 20
+_HOLIDAY_HALVES: Final = {"1": 0, "2": 20}
+_EMPTY_HOLIDAY: Final = "A0000"
 _LAST_PROFILE: Final = 100
 _AUDIT_ABOVE: Final = 171
 _DOORS_ABOVE: Final = 201
@@ -238,6 +242,7 @@ _PROGRAMMING: Final = {
     "Za": ("Za", 2, 6, "--"),
     "Zi": ("Zi", 3, 3, "----"),
     "ZF": ("ZF", 2, 4, "--"),
+    "ZG": ("ZG", 3, 2, "----"),
 }
 
 
@@ -261,7 +266,7 @@ def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
 
     Args:
         scenario: Panel state.
-        root: The page root, ``ZL``, ``Zl``, ``Za``, ``Zi`` or ``ZF``.
+        root: The page root, ``ZL``, ``Zl``, ``Za``, ``Zi``, ``ZF`` or ``ZG``.
         args: The arguments after the root.
 
     Returns:
@@ -279,3 +284,30 @@ def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
     if root == "Zi":
         return page(root, listed[numbers.index(start) :][:rows] if start in numbers else [], fill)
     return page(root, [row for row, number in zip(listed, numbers, strict=True) if (number or 0) >= start][:rows], fill)
+
+
+def record_page(scenario: Scenario, root: str, args: str) -> str | None:
+    """Render a page whose records carry no ``0x1E``: ``?ZK`` key fobs, a ``?ZH`` holiday half or ``?ZQ``.
+
+    ``?ZK<NNN>`` serves up to 2 fixed-width records numbered from ``NNN`` on, then ``---``. ``?ZH1`` serves
+    holiday cells 1-20 and ``?ZH2`` cells 21-40 (an unlisted cell reads ``A0000``), no fill. ``?ZQ`` serves the
+    scenario's one record, no fill.
+
+    Args:
+        scenario: Panel state.
+        root: The page root, ``ZK``, ``ZH`` or ``ZQ``.
+        args: The arguments after the root.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is malformed or there is no ``?ZQ`` record.
+    """
+    listed = scenario.programming.get(root, ())
+    if root == "ZK":
+        start = fixed_digits(args, 3)
+        fobs = [row for row in listed if start is not None and (fixed_digits(row[:3], 3) or 0) >= start]
+        return None if start is None else "*ZK" + "".join(fobs[:_FOB_ROWS]) + "---"
+    if root == "ZH":
+        first = _HOLIDAY_HALVES.get(args)
+        cells = (*listed, *(_EMPTY_HOLIDAY,) * (2 * _HOLIDAY_SLOTS))
+        return None if first is None else f"*ZH{args}" + "".join(cells[first : first + _HOLIDAY_SLOTS])
+    return "*ZQ" + listed[0] if listed and not args else None

@@ -146,6 +146,8 @@ DOCUMENTED_ALL: Final = frozenset(
         # 2.2 (additive, release notes): programming page records and their enums.
         *("AreaProgramming", "DeviceProgramming", "OutputProgramming", "ZoneProgramming", "ProgrammingScan"),
         *("BadZones", "DualAuthority", "ZoneType"),
+        # 2.3 (additive, release notes): output group, key fob, holiday and output options records.
+        *("OutputGroup", "KeyFob", "KeyFobButton", "FobButton", "Holiday", "OutputOptions", "OutputAssignments"),
     }
 )
 

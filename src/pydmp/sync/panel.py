@@ -86,6 +86,10 @@ class DMPPanelSync:
     get_area_programming = _sync(DMPPanel.get_area_programming)
     get_output_programming = _sync(DMPPanel.get_output_programming)
     get_device_programming = _sync(DMPPanel.get_device_programming)
+    get_output_groups = _sync(DMPPanel.get_output_groups)
+    get_key_fobs = _sync(DMPPanel.get_key_fobs)
+    get_holidays = _sync(DMPPanel.get_holidays)
+    get_output_options = _sync(DMPPanel.get_output_options)
 
     @deprecated("DMPPanelSync.refresh()")
     def update_status(self) -> None:

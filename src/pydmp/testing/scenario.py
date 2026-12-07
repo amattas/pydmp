@@ -305,8 +305,9 @@ class Scenario:
         device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
             others ``-JA`` (Door access ``!J<NN>``).
         programming: Raw programming-page rows (without ``0x1E``) in panel order, by page: ``"ZL"`` zones
-            (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices. Served as given, so a row may
-            be malformed on purpose; only its leading number is read.
+            (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices, ``"ZG"`` output groups,
+            ``"ZK"`` key fobs, ``"ZH"`` holiday cells (slots 1-40 in order), ``"ZQ"`` the one output-options
+            record. Served as given, so a row may be malformed on purpose; only its leading number is read.
 
     Raises:
         ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.

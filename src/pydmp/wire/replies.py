@@ -18,7 +18,27 @@ from .framing import strip_account
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_ROOTS: Final = ("WB", "WA", "WQ", "WS", "WX", "ZX1", "P=", "U", "ZL", "Zl", "Za", "Zi", "ZF", " ")
+DATA_ROOTS: Final = (
+    "WB",
+    "WA",
+    "WQ",
+    "WS",
+    "WX",
+    "ZX1",
+    "P=",
+    "U",
+    "ZL",
+    "Zl",
+    "Za",
+    "Zi",
+    "ZF",
+    "ZG",
+    "ZK",
+    "ZH1",
+    "ZH2",
+    "ZQ",
+    " ",
+)
 """Roots of the ``*`` data replies pydmp decodes (the version reply's root is a space)."""
 _EM_HEADER: Final = "+EM"
 """The ``?EM`` reply, built inline as a ``+`` token with a data payload ("Status tokens"); decoded as ``Data("EM")``."""

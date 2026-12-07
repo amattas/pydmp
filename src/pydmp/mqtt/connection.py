@@ -19,6 +19,9 @@ _LOG = logging.getLogger(__name__)
 def broker_settings(config: MqttConfig, topics: Topics) -> BrokerSettings:
     """Build the broker connection's settings; the last will publishes ``offline`` on ``<base>/availability``.
 
+    The will is retained exactly when ``mqtt.retain`` retains availability: a retained will that a later,
+    unretained ``online`` cannot replace would show the bridge offline to every new subscriber.
+
     Args:
         config: The bridge configuration.
         topics: The bridge's topics.
@@ -34,7 +37,7 @@ def broker_settings(config: MqttConfig, topics: Topics) -> BrokerSettings:
         username=broker.username,
         password=broker.password,
         tls=None if config.tls is None else config.tls.context,
-        will=Will(topics.availability, OFFLINE, config.qos, retain=True),
+        will=Will(topics.availability, OFFLINE, config.qos, retain=config.retain),
     )
 
 

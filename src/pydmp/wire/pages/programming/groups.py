@@ -19,6 +19,8 @@ _LAST: Final = 20
 _RECORD_END: Final = "\x1e"
 _TAIL: Final = "---"
 """The tail's first 3 bytes; its 4th is ``-`` or an output selector's first character."""
+_TAIL_LAST: Final = frozenset("-0123456789DGF")
+"""The tail's 4th byte: ``-``, or a digit, ``D``, ``G`` or ``F`` (formatter ``0x800364e4``)."""
 _SLOTS: Final = tuple(f"out_num{slot}" for slot in range(1, 9))
 _TEMPLATE: Final = "aaacccdddeeefffggghhhiiijjj"
 """Remote Link's ``aaacccdddeeefffggghhhiiijjjb`` without ``b`` (``NAME``, the ``0x1E``-terminated tail)."""
@@ -72,7 +74,7 @@ def decode_output_group_page(data: Data, *, level: FirmwareLevel) -> NumberedPag
         DMPInvalidResponseError: If the reply is not a ``*ZG`` page ending in its 4-byte tail.
     """
     rows, end, tail = data.payload.rpartition(_RECORD_END)
-    if len(tail) != len(_TAIL) + 1 or not tail.startswith(_TAIL):
+    if len(tail) != len(_TAIL) + 1 or not tail.startswith(_TAIL) or tail[-1] not in _TAIL_LAST:
         raise DMPInvalidResponseError("*ZG page without its 4-byte tail")
     page = replace(data, payload=rows + end)
     return decode_page(page, "ZG", level=level, layouts=OUTPUT_GROUP_LAYOUTS, build=_group)

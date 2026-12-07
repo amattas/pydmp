@@ -1,0 +1,129 @@
+"""Retained state topics of the MQTT bridge over ``FakePanel`` and ``FakeBroker``.
+
+Each row runs the bridge until the panel is ``online``, drives it, then checks one retained topic's exact bytes.
+"""
+
+import dataclasses
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+import pytest
+
+from pydmp.mqtt.client import Will
+from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
+from tests.mqtt.conftest import BASE, BridgeHarness, Harness
+from tests.mqtt.fake_broker import Published
+
+type Drive = Callable[[Harness], Awaitable[None]]
+
+
+async def _idle(h: Harness) -> None:
+    del h
+
+
+async def _state_before_online(h: Harness) -> None:
+    assert h.broker.settings[0].will == Will(f"{BASE}/availability", b"offline", 1, retain=True)
+    topics = [message.topic for message in h.broker.publishes]
+    online = h.broker.publishes.index(Published(f"{BASE}/availability", b"online", 1, retain=True))
+    assert {f"{BASE}/identity", f"{BASE}/system", f"{BASE}/area/1", f"{BASE}/zone/3", f"{BASE}/output/D01"} <= set(
+        topics[:online]
+    )
+
+
+async def _unchanged_poll_then_change(h: Harness) -> None:
+    await h.next_poll(1)  # a second refresh with nothing changed
+    await h.waiting(2)  # its interval started: that refresh has published everything it was going to
+    before = len(h.broker.publishes)
+    zones = (FakeZone(1, "FRONT DOOR", status="O"), *h.fake.scenario.zones[1:])
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=zones)
+    await h.next_poll(2)
+    await h.broker.wait_for(f"{BASE}/zone/1", b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"open"}')
+    assert [message.topic for message in h.broker.publishes[before:]] == [f"{BASE}/zone/1"]
+
+
+async def _shutdown(h: Harness) -> None:
+    await h.bridge.stop()
+    assert h.broker.publishes[-1].topic == f"{BASE}/availability"
+    assert h.fake.requests[-1] == b"@    1!V0\r"
+
+
+@dataclass(frozen=True)
+class Row:
+    """One state row: the panel, what the test does once online, and the topic it checks."""
+
+    scenario: Scenario
+    topic: str
+    payload: bytes
+    drive: Drive = _idle
+
+
+_ROWS = [
+    # "Version `? `", "Identity `?ZX1`": PanelIdentity.to_dict(), cached at connect.
+    pytest.param(
+        Row(
+            Scenario(),
+            "identity",
+            b'{"build_date":"2021-12-17","firmware_level":213,"mac":"000b9402c5a9","model":"X150","serial":"00035FE1"}',
+        ),
+        id="identity",
+    ),
+    # Retained availability is also the last will; every state topic is published before "online".
+    pytest.param(Row(Scenario(), "availability", b"online", _state_before_online), id="availability-online"),
+    # "System status `?WS`": positions 3 5 6 8 9 11 13; `-` is an unused item, `R` reads normal.
+    pytest.param(
+        Row(
+            Scenario(system="-----TN-RN----"),
+            "system",
+            b'{"ac_power":"trouble","battery":"normal","printer":"normal","tamper":"normal",'
+            b'"telephone_line_1":null,"telephone_line_2":null,"wireless":null}',
+        ),
+        id="system",
+    ),
+    # "Areas `?WA<aa>`": status Y/B armed, flags f2 alarm, f3 schedule, f4 late.
+    pytest.param(
+        Row(
+            Scenario(areas=(FakeArea(1, "PERIMETER", armed=True, burglary=True, alarm=True, late=True),), zones=()),
+            "area/1",
+            b'{"alarm":true,"late":true,"name":"PERIMETER","number":1,"schedule":false,"state":"armed"}',
+        ),
+        id="area-flags",
+    ),
+    # "Zones `?WB`": X (bypassed) wins over every other status; bypassed is read from it, never queried.
+    pytest.param(
+        Row(
+            Scenario(zones=(FakeZone(2, "BACK DOOR", status="X"),)),
+            "zone/2",
+            b'{"bypassed":true,"name":"BACK DOOR","number":2,"state":"bypassed"}',
+        ),
+        id="zone-status-bypass",
+    ),
+    # "Outputs `?WQ<sss>`": letters O P S T W a t.
+    pytest.param(
+        Row(
+            Scenario(outputs=(FakeOutput("001", "SIREN", "S"), FakeOutput("D01", "STRIKE", "a"))),
+            "output/D01",
+            b'{"name":"STRIKE","selector":"D01","state":"panic_alarm"}',
+        ),
+        id="output",
+    ),
+    # A poll whose refresh read nothing new publishes nothing; the next one publishes only the change.
+    pytest.param(
+        Row(
+            Scenario(),
+            "zone/1",
+            b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"open"}',
+            _unchanged_poll_then_change,
+        ),
+        id="poll-unchanged-silent",
+    ),
+    # stop() publishes offline itself (a clean disconnect fires no last will), then logs out (!V0).
+    pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
+]
+
+
+@pytest.mark.parametrize("row", _ROWS)
+async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
+    async with bridge_harness(row.scenario) as h:
+        await h.broker.wait_for(f"{BASE}/availability", b"online")
+        await row.drive(h)
+        assert h.broker.retained[f"{BASE}/{row.topic}"] == row.payload

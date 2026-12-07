@@ -6,7 +6,7 @@ leak through an error.
 """
 
 from collections.abc import Sequence
-from dataclasses import KW_ONLY, dataclass, field
+from dataclasses import KW_ONLY, InitVar, dataclass, field
 from typing import Final, Literal, Protocol, final
 
 from ..exceptions import DMPInvalidParameterError
@@ -312,16 +312,17 @@ class EncodedRow:
 
     kind: RowKind
     text: str = field(repr=False)
-    _token: object = field(repr=False, compare=False)
+    # Init-only and never stored: dataclasses.replace() cannot carry it over, so a copy cannot swap the text.
+    _token: InitVar[object]
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, _token: object) -> None:
         """Check the encoder token and the row's bytes.
 
         Raises:
-            TypeError: If the row was not made by an encoder (or a copy of one).
+            TypeError: If the row was not made by an encoder.
             DMPInvalidParameterError: If the text is not printable ASCII ending in one ``0x1E``.
         """
-        if self._token is not _ROW_TOKEN:
+        if _token is not _ROW_TOKEN:
             raise TypeError("an EncodedRow is made only by pydmp.wire.encoders")
         if not _row_text(self.text):
             raise _reject(f"{self.kind} row", "must be printable ASCII ending in one 0x1E")

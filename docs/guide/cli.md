@@ -107,7 +107,8 @@ pydmp --allow-hazardous write-profile <N> [--name TEXT] [--arm-areas 1,2] [--acc
 pydmp --allow-hazardous forgive-user <N> [--json|-j]
 ```
 These verbs are hazardous ([Safety](safety.md#user-and-profile-writes)): without the global `--allow-hazardous`
-flag they exit with code 18 and read or send nothing. `write-user` changes an existing user: it asks for the new
+flag they exit with code 18 after logging in (the connection's own login, identity and logout frames), before
+any user, profile or forgive request is sent. `write-user` changes an existing user: it asks for the new
 code at a hidden prompt, twice, and with `--pin` for the new PIN the same way, before contacting the panel; no
 option takes a code or PIN, so neither reaches the process list or shell history. Every field not given is
 kept, except a stored PIN that is not 4-6 digits: `write_user()` cannot write it back, so such a user needs

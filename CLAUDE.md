@@ -125,8 +125,8 @@ lockdown, `!E010`, `!E011`, `!E015`–`!E023`, `!E008`; any `!E` selector not on
 truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`); `!J00`; `!RU`, `!RZ…`, `!RL…`,
 `!G0`–`!G3`, `!T0`; `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`. Hazardous tier only: `!D` with every
 field validated client-side; `!P=` and `!U` only through `WRITE_USER`/`WRITE_PROFILE` with an
-encoder-made row (user 0001–9999, profile 000–100); `!E009<p><uuuu>` forgive user only through
-`FORGIVE_USER` (user never `0000`).
+encoder-made row (user 0001–9999, profile 001–100; `!U000` is open item 9 **[bench]**);
+`!E009<p><uuuu>` forgive user only through `FORGIVE_USER` (user never `0000`).
 
 **Never log**: the remote key, user codes and PINs, `?ZZ`, `?ZI1`/`?ZI2`/`?Zn`/`?Zn2` payloads.
 

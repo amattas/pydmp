@@ -831,6 +831,10 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_holidays": (),
     "get_output_options": (),
     "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
+    "write_user": (replace(TEST_USER, pin=""),),
+    "delete_user": (1,),
+    "write_profile": (DEFAULT_PROFILES[0],),
+    "forgive_user": (1,),
 }
 _LOCAL_METHODS = frozenset(
     {

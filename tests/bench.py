@@ -32,12 +32,18 @@ class PanelTarget:
     fake: FakePanel | None = None
 
 
-def select_bench_target(*, bench: bool, marked: bool, environ: Mapping[str, str]) -> PanelTarget | None:
+def select_bench_target(
+    *, bench: bool, marked: bool, environ: Mapping[str, str], hazardous: bool = False
+) -> PanelTarget | None:
     """Return the real bench target, or ``None`` when the test must use the fake.
+
+    A ``hazardous`` test (``@pytest.mark.bench(hazardous=True)``: it writes to the panel) also needs
+    ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``; without it the test is skipped before any panel is built.
 
     Raises:
         pytest.fail.Exception: ``--bench`` and the requesting test is not marked ``bench``.
         pytest.UsageError: ``--bench`` without the full ``PYDMP_BENCH_*`` environment.
+        pytest.skip.Exception: ``--bench``, a hazardous test and ``PYDMP_BENCH_ALLOW_HAZARDOUS`` not ``1``.
     """
     if not bench:
         return None
@@ -46,6 +52,8 @@ def select_bench_target(*, bench: bool, marked: bool, environ: Mapping[str, str]
     missing = [name for name in BENCH_ENV if not environ.get(name)]
     if missing:
         raise pytest.UsageError(f"--bench needs {', '.join(missing)} (run under op run)")
+    if hazardous and environ.get("PYDMP_BENCH_ALLOW_HAZARDOUS") != "1":
+        pytest.skip("hazardous bench test: set PYDMP_BENCH_ALLOW_HAZARDOUS=1 to write to the bench panel")
     return PanelTarget(
         environ["PYDMP_BENCH_HOST"],
         int(environ.get("PYDMP_BENCH_PORT", "2011")),

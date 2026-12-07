@@ -1,21 +1,30 @@
-"""Opt-in hazardous panel commands (docs/guide/safety.md): set time ``!D``."""
+"""Opt-in hazardous panel commands (docs/guide/safety.md): set time ``!D``, user and profile writes, forgive user."""
 
 import logging
+from dataclasses import replace
 from datetime import datetime
 from typing import Final
 
-from ..exceptions import DMPInvalidParameterError
-from ..safety import hazardous
+from ..exceptions import DMPConnectionError, DMPInvalidParameterError
+from ..model.snapshot import FirmwareLevel
+from ..model.users import UserCode, UserProfile
+from ..safety import hazardous, sensitive
 from ..wire import registry
+from ..wire.encoders.users import encode_profile_row, encode_user_row, validate_user_write
+from ..wire.fields import EncodedRow
+from ..wire.pages.users import decode_user_page
 from .actions import read_clock
-from .core import _PanelCore
+from .users import UsersMixin
 
 _LOGGER = logging.getLogger(__name__)
 _YEARS: Final = range(2000, 2100)  # !D sends YY; the panel reads it as 2000 + YY
 
 
-class HazardousMixin(_PanelCore):
-    """``set_clock()`` (hazardous tier: needs ``allow_hazardous=True``)."""
+class HazardousMixin(UsersMixin):
+    """``set_clock()``, ``write_user()``, ``delete_user()``, ``write_profile()`` and ``forgive_user()``.
+
+    Every member is in the hazardous tier: it needs ``allow_hazardous=True``.
+    """
 
     @hazardous(registry.SET_CLOCK)
     async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
@@ -58,4 +67,128 @@ class HazardousMixin(_PanelCore):
             zz=offset_code,
         )
         _LOGGER.info("Setting the panel clock to %s (offset code %d)", when.isoformat(timespec="seconds"), offset_code)
+        await session.expect_ack(request)
+
+    def _row_seed_inputs(self) -> tuple[FirmwareLevel, int, int]:
+        """The firmware level, account number and key term a ``?P=``/``!P=`` row is coded with."""
+        if self._key_term is None:
+            raise DMPConnectionError("Not connected to panel")
+        return self.identity.firmware_level, self._account_number, self._key_term
+
+    def _user_row(self, user: UserCode) -> EncodedRow:
+        """Encode ``user`` as a ``!P=`` row for this panel's firmware, account and key."""
+        level, account, term = self._row_seed_inputs()
+        return encode_user_row(user, level=level, account=account, key_term=term)
+
+    @hazardous(registry.WRITE_USER)
+    @sensitive
+    async def write_user(self, user: UserCode) -> None:
+        """Add or replace one user: ``!P=<row>----`` (docs/protocol.md "Writes (hazardous)").
+
+        On a ``!V2`` session the panel skips its own duplicate-code and forbidden-code checks, so every user is
+        read first (a full ``?P=`` scan) and the code checked here; the read, the check and the write run under
+        one lock, so two writes from this panel never both pass the check (writes from other clients cannot be
+        excluded). The user cache behind :meth:`check_code` is dropped afterwards.
+
+        Args:
+            user: The user; it must carry exactly the fields the panel's row layout has (``None`` for the
+                others). Code 4-6 digits, PIN empty or 4-6 digits, at most 4 distinct profiles 0-100.
+
+        Raises:
+            DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).
+            DMPInvalidParameterError: If a field is invalid, or the code is forbidden or another user's
+                (nothing is written; the message never carries a code, a PIN or another user).
+            DMPCommandNAKError: If the panel refuses the write.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidResponseError: If a reply is malformed or answers another command.
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
+        """
+        session = self._require_session()
+        async with self._write_lock:
+            validate_user_write(user, await self.get_user_codes())
+            row = self._user_row(user)
+            _LOGGER.info("Writing user %d", user.number)
+            await session.expect_ack(registry.WRITE_USER.build(row=row))
+            await self._drop_user_cache()
+
+    @hazardous(registry.WRITE_USER)
+    @sensitive
+    async def delete_user(self, number: int) -> None:
+        """Delete one user: its ``!P=`` row with the code and PIN all ``F``, no profiles and a blank name.
+
+        The user's current row is read first (one ``?P=<n>`` page) and every other field written back unchanged
+        (docs/protocol.md "Writes (hazardous)"). Whether the panel still lists a deleted user is open item 9
+        **[bench]**. The user cache behind :meth:`check_code` is dropped afterwards.
+
+        Args:
+            number: The user, 1-9999.
+
+        Raises:
+            DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).
+            DMPInvalidParameterError: If ``number`` is not 1-9999 or the panel has no such user (nothing is
+                written).
+            DMPCommandNAKError: If the panel refuses the read or the write.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidResponseError: If a reply is malformed or answers another command.
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
+        """
+        session = self._require_session()
+        if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 9999:  # noqa: PLR2004
+            raise DMPInvalidParameterError("delete_user.number: must be 1-9999")
+        async with self._write_lock:
+            level, account, term = self._row_seed_inputs()
+            data = await session.expect_data(registry.USER_CODES.build(user=number))
+            page = decode_user_page(data, level=level, account=account, key_term=term)
+            current = page.records[0] if page.records else None
+            if current is None or current.number != number:
+                raise DMPInvalidParameterError("delete_user.number: no such user")
+            row = self._user_row(replace(current, code="", pin="", profiles=(), name=""))
+            _LOGGER.info("Deleting user %d", number)
+            await session.expect_ack(registry.WRITE_USER.build(row=row))
+            await self._drop_user_cache()
+
+    @hazardous(registry.WRITE_PROFILE)
+    async def write_profile(self, profile: UserProfile) -> None:
+        """Add or replace one profile: ``!U<row>---`` (docs/protocol.md "Writes (hazardous)").
+
+        Args:
+            profile: The profile; it must carry exactly the fields the panel's row layout has (``None`` for
+                the others). Profile 0-100 (never above: the panel desynchronises), areas 1-32.
+
+        Raises:
+            DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).
+            DMPInvalidParameterError: If a field is out of range (nothing is written).
+            DMPCommandNAKError: If the panel refuses the write.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidResponseError: If a reply is malformed or answers another command.
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
+        """
+        session = self._require_session()
+        row = encode_profile_row(profile, level=self.identity.firmware_level)
+        _LOGGER.info("Writing profile %d", profile.number)
+        await session.expect_ack(registry.WRITE_PROFILE.build(row=row))
+
+    @hazardous(registry.FORGIVE_USER)
+    async def forgive_user(self, number: int) -> None:
+        """Forgive one user: ``!E009<p><uuuu>`` (docs/protocol.md "Do not send"; open item 10 **[bench]**).
+
+        The firmware reads it as a volatile mask clear; user ``0000`` would clear every user, so it is refused.
+
+        Args:
+            number: The user, 1-9999.
+
+        Raises:
+            DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).
+            DMPInvalidParameterError: If ``number`` is not 1-9999 (nothing is sent).
+            DMPCommandNAKError: If the panel answers ``-E``.
+            DMPCommandRejectedError: If the panel answers ``--``.
+            DMPConnectionError: If not connected, or the connection fails.
+            DMPInvalidResponseError: If a reply is malformed or answers another command.
+        """
+        session = self._require_session()
+        request = registry.FORGIVE_USER.build(user=number)
+        _LOGGER.info("Forgiving user %d", number)
         await session.expect_ack(request)

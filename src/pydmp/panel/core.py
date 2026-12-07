@@ -1,5 +1,6 @@
 """Panel core: connection, login, keep-alive and the active-connection guard."""
 
+import asyncio
 import logging
 import threading
 from collections.abc import Awaitable, Callable
@@ -83,6 +84,8 @@ class _PanelCore:
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
         self._identity: PanelIdentity | None = None
+        # Held across a write's read-check-write (write_user's duplicate-code check needs it atomic).
+        self._write_lock = asyncio.Lock()
 
     @property
     def is_connected(self) -> bool:

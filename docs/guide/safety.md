@@ -55,15 +55,21 @@ The table below is generated from the code: a test fails if it drifts.
 
 | Method | Command | Wire | CLI verb |
 |---|---|---|---|
+| `delete_user()` | `write_user` | `!P=` | none |
+| `forgive_user()` | `forgive_user` | `!E0091` | none |
 | `set_clock()` | `set_clock` | `!D` | `set-clock` |
+| `write_profile()` | `write_profile` | `!U` | none |
+| `write_user()` | `write_user` | `!P=` | none |
 
 **Sensitive** (frames logged by root and length only; secrets masked in `repr` and the CLI):
 
 | Method | Secret fields of the result |
 |---|---|
 | `check_code()` | `UserCode.code`, `UserCode.pin` |
+| `delete_user()` | none (payload rows only) |
 | `get_user_codes()` | `UserCode.code`, `UserCode.pin` |
 | `get_user_profiles()` | none (payload rows only) |
+| `write_user()` | none (payload rows only) |
 <!-- tier-table:end -->
 
 ## Never sent

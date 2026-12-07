@@ -471,7 +471,8 @@ class Panel:
 
 def _hazardous_specs_match() -> None:
     specs = sorted(spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS)
-    marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
+    # A spec may back several members (write_user and delete_user both send WRITE_USER).
+    marked = sorted({m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None})
     assert marked == specs
     # Positive control: a hazardous member is enumerated with the very spec it sends.
     assert [m.spec for m in iter_tiered(_ProbePanel) if m.name == "probe"] == [SPEC]

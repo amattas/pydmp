@@ -112,6 +112,12 @@ class UsersMixin(_PanelCore):
             )
             self._user_cache_loaded = True
 
+    async def _drop_user_cache(self) -> None:
+        """Forget the cached users after a write; the next :meth:`check_code` reads them again."""
+        async with self._user_cache_lock:
+            self._user_cache_by_code, self._user_cache_by_pin = {}, {}
+            self._user_cache_loaded = False
+
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:
         user = self._user_cache_by_code.get(code)
         if not user and include_pin:

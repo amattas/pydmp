@@ -19,6 +19,7 @@ from pydmp.exceptions import (
     DMPCommandNAKError,
     DMPCommandRejectedError,
     DMPConnectionError,
+    DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPOutputError,
     DMPSessionExpiredError,
@@ -204,6 +205,14 @@ def _forgive_user(panel: DMPPanel) -> Awaitable[object]:
     return panel.forgive_user(1)
 
 
+def _delete_user_5(panel: DMPPanel) -> Awaitable[object]:
+    return panel.delete_user(5)
+
+
+def _delete_user_0(panel: DMPPanel) -> Awaitable[object]:
+    return panel.delete_user(0)
+
+
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
 
 
@@ -356,6 +365,11 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             _write_profile, None, None, {}, ("!U" + _NEW_PROFILE_ROW + "---",), id="write-profile-U (Writes: !U -> +U)"
         ),
         pytest.param(_forgive_user, None, None, {}, ("!E00910001",), id="forgive-user-E (!E009<p><uuuu> -> +E)"),
+        # delete_user reads the user's row first: no row for it (or user 0, never a user) writes nothing.
+        pytest.param(
+            _delete_user_5, None, DMPInvalidParameterError, {}, ("?P=0005",), id="delete-user-no-such-user (?P=0005)"
+        ),
+        pytest.param(_delete_user_0, None, DMPInvalidParameterError, {}, None, id="delete-user-0 (users 0001-9999)"),
         pytest.param(
             _forgive_user,
             ("!E00910001", "-E"),

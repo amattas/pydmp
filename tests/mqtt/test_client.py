@@ -12,6 +12,8 @@ from pydmp.mqtt.commands import MAX_PAYLOAD
 from pydmp.mqtt.config import MAX_QUEUE
 
 aiomqtt = pytest.importorskip("aiomqtt")  # reached only through the adapter's own import (TID251)
+reasoncodes = pytest.importorskip("paho.mqtt.reasoncodes")
+packettypes = pytest.importorskip("paho.mqtt.packettypes")
 
 _TOPIC = "pydmp/00001/command/arm"
 _BURST = MAX_QUEUE + 1  # more than any dispatcher queue: the overflow must reach it (busy), not vanish here
@@ -21,6 +23,7 @@ class _StubClient:
     """Delivers ``delivered`` in one burst (as aiomqtt does for one socket read), then loses the connection."""
 
     delivered: ClassVar[list[SimpleNamespace]] = []
+    suback: ClassVar[object] = None  # the SUBACK grant subscribe returns, or the error it raises
 
     def __init__(self, *_args: object, **_kwargs: object) -> None:
         return
@@ -31,8 +34,11 @@ class _StubClient:
     async def __aexit__(self, *_exc: object) -> None:
         return None
 
-    async def subscribe(self, topic_filter: str, *, qos: int) -> None:
-        raise aiomqtt.MqttError(f"SUBACK refused for {topic_filter} at qos {qos}")
+    async def subscribe(self, topic_filter: str, *, qos: int) -> object:
+        del topic_filter, qos
+        if isinstance(self.suback, Exception):
+            raise self.suback
+        return self.suback
 
     @property
     def messages(self) -> AsyncIterator[SimpleNamespace]:
@@ -49,10 +55,22 @@ def _message(index: int) -> SimpleNamespace:
     return SimpleNamespace(topic=SimpleNamespace(value=_TOPIC), payload=payload, retain=index % 2 == 1)
 
 
-async def test_inbound_messages(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every message of a burst reaches the reader (topic, payload, retain), cut to ``MAX_INBOUND``, then the end."""
+_REFUSED = 0x80  # SUBACK "Failure" (MQTT 3.1.1 return code; the MQTT 5 reason codes from 0x80 up are failures)
+
+
+@pytest.mark.parametrize(
+    "suback",
+    [
+        pytest.param(aiomqtt.MqttError("connection lost"), id="subscribe-error"),
+        pytest.param((_REFUSED,), id="refused-v311"),
+        pytest.param([reasoncodes.ReasonCode(packettypes.PacketTypes.SUBACK, identifier=_REFUSED)], id="refused-v5"),
+    ],
+)
+async def test_inbound_messages(monkeypatch: pytest.MonkeyPatch, suback: object) -> None:
+    """A failed or refused subscription raises; every message of a burst reaches the reader, cut, then the end."""
     monkeypatch.setattr(aiomqtt, "Client", _StubClient)
     monkeypatch.setattr(_StubClient, "delivered", [_message(index) for index in range(_BURST)])
+    monkeypatch.setattr(_StubClient, "suback", suback)
     will = Will(topic="pydmp/00001/availability", payload=b"offline", qos=1, retain=True)
     settings = BrokerSettings(host="b", port=1883, client_id="c", username=None, password=None, tls=None, will=will)
 

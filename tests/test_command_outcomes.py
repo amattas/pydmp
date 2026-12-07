@@ -357,7 +357,7 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
         ),
         # Writes (hazardous), answered by the fake: write_user reads every user (duplicate check), then !P= -> +P;
-        # !U -> +U; Do not send > !E009: +E forgiven, -E refused.
+        # !U -> +U; Do not send > !E009: +E forgiven, -E refused [L].
         pytest.param(
             _write_user,
             None,
@@ -383,7 +383,7 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             DMPCommandNAKError,
             {"code": NakCode.E, "command": "forgive_user"},
             None,
-            id="forgive-user-refused (!E009 -> -E)",
+            id="forgive-user-refused (!E009 -> -E [L]: Remote Link's failure text; v213 emits only +E)",
         ),
         # Get time / event history: a refused window raises; no ?EI is sent.
         pytest.param(

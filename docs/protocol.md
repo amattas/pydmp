@@ -797,7 +797,8 @@ per-command opt-in:
     others it turns public doors off with `!QD<nn>O`) **[L]**. The firmware reads it as
     a privileged runtime reset whose effect is not established **[F]**; its effect needs a
     capture **[bench]** (open item 10).
-  - `!E009<p><uuuu>` → `+E` (forgiven) / `-E`. Remote Link (FORGIVE_USER) sends `!E009` + the
+  - `!E009<p><uuuu>` → `+E` (forgiven): v213's handler emits only `+E` **[F]**; `-E` is Remote
+    Link's failure text for it **[L]**. Remote Link (FORGIVE_USER) sends `!E009` + the
     partition as unpadded decimal + the user as 4 digits **[L]**; v213 ignores byte `<p>` and reads
     the 4 digits after it, so a one-digit partition lines up **[F]**. User `0000` clears every
     user (all 10000 entries). The firmware reads it as clearing a volatile per-user runtime

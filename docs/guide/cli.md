@@ -43,7 +43,7 @@ Print areas and zones separately.
 pydmp arm "1,2,3" [--bypass-faulted|-b] [--force-arm|-f] [--instant|-i/--no-instant] [--json|-j]
 pydmp disarm "1,2" [--json|-j]
 ```
-`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y`. With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
+`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
 
 Keep-alive and status-server attachment are library-only (`DMPPanel`/`DMPPanelSync.start_keepalive`, `attach_status_server`): each CLI command is a one-shot session. Use `pydmp listen` for realtime events.
 
@@ -62,9 +62,12 @@ pydmp get-outputs [--json|-j]
 ```
 `OUTPUT` is an output number (`1` or `001`), a door (`D01`) or a favorite (`F01`-`F20`). `on`, `off`, `pulse`,
 `momentary` and `temporal` send one `!Q` mode (`S`, `O`, `P`, `M`, `T`, e.g. `!QD01P`); `toggle` reads the outputs
-first and turns an off output on (steady) or an active one off. The JSON `output` field is the selector string.
-`silence-alarm` sends `!Q000O`. `get-outputs --json` rows carry `selector`, `number`, `name`, `state` (the
-panel's letter), `is_on` and `is_off`.
+once first (`?WQ`), then turns an off output on (steady) or an active one off; it fails when the state is unknown
+or a panic state. The JSON `output` field is the selector string (`"output": "001"`). `get-outputs --json` rows
+carry `selector`, `number`, `name`, `state` (the panel's letter), `is_on` and `is_off`.
+
+`silence-alarm` sends `!Q000O`; the reply on a real panel is still **[bench]** (docs/protocol.md open
+item 6).
 
 ### Sensor Reset
 ```bash
@@ -87,15 +90,19 @@ clock (`?EM`); with `--json` it prints `{"ok": true, "clock": {"local_time": ...
 
 `set-clock` is hazardous: without the global `--allow-hazardous` flag it exits with code 18 without sending `?EM`
 or `!D` ([Safety](safety.md)). `--time` is the panel-local wall time (default: this computer's local time);
-`--offset-code` (0-23) defaults to the panel's current code, read first. The panel answers `+D` to every `!D`
-(**[bench]**, open item 6), so check the result with `pydmp get-clock`.
+`--offset-code` (0-23) is the `zz` sent; it defaults to the panel's current code, read first, which writes
+`--time` unchanged. The panel never stores the code: any other value shifts the time written (protocol
+reference "Set time `!D`"). The panel answers `+D` to every `!D` (**[bench]**, open item 6), so check the result
+with `pydmp get-clock`.
 
 ### Users & Profiles
 ```bash
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process. Codes and PINs are printed as `****` (also in `check-code --json`) unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
+Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated.
+See [Encryption & User Data](encryption.md). Codes and PINs are printed as `****` (also in `check-code --json`)
+unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
 
 `pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
 `--code <value>` is visible in the process list and shell history.
@@ -161,7 +168,8 @@ never connects to a panel. The text form is a table:
 With `--json` it prints `{"ok": true, "panels": [{"host": …, "mac": …, "model": …, "sddp_type": …, "max_age":
 …, "last_seen": …}]}`. When nothing answers within `--timeout` seconds it prints `No panels found` (`{"ok":
 true, "panels": []}`) and exits 0. `--bind` picks the local address (and multicast interface) on a host with
-several interfaces. `--target` sends the search to one address instead of the multicast group; whether a panel
+several interfaces. `--target` sends the search to one IPv4 address (port 1902 unless `:PORT` is given) instead of
+the multicast group; a host name or a bad port is a usage error (exit 2). Whether a panel
 answers a unicast search is **[bench]** (unconfirmed). A socket that cannot be set up exits 19.
 
 ### Event History

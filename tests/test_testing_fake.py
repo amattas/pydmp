@@ -17,6 +17,7 @@ from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.crc import crc16_arc
 from pydmp.testing.frames import data, nak
 from pydmp.testing.s3 import s3_body, s3_frame
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 
 from . import history_rows
 from .bench import PanelTarget, select_bench_target
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
+PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
 
 
 @pytest.mark.parametrize(
@@ -135,6 +137,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
         pytest.param(
             ONE_AREA,
             True,
+            [LOGIN, b"@    1?ZH3\r"],
+            [BANNER, b"\x02@     1*ZH3" + b"A0000" * 20 + b"\r\x00"],
+            0,
+            id="?ZH1 / ?ZH2: a variant other than 1 is echoed and reads the second half",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
             [LOGIN, FakePanel.expire_session, H],
             [BANNER, PLUS_V, PLUS_V],
             0,
@@ -165,6 +175,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             id="FakePanel.script: several replies answer one request in order",
         ),
         pytest.param(
+            replace(ONE_AREA, outputs=(FakeOutput("001", "SIREN"),)),
+            True,
+            [LOGIN, b"@    1!Q001S\r", b"@    1!Q999S\r", b"@    1!QF05S\r", b"@    1!QG01S\r", b"@    1!Q000O\r"],
+            [BANNER, PLUS_Q, MINUS_Q, PLUS_Q, MINUS_Q, PLUS_Q],
+            0,
+            id="Outputs !Q: +Q for a listed output, a favorite F01-F20 and !Q000O, else -Q [bench] open item 6",
+        ),
+        pytest.param(
             ONE_AREA,
             True,
             [LOGIN, b"@    1!", b"H\r"],
@@ -179,6 +197,14 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             [BANNER, STAR_H],
             0,
             id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
+        ),
+        pytest.param(
+            replace(ONE_AREA, firmware=214),
+            True,
+            [LOGIN, b"@    1? \r"],
+            [BANNER, b"\x02@     1* 214 X15012/17/21213 \r\x00"],
+            0,
+            id="Version ?: the data version (213 in the v213 sample) is its own field, not the firmware level",
         ),
     ],
 )
@@ -239,6 +265,11 @@ async def test_fake_restart_serves_a_clean_panel() -> None:
             id="Realtime events: reference example body, LLL 042 counts Z through CR",
         ),
         pytest.param(
+            s3_body("Za", 't "BU', 'z 003"FRONT DOOR', 'a 001"MAIN', pad_names=True).encode("ascii"),
+            b'Za\\060\\t "BU\\z 003"FRONT DOOR      \\a 001"MAIN            \\',
+            id="Realtime events: names padded to 16, the type code not; LLL 060 = 042 + 6 + 12",
+        ),
+        pytest.param(
             s3_frame(REFERENCE_S3_BODY, account="    1", minutes_ago=0),
             REFERENCE_S3_FRAME,
             id="Realtime events: STX CRC4 SP SP acct5 SP &min5 body CR, CRC over the rest of the line",
@@ -290,6 +321,46 @@ def test_crc16_arc_known_answer(data: bytes, crc: int) -> None:
         pytest.param(
             lambda: Scenario(zones=(FakeZone(1, "Z", area=3),)), "zone's area", id="Zones ?WB: zone area enabled"
         ),
+        pytest.param(
+            lambda: Scenario(firmware=102, users=(replace(TEST_USER, code="12345678901"),)),
+            "at most 10 and 6",
+            id="?P=<NNNN> layout: a 10-digit code below firmware 103",
+        ),
+        pytest.param(
+            lambda: Scenario(users=(replace(TEST_USER, code="12F"),)),
+            "fill digit F",
+            id="?P=<NNNN> obfuscation: unused code and PIN digits are F, so a value cannot end in F",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], access_areas=(33,)),)),
+            "areas must be 1-32",
+            id="?U<NNN>: masks hold areas 1-32",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], menu_options=(256, 0, 0, 0)),)),
+            "2 hex digits",
+            id="?U<NNN>: menu options 2 hex each",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], schedules=(100,)),)),
+            "at most 8 schedules",
+            id="?U<NNN>: schedules 1-8, 2 digits each",
+        ),
+        pytest.param(
+            lambda: Scenario(profiles=(replace(DEFAULT_PROFILES[0], private_doors=(1, 2, 3, 4, 5)),)),
+            "3 digits",
+            id="?U<NNN>: private doors 1-4, 3 digits each",
+        ),
+        pytest.param(
+            lambda: Scenario(data_version=1000), "data_version must be 0-999", id="Version ?: data version(3)"
+        ),
+        pytest.param(
+            lambda: Scenario(system="N--N-NN-NN-N-N"), "always -", id="System status ?WS: other positions are always -"
+        ),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 989), "LLL", id="Realtime events: LLL is 3 digits"),
+        pytest.param(lambda: s3_body("Za", "z " + "1" * 988), None, id="Realtime events: LLL 999 fits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=100_000), "min5", id="Realtime events: min5 is 5 digits"),
+        pytest.param(lambda: s3_frame("", minutes_ago=-1), "min5", id="Realtime events: min5 is not negative"),
     ],
 )
 def test_scenario_validation(build: Callable[[], object], error: str | None) -> None:

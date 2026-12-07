@@ -65,14 +65,18 @@ The listener answers before anything is dispatched:
 |---|---|---|
 | Valid CRC, a `Z` event | ACK `STX <acct5> 0x06 CR` | yes, after the ACK |
 | Valid CRC, not a `Z` event (another dialect) | ACK | no |
-| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel resends) | no |
-| Not a frame (no STX, short or malformed header) | none, one WARNING | no |
+| Bad CRC | NAK `STX <acct5> 0x15 CR` (the panel is expected to resend **[bench]**); a WARNING at most once a minute | no |
+| Not a frame (no STX, short or malformed header) | none; a WARNING at most once a minute | no |
 
 Events wait in a bounded queue (`queue_size=256`); when it is full the oldest event is dropped and one WARNING
 is logged per overflow. At most `max_connections` (8) panel connections are served at once, a line longer than
-1024 bytes without CR closes its connection, and a connection that sends no complete line for `idle_timeout`
-seconds (300) is closed; the panel reconnects for its next event. Whether the panel keeps an idle connection
-open is not yet confirmed on a real panel **[bench]**.
+1024 bytes closes its connection, and a connection that sends no valid frame for `idle_timeout`
+seconds (300) is closed; the panel is expected to reconnect for its next event **[bench]**. Each limit must be at least 1 (`idle_timeout`
+above 0), or the constructor raises `DMPInvalidParameterError`. Whether the panel keeps an idle connection
+open is not yet confirmed on a real panel **[bench]**. The junk WARNINGs (bad CRC, not a frame, over-long
+line) and the refused-connection WARNING are logged at most once a minute per kind, across connections, and at
+DEBUG otherwise, so a host sending junk (between valid frames, or reconnecting for each line) cannot flood the
+log. `stop()` aborts open connections rather than waiting to flush their replies.
 
 Frames are not authenticated: the CRC only detects corruption. Bind the listener to the interface facing the
 panel, or restrict it with firewall rules.
@@ -96,12 +100,12 @@ read with `get_event_history()` are always replays ([Event history](event-histor
   `DMPServiceUserEvent` for `Zm`.
 - `area`/`area_number`/`area_name`, `zone`/`zone_number`/`zone_name`, `device`/`device_name` and
   `user`/`user_name` come from the `a`, `z`, `v` and `u` sub-messages; `qualifiers` from the `e` ones (`"AC"`:
-  all areas armed).
+  all areas armed; the layout after the `e` is not given by the reference **[bench]**).
 - For `Zs` (system message) `system_code` is the number from the type field (`"070"`) and `system_text` its
   text when known.
 
-Names lose the 16-character padding some panels add, and are decoded: the panel sends `\` as `/` and `"` as
-`'`.
+Names lose the 16-character padding some panels add and are otherwise kept as received. The panel sends a `\`
+in a name as `/` and a `"` as `'`; that cannot be undone, since a name may hold a real `/` or `'` (`N/E DOOR`).
 
 ## Update a panel's zones and areas
 
@@ -122,19 +126,27 @@ await server.start()
 panel.detach_status_server(server)
 ```
 
-Events whose account is not the panel's connected account are ignored, so several panels can share one
-listener. To apply events yourself, subscribe and call `panel.apply_event(event)`; it does no account
-filtering, so check `account_matches(event.account, account)` first. It returns whether a state changed.
+Events whose account is not the account of the panel's last successful `connect()` are ignored (all of
+them before the first one), so several panels can share one listener. Events are applied while the command
+session is down too: Serial 3 is the panel's own connection and keeps reporting. To apply events yourself, subscribe and call `panel.apply_event(event)`; it does no account
+filtering, so check `account_matches(event.account, account)` first. It returns whether a state changed. A zone
+or area an applied event names is created if the panel holds none with that number yet, as `panel.zone(n)` does.
 
 | Event | State | Source |
 |---|---|---|
 | `Zx` | zone `X` bypassed | reference: same meaning as the `?WB` letter |
-| `Zd` | zone `L` low battery | reference |
-| `Zh` | zone `M` missing | reference |
+| `Zd` | zone `L` low battery (from `N` only) | reference |
+| `Zh` | zone `M` missing (from `O` only) | reference |
 | `Zq` `CL` / `OP` | area `A` armed / `D` disarmed (`LA` late to arm: no change) | reference |
 | `Zt`, `Zw` | zone `S` | hass-dmp's mapping, not confirmed against `?WB` on a panel **[bench]** |
 | `Zr`, `Zy` | zone `N` | hass-dmp's mapping **[bench]** |
 | `Zc` `DO` `HO` `FO` / `DC` | zone `O` / `N` | hass-dmp's mapping **[bench]** |
+
+Every mapping obeys the precedence of the `?WB` letter: `X` bypassed wins over every other letter, so a
+bypassed zone leaves `X` only on a `Zy` reset; `L` only replaces `N` and `M` only replaces `O`, and a zone not
+read yet is not guessed into either. `L` refines `N` ("N normal (L low battery)"), so an event mapped to `N`
+leaves `L`; the next `refresh()` clears it. An event the precedence refuses changes nothing and creates no zone
+or area.
 
 Every other event (`Za` alarm, `Zb` force-arm, `Zf` walk-test fail, …) changes no state: track alarms in your
 application. The event's names update the zone or area name.

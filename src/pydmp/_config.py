@@ -115,7 +115,7 @@ def resolve_secret(ref: object, *, key: str) -> str:
         raise ConfigError(f"Invalid config: '{key}' must be a string, {{env: NAME}} or {{file: PATH}}")
     (kind, name), *_ = ref.items()
     if not isinstance(name, str) or not name:
-        raise ConfigError(f"Invalid config: '{key}' {kind} reference must name a {kind}")
+        raise ConfigError(f"Invalid config: '{key}' {kind} reference must not be empty")
     if kind == "env":
         value = os.environ.get(name)
         if value is None:

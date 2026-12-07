@@ -355,6 +355,8 @@ Usable only on a user-code (`!V30`) session. **[F]**
 ```
 - `hh`: `01`–`11` AM, `12` midnight, `92` noon, `81`–`91` = 1–11 PM.
 - `w`: 1–7, Sunday = 1. `zz`: hour-offset code 00–23 — echo the `zz` from `?EM` for no shift.
+- Any other `zz` shifts the written hour by f(`zz`) − f(panel's `zz`), f(x) = x > 11 ? x − 12 : x + 12, rolling
+  day, month, year and weekday with it; `!D` never stores `zz`. **[F]**
 - Year = 2000 + `YY` (in `!D` and in the `?EM` reply's `MMDDYY`). **[F]**
 - Always replies `+D`, even when a non-digit made it a no-op. No range checks. **[F+L]**
 
@@ -387,7 +389,7 @@ Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
 | 16 | 6 | User PIN, hex, obfuscated |
 | 22 | 12 | Profiles 1–4, 3 digits each, obfuscated; 255 = none |
 | 34 | 6 | Expiration date |
-| 40 | 4 | `----` (expire time on v182–190) |
+| 40 | 4 | `----`: the v213 emitter leaves it an untouched pad; the C4 driver reads it as an `HHMM` expire time on v182–190, unconfirmed **[bench]** (open item 5); not decoded |
 | 44 | 1 | Active user, Y/N (firmware > 171) |
 | 45 | 1 | Send code to locks, Y/N (> 181) |
 | 46 | 1 | Temporary user, Y/N (> 190) |
@@ -397,7 +399,7 @@ Row (XR150/350/550 v191+; offsets after `*P=`) **[F]**, names **[name: L]**:
 Older firmware levels drop fields from the end of the fixed part, so the name moves forward
 **[F]** (the v213 emitter's level gates):
 
-| Firmware level | Code | PIN | Profiles | Expiration | `----` | Flags at 44 | Start date | Name |
+| Firmware level | Code | PIN | Profiles | Expiration | `----` / expire time | Flags at 44 | Start date | Name |
 |---|---|---|---|---|---|---|---|---|
 | < 103 | 4/10 | 14/6 | 20/12 | 32/6 | 38/4 | none | none | 42 |
 | 103–171 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | none | none | 44 |
@@ -406,7 +408,9 @@ Older firmware levels drop fields from the end of the fixed part, so the name mo
 | ≥ 191 | 4/12 | 16/6 | 22/12 | 34/6 | 40/4 | active, send to locks, temporary | 47/6 | 53 |
 
 Offset/width pairs; the user number is always 0/4. The expiration and start dates are 3 x
-`%02d` in the order the record stores them; their calendar format is not established.
+`%02d` in the order the record stores them; their calendar format is not established. Whether
+the 4 characters at 40 (38 below 103) carry an expire time on v182–190 is unconfirmed
+**[bench]** (open item 5); they are not decoded.
 
 Obfuscation **[F+L]**: 13 keystream bytes per row (6 code bytes, 3 PIN bytes, 4 profile
 bytes; 12 below firmware 103, with 5 code bytes), reseeded per row from the row's clear user
@@ -440,7 +444,7 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none, the stored value 0x60 (a zero door byte is device `001`) (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
@@ -450,7 +454,9 @@ nibble with its 4 bits reversed. So mask bit `b` is digit `b // 4`, value `0x8 >
 Reading bit `a-1` as area `a` (areas 1, 2, 5, 32 → `C8000001`) is not checked against known
 programming **[bench]** (open item 5).
 
-Profile 000 is always listed, as an all-zero row. **[F]**
+Profile 000 is always listed; its record is all zero, so it is sent as `000` + `00000000` x 2 +
+`000` + `00000000` + `00` x 8 + `000` + `000` (> 171) + `001001001001` (> 201, a zero door byte is
+device 1) + an empty name. **[F]**
 
 ### Writes (hazardous)
 - `!P=<rows>----` → `+P`. Rows mirror the read row with the same obfuscation. A decoded code
@@ -482,12 +488,16 @@ Common rules:
   "unseen" continuation mode exists in the session but is not entered by these requests).
   **[F]**
 - After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`, `?ZK`). `?ZL`
-  has no fill, and `?Zi` and `?ZG` end in `----` (both from the finalizers' length arithmetic,
-  inferred). `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
+  has no fill, and `?Zi` ends in `----` (from the finalizer's length arithmetic, inferred).
+  `?ZG` reserves a 4-byte tail whose last byte the firmware may overwrite (see `?ZG<NNN>`).
+  `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
 - None of these handlers touches the `?WB` zone cursor (session `+0xbc`/`+0xbe`): they keep
   their position in the reply row-family state (`+0x3e`/`+0x40`/`+0x44`, `0x80033fbc`), which
   every request in normal mode resets. They can run between `?WB` pages. **[F]**
 - Areas 1–32, zones 1–999, outputs 001–999, devices 01–96, output groups 001–020. **[F]**
+  A key fob's number is a zone number (`%03u`): the firmware adds the record index to a key-fob
+  base it reads at run time **[F]**, and Remote Link places XR150/XR550 key fobs at zones
+  400–449 **[L]**. The numbers a panel sends are **[bench]** (open item 7).
 - **Output selector** (3 chars, Remote Link kind 9): the output's visible number as `%03u`,
   then a leading `2` is written `D` (door, `Dnn`), a leading `3` `G` (output group, `Gnn`), and
   a leading `4` with a second digit `0`–`4` `F` (favorite, `Fnn`) (formatter `0x800364e4`).
@@ -518,7 +528,7 @@ v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0
 `?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10;
 `?ZQ` 59 base, `> 0xaa` +15, `> 0xb6` +3, `> 0xbe` +3, `> 0xbf` +3 (`0x80035e40`). `?ZQ`'s +15
 gate is at 171 in v213 but 114 in L; L's boundary is used, and levels 114–170 cannot be
-checked on an XR150. `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
+checked on an XR150 **[bench]** (open item 7). `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
 
 Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
 reversed within each nibble (as in `?U<NNN>` profiles). **[F]** Reading bit `a-1` as area `a`
@@ -527,9 +537,18 @@ is not checked against known programming **[bench]** (open item 5).
 Field meanings (the `L id` columns below) are not yet checked against known programming on a
 panel **[bench]** (open item 7); widths and offsets are **[F+L]**.
 
-**`?ZL<NNN>` one zone / `?Zl<NNN>` list.** `?ZL<NNN>` returns zone `NNN`'s row; an
-unprogrammed zone reads type `UN`. `?Zl<NNN>` lists programmed zones from `NNN`: at most 2
-rows, then `---`; loop `?Zl<last+1>` until a page has no row or last ≥ 999. **[F]**
+**`?ZL<NNN>` one zone / `?Zl<NNN>` list.** The request number is mapped to a dense zone
+slot: 1–10 on-board, `k1`–`k4` for each configured keypad-bus device `k` (the panel's
+device count, XR150 preset 8), and 500–999 LX-Bus; every other number maps to no slot.
+**[F]** `?ZL<NNN>` returns zone `NNN`'s row; an unprogrammed zone reads type `UN`, and a
+number with no slot (for example `015`, or `100` on an XR150) returns no row. **[F]**
+`?Zl<NNN>` lists programmed zones in slot order from `NNN`'s slot: at most 2 rows, then
+`---`; a number with no slot returns no row, so the walk does not re-send `<last+1>` blindly.
+**[F]** The next request is the next number that can have a slot: `<last+1>` below 10, from
+500, and after `k1`–`k3`; `011` after `010`; `(k+1)1` after `k4` (`021` after `014`). A page
+with no row from below 500 continues at `?Zl500` (a keypad decade past the device count has
+no slot); a page with no row from 500 on, or last ≥ 999, ends the walk. **[F]** The device
+count that bounds the keypad decades is not checked against a panel **[bench]** (open item 7).
 Zone type codes **[F]**, names **[name: L]**: `NT` Night, `DY` Day, `EX` Exit, `FI` Fire,
 `PN` Panic, `EM` Emergency, `SV` Supervisory, `A1` Auxiliary 1, `A2` Auxiliary 2, `FV` Fire
 Verify, `AR` Arming, `CO` Carbon Monoxide, `IN` Instant, `DB` Doorbell; `--` Blank; `UN`
@@ -619,8 +638,17 @@ selector are open item 7 **[bench]**.
 | 12 | 1 | Real-time status (`RT_STAT`) | Y/N | all |
 | 13 | 1 | Trip with panel bell (`TRIPWBELL`) | Y/N | all |
 
-**`?ZF<NN>` device setup.** Lists devices from `NN` (01–96): at most 4 rows, then `--`; loop
-`?ZF<last+1>` until a page has no row or last ≥ 96. **[F]** (Remote Link's "max partitions"
+**`?ZF<NN>` device setup.** Devices 1 to the panel's device count (XR150 preset 8; at most
+16) are one dense range, and devices 17–96 a separate table. **[F]** A page lists devices
+from `NN`: at most 4 rows, then `--`. From inside the dense range a page stops at its last
+device and continues into 17–96 only when the device count is 16; a request past the dense
+range below 17 gets the short `--` reply (no row); 17–96 is reached only by a request of 17
+or more. **[F]** Walk: `?ZF01`, then `?ZF<last+1>`; once the dense range ends (a page with no
+row, or the short reply), continue at `?ZF17`; a page with no row from 17 on, or last ≥ 96,
+ends the walk. **[F]** Whether the short reply reads `*ZF--` or a bare `--` (the generic
+reject) is **[bench]** (open item 7); pydmp treats both as the end of the dense range, but only
+for a request after `?ZF01` below 17. A firmware feature flag can redirect the exhausted dense
+range to 17 within one page; the walk handles both. **[F]** (Remote Link's "max partitions"
 use of `?ZF01` applies only to another panel family.)
 
 | Off | Len | Field (L id) | Encoding | Levels |
@@ -649,8 +677,12 @@ use of `?ZF01` applies only to another panel family.)
 
 **`?ZG<NNN>` output groups.** Lists groups from `NNN` (001–020) in number order, skipping a
 group whose eight outputs are all `000`; there is no fixed row count, the page is cut at a
-150-byte budget, then `----`. Loop `?ZG<last+1>` until a page has no row or last ≥ 20. Handler
-`0x80032098`. **[F]** Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
+150-byte budget, then a 4-byte tail. Loop `?ZG<last+1>` until a page has no row or last ≥ 20.
+Handler `0x80032098`. **[F]** The handler reserves the tail's 4 bytes at the start and never
+writes `-` there; it formats every examined group's eight outputs at the insertion point + 3
+before deciding to list the group, so when the last group examined is not listed (all `000`,
+or cut by the budget) the tail's 4th byte is that group's first output character: `---0`, not
+`----`. **[F]** The exact tail on a panel is **[bench]** (open item 7). Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
 
 | Off | Len | Field (L id) | Encoding | Levels |
 |---|---|---|---|---|
@@ -662,7 +694,8 @@ group whose eight outputs are all `000`; there is no fixed row count, the page i
 **`?ZK<NNN>` key fobs.** Lists programmed key fobs from `NNN`: at most 2 records, then `---`;
 loop `?ZK<last+1>` until a page has no record. A record is exactly 78 characters with no name
 and no `0x1E`; the next record follows at once. Its number is the panel's key-fob base plus the
-record index, and a request at or below the base starts at the first fob. Handler
+record index (a zone number; see the common rules), and a request at or below the base starts
+at the first fob. Handler
 `0x800342a8`. **[F]** Remote Link layout
 `aaaUUUUUPPPPPPPPRcAAEEEEEEEEWIIIMDDHHHHHHHHZLLLQBBFFFFFFFFXJJJNCCGGGGGGGGYKKKO` (all levels).
 **[F+L]**
@@ -880,9 +913,13 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 3. `!C` instant flag with the Instant Arm option on and off; the `--` arm gate.
 4. `?WQ` restart-from-last-selector paging on a panel with more than 11 outputs.
 5. `?P=` seed with short, lowercase and non-hex keys; `?U` area-mask bit order against known
-   profile programming.
+   profile programming; whether `?P=` offset 40 carries an expire time on v182–190.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
-   selector, and how does a `?Zi` walk terminate (page cut, fill length). `?ZG001`, `?ZK001`,
-   `?ZH1`, `?ZH2` and `?ZQ` against known programming, and the `?ZQ` mode byte's values.
+   selector, and how does a `?Zi` walk terminate (page cut, fill length); the keypad-bus device
+   count bounding `?ZL`/`?Zl` slots; the text of `?ZF`'s short reply past the dense devices.
+   `?ZG001`, `?ZK001`, `?ZH1`, `?ZH2` and `?ZQ` against known programming, the `?ZQ` mode byte's
+   values, and the `?ZG` page tail (`----`, or `---` and an output character); the `?ZQ` record
+   length at levels 114–170 (v213 gates the +15 at 171, L at 114); the key-fob numbers a panel
+   sends (L: zones 400–449).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

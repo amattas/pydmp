@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPCommandRejectedError, DMPSessionExpiredError, DMPTimeoutError
+from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError, DMPTimeoutError
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
@@ -53,7 +53,12 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ("setup", "lost", "sent"),
     [
         pytest.param((), None, 3, id="ok"),
-        pytest.param(("--", "--", "*H", "--", "--", "--"), DMPTimeoutError, 6, id="miss-count-and-reset"),
+        pytest.param(
+            ("--", "--", "*H", "--", "--", "--"),
+            DMPTimeoutError,
+            6,
+            id="miss-count-and-reset",
+        ),
         pytest.param("hold", DMPTimeoutError, 3, id="silence"),
         pytest.param("expire_session", DMPSessionExpiredError, 1, id="unsolicited-+V"),
         # Inventory ?WX answered after 0.4 s, past the 0.2 s session timeout but inside its own 60 s: the !H
@@ -62,7 +67,11 @@ async def _arrange(fake: FakePanel, session: Session, setup: tuple[str, ...] | s
     ],
 )
 async def test_keepalive_reply_handling(
-    fake_panel: FakePanel, *, setup: tuple[str, ...] | str, lost: type[Exception] | None, sent: int
+    fake_panel: FakePanel,
+    *,
+    setup: tuple[str, ...] | str,
+    lost: type[Exception] | None,
+    sent: int,
 ) -> None:
     # Keep-alive !H: only *H counts. A *H resets the miss count; 3 consecutive misses (a reply that is not
     # *H, or none: a !H timeout leaves the session open) report DMPTimeoutError once; the panel's +V reports
@@ -101,7 +110,8 @@ async def test_keepalive_reply_handling(
     assert (_keep_alives(fake_panel) >= sent) if lost is None else (_keep_alives(fake_panel) == sent)
     # Send to send: each sleep is the interval minus the time the !H took (one clock step here).
     assert set(clock.sleeps) == {10.0 - clock.step}
-    assert session.is_connected
+    # The keep-alive never closes the session itself; only the panel's +V ends it (then it is not connected).
+    assert session.is_connected is (lost is not DMPSessionExpiredError)
     await session.close()
 
 
@@ -122,6 +132,14 @@ async def _miss_no_refresh(panel: DMPPanel, fake: FakePanel) -> None:
     # refresh would find the code.
     fake.script("?P=0000", "*P=----")
     assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is None
+    # A loaded but empty cache is still loaded: the next lookup without refresh does not read the users again.
+    assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is None
+    assert _user_scans(fake) == 1
+
+
+async def _cold_miss_one_scan(panel: DMPPanel, fake: FakePanel) -> None:
+    # A miss right after the first read of the users does not read them a second time.
+    assert await panel.check_code("9999") is None
     assert _user_scans(fake) == 1
 
 
@@ -147,10 +165,90 @@ async def _concurrent_refresh_no_empty_window(panel: DMPPanel, fake: FakePanel) 
     assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is old
 
 
+def _identity_reads(fake: FakePanel) -> int:
+    return sum(frame[6:-1] == b"? " for frame in fake.requests)
+
+
+async def _disconnect_clears_cache(panel: DMPPanel, fake: FakePanel) -> None:
+    # A cached code does not outlive its connection: after disconnect() the lookup needs the panel again.
+    assert await panel.check_code(TEST_USER.code) == TEST_USER
+    await panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    assert _user_scans(fake) == 1
+
+
+async def _reconnect_window_no_stale_seed(panel: DMPPanel, fake: FakePanel) -> None:
+    # After a drop, a read while the new connect() is still reading the identity neither answers from the old
+    # cache nor decodes rows with the old connection's seed inputs.
+    assert await panel.check_code(TEST_USER.code) == TEST_USER
+    fake.drop()
+    async with asyncio.timeout(5):
+        while panel.is_connected:  # noqa: ASYNC110 - the session's reader sees the drop
+            await asyncio.sleep(0.01)
+    fake.delay("? ", 0.2)
+    before = _identity_reads(fake)
+    reconnect = asyncio.create_task(panel.connect(fake.host, fake.scenario.account, fake.scenario.key))
+    async with asyncio.timeout(5):
+        while _identity_reads(fake) == before:  # noqa: ASYNC110 - the fake records on its own thread
+            await asyncio.sleep(0.01)
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    with pytest.raises(DMPConnectionError):
+        await panel.get_user_profiles()
+    await reconnect
+    assert _user_scans(fake) == 1
+    assert not any(frame[6:-1].startswith(b"?U") for frame in fake.requests)
+
+
+async def _disconnect_during_refresh(panel: DMPPanel, fake: FakePanel) -> None:
+    # A refresh whose last ?P= page is answered while disconnect() logs out does not refill the emptied cache.
+    fake.delay("?P=0002", 0.15)
+    check = asyncio.create_task(panel.check_code(TEST_USER.code))
+    async with asyncio.timeout(5):
+        while not any(frame[6:-1] == b"?P=0002" for frame in fake.requests):  # noqa: ASYNC110 - fake's own thread
+            await asyncio.sleep(0.01)
+    await panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await check
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+
+
+async def _superseded_connect_installs_nothing(panel: DMPPanel, fake: FakePanel) -> None:
+    # A connect() overtaken by disconnect() and a new connect() fails and leaves the new one unready until its own
+    # identity read ends, so no user row is read with the superseded connection's seed inputs.
+    await panel.disconnect()
+    fake.delay("?ZX1", 0.2)
+    before = sum(frame[6:-1] == b"?ZX1" for frame in fake.requests)
+    first = asyncio.create_task(panel.connect(fake.host, fake.scenario.account, fake.scenario.key))
+    async with asyncio.timeout(5):
+        while sum(frame[6:-1] == b"?ZX1" for frame in fake.requests) == before:  # noqa: ASYNC110 - fake's thread
+            await asyncio.sleep(0.01)
+    fake.delay("? ", 0.25)
+    closing = asyncio.create_task(panel.disconnect())
+    async with asyncio.timeout(5):
+        while panel.is_connected:  # noqa: ASYNC110 - disconnect() runs in its own task
+            await asyncio.sleep(0)
+    second = asyncio.create_task(panel.connect(fake.host, fake.scenario.account, fake.scenario.key))
+    with pytest.raises(DMPConnectionError):
+        await first
+    with pytest.raises(DMPConnectionError):
+        await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    await second
+    await closing
+    assert await panel.check_code(TEST_USER.code) == TEST_USER
+
+
 @pytest.mark.parametrize(
     "row",
     [
         pytest.param(_refresh_hit, id="refresh-hit"),
+        pytest.param(_cold_miss_one_scan, id="cold-miss-one-scan"),
+        pytest.param(_superseded_connect_installs_nothing, id="superseded-connect-installs-nothing"),
+        pytest.param(_disconnect_clears_cache, id="disconnect-clears-cache"),
+        pytest.param(_reconnect_window_no_stale_seed, id="reconnect-window-no-stale-seed"),
+        pytest.param(_disconnect_during_refresh, id="disconnect-during-refresh"),
         pytest.param(_miss_no_refresh, id="miss-no-refresh"),
         pytest.param(_refresh_raises, id="refresh-raises"),
         pytest.param(_concurrent_refresh_no_empty_window, id="concurrent-refresh-no-empty-window"),
@@ -169,3 +267,13 @@ async def test_check_code(
         await row(panel, fake)
     finally:
         await panel.disconnect()
+
+
+async def test_get_user_codes_disconnect_mid_walk_raises(connected_panel: DMPPanel) -> None:
+    # ?P=<NNNN>: a disconnect() while a page is in flight fails the walk; the pages read so far never pass
+    # for the whole user set (check_code would cache it).
+    walk = asyncio.create_task(connected_panel.get_user_codes())
+    await asyncio.sleep(0)  # the walk sends ?P=0000 and waits for its reply
+    await connected_panel.disconnect()
+    with pytest.raises(DMPConnectionError):
+        await walk

@@ -132,6 +132,7 @@ _AREA_WIDTHS = [
             },
             id="ZQ [Programming pages ?ZQ]",
         ),
+        pytest.param("template_fields", [], {}, id="template-noncontiguous-raises (and an unknown letter)"),
     ],
 )
 def test_layout_widths_match_reference(
@@ -139,6 +140,11 @@ def test_layout_widths_match_reference(
     widths: list[tuple[int, int, int]],
     anchors: dict[int, dict[str, tuple[int, int]]],
 ) -> None:
+    if table == "template_fields":  # the import-time guard on a mistyped Remote Link template
+        for template in ("aab-a", "aaq"):
+            with pytest.raises(ValueError, match="template"):
+                layout_module.template_fields(template, {"a": "X", "b": "Y"})
+        return
     layouts = getattr(programming, table)
     assert [(levels.start, levels.stop, layout.length) for levels, layout in layouts.entries] == widths
     for _, layout in layouts.entries:
@@ -337,8 +343,8 @@ _FOB_401 = "".join(
 _FOB_402 = "402" + "32000" + "00000000" + "0" + "1" + ("00" + "00000000" + "0" + "000" + "O") * 4
 
 
-# ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 is malformed.
-_HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "A0000" * 16
+# ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 and class Q are malformed.
+_HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "Q0101" + "A0000" * 15
 
 
 # ?ZQ: cutoff mask (2 hex, ?U digit rule), cutoff minutes, 17 output selectors, heat and cool temperatures (00 off),
@@ -566,11 +572,45 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             id="ZG-v213 [Programming pages ?ZG]",
         ),
         pytest.param(
-            "decode_key_fob_page",
-            Data("ZK", _FOB_401 + "---"),
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "---G"),
             213,
-            lambda: NumberedPage(records=(_key_fob_401(),), last_number=401),
-            id="ZK-v213 [Programming pages ?ZK]",
+            lambda: NumberedPage(
+                records=(model.OutputGroup(number=1, outputs=("001", "D01"), name="LIGHTS"),), last_number=1
+            ),
+            id="zg-tail-selector (4th tail byte: the last examined group's first selector)",
+        ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", "---0"),
+            213,
+            NumberedPage(records=(), last_number=None),
+            id="zg-empty",
+        ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "--0-"),
+            213,
+            DMPInvalidResponseError,
+            id="zg-tail-raises",
+        ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "---X"),
+            213,
+            DMPInvalidResponseError,
+            id="zg-tail-last-byte-raises (neither - nor an output selector's first character)",
+        ),
+        pytest.param(
+            "decode_key_fob_page",
+            Data("ZK", _FOB_401 + "402" + _FOB_401[3:-1] + "Z" + "---"),
+            213,
+            lambda: NumberedPage(records=(_key_fob_401(),), last_number=402, skipped=1),
+            id="ZK-v213 [Programming pages ?ZK] (output action Z, not in OPSMFT, skipped)",
+        ),
+        pytest.param("decode_key_fob_page", Data("ZK", _FOB_401), 213, DMPInvalidResponseError, id="zk-no-fill-raises"),
+        pytest.param(
+            "decode_key_fob_page", Data("ZK", _FOB_401 + "XYZ"), 213, DMPInvalidResponseError, id="zk-tail-raises"
         ),
         pytest.param(
             "decode_key_fob_page",
@@ -612,9 +652,9 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
                     model.Holiday(number=3, holiday_class="B", month=7, day=4),
                 ),
                 last_number=20,
-                skipped=1,
+                skipped=2,
             ),
-            id="ZH1-v213 [Programming pages ?ZH] (A0000 empty, day 32 skipped)",
+            id="ZH1-v213 [Programming pages ?ZH] (A0000 empty, day 32 and class Q skipped)",
         ),
         pytest.param(
             "decode_holiday_half",
@@ -641,6 +681,13 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             "decode_output_options", Data("ZQ", _ZQ_213[:80]), 213, DMPInvalidResponseError, id="zq-short-raises"
         ),
         pytest.param(
+            "decode_output_options",
+            Data("ZQ", "02" + _ZQ_213[2:]),
+            213,
+            DMPInvalidResponseError,
+            id="zq-cutoff-above-6-raises (mask 02 names output 7)",
+        ),
+        pytest.param(
             "decode_device_page",
             Data("ZF", _row(_numbered(_DEVICE_01, "00"), "ZERO") + _row(_numbered(_DEVICE_01, "97"), "HIGH") + "--"),
             211,
@@ -658,23 +705,3 @@ def test_programming_page_decode(decoder: str, reply: object, level: int, expect
         return
     want = expected() if callable(expected) else expected
     assert decode(reply, level=FirmwareLevel(level)) == want
-
-
-# Remote Link layout templates (docs/protocol.md "Programming pages ``?Z…``") run-length encoded; a letter
-# that recurs apart or has no item is a transcription error.
-@pytest.mark.parametrize(
-    ("template", "expected"),
-    [
-        pytest.param("aab--c", (("x", 2), ("y", 1), ("_2", 2), ("z", 1)), id="runs-and-spacer"),
-        pytest.param("aab-a", ValueError, id="template-noncontiguous-raises"),
-        pytest.param("aaq", ValueError, id="template-unknown-letter-raises"),
-    ],
-)
-def test_template_fields(template: str, expected: object) -> None:
-    template_fields = getattr(layout_module, "template_fields")  # noqa: B009 - resolved per row (red run)
-    items = {"a": "x", "b": "y", "c": "z"}
-    if expected is ValueError:
-        with pytest.raises(ValueError, match="template"):
-            template_fields(template, items)
-    else:
-        assert template_fields(template, items) == expected

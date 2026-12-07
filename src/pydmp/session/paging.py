@@ -11,7 +11,7 @@ walks the numbered queries (``?P=``, ``?U``) instead, yielding :class:`~pydmp.wi
 import contextlib
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Hashable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import final
 
 from ..exceptions import DMPInvalidResponseError
@@ -22,6 +22,11 @@ from ..wire.spec import CommandSpec, Request
 from .session import Session
 
 _ROOT_WIDTH = 3  # class + 2-letter root, e.g. "?WB"
+
+
+def _no_resume(page: object) -> None:
+    """The default :attr:`ResendWalk.resume`: a page with malformed records steps from its last new record."""
+    del page
 
 
 @final
@@ -35,16 +40,58 @@ class ResendWalk[T, K: Hashable]:
             up to 32; ``?WQ``: the last selector itself).
         decode: Decodes one ``Data.payload`` into a page.
         max_pages: Requests to send at most.
+        resume: The key to step from when a page that does not end the walk has malformed records
+            (``?WA``: ``ScanPage.resume``, the last readable ``aa``); ``None`` steps from the last new
+            record instead. The default always returns ``None`` (``?WQ``).
+        end_on_repeat: Whether a page that is not an end page and has neither a new nor a malformed record
+            ends the walk (``?WQ``: done when nothing new comes back) or raises (``?WA``, whose only end
+            signal is ``*WA--``).
     """
 
     key: Callable[[T], K]
     step: Callable[[K], object | None]
     decode: Callable[[str], ScanPage[T]]
     max_pages: int
+    resume: Callable[[ScanPage[T]], K | None] = field(default=_no_resume)
+    end_on_repeat: bool = True
 
 
 def _unended(body: str, max_pages: int) -> DMPInvalidResponseError:
     return DMPInvalidResponseError(f"{body[:_ROOT_WIDTH]} scan did not end within {max_pages} pages")
+
+
+def _fresh[T, K: Hashable](page: ScanPage[T], walk: ResendWalk[T, K], seen: set[K]) -> tuple[T, ...]:
+    """The page's records whose key was not seen before, the first of a key repeated on the page only."""
+    fresh: list[T] = []
+    for record in page.records:
+        if (key := walk.key(record)) not in seen:
+            seen.add(key)
+            fresh.append(record)
+    return tuple(fresh)
+
+
+def _next_key[T, K: Hashable](page: ScanPage[T], fresh: tuple[T, ...], walk: ResendWalk[T, K]) -> K | None:
+    """The key the next request steps from, or ``None`` to stop.
+
+    A page with malformed records steps from the walk's resume key (so a trailing bad row is not read
+    twice), else from its last new record; any other page steps from its last new record and stops when
+    it has none (or raises, for a walk that does not end on a repeat).
+
+    Raises:
+        DMPInvalidResponseError: If the page has malformed records only and no key to resume from, or holds
+            only already-listed records in a walk that does not end on a repeat.
+    """
+    last = walk.key(fresh[-1]) if fresh else None
+    if not page.skipped:
+        if last is None and not walk.end_on_repeat:
+            raise DMPInvalidResponseError("scan page repeated already-listed records")
+        return last
+    key = walk.resume(page)
+    if key is None:
+        key = last
+    if key is None:
+        raise DMPInvalidResponseError("scan page had no readable row before its end page")
+    return key
 
 
 def _hold(session: Session, spec: CommandSpec) -> AbstractAsyncContextManager[None]:
@@ -100,8 +147,9 @@ async def iter_resend_last[T, K: Hashable](
 ) -> AsyncIterator[ScanPage[T]]:
     """Walk a stateless query by re-sending it from the last record (``?WA<last+1>``, ``?WQ<last>``).
 
-    The walk stops after an end page, a page with no new key, or when ``walk.step`` returns ``None``; the
-    spec's cursor group, if any, is held for the whole walk.
+    The walk stops after an end page, when ``walk.step`` returns ``None``, or (``walk.end_on_repeat``) on a
+    page with neither a new key nor a malformed record; a page with malformed records steps from
+    ``walk.resume`` when it gives a key. The spec's cursor group, if any, is held for the whole walk.
 
     Args:
         session: The logged-in session.
@@ -110,13 +158,15 @@ async def iter_resend_last[T, K: Hashable](
         walk: The walk rules.
 
     Yields:
-        Every page, with records whose key was already seen removed.
+        Every page, keeping only the first record of each key.
 
     Raises:
         ValueError: If ``spec`` does not have exactly one field (nothing is sent).
         DMPInvalidParameterError: If ``start`` or a stepped value is not valid for the field.
         DMPInvalidResponseError: If the walk does not end within ``walk.max_pages``, a reply is not this
-            command's data or a page cannot be decoded.
+            command's data, a page cannot be decoded, a page of malformed rows gives no key to resume from,
+            a page without a new record steps to a repeat of the request just sent, or a page of
+            already-listed records comes in a walk that does not end on a repeat.
         DMPCommandRejectedError: If the panel answers ``--``.
         DMPCommandNAKError: If the panel refuses a page.
         DMPConnectionError: If the session is closed or the connection fails.
@@ -128,12 +178,14 @@ async def iter_resend_last[T, K: Hashable](
     value: object | None = start
     async with _hold(session, spec):
         for _ in range(walk.max_pages):
-            page = walk.decode((await session.expect_data(spec.build(**{name: value}))).payload)
-            fresh = tuple(record for record in page.records if walk.key(record) not in seen)
-            seen.update(walk.key(record) for record in fresh)
-            yield ScanPage(fresh, end=page.end, skipped=page.skipped)
-            if page.end or not fresh or (value := walk.step(walk.key(fresh[-1]))) is None:
+            sent = value
+            page = walk.decode((await session.expect_data(spec.build(**{name: sent}))).payload)
+            fresh = _fresh(page, walk, seen)
+            yield ScanPage(fresh, end=page.end, skipped=page.skipped, resume=page.resume)
+            if page.end or (key := _next_key(page, fresh, walk)) is None or (value := walk.step(key)) is None:
                 return
+            if value == sent and not fresh:  # a stateless query answers the same request with the same page
+                raise DMPInvalidResponseError(f"{spec.template[:_ROOT_WIDTH]} walk did not advance past {sent!r}")
     raise _unended(spec.template, walk.max_pages)
 
 

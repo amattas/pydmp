@@ -1,5 +1,6 @@
 """Home Assistant MQTT discovery: the alarm-panel state rule, payloads, command routing and lifecycle."""
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable, Mapping
@@ -17,7 +18,7 @@ from pydmp.mqtt.topics import Topics
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
 from pydmp.testing.scenario import DEFAULT_AREAS
-from tests.mqtt.conftest import BASE, BridgeHarness, Harness
+from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
 from tests.mqtt.fake_broker import Published
 
 # The HSA example of the MQTT guide: Home arms 01, Sleep 0102, Away 010203 (docs/protocol.md "Arm !C").
@@ -154,6 +155,13 @@ async def test_ha_discovery_payloads(
 
 _ON: Mapping[str, object] = {"enabled": True}
 _THREE_AREAS = Scenario(areas=(*DEFAULT_AREAS, FakeArea(3, "GARAGE")))
+_HOME = Scenario(areas=(FakeArea(1, DEFAULT_AREAS[0].name, armed=True), *_THREE_AREAS.areas[1:]))
+_ALARMED = Scenario(
+    areas=(
+        FakeArea(1, DEFAULT_AREAS[0].name, armed=True, alarm=True),
+        *_THREE_AREAS.areas[1:],
+    )
+)
 _HOUSE_SET = f"{BASE}/ha/alarm/house/set"
 _BARRIER = (
     f"{BASE}/command/sensor_reset",
@@ -276,7 +284,8 @@ async def test_alarm_panel_commands(bridge_harness: BridgeHarness, row: CommandR
             await h.broker.wait_for(f"{BASE}/command/{command}/result")
             published = h.broker.payloads(f"{BASE}/command/{command}/result")
             assert [json.loads(payload) for payload in published] == [{"command": command, **fields}]
-        assert [request[6:-1] for request in h.fake.requests[before:]] == list(row.requests)
+        commands = [request[6:-1] for request in h.fake.requests[before:] if request[6:7] == b"!"]  # not a refresh
+        assert commands == list(row.requests)
 
 
 _DEVICE = "homeassistant/device/pydmp_000b9402c5a9/config"
@@ -323,6 +332,110 @@ async def _vanished_zone(h: Harness) -> None:
     assert not {"zone_3_fault", "zone_3_bypass"} & _cmps(h.broker.payloads(_DEVICE)[2]).keys()
 
 
+def _broker_sleeps(h: Harness) -> list[float]:
+    return [delay for delay in h.clock.sleeps if delay not in (POLL, _JITTER)]
+
+
+async def _vanished_zone_broker_down(h: Harness) -> None:
+    await h.broker.wait_for(_DEVICE)
+    h.broker.fail_connects(2)
+    h.broker.drop()
+    await h.until(lambda: len(_broker_sleeps(h)) == 1)
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=h.fake.scenario.zones[:2])
+    await h.next_poll(1)  # the removal is cached, not sent; the first reconnect is refused
+    await h.until(lambda: len(_broker_sleeps(h)) == 2)
+    await h.next_poll(2)  # a second poll without zone 3; the second reconnect is refused
+    await h.until(lambda: len(_broker_sleeps(h)) == 3)
+    await h.waiting(3)
+    h.clock.advance(_broker_sleeps(h)[-1])
+    await h.broker.wait_for(_DEVICE, count=2)
+    removed = _cmps(h.broker.payloads(_DEVICE)[1])
+    assert removed["zone_3_fault"] == {"p": "binary_sensor"}  # the removal survived the outage
+
+
+async def _birth_after_close(h: Harness) -> None:
+    await h.broker.wait_for(_DEVICE)
+    ha = h.bridge._ha
+    assert ha is not None
+    await ha.aclose()  # shutdown has begun; the reader runs until the broker task is cancelled
+    assert h.broker.inject("homeassistant/status", b"online")
+    await h.until(h.broker._inbox.empty)
+    await asyncio.sleep(0.01)
+    assert _JITTER not in h.clock.sleeps  # no republish was scheduled
+
+
+async def _birth_without_retain(h: Harness) -> None:
+    await h.broker.wait_for(_DEVICE)
+    before = len(h.broker.publishes)
+    assert h.broker.inject("homeassistant/status", b"online")
+    await h.until(lambda: _JITTER in h.clock.sleeps)
+    h.clock.advance(_JITTER)
+    await h.broker.wait_for(f"{BASE}/availability", b"online", count=2)
+    after = [m.topic for m in h.broker.publishes[before:]]
+    assert (after[0], after[-1]) == (
+        _DEVICE,
+        f"{BASE}/availability",
+    )  # config, state, then availability
+    assert f"{BASE}/area/1" in after
+
+
+async def _covered_area_gone(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"disarmed")
+    areas = (
+        dataclasses.replace(DEFAULT_AREAS[0], armed=True),
+        DEFAULT_AREAS[1],
+    )  # area 3 removed, area 1 armed
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, areas=areas)
+    await h.next_poll(1)
+    await h.waiting(2)
+    await h.send_s3(s3_frame(s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 002"INTERIOR')))  # area 2 armed
+    await h.broker.wait_for(f"{BASE}/area/2", count=2)
+    assert h.broker.payloads(state) == [b"disarmed"]  # unknown: nothing derived from area 3's last state
+
+
+async def _disarmed_after_alarm(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"triggered")
+    h.fake.scenario = _THREE_AREAS  # the panel clears the alarm flag on the disarm
+    await h.send_s3(s3_frame(s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')))
+    await h.broker.wait_for(state, b"disarmed")  # from a refresh the event queued, not the next poll
+
+
+def _scans(h: Harness) -> int:
+    return sum(request.startswith(b"@    1?WA01") for request in h.fake.requests)
+
+
+async def _alarm_event_burst(h: Harness) -> None:
+    await h.broker.wait_for(f"{BASE}/ha/alarm/house/state", b"triggered")
+    before = _scans(h)
+    armed, disarmed = (
+        s3_frame(s3_body("Zq", f't "{code}', 'u 00001"ADMIN', 'a 002"INTERIOR')) for code in ("CL", "OP")
+    )
+    await h.send_s3(*[armed, disarmed] * 4)  # each one changes area 2
+    await h.broker.wait_for(f"{BASE}/event", count=8)
+    await h.until(lambda: h.bridge._inbox.qsize() == 0 and h.bridge._changes.empty())
+    await h.waiting(2)
+    assert _scans(h) - before <= 2  # merged: not one full refresh per event
+
+
+async def _triggered_by_alarm_event(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"armed_home")
+    h.fake.scenario = _ALARMED  # the ?WA alarm flag; the Za event itself carries none
+    await h.send_s3(s3_frame(s3_body("Za", 't "BU', 'z 001"FRONT', 'a 001"PERIMETER')))
+    await h.broker.wait_for(state, b"triggered")  # from a refresh the event queued, not the next poll
+
+
+async def _state_after_command(h: Harness) -> None:
+    state = f"{BASE}/ha/alarm/house/state"
+    await h.broker.wait_for(state, b"disarmed")
+    h.fake.script("!C01,NNN", "+C")
+    h.fake.scenario = _HOME
+    assert h.broker.inject(_HOUSE_SET, b"ARM_HOME")
+    await h.broker.wait_for(state, b"armed_home")  # from a refresh the command queued, not the next poll
+
+
 async def _purge(h: Harness) -> None:
     await h.broker.wait_for(_DEVICE)
     await h.bridge.stop()  # pydmp-mqtt --purge-ha-discovery runs with the bridge stopped
@@ -354,6 +467,8 @@ class LifecycleRow:
     ha_discovery: Mapping[str, object] = field(default_factory=lambda: {"enabled": True})
     commands: Mapping[str, object] | None = None
     listener: bool = False
+    scenario: Scenario = field(default_factory=Scenario)
+    retain: bool = True
 
 
 @pytest.mark.parametrize(
@@ -366,12 +481,44 @@ class LifecycleRow:
         pytest.param(LifecycleRow(_disabled, {"enabled": False}), id="disabled"),
         # A zone gone from the refresh: removed once as {"p": <platform>}, then omitted.
         pytest.param(LifecycleRow(_vanished_zone, commands=_ON), id="vanished-zone-removed-once"),
+        # ...and a removal computed while the broker is down stays pending until a payload carrying it is sent.
+        pytest.param(LifecycleRow(_vanished_zone_broker_down), id="vanished-zone-broker-down"),
+        # Once closed (shutdown), a birth message schedules nothing that could outlive the bridge.
+        pytest.param(LifecycleRow(_birth_after_close), id="birth-after-close"),
+        # Without retained messages HA's birth also needs every state and the availability again.
+        pytest.param(LifecycleRow(_birth_without_retain, retain=False), id="birth-without-retain"),
         # The empty retained payload deletes the whole device (its identity read with one login).
         pytest.param(LifecycleRow(_purge), id="purge"),
         # The derived alarm-panel state is published after a refresh and after a Serial 3 arming event.
         pytest.param(
-            LifecycleRow(_alarm_state, _ha(), _ON, listener=True),
+            LifecycleRow(_alarm_state, _ha(), _ON, listener=True, scenario=_THREE_AREAS),
             id="alarm-state-on-event",
+        ),
+        # A covered area missing from the refresh makes the state unknown: nothing is published, after the
+        # refresh or after an event.
+        pytest.param(
+            LifecycleRow(_covered_area_gone, _ha(), _ON, listener=True, scenario=_THREE_AREAS),
+            id="alarm-state-area-gone",
+        ),
+        # An event carries no alarm flag: one arriving while a covered area is in alarm queues a refresh.
+        pytest.param(
+            LifecycleRow(_disarmed_after_alarm, _ha(), _ON, listener=True, scenario=_ALARMED),
+            id="alarm-state-disarmed-after-alarm",
+        ),
+        # ...and a burst of them queues one refresh, not one each (the Serial 3 port has no authentication).
+        pytest.param(
+            LifecycleRow(_alarm_event_burst, _ha(), _ON, listener=True, scenario=_ALARMED),
+            id="alarm-state-event-burst",
+        ),
+        # A Za alarm event changes no state itself: it queues a refresh, which reads the ?WA alarm flag.
+        pytest.param(
+            LifecycleRow(_triggered_by_alarm_event, _ha(), _ON, listener=True, scenario=_HOME),
+            id="alarm-state-triggered-by-alarm-event",
+        ),
+        # A successful command queues a refresh: HA's non-optimistic controls do not wait for the next poll.
+        pytest.param(
+            LifecycleRow(_state_after_command, _ha(), _ON, scenario=_THREE_AREAS),
+            id="alarm-state-after-command",
         ),
     ],
 )
@@ -379,12 +526,12 @@ async def test_discovery_lifecycle(
     bridge_harness: BridgeHarness, monkeypatch: pytest.MonkeyPatch, row: LifecycleRow
 ) -> None:
     monkeypatch.setattr(ha_publisher, "_uniform", lambda high: high / 2)
-    scenario = _THREE_AREAS if row.listener else Scenario()
     async with bridge_harness(
-        scenario,
+        row.scenario,
         listener=row.listener,
         commands=row.commands,
         ha_discovery=row.ha_discovery,
+        retain=row.retain,
     ) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         await row.drive(h)

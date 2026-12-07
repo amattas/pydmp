@@ -232,6 +232,8 @@ def _modes(section: Mapping[object, object], areas: frozenset[int], path: str) -
         mode_areas = frozenset(_areas(value, f"{path}.{mode}"))
         if not mode_areas <= areas:
             raise _invalid(f"{path}.{mode}", "must be a subset of its areas")
+        if mode_areas in modes.values():  # alarm_panel_state could show neither mode, only the fallback
+            raise _invalid(f"{path}.{mode}", "must differ from every other mode's areas")
         modes[mode] = mode_areas
     return modes
 

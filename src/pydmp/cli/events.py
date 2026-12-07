@@ -6,18 +6,23 @@ from dataclasses import asdict
 from typing import Final
 
 import click
-from rich.markup import escape
+from rich.text import Text
 
 from .. import DMPPanel, DMPStatusServer, HistoryBuffer, HistoryWindow, ParsedEvent
 from ._render import Reporter, console
 from ._runner import panel_command
 
 
-def _line(evt: ParsedEvent) -> str:
-    """One event as a text line (rich markup); every panel-supplied value is escaped, never read as markup."""
+def _inert(value: object) -> str:
+    """``value`` as text with every non-printable character escaped (frame fields come from the network)."""
+    return "".join(char if char.isprintable() else f"\\x{ord(char):02x}" for char in str(value))
+
+
+def _line(evt: ParsedEvent) -> Text:
+    """One event as plain text: no Rich markup is read from its fields and no control byte reaches the terminal."""
     replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
-    text = escape(f"{evt.type_code} a={evt.area} z={evt.zone} v={evt.device} {evt.system_text or ''}")
-    return f"[blue]{escape(str(evt.category))}[/blue] {text}{replay}"
+    fields = f" {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} {evt.system_text or ''}"
+    return Text.assemble((_inert(evt.category), "blue"), _inert(fields), replay)
 
 
 @click.command("listen")
@@ -32,7 +37,7 @@ def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
         if as_json:
             click.echo(json.dumps(asdict(evt)))
         else:
-            console.print(_line(evt))
+            console.print(_line(evt), highlight=False)
 
     async def run() -> None:
         server = DMPStatusServer(host=host, port=port)
@@ -58,7 +63,7 @@ async def event_history(panel: DMPPanel, out: Reporter, *, older: int, newer: in
     history = await panel.get_event_history(window)
     if not out.as_json:
         for evt in history.events:
-            console.print(_line(evt))
+            console.print(_line(evt), highlight=False)
     out.done(
         f"{len(history.events)} of {history.count} events",
         {"count": history.count, "events": [asdict(evt) for evt in history.events]},

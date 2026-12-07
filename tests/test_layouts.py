@@ -11,7 +11,7 @@ from pydmp.model.snapshot import FirmwareLevel
 from pydmp.wire.layouts import FieldSpec, LayoutTable, RowLayout
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 
 def _named(name: str, offset: int) -> RowLayout:
@@ -39,8 +39,9 @@ _PROFILES = LayoutTable(
     entries=((range(172), _U49), (range(172, 202), _U52), (range(202, 214), _U64)),
     build=_name,
 )
-# ?P=<NNNN> user codes: the oldest layout pydmp would know starts at firmware 103 (10-character code below it).
-_P12 = _named("user-code-12", 40)
+# ?P=<NNNN> user codes: 4-digit user number, name at offset 53 (v191+); the oldest layout pydmp would know
+# starts at firmware 103 (10-character code below it).
+_P12 = RowLayout(name="user-code-12", length=53, fields=(FieldSpec(name="number", start=0, width=4),), named=True)
 _USER_CODES = LayoutTable(name="user_codes", entries=((range(103, 214), _P12),), build=_name)
 
 
@@ -71,3 +72,39 @@ def test_layout_select(table: LayoutTable[str], level: int, expected: RowLayout 
     assert table.select(firmware) == expected
     # decode() reads the name at the selected layout's offset.
     assert table.decode("1" * expected.length + "FRONT\x1e", firmware) == "FRONT"
+
+
+@pytest.mark.parametrize(
+    "declare",
+    [
+        pytest.param(lambda: LayoutTable(name="t", entries=(), build=_name), id="no-entries"),
+        pytest.param(
+            lambda: LayoutTable(name="t", entries=((range(202, 214), _U64), (range(172, 202), _U52)), build=_name),
+            id="newest-first (select() would take the oldest as newest)",
+        ),
+        pytest.param(
+            lambda: LayoutTable(name="t", entries=((range(172, 172), _U52), (range(202, 214), _U64)), build=_name),
+            id="empty-range",
+        ),
+        pytest.param(
+            lambda: RowLayout(name="r", length=4, fields=(FieldSpec(name="x", start=2, width=5),)),
+            id="field-past-length (would be silently truncated)",
+        ),
+        pytest.param(
+            lambda: RowLayout(
+                name="r",
+                length=4,
+                fields=(FieldSpec(name="a", start=0, width=2), FieldSpec(name="a", start=2, width=2)),
+            ),
+            id="duplicate-field (the later slice would overwrite the earlier)",
+        ),
+        pytest.param(
+            lambda: RowLayout(name="r", length=2, fields=(FieldSpec(name="name", start=0, width=2),), named=True),
+            id="name-field-in-named-layout (the 0x1E tail would overwrite it)",
+        ),
+    ],
+)
+def test_layout_declaration_rejected(declare: Callable[[], object]) -> None:
+    # A declaration slip fails at import time instead of decoding the wrong offsets.
+    with pytest.raises(ValueError, match="layout"):
+        declare()

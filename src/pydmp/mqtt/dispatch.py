@@ -38,8 +38,9 @@ from .commands import (
     request_id_of,
 )
 from .config import CommandsConfig
+from .payloads import encode_result
 from .state import StatePublisher
-from .topics import Topics, encode_result
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 _NAMES: Final = frozenset(CommandName)
@@ -99,6 +100,7 @@ class CommandDispatcher:
         topics: Topics,
         config: CommandsConfig,
         is_available: Callable[[], bool],
+        on_success: Callable[[], None] | None = None,
     ) -> None:
         """Create an idle dispatcher (``run`` starts its worker).
 
@@ -108,6 +110,7 @@ class CommandDispatcher:
             topics: The bridge's topics.
             config: The ``mqtt.commands`` settings.
             is_available: Whether the panel session is up.
+            on_success: Called after each command the panel accepted (the bridge then refreshes its state).
 
         Raises:
             TypeError: If a binding names a ``@sensitive`` member (its result carries secrets: never published).
@@ -116,7 +119,7 @@ class CommandDispatcher:
         if sensitive:
             raise TypeError(f"MQTT bindings target @sensitive members: {', '.join(sensitive)}")
         self._panel, self._publisher, self._topics = panel, publisher, topics
-        self._hazardous, self._is_available = config.hazardous, is_available
+        self._hazardous, self._is_available, self._on_success = config.hazardous, is_available, on_success
         self._queue: asyncio.Queue[tuple[CommandName, bytes]] = asyncio.Queue(config.queue_size)
         self._busy: asyncio.Queue[tuple[CommandName, str | None]] = asyncio.Queue(config.queue_size)
         self._running: asyncio.Future[PanelResult] | None = None
@@ -127,10 +130,10 @@ class CommandDispatcher:
         Args:
             message: A message from the command subscription.
         """
-        if message.retain:
-            _LOG.warning("MQTT command on %s ignored: retained (it would run again on every reconnect)", message.topic)
-            return
         name = self._topics.command_name(message.topic)
+        if message.retain:  # the level is publisher text: logged escaped and cut, like an unknown name
+            _LOG.warning("MQTT command %r ignored: retained (it would run again on every reconnect)", (name or "")[:32])
+            return
         if name not in _NAMES:
             _LOG.warning("MQTT command %r ignored: no such command", (name or "")[:32])
             return
@@ -178,12 +181,15 @@ class CommandDispatcher:
         # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() settles it.
         self._running = asyncio.ensure_future(invoke(method))
         try:
-            return _succeeded(await asyncio.shield(self._running))
+            result = await asyncio.shield(self._running)
         except DMPError as exc:
             return _refused(exc)
         except Exception:  # noqa: BLE001 - task boundary: one bad command must not stop the worker
             _LOG.exception("mqtt command %s failed", name)
             return _failed(ResultError.UNAVAILABLE)
+        if self._on_success is not None:
+            self._on_success()
+        return _succeeded(result)
 
     async def _publish(self, name: CommandName, request_id: str | None, outcome: Outcome) -> None:
         _LOG.info("mqtt command %s id=%s -> %s", name, request_id, outcome.get("error", "ok"))

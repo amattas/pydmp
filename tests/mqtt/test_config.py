@@ -15,6 +15,7 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
 _HA = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: {on}\n  ha_discovery:\n    enabled: true\n    {extra}\n"
 _P = "{id: house, name: House, areas: [1, 2]"  # an alarm panel; each row closes it with its own keys
 _P0 = "'mqtt.ha_discovery.alarm_panels[0]"
+_EXAMPLE = Path(__file__).parents[2] / "examples" / "mqtt" / "config.yaml"
 
 
 def _ha(extra: str, *, commands: bool = True) -> str:
@@ -190,6 +191,22 @@ def _ha(extra: str, *, commands: bool = True) -> str:
             0,
             id="ha-prefix-wildcard",
         ),
+        # The shipped Compose example loads, its /run/secrets files read from tmp_path.
+        pytest.param(
+            "EXAMPLE",
+            "",
+            {
+                "panel.remote_key": "s3cr3t-3",
+                "broker.host": "mosquitto",
+                "broker.username": "pydmp",
+                "broker.password": "s3cr3t-2",
+                "listener.host": "0.0.0.0",  # noqa: S104 - inside the container; compose maps the port
+                "commands.enabled": False,
+                "ha_discovery.enabled": True,
+            },
+            0,
+            id="example-config-loads",
+        ),
     ],
 )
 def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns
@@ -206,7 +223,12 @@ def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns
     ref_file.write_text("s3cr3t-3\n")
     monkeypatch.setenv("PYDMP_TEST_MQTT_PASSWORD", "s3cr3t-2")
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(_PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt)
+    text = _PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt
+    if key == "EXAMPLE":
+        (tmp_path / "pydmp_remote_key").write_text("s3cr3t-3\n")
+        (tmp_path / "mqtt_password").write_text("s3cr3t-2\n")
+        text = _EXAMPLE.read_text().replace("/run/secrets/", f"{tmp_path}/")
+    config_file.write_text(text)
     caplog.set_level(logging.DEBUG)
 
     if isinstance(expected, str):

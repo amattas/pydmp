@@ -11,8 +11,10 @@ import logging
 from collections.abc import Iterator, ValuesView
 from typing import Final, final
 
-from .. import ParsedEvent, account_matches
+from .. import DMPStatusServer, ParsedEvent, account_matches
+from .._config import ConfigError
 from ..const.events import DMPEventType
+from .config import ListenerConfig
 
 _LOG = logging.getLogger(__name__)
 
@@ -58,6 +60,23 @@ class EventInbox:
                     self._dropped,
                 )
         self._events.put_nowait(event)
+
+    async def listen(self, listener: DMPStatusServer, config: ListenerConfig) -> None:
+        """Take the events of ``listener``, then start it.
+
+        Args:
+            listener: The bridge's Serial 3 listener.
+            config: Its ``mqtt.listener`` section, for the error message.
+
+        Raises:
+            ConfigError: If it cannot bind (not a local address, or the port is in use).
+        """
+        listener.subscribe(self.put)
+        try:
+            await listener.start()
+        except OSError as exc:
+            where = f"{config.host}:{config.port} ({type(exc).__name__})"
+            raise ConfigError(f"Invalid config: cannot listen on 'mqtt.listener' {where}") from exc
 
     async def get(self) -> ParsedEvent:
         """Wait for the oldest queued event and take it.

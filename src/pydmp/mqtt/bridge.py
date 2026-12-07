@@ -25,7 +25,6 @@ from .. import (
     PanelSnapshot,
     PanelSupervisor,
 )
-from .._config import ConfigError
 from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerFactory
 from .config import MqttConfig
@@ -55,8 +54,7 @@ class MqttBridge:
             broker_factory: Builds a broker connection from its settings (the aiomqtt adapter by default).
             clock: Time source of every wait (poll interval, reconnect backoff); default ``MonotonicClock``.
         """
-        self._config = config
-        self._clock: Clock = clock or MonotonicClock()
+        self._config, self._clock = config, clock or MonotonicClock()
         self._topics = Topics(config.base_topic)
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
         settings = broker_settings(config, self._topics)
@@ -68,13 +66,11 @@ class MqttBridge:
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
-        self._inbox = EventInbox(panel.account)
-        self._stopping = asyncio.Event()
-        self._finished = asyncio.Event()
+        self._inbox, self._overlay = EventInbox(panel.account), RefreshOverlay()
+        self._stopping, self._finished = asyncio.Event(), asyncio.Event()
         self._running = False
         self._terminal: DMPError | None = None
         self._panel_calls: set[Awaitable[object]] = set()
-        self._overlay = RefreshOverlay()
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -84,15 +80,15 @@ class MqttBridge:
                 is in use); nothing else has started then.
             DMPAuthenticationError: If the panel refuses the login for good (wrong key or account); the bridge
                 publishes ``offline`` and stops instead of retrying, so the key is never locked out.
-            DMPInvalidParameterError: If the key or account cannot be sent at all (a key over 8 bytes, an account
-                that is not 1-5 digits); likewise terminal.
+            DMPInvalidParameterError: If no login can carry the key or account (refused before any I/O), likewise.
         """
         self._running = True
         unsubscribe = self._supervisor.on_availability_change(lambda *change: self._changes.put_nowait(change))
         stopping = asyncio.create_task(self._stopping.wait())
         tasks: list[asyncio.Task[None]] = []
         try:
-            await self._start_listener()  # first: a bind failure starts no broker connection and no panel session
+            if self._listener is not None and self._config.listener is not None:  # first: a bind failure starts nothing
+                await self._inbox.listen(self._listener, self._config.listener)
             tasks.append(asyncio.create_task(self._broker(), name="pydmp-mqtt-broker"))
             tasks.append(asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"))
             if self._listener is not None:
@@ -120,17 +116,6 @@ class MqttBridge:
         if self._running:
             await self._finished.wait()
 
-    async def _start_listener(self) -> None:
-        listener, config = self._listener, self._config.listener
-        if listener is None or config is None:
-            return
-        listener.subscribe(self._inbox.put)
-        try:
-            await listener.start()
-        except OSError as exc:
-            where = f"{config.host}:{config.port} ({type(exc).__name__})"
-            raise ConfigError(f"Invalid config: cannot listen on 'mqtt.listener' {where}") from exc
-
     async def _shutdown(self, tasks: list[asyncio.Task[None]]) -> None:
         broker, others = tasks[:1], tasks[1:]
         if self._listener is not None:
@@ -143,10 +128,7 @@ class MqttBridge:
         await _cancel(broker)
 
     async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:
-        """Await a panel call that a cancel cannot interrupt; :meth:`_shutdown` waits for it instead.
-
-        A cancelled request closes the session (fail-closed), which would lose the logout.
-        """
+        """Await a panel call no cancel interrupts (that would close the session and lose the logout)."""
         future = asyncio.ensure_future(call)
         self._panel_calls.add(future)
         future.add_done_callback(self._panel_calls.discard)

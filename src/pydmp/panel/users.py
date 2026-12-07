@@ -195,6 +195,9 @@ class UsersMixin(_PanelCore):
         Raises:
             DMPError: Whatever :meth:`get_user_codes` raises when the cache must be read (for example
                 ``DMPCommandRejectedError`` or ``DMPTimeoutError``); a failed read leaves the cache as it was.
+            DMPConnectionError: If a ``disconnect()`` or reconnect ran during the read.
+            DMPInvalidResponseError: If a user write (``write_user()``, ``delete_user()``) landed during each of
+                its three reads; the cache is then left unloaded, so the next call reads the users again.
         """
         refreshed = not self._user_cache_loaded
         if refreshed:

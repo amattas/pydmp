@@ -10,7 +10,7 @@ from pydmp._config import ConfigError
 from pydmp.mqtt.config import load_bridge_config
 
 _PANEL = "panel:\n  host: 10.0.0.5\n  account: '1'\n  remote_key: {key}\n"
-_SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 9))
+_SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
 
 
 @pytest.mark.parametrize(
@@ -38,8 +38,8 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 9))
         ),
         pytest.param(
             "K",
-            "mqtt:\n  broker:\n    host: b\n    username: bridge\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
-            {"broker.username": "bridge", "broker.password": "s3cr3t-2"},
+            "mqtt:\n  broker:\n    host: b\n    username: s3cr3t-9\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
+            {"broker.username": "s3cr3t-9", "broker.password": "s3cr3t-2"},
             id="password-env",
         ),
         pytest.param(
@@ -64,6 +64,20 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 9))
             "mqtt:\n  broker:\n    host: b\n  tls:\n    ca_file: /nonexistent/ca.pem\n",
             "mqtt.tls.ca_file",
             id="tls-ca-missing",
+        ),
+        # NaN passes a plain `< 10` check, and sleep(nan) returns at once: polls would run back to back.
+        pytest.param(
+            "s3cr3t-10",
+            "mqtt:\n  broker:\n    host: b\n  poll:\n    refresh: .nan\n",
+            "mqtt.poll.refresh",
+            id="poll-nan",
+        ),
+        # MQTT 3.1.1 sends no password without a username; aiomqtt would silently log in anonymously.
+        pytest.param(
+            "s3cr3t-11",
+            "mqtt:\n  broker:\n    host: b\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
+            "'mqtt.broker.password' needs 'mqtt.broker.username'",
+            id="password-without-username",
         ),
     ],
 )
@@ -92,4 +106,7 @@ def test_config(
         config = load_bridge_config(config_file)
         assert {path: operator.attrgetter(path)(config) for path in expected} == expected
         shown = repr(config)
+        # No row sets mqtt.tls, so a broker password always travels in clear text: one warning says so.
+        cleartext = [r for r in caplog.records if r.levelno == logging.WARNING and "without TLS" in r.getMessage()]
+        assert len(cleartext) == (config.broker.password is not None)
     assert not [secret for secret in _SENTINELS if secret in shown or secret in caplog.text]

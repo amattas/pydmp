@@ -304,12 +304,13 @@ class _SpoofedSelector(str):
             id="request-replace-values",
         ),
         # ... nor around the encoders: a copy of an encoded row cannot swap its text (user 10000 hangs "Writes").
+        # The missing InitVar raises ValueError before Python 3.13 and TypeError since, with the same message.
         pytest.param(
             lambda: dataclasses.replace(  # type: ignore[call-arg]  # the forgery under test
                 encode_user_row(_WRITE_USER, level=_V213, account=1, key_term=0), text="10000" + "Z" * 40 + "\x1e"
             ),
-            ValueError,
-            None,
+            (ValueError, TypeError),
+            "InitVar '_token'",
             id="row-replace-text",
         ),
         # ... and Row re-checks the bytes when it renders: a row mutated past its frozen slots never reaches the wire.

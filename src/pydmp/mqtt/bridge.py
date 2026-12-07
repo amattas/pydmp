@@ -26,6 +26,7 @@ from .. import (
     ParsedEvent,
     account_matches,
 )
+from .._config import ConfigError
 from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerFactory
 from .config import MqttConfig
@@ -81,21 +82,21 @@ class MqttBridge:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
 
         Raises:
+            ConfigError: If the Serial 3 listener cannot bind ``mqtt.listener`` (not a local address, or the port
+                is in use); nothing else has started then.
             DMPAuthenticationError: If the panel refuses the login for good (wrong key or account); the bridge
                 publishes ``offline`` and stops instead of retrying, so the key is never locked out.
         """
         self._running = True
         unsubscribe = self._supervisor.on_availability_change(self._on_availability)
-        tasks = [
-            asyncio.create_task(self._stay_connected(), name="pydmp-mqtt-broker"),
-            asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"),
-        ]
         stopping = asyncio.create_task(self._stopping.wait())
+        tasks: list[asyncio.Task[None]] = []
         try:
+            await self._start_listener()  # first: a bind failure starts no broker connection and no panel session
+            tasks.append(asyncio.create_task(self._stay_connected(), name="pydmp-mqtt-broker"))
+            tasks.append(asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"))
             if self._listener is not None:
                 tasks.append(asyncio.create_task(self._event_loop(), name="pydmp-mqtt-events"))
-                self._listener.subscribe(self._on_event)
-                await self._listener.start()
             await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopping.cancel()
@@ -115,8 +116,19 @@ class MqttBridge:
         if self._running:
             await self._finished.wait()
 
+    async def _start_listener(self) -> None:
+        listener, config = self._listener, self._config.listener
+        if listener is None or config is None:
+            return
+        listener.subscribe(self._on_event)
+        try:
+            await listener.start()
+        except OSError as exc:
+            where = f"{config.host}:{config.port} ({type(exc).__name__})"
+            raise ConfigError(f"Invalid config: cannot listen on 'mqtt.listener' {where}") from exc
+
     async def _shutdown(self, tasks: list[asyncio.Task[None]]) -> None:
-        broker, *others = tasks
+        broker, others = tasks[:1], tasks[1:]
         if self._listener is not None:
             await self._listener.stop()
         await _cancel(others)
@@ -124,7 +136,7 @@ class MqttBridge:
             await asyncio.gather(self._refreshing, return_exceptions=True)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         await self._supervisor.stop()
-        await _cancel([broker])
+        await _cancel(broker)
 
     async def _stay_connected(self) -> None:
         settings = broker_settings(self._config, self._topics)
@@ -231,4 +243,5 @@ class MqttBridge:
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:
     for task in tasks:
         task.cancel()
-    await asyncio.wait(tasks)
+    if tasks:
+        await asyncio.wait(tasks)

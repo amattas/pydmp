@@ -25,7 +25,6 @@ from pydmp.wire.pages.profiles import PROFILE_ROWS, decode_profile_page, decode_
 from pydmp.wire.pages.users import USER_ROWS, decode_user_page, decode_user_row
 from pydmp.wire.replies import Data
 from tests.bench import BENCH_ENV, PanelTarget, select_bench_target
-from tests.fakes import CONNECT_FRAMES
 from tests.pages import page_payload
 
 
@@ -492,36 +491,53 @@ async def test_hazardous_write_round_trip(panel_target: PanelTarget, row: str) -
         await panel.disconnect()
 
 
-# Writes: the panel skips its duplicate-code check on a !V2 session, so write_user reads every user first.
+# Writes: the panel skips its duplicate-code check on a !V2 session, so write_user reads every user first, never
+# from the cache, and refuses to write when a user row cannot be read (its code could be the duplicate).
+_TEST_USER_ROW = render_user_row(TEST_USER, level=213, account=1, key="ABCD1234")
+_UNREADABLE_PAGE = "*P=" + _TEST_USER_ROW[:4] + "G" + _TEST_USER_ROW[5:] + "\x1e----"  # a non-hex code digit
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("user", "error"),
+    ("user", "page", "error"),
     [
         pytest.param(
             replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
-            "already assigned",
+            None,
+            (DMPInvalidParameterError, r"^write_user\.code: already assigned"),
             id="other-users-code",
         ),
-        pytest.param(replace(TEST_USER, pin="", name="RENAMED"), None, id="same-user-own-code"),
+        pytest.param(replace(TEST_USER, pin="", name="RENAMED"), None, None, id="same-user-own-code"),
+        pytest.param(
+            replace(TEST_USER, number=_TEST_USER_NUMBER, code="482913", pin="", name="PYDMP TEST"),
+            _UNREADABLE_PAGE,
+            (DMPInvalidResponseError, r"^write_user: a user row could not be read"),
+            id="unreadable-user-row",
+        ),
     ],
 )
-async def test_write_user_rejects_conflicting_codes(fake_panel: FakePanel, user: UserCode, error: str | None) -> None:
+async def test_write_user_rejects_conflicting_codes(
+    fake_panel: FakePanel, user: UserCode, page: str | None, error: tuple[type[Exception], str] | None
+) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
     try:
         assert await panel.check_code(TEST_USER.code) == TEST_USER  # loads the user cache
+        mark = len(fake_panel.requests)
+        if page is not None:
+            fake_panel.script("?P=0000", page)
         if error is None:
             await panel.write_user(user)
             # The write invalidated the cache: the next lookup reads the renamed user, not the cached one.
             assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) == user
         else:
-            with pytest.raises(DMPInvalidParameterError, match=rf"^write_user\.code: {error}"):
+            with pytest.raises(error[0], match=error[1]):
                 await panel.write_user(user)
     finally:
         await panel.disconnect()
-    roots = [frame[6:9] for frame in fake_panel.requests[CONNECT_FRAMES:]]
+    roots = [frame[6:9] for frame in fake_panel.requests[mark:]]
     assert roots.count(b"!P=") == (error is None)
-    assert b"?P=" in roots
+    assert roots[0] == b"?P="  # a fresh scan after the cache was loaded
 
 
 # A write whose ack never arrives may still have landed: the user cache behind check_code() is dropped anyway, so

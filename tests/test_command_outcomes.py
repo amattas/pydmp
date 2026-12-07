@@ -7,6 +7,7 @@ answered by the fake itself (or, under ``--bench``, by the bench panel) and name
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -197,6 +198,10 @@ def _write_user(panel: DMPPanel) -> Awaitable[object]:
     return panel.write_user(_NEW_USER)
 
 
+def _write_user_bad_pin(panel: DMPPanel) -> Awaitable[object]:
+    return panel.write_user(replace(_NEW_USER, pin="12"))
+
+
 def _write_profile(panel: DMPPanel) -> Awaitable[object]:
     return panel.write_profile(_NEW_PROFILE)
 
@@ -361,6 +366,8 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             ("?P=0000", "?P=0002", "!P=" + _NEW_USER_ROW + "----"),
             id="write-user-P (Writes: !P= -> +P)",
         ),
+        # A user that cannot be encoded or validated is refused before the ?P= scan: nothing is sent.
+        pytest.param(_write_user_bad_pin, None, DMPInvalidParameterError, {}, None, id="write-user-bad-pin (no scan)"),
         pytest.param(
             _write_profile, None, None, {}, ("!U" + _NEW_PROFILE_ROW + "---",), id="write-profile-U (Writes: !U -> +U)"
         ),

@@ -60,3 +60,8 @@ def select_bench_target(
         environ["PYDMP_BENCH_ACCOUNT"],
         environ["PYDMP_BENCH_KEY"],
     )
+
+
+def guard_hazardous_panels(monkeypatch: pytest.MonkeyPatch, environ: Mapping[str, str]) -> None:
+    """Stub (red run only)."""
+    del monkeypatch, environ

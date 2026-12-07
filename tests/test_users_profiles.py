@@ -19,6 +19,7 @@ from pydmp.crypto import key_term
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError, DMPInvalidResponseError, DMPTimeoutError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
+from pydmp.session.session import Session
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS, KnownAnswer, render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER, Scenario
@@ -28,7 +29,7 @@ from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages.profiles import PROFILE_ROWS, decode_profile_page, decode_profile_row
 from pydmp.wire.pages.users import USER_ROWS, decode_user_page, decode_user_row
 from pydmp.wire.replies import Data
-from tests.bench import BENCH_ENV, PanelTarget, select_bench_target
+from tests.bench import BENCH_ENV, PanelTarget, guard_hazardous_panels, select_bench_target
 from tests.pages import page_payload
 
 
@@ -508,7 +509,8 @@ _LEFT_OVER_PROFILE = Scenario(profiles=(*DEFAULT_PROFILES, _zero_rights_profile(
 
 
 # Writes (hazardous), B3: the fake reads every row with its own oracle; the bench panel needs
-# PYDMP_BENCH_ALLOW_HAZARDOUS=1 on top of --bench (guard-unset proves the tests/conftest.py guard).
+# PYDMP_BENCH_ALLOW_HAZARDOUS=1 on top of --bench (guard-unset proves the tests/conftest.py guard, which keys on
+# the panel a test builds, so a test that forgets bench(hazardous=True) still cannot write to the bench panel).
 @pytest.mark.bench(hazardous=True)
 @pytest.mark.parametrize(
     ("row", "panel_target"),
@@ -527,6 +529,18 @@ async def test_hazardous_write_round_trip(
         environ = dict.fromkeys(BENCH_ENV, "set")
         with pytest.raises(pytest.skip.Exception, match="PYDMP_BENCH_ALLOW_HAZARDOUS"):
             select_bench_target(bench=True, marked=True, hazardous=True, environ=environ)
+        with pytest.MonkeyPatch.context() as patch:
+            guard_hazardous_panels(patch, environ)
+            DMPPanel(port=panel_target.port)  # a read-only panel is still built
+            for build in (
+                lambda: DMPPanel(port=panel_target.port, allow_hazardous=True),
+                lambda: Session(account="1", allow_hazardous=True),
+            ):
+                with pytest.raises(pytest.skip.Exception, match="PYDMP_BENCH_ALLOW_HAZARDOUS"):
+                    build()
+        with pytest.MonkeyPatch.context() as patch:
+            guard_hazardous_panels(patch, {**environ, "PYDMP_BENCH_ALLOW_HAZARDOUS": "1"})
+            DMPPanel(port=panel_target.port, allow_hazardous=True)  # consented: built
         assert panel_target.fake is None or panel_target.fake.requests == ()
         return
     panel = DMPPanel(port=panel_target.port, timeout=5.0, allow_hazardous=True)

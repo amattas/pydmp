@@ -59,7 +59,9 @@ _ORCHESTRATION: Final = (
     "pydmp.discovery.scanner",
 )
 _SYNC: Final = ("pydmp.sync",)
-_FRONT: Final = ("pydmp.cli", "pydmp.mqtt")
+# ``pydmp._config`` is the click- and MQTT-free config and exit-code module both front ends share
+# (``cli, mqtt -> pydmp._config``); it reads the facade's ``DEFAULT_PORT``, so it sits in the front row.
+_FRONT: Final = ("pydmp.cli", "pydmp.mqtt", "pydmp._config")
 _TESTING: Final = ("pydmp.testing",)
 
 LAYERS: Final[tuple[Layer, ...]] = (
@@ -170,7 +172,11 @@ def _layered() -> dict[str, Layer | None]:
 
 
 # Spec §3.4 "no raw path to the socket": who may frame a request and who may put it on the wire.
-RAW_FRAME_USERS: Final = ("pydmp.wire.framing", "pydmp.session.session", "pydmp.testing")
+RAW_FRAME_USERS: Final = (
+    "pydmp.wire.framing",
+    "pydmp.session.session",
+    "pydmp.testing",
+)
 WIRE_CALLERS: Final = ("pydmp.session",)
 _WIRE_METHODS: Final = frozenset({"send", "read_frame"})
 
@@ -192,7 +198,10 @@ def _raw_frame() -> dict[str, list[str]]:
     sites = {module: _raw_frame_sites(module) for module in _sources()}
     framers = [m for m, (frames, _) in sites.items() if frames and not any(_under(m, p) for p in RAW_FRAME_USERS)]
     senders = [m for m, (_, sends) in sites.items() if sends and not any(_under(m, p) for p in WIRE_CALLERS)]
-    return {"encode_request outside the session": framers, "Transport.send/read_frame outside session/": senders}
+    return {
+        "encode_request outside the session": framers,
+        "Transport.send/read_frame outside session/": senders,
+    }
 
 
 def _unclassified() -> dict[str, list[str]]:
@@ -210,7 +219,11 @@ def _type_checking_edges() -> dict[str, list[str]]:
     unused = [f"{m} -> {t}" for m, t in edges if t not in _imports(m)]
     runtime = [f"{m} -> {t}" for m, t in edges if t in _imports(m, runtime_only=True)]
     allowed = [f"{m} -> {t}" for m, t in edges if (row := _classify(m)) is not None and row.allows(t)]
-    return {"unused edges": unused, "edges imported at runtime": runtime, "edges the row already allows": allowed}
+    return {
+        "unused edges": unused,
+        "edges imported at runtime": runtime,
+        "edges the row already allows": allowed,
+    }
 
 
 _GLOBAL_ROWS: Final[dict[str, Callable[[], dict[str, list[str]]]]] = {

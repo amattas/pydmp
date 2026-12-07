@@ -12,8 +12,8 @@ _CLI_DEPENDENCIES: Final = frozenset({"click", "rich", "yaml"})
 try:
     import click
 
+    from .._config import ConfigError, ConfigNotFoundError, load_settings
     from . import actions, control, discover, events, program, status, system, users
-    from ._config import ConfigError, ConfigNotFoundError, load_settings
     from ._render import SectionedGroup
     from ._runner import CliState
 except ImportError as exc:

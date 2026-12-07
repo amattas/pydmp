@@ -10,8 +10,9 @@ import click
 from rich.table import Table
 
 from .. import DMPError, discover
+from .._config import exit_code_for
 from ._render import Reporter
-from ._runner import exit_code_for, failure_text
+from ._runner import failure_text
 
 _ALL_INTERFACES: Final = "0.0.0.0"  # noqa: S104 - a search must reach every interface by default  # nosec B104
 _SDDP_PORT: Final = 1902

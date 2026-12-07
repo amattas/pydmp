@@ -24,7 +24,8 @@ from click.testing import CliRunner
 import pydmp
 import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
-from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
+from pydmp._config import FALLBACK_EXIT_CODE, exit_code_for
+from pydmp.cli._runner import panel_command
 from pydmp.exceptions import DMPConnectionError, DMPHazardousDisabledError, DMPInvalidParameterError
 from pydmp.model.users import UserCode
 from pydmp.safety import hazardous, iter_tiered

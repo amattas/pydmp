@@ -15,8 +15,8 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, exceptions
-from pydmp.cli import _config, _render, _runner
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, _config, exceptions
+from pydmp.cli import _render
 from pydmp.exceptions import DMPError
 from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
 from pydmp.model.state import OutputState, SystemItemState
@@ -122,7 +122,7 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     # listen and discover need no panel session.
     registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
-    assert dict(_runner.EXIT_CODES) == _EXIT_CODES
+    assert dict(_config.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []
     raised = _instance(error)
 

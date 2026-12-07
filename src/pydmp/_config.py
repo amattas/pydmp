@@ -1,17 +1,59 @@
-"""YAML configuration of the PyDMP CLI: one typed `PanelSettings` per config file.
+"""Configuration shared by the front ends (``pydmp`` CLI, ``pydmp-mqtt``): settings, errors and exit codes.
 
-Imports only the standard library, ``yaml`` and ``pydmp.const`` (no click or rich), so other front ends can
-share it.
+Imports only the standard library, ``yaml`` and public ``pydmp`` names (no click, rich or MQTT client), so
+both front ends can use it.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import Final
 
 import yaml
 
-from .. import DEFAULT_PORT
+from . import DEFAULT_PORT
+from . import exceptions as exc_
+
+FALLBACK_EXIT_CODE: Final = 1
+"""Exit status of a failure no ``EXIT_CODES`` entry covers, config errors included (2 is a usage error)."""
+
+EXIT_CODES: Final[Mapping[type[exc_.DMPError], int]] = MappingProxyType(
+    {
+        exc_.DMPConnectionError: 3,
+        exc_.DMPAuthenticationError: 4,
+        exc_.DMPSessionExpiredError: 5,
+        exc_.DMPTimeoutError: 6,
+        exc_.DMPProtocolError: 7,
+        exc_.DMPInvalidResponseError: 8,
+        exc_.DMPCommandError: 9,
+        exc_.DMPCommandRejectedError: 10,
+        exc_.DMPCommandNAKError: 11,
+        exc_.DMPAreaError: 12,
+        exc_.DMPArmRefusedError: 13,
+        exc_.DMPZoneError: 14,
+        exc_.DMPOutputError: 15,
+        exc_.DMPInvalidParameterError: 16,
+        exc_.DMPUnsupportedFirmwareError: 17,
+        exc_.DMPHazardousDisabledError: 18,
+        exc_.DMPDiscoveryError: 19,
+    }
+)
+"""Exit status per ``DMPError`` subclass (docs/guide/cli.md). Codes are never renumbered; new classes append."""
+
+
+def exit_code_for(error: BaseException) -> int:
+    """Return the exit status for ``error``: its most specific ``EXIT_CODES`` class along the MRO.
+
+    Args:
+        error: The command failure.
+
+    Returns:
+        The mapped code, or ``FALLBACK_EXIT_CODE`` for anything ``EXIT_CODES`` does not cover.
+    """
+    codes: Mapping[type, int] = EXIT_CODES
+    return next((codes[cls] for cls in type(error).__mro__ if cls in codes), FALLBACK_EXIT_CODE)
+
 
 DEFAULT_TIMEOUT: Final = 10.0
 _INVALID_SHAPE: Final = (
@@ -97,7 +139,11 @@ def _normalize_config(raw: object) -> PanelSettings | None:
 
 def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
     """Build the settings; a missing or empty ``host``/``account`` is an unknown shape, an empty key is blank."""
-    host, account, remote_key = mapping.get("host"), mapping.get("account"), mapping.get("remote_key")
+    host, account, remote_key = (
+        mapping.get("host"),
+        mapping.get("account"),
+        mapping.get("remote_key"),
+    )
     if host is None or account is None or not str(host).strip() or not str(account).strip():
         return None
     try:

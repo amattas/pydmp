@@ -205,10 +205,17 @@ async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
 
 
 async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture) -> None:
-    """A full event queue drops its oldest event; a flood of drops logs a warning at 1, 2, 4, 8, ... only."""
+    """Another account's frame takes no queue slot; a full queue drops its oldest event, logged at 1, 2, 4, ... drops.
+
+    Serial 3 is unauthenticated: a LAN peer's flood of foreign frames must not push the panel's own events out.
+    """
     event = parse_s3_message(message_from_body("    1", _ZA_HALL))
+    foreign = parse_s3_message(message_from_body("    2", _ZA_HALL))
     caplog.set_level(logging.WARNING, logger="pydmp.mqtt")
     async with bridge_harness() as h:  # no listener, so nothing drains the queue
+        for _ in range(EVENT_QUEUE + 1):
+            h.bridge._on_event(foreign)
+        assert h.bridge._events.qsize() == 0
         for _ in range(EVENT_QUEUE + 8):
             h.bridge._on_event(event)
         assert h.bridge._events.qsize() == EVENT_QUEUE

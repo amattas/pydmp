@@ -13,7 +13,7 @@ from hypothesis import strategies as st
 
 from pydmp import DMPPanel
 from pydmp.crypto import key_term
-from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
+from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError, DMPInvalidResponseError, DMPTimeoutError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing import FakePanel
@@ -522,3 +522,29 @@ async def test_write_user_rejects_conflicting_codes(fake_panel: FakePanel, user:
     roots = [frame[6:9] for frame in fake_panel.requests[CONNECT_FRAMES:]]
     assert roots.count(b"!P=") == (error is None)
     assert b"?P=" in roots
+
+
+# A write whose ack never arrives may still have landed: the user cache behind check_code() is dropped anyway, so
+# a replaced or deleted code is never answered from it (the closed session makes the lookup fail instead).
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    "write",
+    [
+        pytest.param(lambda panel: panel.write_user(replace(TEST_USER, code="482913", pin="")), id="write-user"),
+        pytest.param(lambda panel: panel.delete_user(TEST_USER.number), id="delete-user"),
+    ],
+)
+async def test_lost_write_ack_drops_the_user_cache(
+    fake_panel: FakePanel, write: Callable[[DMPPanel], Awaitable[None]]
+) -> None:
+    panel = DMPPanel(port=fake_panel.port, timeout=0.5, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    try:
+        assert await panel.check_code(TEST_USER.code) == TEST_USER  # loads the user cache
+        fake_panel.script("!P=")  # the write is read but never answered
+        with pytest.raises(DMPTimeoutError):
+            await write(panel)
+        with pytest.raises(DMPConnectionError):
+            await panel.check_code(TEST_USER.code, refresh_if_missing=False)
+    finally:
+        await panel.disconnect()

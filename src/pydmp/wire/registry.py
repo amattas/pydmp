@@ -51,6 +51,7 @@ LOGIN: Final = CommandSpec(
     fields=(Key8(),),
     sensitive=True,
     expects=frozenset({LoginAccepted, LoginRefused}),
+    length=11,
 )
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
 LOGOUT: Final = CommandSpec(name="logout", template="!V0", expects=frozenset({SessionClosed}))
@@ -81,6 +82,7 @@ AREA_STATUS: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WA"),
+    length=5,
 )
 """Areas ``?WA<aa>``: 2-digit start cursor 01-99, not an area capacity; there is no bare continuation.
 
@@ -93,6 +95,7 @@ ZONE_SCAN_START: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WB"),
+    length=9,
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(
@@ -109,6 +112,7 @@ OUTPUT_STATUS: Final = CommandSpec(
     fields=(OutputSelector(favorites=False),),
     expects=_DATA,
     reply_codes=_codes("WQ"),
+    length=6,
 )
 """Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; paged by re-sending the last selector
 (docs/protocol.md open item 4 **[bench]**)."""
@@ -136,6 +140,7 @@ BYPASS_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("X"),
+    length=5,
 )
 """Zone bypass ``!X<ZZZ>``."""
 RESTORE_ZONE: Final = CommandSpec(
@@ -144,6 +149,7 @@ RESTORE_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("Y"),
+    length=5,
 )
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
@@ -152,6 +158,7 @@ SET_OUTPUT: Final = CommandSpec(
     fields=(OutputSelector(favorites=True), Choice("mode", OUTPUT_COMMAND_MODES)),
     expects=_ACK,
     reply_codes=_codes("Q"),
+    length=6,
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it.
 
@@ -166,6 +173,7 @@ SENSOR_RESET: Final = CommandSpec(
     fields=(Choice("selector", frozenset({"001"})),),
     expects=_ACK,
     reply_codes=_codes("E"),
+    length=5,
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
 DOOR_ACCESS: Final = CommandSpec(
@@ -174,6 +182,7 @@ DOOR_ACCESS: Final = CommandSpec(
     fields=(Digits("door", 2, 1, 96),),
     expects=_ACK,
     reply_codes=_codes("J"),
+    length=4,
 )
 """Door access ``!J<NN>``: 2-digit door 01-96; ``!J00`` writes outside the door table, so it is unrepresentable."""
 KEYPAD_MESSAGE: Final = CommandSpec(
@@ -182,6 +191,7 @@ KEYPAD_MESSAGE: Final = CommandSpec(
     fields=(_KEYPAD, Digits("length", 2, 1, _KEYPAD_TEXT), Text("text", _KEYPAD_TEXT, forbidden="^")),
     expects=_ACK,
     reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
 )
 """Keypad message ``!M<NN><LL><text>``: keypad 01-16, ``LL`` the unpadded length, text upper-case padded to 16."""
 KEYPAD_CLEAR: Final = CommandSpec(
@@ -190,6 +200,7 @@ KEYPAD_CLEAR: Final = CommandSpec(
     fields=(_KEYPAD,),
     expects=_ACK,
     reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
 )
 """Keypad message: ``^`` + 15 spaces clears the keypad's message.
 
@@ -204,6 +215,7 @@ USER_CODES: Final = CommandSpec(
     sensitive=True,
     expects=_DATA,
     reply_codes=_codes("P="),
+    length=7,
 )
 """``?P=<NNNN>`` user codes: 4-digit user number, wire limit 9999 ("Panel prerequisites and limits";
 the loop ends at 9999)."""
@@ -214,6 +226,7 @@ USER_PROFILES: Final = CommandSpec(
     sensitive=True,
     expects=_DATA,
     reply_codes=_codes("U"),
+    length=5,
 )
 """``?U<NNN>`` profiles; never send above 100."""
 
@@ -285,6 +298,7 @@ SET_CLOCK: Final = CommandSpec(
     expects=_ACK,
     reply_codes=_codes("D"),
     check=_calendar_date,
+    length=17,
 )
 """Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field, the date and its weekday are
 validated here."""

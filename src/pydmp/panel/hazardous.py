@@ -110,14 +110,21 @@ class HazardousMixin(UsersMixin):
             DMPCommandNAKError: If the panel refuses the write.
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPConnectionError: If not connected, or the connection fails.
-            DMPInvalidResponseError: If a reply is malformed or answers another command, or a user row cannot
-                be read or did not decode (nothing is written).
+            DMPInvalidResponseError: If a reply is malformed or answers another command, a user row cannot
+                be read or did not decode, or the panel has no user and the key is not 8 uppercase hex bytes
+                (no row proves the row seed; open item 5 **[bench]**). Nothing is written.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         self._require_session()
         validate_user_write(user, ())  # every check but the duplicate one, before the scan
         async with self._write_lock:
-            validate_user_write(user, await self._user_codes(refuse_skips="write_user"))
+            existing = await self._user_codes(refuse_skips="write_user")
+            validate_user_write(user, existing)
+            if not existing and not self._key_term_proven:
+                # Nothing proves the key term, and a read-back would decode with the same wrong keystream.
+                raise DMPInvalidResponseError(
+                    "write_user: no user row to check the row seed against; nothing is written"
+                )
             # Encoded after the scan with no await before the send: one connection's seed, users and session.
             row = self._user_row(user)
             _LOGGER.info("Writing user %d", user.number)

@@ -109,7 +109,8 @@ All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`
   Remote Link) cannot be excluded. A user row that cannot be read stops the write, since its code could be the
   duplicate; so does one that did not decode (a code or PIN digit `A`-`E`, or a profile 101-254, which the panel
   never stores), as a row seed mismatch gives (short, lowercase and non-hex keys are open item 5, **[bench]**).
-  The PIN is empty or 4-6 digits, but the panel does not always store it: with its feature 6 on it
+  With no user on the panel there is no row to check the seed against: the write is then refused unless the
+  remote key is 8 uppercase hex characters. The PIN is empty or 4-6 digits, but the panel does not always store it: with its feature 6 on it
   derives the PIN from the code, otherwise it keeps the PIN only if one of the user's profiles allows one (menu
   byte 4 bit 2) and clears it if not; read the user back to see the result (**[bench]**, open item 9). Errors
   name the field and the rule, never a code, a PIN or the other user.

@@ -18,29 +18,36 @@ from pydmp.model.users import UserProfile
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import fields, registry
-from pydmp.wire.encoders.users import encode_areas_mask, encode_profile_row, encode_user_row
+from pydmp.wire.encoders.users import encode_areas_mask, encode_profile_row, encode_user_row, validate_user_write
 from pydmp.wire.fields import Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 from tests.fakes import CONNECT_FRAMES
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
 # programming pages ("Programming pages"): no spec template may start with any of these, at any tier.
+# Tier 3 (D3: initialize !E004-!E007, !E010, every = write) is banned at every tier; !E014 lockdown stays banned
+# until a bench capture exists (docs/protocol.md open item 10).
 _NEVER_SEND = (
-    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!P=", "!U", "!I", "!N", "!S", "!Z",
-    "!K", "!B", "?ZZ", "?ZI", "?Zn",
+    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!I", "!N", "!S", "!Z",
+    "!K", "!B", "?ZZ", "?ZI", "?Zn", "!E004", "!E005", "!E006", "!E007", "!E010", "!E014",
 )  # fmt: skip
-# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00), keypad message and
-# set time ("!D only with every field validated client-side").
-_GATED_PREFIXES = ("!J", "!M", "!D")
-HAZARDOUS_ONLY_PREFIXES: frozenset[str] = frozenset({"!D"})
+# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00), keypad message, set
+# time ("!D only with every field validated client-side") and the hazardous writes ("Writes", "Do not send").
+_GATED_PREFIXES = ("!J", "!M", "!D", "!P=", "!U", "!E009")
+HAZARDOUS_ONLY_PREFIXES: frozenset[str] = frozenset({"!D", "!P=", "!U", "!E009"})
 """A spec is ``Tier.HAZARDOUS`` exactly when its template starts with one of these."""
 APPROVED_GATED_SPECS: dict[str, tuple[str, Tier]] = {
     "DOOR_ACCESS": ("!J{door}", Tier.NORMAL),
     "KEYPAD_MESSAGE": ("!M{keypad}{length}{text}", Tier.NORMAL),
     "KEYPAD_CLEAR": ("!M{keypad}01^" + " " * 15, Tier.NORMAL),
     "SET_CLOCK": ("!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}", Tier.HAZARDOUS),
+    "WRITE_USER": ("!P={row}----", Tier.HAZARDOUS),
+    "WRITE_PROFILE": ("!U{row}---", Tier.HAZARDOUS),
+    "FORGIVE_USER": ("!E0091{user}", Tier.HAZARDOUS),
 }
 """Registry constant name -> its exact template and tier; the relaxation is by spec, never by tier."""
+_E_TEMPLATES = frozenset({"!E{selector}", APPROVED_GATED_SPECS["FORGIVE_USER"][0]})
+"""Every ``!E`` template: sensor reset's (selector field fixed to ``001``) and forgive user's, selectors literal."""
 
 
 def _placeholders(template: str) -> list[str]:
@@ -82,6 +89,9 @@ def _registry_offenders() -> dict[str, list[str]]:
             if s.template.startswith("!E")
             and not (s is registry.SENSOR_RESET and s.fields == sensor_reset_fields)
             and not (s.tier is Tier.HAZARDOUS and s.template[2:5].isdigit())
+        ],
+        "!E template off the allow-list": [
+            s.name for s in specs if s.template.startswith("!E") and s.template not in _E_TEMPLATES
         ],
         "placeholders != fields": [s.name for s in specs if _placeholders(s.template) != [f.name for f in s.fields]],
         "duplicate names": sorted({name for name in names if names.count(name) > 1}),
@@ -178,6 +188,22 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         pytest.param(_encode_user(profiles=(1, 2, 3, 4, 5)), DMPInvalidParameterError, None, id="profile-slot-5"),
         pytest.param(lambda: encode_areas_mask([1, 33]), DMPInvalidParameterError, "33", id="mask-area-33"),
         pytest.param(_encode_user(name="AB\x1e0002"), DMPInvalidParameterError, "AB\x1e0002", id="name-with-1e"),
+        # "Writes": a decoded code of AA... keeps the old code and all F deletes it, so a written code is 4-6 digits
+        # (project rule); the panel's forbidden values (0, 984, 6653, 2313, 8144) are refused by the client.
+        pytest.param(
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="AAAAAA"), ()),
+            DMPInvalidParameterError,
+            "AAAAAA",
+            id="code-non-digit",
+        ),
+        pytest.param(
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="0984"), ()),
+            DMPInvalidParameterError,
+            "0984",
+            id="code-forbidden",
+        ),
+        # Do not send > !E009<p><uuuu>: user 0000 clears every user.
+        pytest.param(_build("FORGIVE_USER", user=0), DMPInvalidParameterError, None, id="forgive-0000"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
         pytest.param(_build("SET_OUTPUT", output="F21", mode="S"), DMPInvalidParameterError, "F21", id="favorite-F21"),
         pytest.param(_build("SET_OUTPUT", output="D00", mode="S"), DMPInvalidParameterError, "D00", id="door-D00"),

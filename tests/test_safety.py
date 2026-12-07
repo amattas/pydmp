@@ -34,7 +34,7 @@ from pydmp.exceptions import (
     DMPInvalidParameterError,
 )
 from pydmp.model.snapshot import FirmwareLevel
-from pydmp.model.users import UserCode, UserProfile
+from pydmp.model.users import UserCode
 from pydmp.mqtt.commands import BINDINGS, NOT_EXPOSED
 from pydmp.safety import hazardous, is_sensitive, iter_tiered, tier_of
 from pydmp.session.session import Session
@@ -44,7 +44,7 @@ from pydmp.testing import Scenario
 from pydmp.testing._pages import profile_page
 from pydmp.testing.frames import page
 from pydmp.testing.obfuscation import render_user_row
-from pydmp.testing.scenario import TEST_USER
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
 from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from pydmp.wire.replies import Data
@@ -103,31 +103,30 @@ class _Sample:
     spec_values: dict[str, object]
     wire: bytes
     root: str | None = None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
+    cli_input: str = ""  # answers to the verb's hidden prompts (codes and PINs never come from argv)
 
 
-# Writes (hazardous), over the default scenario (account 1, key ABCD1234, v213, TEST_USER 1 with code 1234): the
-# wire rows come from the fake's own oracle, the session rows from the encoder.
-_GATE_USER: Final = dataclasses.replace(TEST_USER, number=9990, code="482913", pin="", name="PYDMP TEST")
+# Writes (hazardous), over the default scenario (account 1, key ABCD1234, v213, TEST_USER 1 with code 1234, profile
+# 1 MASTER): the CLI edits existing records, so every sample does; wire rows come from the fake's own oracle,
+# session rows from the encoder.
+_GATE_USER: Final = dataclasses.replace(TEST_USER, code="482913", pin="7531", name="PYDMP TEST")
 _GATE_DELETE: Final = dataclasses.replace(TEST_USER, code="", pin="", profiles=(), name="")
-_GATE_PROFILE: Final = UserProfile(
-    number=99,
-    arm_disarm_areas=(),
-    access_areas=(),
-    output_group=0,
-    menu_options=(0, 0, 0, 0),
-    schedules=(),
-    rearm_delay=0,
-    inactive_audit_days=0,
-    private_doors=(),
-    name="PYDMP TEST",
-)
+_GATE_PROFILE: Final = dataclasses.replace(DEFAULT_PROFILES[0], arm_disarm_areas=(1,), name="PYDMP TEST")
+_GATE_PROFILE_ROW: Final = (profile_page(Scenario(profiles=(_GATE_PROFILE,)), "000") or "").removeprefix("*U")
 _V213: Final = FirmwareLevel(213)
 
 
-def _user_sample(args: tuple[object, ...], user: UserCode) -> _Sample:
+def _user_sample(args: tuple[object, ...], user: UserCode, cli_argv: tuple[str, ...], cli_input: str = "") -> _Sample:
     row = render_user_row(user, level=213, account=1, key="ABCD1234")
     encoded = encode_user_row(user, level=_V213, account=1, key_term=key_term("ABCD1234"))
-    return _Sample(args=args, kwargs={}, cli_argv=(), spec_values={"row": encoded}, wire=f"!P={row}\x1e----\r".encode())
+    return _Sample(
+        args=args,
+        kwargs={},
+        cli_argv=cli_argv,
+        spec_values={"row": encoded},
+        wire=f"!P={row}\x1e----\r".encode(),
+        cli_input=cli_input,
+    )
 
 
 HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
@@ -148,17 +147,22 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
         },
         wire=b"!D120509120626105\r",
     ),
-    "write_user": _user_sample((_GATE_USER,), _GATE_USER),
+    # The code and PIN are answered at hidden, confirmed prompts.
+    "write_user": _user_sample(
+        (_GATE_USER,), _GATE_USER, ("write-user", "1", "--name", "PYDMP TEST", "--pin"), "482913\n" * 2 + "7531\n" * 2
+    ),
     # delete_user reads ?P=0001 first, then writes the delete fill over the user's other fields.
-    "delete_user": _user_sample((1,), _GATE_DELETE),
+    "delete_user": _user_sample((1,), _GATE_DELETE, ("delete-user", "1")),
     "write_profile": _Sample(
         args=(_GATE_PROFILE,),
         kwargs={},
-        cli_argv=(),
+        cli_argv=("write-profile", "1", "--name", "PYDMP TEST", "--arm-areas", "1"),
         spec_values={"row": encode_profile_row(_GATE_PROFILE, level=_V213)},
-        wire=b"!U099" + b"0" * 8 * 2 + b"000" + b"0" * 8 + b"-" * 16 + b"000000" + b"0" * 12 + b"PYDMP TEST\x1e---\r",
+        wire=f"!U{_GATE_PROFILE_ROW.split(chr(0x1E))[0]}\x1e---\r".encode(),
     ),
-    "forgive_user": _Sample(args=(9990,), kwargs={}, cli_argv=(), spec_values={"user": 9990}, wire=b"!E00919990\r"),
+    "forgive_user": _Sample(
+        args=(9990,), kwargs={}, cli_argv=("forgive-user", "9990"), spec_values={"user": 9990}, wire=b"!E00919990\r"
+    ),
 }
 """Every ``@hazardous`` member of ``DMPPanel`` (check ``hazardous-samples-complete``) -> its sample call."""
 _PROBE_SAMPLE: Final = _Sample(args=(), kwargs={}, cli_argv=("probe",), spec_values={}, wire=b"?WS\r", root="WS")
@@ -219,8 +223,10 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
             f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
         )
         opt_in = ["--allow-hazardous"] if allow else []
-        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"])
-    payload = json.loads(result.output)
+        sample = _sample(member)
+        argv = ["-c", str(cfg), *opt_in, *sample.cli_argv, "--json"]
+        result = CliRunner().invoke(cli.cli, argv, input=sample.cli_input)
+    payload = json.loads(result.stdout)  # prompts go to stderr
     if result.exit_code == 0:
         root: object = payload.get("root")
         assert root is None or isinstance(root, str)
@@ -279,7 +285,6 @@ _GATE_ROWS: Final = [
         pytest.param(member, surface, allow, id=f"{member}-{surface}-{'on' if allow else 'off'}")
         for member in ("probe", *HAZARDOUS_SAMPLES)
         for surface in _SURFACES
-        if surface != "cli" or _sample(member).cli_argv
         for allow in (False, True)
     ),
     *(pytest.param(row, None, False, id=row) for row in _REFUSALS),

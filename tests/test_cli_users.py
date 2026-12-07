@@ -1,7 +1,9 @@
-"""User verbs: get-users, get-profiles and check-code."""
+"""User verbs: get-users, get-profiles, check-code and the hazardous write-user."""
 
 import json
+from dataclasses import replace
 
+import click
 import pytest
 from click.testing import CliRunner
 
@@ -35,9 +37,15 @@ _PROFILE = UserProfile(
 )
 
 
+_WRITTEN: list[UserCode] = []
+
+
 class _UsersPanel(MinimalPanel):
     async def get_user_codes(self) -> list[UserCode]:
         return [_USER]
+
+    async def write_user(self, user: UserCode) -> None:
+        _WRITTEN.append(user)
 
     async def get_user_profiles(self) -> list[UserProfile]:
         return [_PROFILE]
@@ -105,10 +113,33 @@ def test_cli_check_code(cli_panel: CliPanel, cli_cfg: ConfigFactory, code: str, 
         assert ("Match" in res.output) if found else ("No match" in res.output)
 
 
-def test_cli_check_code_prompts_for_code(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """PYDMP-015: code is no longer a positional argv argument; it is prompted securely."""
+@pytest.mark.parametrize(
+    ("argv", "answers", "written"),
+    [
+        pytest.param(("check-code",), ("1234",), None, id="check-code"),
+        # write-user --pin: a hidden, confirmed prompt for the code, then one for the PIN; no option takes either.
+        pytest.param(
+            ("--allow-hazardous", "write-user", "1", "--pin", "--json"),
+            ("482913", "482913", "7531", "7531"),
+            replace(_USER, code="482913", pin="7531"),
+            id="write-user-code-and-pin",
+        ),
+    ],
+)
+def test_cli_prompts_for_secrets(
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, *, argv: tuple[str, ...], answers: tuple[str, ...], written: object
+) -> None:
+    """PYDMP-015: codes and PINs are never argv values; they are prompted securely."""
+    _WRITTEN.clear()
     cli_panel(_UsersPanel)
-    cfg = cli_cfg()
-    r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "check-code"], input="1234\n")
-    assert r.exit_code == 0
-    assert "Match" in r.output
+    r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv], input="".join(f"{answer}\n" for answer in answers))
+    assert r.exit_code == 0, r.output
+    if written is None:
+        assert "Match" in r.output
+        return
+    assert [written] == _WRITTEN
+    assert json.loads(r.stdout) == {"ok": True, "action": "write-user", "user": 1}
+    assert [answer for answer in answers if answer in r.output] == []
+    command = cli.cli.commands["write-user"]
+    takes_value = [p.name for p in command.params if isinstance(p, click.Option) and not p.is_flag]
+    assert {"code", "pin"} & set(takes_value) == set()

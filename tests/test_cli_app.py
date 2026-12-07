@@ -74,6 +74,10 @@ _PANEL_COMMANDS = [
     ("program", ["key-fobs"]),
     ("program", ["holidays"]),
     ("program", ["output-options"]),
+    ("write-user", ["9990"]),
+    ("delete-user", ["9990"]),
+    ("write-profile", ["99"]),
+    ("forgive-user", ["9990"]),
 ]
 
 

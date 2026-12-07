@@ -46,6 +46,9 @@ def encode_areas_mask(areas: Collection[int]) -> str:
 def encode_profile_row(profile: UserProfile, *, level: FirmwareLevel) -> EncodedRow:
     """Encode one ``!U`` row: the ``?U`` layout for ``level`` (name at 64, 52 or 49).
 
+    Up to level 181 the panel ORs the stored menu byte 4 bits 3-6 back in (docs/protocol.md "Writes"): the mask is
+    sent as given, but a write cannot clear those bits.
+
     Args:
         profile: The profile; it must carry exactly the fields the layout has (``None`` for the others).
         level: The panel's firmware level.

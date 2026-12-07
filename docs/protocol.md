@@ -485,6 +485,13 @@ Profile 000 is always listed, as an all-zero row. **[F]**
 - `!U` private doors: `000` is none and `001`–`016` a bus device; any other value goes through
   a wireless mapping whose inverse is not established, so a door above 16 may store another
   device **[F]**. pydmp writes only `000`–`016`; writing a wireless door is **[bench]** (open item 9).
+- Profile `000` is made on read as an all-zero record and never taken from storage, so a written
+  profile 000 never reads back **[F]**; whether `!U000` stores anything, and where, is not
+  established. pydmp writes profiles `001`–`100` **[bench]** (open item 9).
+- `!U` on firmware levels up to 181 ORs the stored menu byte 4 bits 3–6 back into the record
+  (per-level gates at 111, 113, 180 and 181), so a write cannot clear them. **[F]**
+- `!P=` send-code-to-locks (levels above 181) is applied only to users 2–20 and only as `Y`; any
+  other user reads `N` whatever was sent, and `N` never clears it. **[F]**
 - Not established: the blank (unset) encoding of the expiration and start dates, whether a
   deleted user still lists on `?P=`, and whether a schedule or private-door cell's position
   matters (pydmp's models keep only the set cells, so a profile write packs them first)
@@ -929,5 +936,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
    blank date encoding; whether a deleted user still lists on `?P=`; the PIN read back after a
    write; whether schedule and private-door cell positions matter; writing a wireless private
-   door.
+   door; whether `!U000` stores anything; the read-back of menu byte 4 bits 3–6 and of
+   send-code-to-locks after a write.
 10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

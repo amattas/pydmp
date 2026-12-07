@@ -62,7 +62,9 @@ def encode_user_row(user: UserCode, *, level: FirmwareLevel, account: int, key_t
 
     The code (12 digits, 10 below firmware 103) and PIN (6) are ``F``-filled, unused profile slots are 255, and
     all three are XORed with the keystream seeded by the user **number** (``?P=`` > Obfuscation). An empty code,
-    PIN and profile list is the delete fill (only :meth:`~pydmp.DMPPanel.delete_user` sends it).
+    PIN and profile list is the delete fill (only :meth:`~pydmp.DMPPanel.delete_user` sends it). The panel stores
+    ``send_code_to_locks`` only for users 2-20 and only as ``Y`` (docs/protocol.md "Writes"): it is sent as given,
+    but for any other user it reads back ``False``, and ``False`` never clears it.
 
     Args:
         user: The user; it must carry exactly the fields the layout has (``None`` for the others).

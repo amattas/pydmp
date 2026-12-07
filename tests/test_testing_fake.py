@@ -171,6 +171,32 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             0,
             id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
         ),
+        # Writes (hazardous): before login a write gets +V; rows the panel would misparse are violations.
+        pytest.param(ONE_AREA, True, [b"@    1!E00910001\r"], [PLUS_V], 0, id="Writes: pre-login write -> +V"),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!P=X\x1e----\r", b"@    1!U" + b"X\x1e" * 7 + b"---\r", b"@    1!UX\r"],
+            [BANNER, b"\x02@     1+P\r\x00", b"\x02@     1+U\r\x00", b"\x02@     1+U\r\x00"],
+            9,
+            id="Writes: misfit rows, more than 6 rows, missing tail -> violations",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!U101" + b"0" * 61 + b"N\x1e---\r"],
+            [BANNER, b"\x02@     1+U\r\x00"],
+            1,
+            id="Writes: profile above 100 -> violation",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!E00910000\r", b"@    1!E009X\r"],
+            [BANNER, b"\x02@     1+E\r\x00", b"\x02@     1--\r\x00"],
+            1,
+            id="Do not send > !E009: user 0000 -> violation; malformed -> --",
+        ),
     ],
 )
 async def test_fake_session_rules(

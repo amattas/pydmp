@@ -150,7 +150,7 @@ def _stop_mid_connect(*, reconnect: bool) -> Callable[[Harness], Awaitable[None]
             h.clock.advance(Backoff().initial)
         identities = 1 + reconnect
         await h.until(lambda: sum(request.startswith(b"@    1?ZX1") for request in h.fake.requests) == identities)
-        await h.bridge.stop()
+        await asyncio.wait_for(h.bridge.stop(), 5.0)  # bounded: the supervisor bounds its own wait too
         # The connect finished first, so the logout still went out; a reconnect's resync (ending in ?WS) did too.
         tail = (b"@    1?WS\r", _LOGOUT) if reconnect else (_LOGOUT,)
         assert tuple(h.fake.requests[-len(tail) :]) == tail
@@ -280,9 +280,15 @@ def test_ctrl_c_without_signal_handlers(tmp_path: Path, monkeypatch: pytest.Monk
     def no_signal_handlers(loop: asyncio.AbstractEventLoop, signum: int, *_: object) -> None:
         if signum == signal.SIGINT:
             loop.call_later(0.2, signal.raise_signal, signal.SIGINT)  # Ctrl-C once the bridge runs
+            loop.call_later(10.0, loop.stop)  # bounded: a Ctrl-C never delivered fails (RuntimeError), never hangs
         raise NotImplementedError
 
     monkeypatch.setattr(type(probe), "add_signal_handler", no_signal_handlers)
-    with pytest.raises((SystemExit, KeyboardInterrupt)) as raised:  # a KeyboardInterrupt must not end pytest
-        main(["--config", str(config)])
+    # Python's own Ctrl-C handler, also when pytest started with SIGINT ignored (nohup, a backgrounded job).
+    previous = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        with pytest.raises((SystemExit, KeyboardInterrupt)) as raised:  # a KeyboardInterrupt must not end pytest
+            main(["--config", str(config)])
+    finally:
+        signal.signal(signal.SIGINT, previous)
     assert (raised.type, getattr(raised.value, "code", None)) == (SystemExit, 130)

@@ -21,7 +21,7 @@ Global options:
 - `--config, -c PATH` - path to YAML file (default: `config.yaml`)
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
-- `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
+- `--allow-hazardous` - allow hazardous commands; without it they are refused before any hazardous request is sent (the connection's own login, identity and logout frames still go out; exit 18, see [Safety](safety.md))
 - `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`) and include area account numbers (`program areas`)
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
@@ -271,7 +271,7 @@ pydmp listen --json --duration 10 | jq
 | 15 | `DMPOutputError` |
 | 16 | `DMPInvalidParameterError` |
 | 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
-| 18 | `DMPHazardousDisabledError`: a hazardous command was refused before anything was sent; the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
+| 18 | `DMPHazardousDisabledError`: a hazardous command was refused before any hazardous request was sent (the connection's own login, identity and logout frames still went out); the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
 | 19 | `DMPDiscoveryError`: `discover` could not create, bind or configure its socket, or send the search |
 
 The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never

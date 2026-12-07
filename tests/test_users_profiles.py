@@ -616,6 +616,8 @@ _EMPTY_PAGE = "*P=----"
             )
             for name, key in (("lowercase", "abcd1234"), ("short", "ABCD    "))
         ),
+        # The default key ABCD1234 is the proven uppercase-hex form: an empty scan still writes.
+        pytest.param(None, replace(TEST_USER, pin="", name="RENAMED"), _EMPTY_PAGE, None, id="empty-scan-proven-key"),
     ],
     indirect=["fake_panel"],
 )

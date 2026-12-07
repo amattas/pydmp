@@ -920,6 +920,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-two-pages (?EM window, then ?EI<last+1> until the index reaches the count)",
             ScanCase(
                 Scenario(history_rows=_HISTORY),
@@ -944,6 +945,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-early-end (?EI: ----- = no rows ends the walk before the count)",
             ScanCase(
                 Scenario(history_rows=_HISTORY[:3]),
@@ -953,6 +955,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
             " rows short of the count page on until the index reaches the count)",
             ScanCase(
@@ -972,6 +975,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
             ScanCase(
                 Scenario(history_rows=(rows.AGE_ZERO,)),

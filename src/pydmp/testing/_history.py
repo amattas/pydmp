@@ -24,7 +24,8 @@ def window_rows(rows: Sequence[str], *, older: int, newer: int) -> tuple[str, ..
     """The rows of an ``?EM`` window: those aged ``newer``..``older`` minutes (none when ``newer > older``).
 
     Both bounds are inclusive here; the reference does not say whether the panel's are **[bench]** (open item
-    6), so no test may depend on a row aged exactly a bound.
+    6), so no test may depend on a row aged exactly a bound, except a row aged ``00000`` at newer bound 0:
+    the history tests that read this minute's events rely on it and are tagged **[bench]** (open item 6).
 
     Args:
         rows: The buffer's rows, oldest first.

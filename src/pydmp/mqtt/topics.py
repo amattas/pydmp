@@ -8,11 +8,12 @@ and ``normal``/``trouble``/``null`` per ``?WS`` item ("System status ``?WS``").
 """
 
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Final, Protocol, final
 
-from .. import AreaState, OutputInfo, PanelIdentity, ParsedEvent, SystemStatus, ZoneState
+from .. import AreaState, OutputInfo, PanelIdentity, PanelSnapshot, ParsedEvent, SystemStatus, ZoneState
 
 ONLINE: Final = b"online"
 OFFLINE: Final = b"offline"
@@ -185,6 +186,28 @@ def encode_zone(zone: ZoneView) -> bytes:
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
     return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
+
+
+def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot) -> Iterator[tuple[str, bytes]]:
+    """Every retained state topic of one refresh with its payload: identity, system, areas, zones, outputs.
+
+    Args:
+        topics: The bridge's topics.
+        identity: The panel's identity (read at connect).
+        snapshot: The refresh.
+
+    Yields:
+        ``(topic, payload)`` pairs.
+    """
+    yield topics.identity, encode_identity(identity)
+    if snapshot.system is not None:
+        yield topics.system, encode_system(snapshot.system)
+    for area in snapshot.areas:
+        yield topics.area(area.number), encode_area(area)
+    for zone in snapshot.zones:
+        yield topics.zone(zone.number), encode_zone(zone)
+    for output in snapshot.outputs:
+        yield topics.output(output.selector), encode_output(output)
 
 
 def encode_event(event: ParsedEvent) -> bytes:

@@ -30,17 +30,7 @@ from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .state import StatePublisher
-from .topics import (
-    OFFLINE,
-    ONLINE,
-    Topics,
-    encode_area,
-    encode_event,
-    encode_identity,
-    encode_output,
-    encode_system,
-    encode_zone,
-)
+from .topics import OFFLINE, ONLINE, Topics, encode_area, encode_event, encode_zone, snapshot_payloads
 
 _LOG = logging.getLogger(__name__)
 
@@ -78,7 +68,7 @@ class MqttBridge:
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
         self._events: asyncio.Queue[ParsedEvent] = asyncio.Queue(EVENT_QUEUE)
-        self._foreign_events = 0
+        self._foreign_events = self._dropped_events = 0
         self._stopping = asyncio.Event()
         self._finished = asyncio.Event()
         self._running = False
@@ -160,13 +150,8 @@ class MqttBridge:
             except BrokerConnectionError as exc:
                 reason = str(exc)
             delay = next(delays)
-            _LOG.warning(
-                "MQTT broker %s:%d unavailable (%s); reconnecting in %.0f s",
-                settings.host,
-                settings.port,
-                reason,
-                delay,
-            )
+            message = "MQTT broker %s:%d unavailable (%s); reconnecting in %.0f s"
+            _LOG.warning(message, settings.host, settings.port, reason, delay)
             await self._clock.sleep(delay)
 
     def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
@@ -175,7 +160,9 @@ class MqttBridge:
     def _on_event(self, event: ParsedEvent) -> None:
         if self._events.full():
             self._events.get_nowait()
-            _LOG.warning("MQTT event queue full (%d): dropped the oldest event", EVENT_QUEUE)
+            self._dropped_events += 1
+            if self._dropped_events & (self._dropped_events - 1) == 0:  # 1, 2, 4, ...: a flood cannot flood the log
+                _LOG.warning("MQTT event queue full (%d): %d oldest events dropped", EVENT_QUEUE, self._dropped_events)
         self._events.put_nowait(event)
 
     async def _resync(self) -> None:
@@ -220,8 +207,7 @@ class MqttBridge:
             await asyncio.wait({get, sleep}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             sleep.cancel()
-            if not get.done():
-                get.cancel()
+            get.cancel()  # a no-op once it has a result
         return get.result() if get.done() else None
 
     async def _on_change(self, availability: Availability, error: DMPError | None) -> None:
@@ -244,16 +230,8 @@ class MqttBridge:
         await self._publish_snapshot(snapshot, force=force)
 
     async def _publish_snapshot(self, snapshot: PanelSnapshot, *, force: bool) -> None:
-        topics, update = self._topics, self._publisher.update
-        await update(topics.identity, encode_identity(self._panel.identity), force=force)
-        if snapshot.system is not None:
-            await update(topics.system, encode_system(snapshot.system), force=force)
-        for area in snapshot.areas:
-            await update(topics.area(area.number), encode_area(area), force=force)
-        for zone in snapshot.zones:
-            await update(topics.zone(zone.number), encode_zone(zone), force=force)
-        for output in snapshot.outputs:
-            await update(topics.output(output.selector), encode_output(output), force=force)
+        for topic, payload in snapshot_payloads(self._topics, self._panel.identity, snapshot):
+            await self._publisher.update(topic, payload, force=force)
 
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
@@ -277,5 +255,4 @@ class MqttBridge:
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:
     for task in tasks:
         task.cancel()
-    if tasks:
-        await asyncio.wait(tasks)
+    await asyncio.wait(tasks)

@@ -132,8 +132,9 @@ A successful `arm` adds `ack`: `+C`, `+CB` (zones bypassed) or `+CF` (zones forc
   Assistant discovery never advertises one.
 - Home Assistant controls (switches, buttons, alarm panels) exist only with `mqtt.commands.enabled`; otherwise
   every HA entity is read-only.
-- Serial 3 events update area, zone and alarm-panel state between polls, and the Serial 3 port has no
-  authentication: anyone who reaches it can forge that state until the next poll. Do not drive unlock or
+- Serial 3 events update area, zone and alarm-panel state between polls (with HA discovery on, an alarm event
+  starts a poll at once), and the Serial 3 port has no authentication: anyone who reaches it can forge that
+  state until the next poll. Do not drive unlock or
   disable automations from these states unless the port is firewalled to the panel (for Docker, in the
   `DOCKER-USER` chain; see [Docker Compose](#docker-compose)).
 - Disarm needs the panel's Remote Disarm option; without it the panel answers `-OO`, published as a `nak`
@@ -191,12 +192,15 @@ mqtt:
 
 The state published to `<base>/ha/alarm/<id>/state`: `triggered` when a covered area has the alarm flag;
 `disarmed` when no covered area is armed; the mode whose areas equal the armed covered areas exactly; otherwise
-`fallback_state`. Nothing is published while a covered area is unknown. A Serial 3 event carries no alarm flag,
-so an arming event while a covered area is in alarm starts a poll at once. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`,
-`ARM_VACATION` and `ARM_CUSTOM_BYPASS` arm the configured mode's areas (an unconfigured mode is ignored with a
-warning); `DISARM` disarms every covered area; `TRIGGER` is ignored. The panel accepts `!C` for an area already
-armed, so arming a larger set from a smaller one is safe. HA asks for no code (`code_arm_required: false`): the
-control is your broker's ACL and TLS.
+`fallback_state`. Nothing is published while a covered area is unknown. The alarm flag comes only from the `?WA`
+poll (a Serial 3 event carries none), so a `Za` alarm event, or an arming event while a covered area is in
+alarm, starts a poll at once; so does every command the panel accepts, since HA shows only published state.
+Requests made before that poll starts share it. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`, `ARM_VACATION` and
+`ARM_CUSTOM_BYPASS` arm the configured mode's areas (an unconfigured mode is ignored with a warning); `DISARM`
+disarms every covered area; `TRIGGER` is ignored. The panel accepts `!C` for an area already armed, so arming a
+larger set from a smaller one is safe. Arming never disarms: switching to a mode with fewer areas (`ARM_HOME`
+while `armed_away`) succeeds and leaves the other areas armed, so the state stays `armed_away`; send `DISARM`
+first. HA asks for no code (`code_arm_required: false`): the control is your broker's ACL and TLS.
 
 ### Removing the device
 

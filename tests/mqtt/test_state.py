@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import pytest
 
-from pydmp import Backoff
+from pydmp import Backoff, PanelSnapshot
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
 from pydmp.mqtt.client import Will
@@ -51,9 +51,13 @@ async def _unchanged_poll_then_change(h: Harness) -> None:
 
 
 async def _shutdown(h: Harness) -> None:
+    with pytest.raises(RuntimeError, match="once"):  # bounded: a second run would never end on its own
+        await asyncio.wait_for(h.bridge.run(), 1.0)  # one run at a time: it would share the first one's queues
     await h.bridge.stop()
     assert h.broker.publishes[-1].topic == f"{BASE}/availability"
     assert h.fake.requests[-1] == b"@    1!V0\r"
+    with pytest.raises(RuntimeError, match="once"):
+        await asyncio.wait_for(h.bridge.run(), 1.0)  # ...and none after it: its stop() would not wait for it
 
 
 async def _mid_refresh(h: Harness) -> None:
@@ -93,6 +97,7 @@ async def _shutdown_mid_resync(h: Harness) -> None:
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZQ_PERIMETER = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER')
 _ZQ_PERIMETER_OPEN = s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')
+_ZR_FRONT = s3_body("Zr", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
     b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
@@ -118,6 +123,18 @@ async def _bypass_during_poll(h: Harness) -> None:
     await h.send_s3(s3_frame(_ZX_FRONT))  # applied while the poll still reads the older zone status
     await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal at connect, then the event's bypassed
     await h.waiting(2)  # that poll has ended and published what it was going to
+
+
+async def _restore_as_poll_ends(h: Harness) -> None:
+    refresh = h.bridge._panel.refresh
+
+    async def refresh_then_restore() -> PanelSnapshot:
+        snapshot = await refresh()  # its older scan (zone 1 normal) is in the registry now
+        h.bridge._inbox.put(parse_s3_message(message_from_body("    1", _ZR_FRONT)))  # newer than the Zx
+        return snapshot
+
+    h.bridge._panel.refresh = refresh_then_restore  # type: ignore[method-assign]
+    await _bypass_during_poll(h)
 
 
 async def _alarm_event(h: Harness) -> None:
@@ -250,6 +267,10 @@ _ROWS = [
             listener=True,
         ),
         id="s3-event-during-poll",
+    ),
+    # ...and an event taken as the poll ends, equal to its scan, wins over an older one applied during the scan.
+    pytest.param(
+        Row(Scenario(), "zone/1", _FRONT_NORMAL, _restore_as_poll_ends, listener=True), id="s3-event-as-poll-ends"
     ),
     # Every event from the panel's account is published, never retained, with its age.
     pytest.param(Row(Scenario(), "event", _ZA_HALL_EVENT, _alarm_event, listener=True), id="s3-event-json"),

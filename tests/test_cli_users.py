@@ -165,3 +165,19 @@ def test_cli_prompts_for_secrets(
     command = cli.cli.commands["write-user"]
     takes_value = [p.name for p in command.params if isinstance(p, click.Option) and not p.is_flag]
     assert {"code", "pin"} & set(takes_value) == set()
+
+
+class _OddPinPanel(_UsersPanel):
+    async def get_user_codes(self) -> list[UserCode]:
+        return [replace(_USER, pin="56")]
+
+
+def test_cli_write_user_keeps_only_a_pin_it_could_write(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    # A stored PIN write_user() would refuse (not empty or 4-6 digits) is never re-sent: the error names --pin.
+    _WRITTEN.clear()
+    cli_panel(_OddPinPanel)
+    argv = ["-c", str(cli_cfg()), "--allow-hazardous", "write-user", "1", "--json"]
+    r = CliRunner().invoke(cli.cli, argv, input="482913\n482913\n")
+    assert r.exit_code == 16, r.output
+    assert json.loads(r.stdout)["error"].startswith("write-user: the user's PIN cannot be kept")
+    assert _WRITTEN == []

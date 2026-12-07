@@ -110,7 +110,8 @@ These verbs are hazardous ([Safety](safety.md#user-and-profile-writes)): without
 flag they exit with code 18 and read or send nothing. `write-user` changes an existing user: it asks for the new
 code at a hidden prompt, twice, and with `--pin` for the new PIN the same way, before contacting the panel; no
 option takes a code or PIN, so neither reaches the process list or shell history. Every field not given is
-kept. The panel may store a PIN other than the one given, or none ([Safety](safety.md#user-and-profile-writes)).
+kept, except a stored PIN that is not 4-6 digits: `write_user()` cannot write it back, so such a user needs
+`--pin` (exit 16 otherwise, nothing written). The panel may store a PIN other than the one given, or none ([Safety](safety.md#user-and-profile-writes)).
 `delete-user` clears a user's code, PIN, profiles and name. `write-profile` changes an existing profile's name,
 areas (`""` for none) or output group and keeps the rest, with its schedule and private-door cells packed first;
 `--arm-areas "" --access-areas ""` on a profile with no menu options and no audit days clears the profile, and

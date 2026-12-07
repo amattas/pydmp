@@ -230,7 +230,7 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         make=lambda: _updated(Zone(DMPPanel(), 1), "X"),
         calls=(_call("update_state", "X"), _call("bypass"), _call("restore")),
         awaited=frozenset({"bypass", "restore"}),
-        attrs=("number", "name", "state", "is_bypassed"),
+        attrs=("number", "name", "state", "is_bypassed", "is_open", "has_fault"),
         values=(("state", ZoneState.BYPASSED), ("is_bypassed", True)),
     ),
     ApiRow(
@@ -301,8 +301,14 @@ CONTRACT: Final[tuple[ApiRow, ...]] = (
         values=(("reason", AuthFailure.WRONG_KEY), ("requires_reauth", True)),
         bases=(DMPConnectionError,),
     ),
-    ApiRow("pydmp.exceptions:DMPConnectionError", bases=(DMPError,)),
-    ApiRow("pydmp.exceptions:DMPError", bases=(Exception,)),
+    # hass-dmp builds both with one message (tests/test_config_flow.py, test_connection_loss.py).
+    ApiRow(
+        "pydmp.exceptions:DMPConnectionError",
+        make=lambda: DMPConnectionError("refused"),
+        values=(("args", ("refused",)),),
+        bases=(DMPError,),
+    ),
+    ApiRow("pydmp.exceptions:DMPError", make=lambda: DMPError("bad"), values=(("args", ("bad",)),), bases=(Exception,)),
     ApiRow(
         "pydmp.exceptions:DMPZoneError",
         make=lambda: DMPZoneError("bypass_zone", Nak(NakCode.XU)),

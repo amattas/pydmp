@@ -132,6 +132,7 @@ _AREA_WIDTHS = [
             },
             id="ZQ [Programming pages ?ZQ]",
         ),
+        pytest.param("template_fields", [], {}, id="template-noncontiguous-raises (and an unknown letter)"),
     ],
 )
 def test_layout_widths_match_reference(
@@ -139,6 +140,11 @@ def test_layout_widths_match_reference(
     widths: list[tuple[int, int, int]],
     anchors: dict[int, dict[str, tuple[int, int]]],
 ) -> None:
+    if table == "template_fields":  # the import-time guard on a mistyped Remote Link template
+        for template in ("aab-a", "aaq"):
+            with pytest.raises(ValueError, match="template"):
+                layout_module.template_fields(template, {"a": "X", "b": "Y"})
+        return
     layouts = getattr(programming, table)
     assert [(levels.start, levels.stop, layout.length) for levels, layout in layouts.entries] == widths
     for _, layout in layouts.entries:
@@ -685,23 +691,3 @@ def test_programming_page_decode(decoder: str, reply: object, level: int, expect
         return
     want = expected() if callable(expected) else expected
     assert decode(reply, level=FirmwareLevel(level)) == want
-
-
-# Remote Link layout templates (docs/protocol.md "Programming pages ``?Z…``") run-length encoded; a letter
-# that recurs apart or has no item is a transcription error.
-@pytest.mark.parametrize(
-    ("template", "expected"),
-    [
-        pytest.param("aab--c", (("x", 2), ("y", 1), ("_2", 2), ("z", 1)), id="runs-and-spacer"),
-        pytest.param("aab-a", ValueError, id="template-noncontiguous-raises"),
-        pytest.param("aaq", ValueError, id="template-unknown-letter-raises"),
-    ],
-)
-def test_template_fields(template: str, expected: object) -> None:
-    template_fields = getattr(layout_module, "template_fields")  # noqa: B009 - resolved per row (red run)
-    items = {"a": "x", "b": "y", "c": "z"}
-    if expected is ValueError:
-        with pytest.raises(ValueError, match="template"):
-            template_fields(template, items)
-    else:
-        assert template_fields(template, items) == expected

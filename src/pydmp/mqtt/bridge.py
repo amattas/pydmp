@@ -49,6 +49,8 @@ class MqttBridge:
     """Publish one panel's state and events to an MQTT broker until stopped."""
 
     _refreshed_areas: frozenset[int] = frozenset()  # the areas of the last published refresh
+    _poll_queued = False  # a refresh asked for by an event or a command is queued and has not started
+    _terminal: DMPError | None = None
 
     def __init__(
         self, config: MqttConfig, *, broker_factory: BrokerFactory = AiomqttClient, clock: Clock | None = None
@@ -79,6 +81,7 @@ class MqttBridge:
                 topics=self._topics,
                 config=commands,
                 is_available=lambda: self._supervisor.availability is Availability.AVAILABLE,
+                on_success=self._request_poll,
             )
         self._ha: HaDiscoveryPublisher | None = None
         if config.ha_discovery.enabled:
@@ -98,7 +101,6 @@ class MqttBridge:
         self._stopping = asyncio.Event()
         self._finished = asyncio.Event()
         self._running = False
-        self._terminal: DMPError | None = None
         self._refreshing: asyncio.Task[PanelSnapshot] | None = None
 
     async def run(self) -> None:
@@ -288,7 +290,18 @@ class MqttBridge:
         if availability is Availability.AUTH_FAILED:
             self._terminal = error
 
+    def _request_poll(self) -> None:
+        """With HA discovery on, queue one refresh at once; requests made before it starts merge into it.
+
+        HA's alarm panels and switches show only published state, and the alarm flag comes only from ``?WA``.
+        Merged, because Serial 3 frames are not authenticated: a flood of them starts one refresh, not one each.
+        """
+        if self._ha is not None and not self._poll_queued:
+            self._poll_queued = True
+            self._changes.put_nowait(None)
+
     async def _refresh(self, *, force: bool) -> None:
+        self._poll_queued = False  # an event or command from here on needs another refresh
         # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() waits instead.
         self._refreshing = asyncio.ensure_future(self._panel.refresh())
         try:
@@ -315,7 +328,7 @@ class MqttBridge:
             return
         areas = {n: a for n, a in self._panel.areas.items() if n in self._refreshed_areas}
         if any(a.in_alarm for a in areas.values()):
-            self._changes.put_nowait(None)  # an event carries no alarm flag: refresh it from ?WA
+            self._request_poll()  # an event carries no alarm flag: refresh it from ?WA
         await self._ha.publish_alarm_states(areas)
 
     async def _event_loop(self) -> None:
@@ -327,6 +340,8 @@ class MqttBridge:
                 _LOG.debug("Serial 3 event of another account dropped (%d so far)", self._foreign_events)
                 continue
             await self._publisher.publish_event(encode_event(event))
+            if event.category is DMPEventType.ZONE_ALARM and not event.is_replay:
+                self._request_poll()  # it changes no state itself: the alarm flag comes from ?WA
             if not self._panel.apply_event(event):
                 continue
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:

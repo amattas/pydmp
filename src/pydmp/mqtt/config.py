@@ -126,7 +126,6 @@ def load_bridge_config(path: Path) -> MqttConfig:
     tls = None if "tls" not in section else _tls(_mapping(section["tls"], "mqtt.tls"))
     digits = panel.account.strip().zfill(5)
     broker = _broker(_mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
-    secured = tls is not None or broker.username is not None
     return MqttConfig(
         panel=panel,
         broker=broker,
@@ -137,7 +136,7 @@ def load_bridge_config(path: Path) -> MqttConfig:
         retain=_bool(section.get("retain", True), "mqtt.retain"),
         poll=_poll(_mapping(section.get("poll"), "mqtt.poll")),
         listener=None if "listener" not in section else _listener(_mapping(section["listener"], "mqtt.listener")),
-        commands=_commands(_mapping(section.get("commands"), "mqtt.commands"), secured=secured),
+        commands=_commands(_mapping(section.get("commands"), "mqtt.commands"), tls=tls is not None, broker=broker),
     )
 
 
@@ -242,15 +241,18 @@ def _poll(mapping: Mapping[object, object]) -> PollConfig:
     return PollConfig(refresh=float(refresh))
 
 
-def _commands(mapping: Mapping[object, object], *, secured: bool) -> CommandsConfig:
+def _commands(mapping: Mapping[object, object], *, tls: bool, broker: BrokerConfig) -> CommandsConfig:
     _check_keys(mapping, frozenset({"enabled", "hazardous", "queue_size"}), "mqtt.commands")
     commands = CommandsConfig(
         enabled=_bool(mapping.get("enabled", False), "mqtt.commands.enabled"),
         hazardous=_hazardous(mapping.get("hazardous", [])),
         queue_size=_int(mapping.get("queue_size", DEFAULT_QUEUE), "mqtt.commands.queue_size", 1, MAX_QUEUE),
     )
-    if commands.enabled and not secured:
-        _LOG.warning("MQTT commands are enabled on a broker with neither TLS nor credentials: use both, and ACLs")
+    if commands.enabled and not tls:
+        if broker.username is None:
+            _LOG.warning("MQTT commands are enabled on a broker with neither TLS nor credentials: use both, and ACLs")
+        else:
+            _LOG.warning("MQTT commands are enabled without TLS: the broker password and commands cross in cleartext")
     if commands.enabled and commands.hazardous:
         _LOG.info("MQTT hazardous commands enabled: %s", ", ".join(sorted(commands.hazardous)))
     return commands

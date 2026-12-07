@@ -1,10 +1,10 @@
 """Home Assistant MQTT discovery: the alarm-panel state rule, payloads, command routing and lifecycle."""
 
 import pytest
-from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state
 
 from pydmp import AreaInfo, AreaState
 from pydmp.mqtt.ha_config import AlarmPanelConfig
+from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state
 
 # The HSA example of the MQTT guide: Home arms 01, Sleep 0102, Away 010203 (docs/protocol.md "Arm !C").
 _HOUSE = AlarmPanelConfig(

@@ -4,8 +4,9 @@ Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only prope
 handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Each ``*_sync``
 action runs the panel method its warning names; ``DMPPanel.set_output`` updates the output handle's state
 (which ``toggle_sync``, through ``Output.toggle``, reads), as the 1.x local state did. A shim holds the
-facade's panel and loop thread, never the facade: the facade's shim cache must not form a reference cycle,
-so a facade dropped without ``close()`` is finalized at once on the dropping thread.
+facade's connection owner, never the facade: the facade's shim cache must not form a reference cycle, so the
+connection is torn down at once on the dropping thread when the last of the facade and its shims goes, and a
+shim that outlives its facade keeps working, as in 1.x.
 """
 
 import functools
@@ -21,7 +22,7 @@ from ._adapter import _sync_property
 from ._runner import LoopThread
 
 if TYPE_CHECKING:
-    from .panel import DMPPanelSync
+    from .panel import DMPPanelSync, _Owner
 
 type _Handle = Area | Zone | Output
 
@@ -39,8 +40,9 @@ def _name(handle: _Handle) -> str:
 class _EntityShim:
     """A sync view of one entity handle, bound to the facade that returned it."""
 
-    __slots__ = ("_panel", "_runner", "_target")
+    __slots__ = ("_owner", "_panel", "_runner", "_target")
 
+    _owner: "_Owner"
     _panel: DMPPanel
     _runner: LoopThread
     _target: _Handle
@@ -50,7 +52,8 @@ class _EntityShim:
 
     def _attach(self, handle: _Handle, facade: "DMPPanelSync") -> None:
         self._target = handle
-        self._panel, self._runner = facade._target, facade._runner  # noqa: SLF001 - shared with its shims
+        self._owner = facade._owner  # noqa: SLF001 - shared with its shims
+        self._panel, self._runner = self._owner.panel, self._owner.runner
 
     @classmethod
     def _bind(cls, handle: _Handle, facade: "DMPPanelSync") -> Self:

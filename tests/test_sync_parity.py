@@ -177,9 +177,19 @@ def _panel_close_releases(fake: FakePanel) -> None:
         assert gone() is None
     finally:
         gc.enable()
+    # As in 1.x, a shim keeps its panel alive: one that outlives its facade still acts, and dropping it (the
+    # last reference) logs out.
+    fake.script("!C01", "+C")
+    area = _panel(fake).get_area(1)
+    gc.collect()
+    with pytest.warns(DeprecationWarning, match="arm_sync"):
+        area.arm_sync()
+    del area
     with _panel(fake) as panel:
         assert panel.is_connected
-    assert [body for body in _bodies(fake) if body.startswith(b"!V")] == [b"!V2ABCD1234", b"!V0"] * 3
+    login, logout = b"!V2ABCD1234", b"!V0"
+    expected = [login, logout] * 2 + [login, b"!C01,NNN", logout, login, logout]
+    assert [body for body in _bodies(fake) if body.startswith((b"!V", b"!C"))] == expected
 
 
 def _run_1x_script(fake: FakePanel) -> tuple[object, ...]:

@@ -94,6 +94,22 @@ def _teardown(runner: LoopThread, panel: DMPPanel, listeners: dict[EventSource, 
 
 
 @final
+class _Owner:
+    """The connection's owner, held by the facade and by every shim it returned; the last one dropped tears down.
+
+    Acyclic (it never references the facade or a shim), so dropping the last holder finalizes it at once on the
+    dropping thread, as in 1.x where a shim kept its panel alive.
+    """
+
+    __slots__ = ("__weakref__", "close", "listeners", "panel", "runner")
+
+    def __init__(self, runner: LoopThread, panel: DMPPanel) -> None:
+        self.runner, self.panel = runner, panel
+        self.listeners: dict[EventSource, _LoopHopServer] = {}
+        self.close = weakref.finalize(self, _teardown, runner, panel, self.listeners)
+
+
+@final
 class DMPPanelSync:
     """High-level synchronous interface to a DMP panel.
 
@@ -114,11 +130,10 @@ class DMPPanelSync:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
         """
-        self._runner = LoopThread()
-        self._target = self._runner.run(_build(port, timeout))
+        runner = LoopThread()
+        self._owner = _Owner(runner, runner.run(_build(port, timeout)))
+        self._runner, self._target, self._listeners = runner, self._owner.panel, self._owner.listeners
         self._shims: dict[int, _EntityShim] = {}
-        self._listeners: dict[EventSource, _LoopHopServer] = {}
-        weakref.finalize(self, _teardown, self._runner, self._target, self._listeners)
 
     connect = _sync(DMPPanel.connect)
     """Blocking `DMPPanel.connect` (same arguments, result and errors)."""
@@ -225,7 +240,7 @@ class DMPPanelSync:
         ``DMPConnectionError``. Called from a callback on the loop thread, it does not wait: the logout runs
         as the loop stops.
         """
-        _teardown(self._runner, self._target, self._listeners)
+        self._owner.close()
 
     def __enter__(self) -> Self:
         """Context manager entry (the panel is not connected by it).

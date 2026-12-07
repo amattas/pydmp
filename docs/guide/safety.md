@@ -104,20 +104,28 @@ All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`
   4-6 digits, not one the panel forbids (0, 984, 6653, 2313, 8144), and not another user's code, checked against
   a full `get_user_codes()` read made just before the write. The read, the check and the write run under one
   lock, so two writes from the same `DMPPanel` never both pass the check; writes from other clients (a keypad,
-  Remote Link) cannot be excluded. The PIN is empty or 4-6 digits. Errors name the field and the rule, never a
-  code, a PIN or the other user.
+  Remote Link) cannot be excluded. A user row that cannot be read stops the write, since its code could be the
+  duplicate. The PIN is empty or 4-6 digits, but the panel does not always store it: with its feature 6 on it
+  derives the PIN from the code, otherwise it keeps the PIN only if one of the user's profiles allows one (menu
+  byte 4 bit 2) and clears it if not; read the user back to see the result (**[bench]**, open item 9). Errors
+  name the field and the rule, never a code, a PIN or the other user.
 - **`delete_user(number)`** reads the user's row first, then writes it back with the code and PIN all `F`, no
   profiles and a blank name. Whether the panel still lists a deleted user is not yet checked against a real
   panel (**[bench]**, protocol reference open item 9).
 - **`write_profile(profile)`** adds or replaces one profile with an `!U` row. Profiles above 100 are refused:
-  the panel would desynchronise.
+  the panel would desynchronise. A profile with no areas, no menu options and no inactive audit days is
+  unpopulated: the panel clears its schedules and stops listing it, which is the only way to remove a profile.
+  The models keep only the set schedule and private-door cells, so a write packs them first (whether a cell's
+  position matters is open item 9, **[bench]**). Private doors are written as bus devices 1-16 only; a profile
+  holding a wireless door (read as `501`-`961`) cannot be written back.
 - **`forgive_user(number)`** sends `!E009` for one user 1-9999. User `0000` would clear every user and is
   refused. The panel firmware reads the command as a volatile mask clear; its effect on a real panel is open
   item 10 (**[bench]**).
 
 A user or profile write must carry exactly the fields the panel's firmware level has (`None` for the others);
 pydmp invents no value for a missing field. The panel answers `+P`, `+U` or `+E`; `-E` raises
-`DMPCommandNAKError`. After a user write or delete the cache behind `check_code()` is dropped. The write rows
+`DMPCommandNAKError` (for `!E009` that reply is Remote Link's reading; the firmware sends only `+E`). After a
+user write or delete the cache behind `check_code()` is dropped, even when the reply is lost. The write rows
 are logged by root and length only, and `!P=` and `!U` bodies are redacted.
 
 ## Secrets in logs and output

@@ -96,7 +96,8 @@ class HazardousMixin(UsersMixin):
 
         Args:
             user: The user; it must carry exactly the fields the panel's row layout has (``None`` for the
-                others). Code 4-6 digits, PIN empty or 4-6 digits, at most 4 distinct profiles 0-100.
+                others). Code 4-6 digits, PIN empty or 4-6 digits, at most 4 distinct profiles 0-100. The
+                panel may store another PIN, or none (docs/protocol.md "Writes"): read the user back.
 
         Raises:
             DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).
@@ -158,7 +159,8 @@ class HazardousMixin(UsersMixin):
 
         Args:
             profile: The profile; it must carry exactly the fields the panel's row layout has (``None`` for
-                the others). Profile 0-100 (never above: the panel desynchronises), areas 1-32.
+                the others). Profile 0-100 (never above: the panel desynchronises), areas 1-32, private doors
+                1-16. With no areas, menu options or audit days the panel clears it and stops listing it.
 
         Raises:
             DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).

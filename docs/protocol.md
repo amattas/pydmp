@@ -471,6 +471,10 @@ Profile 000 is always listed, as an all-zero row. **[F]**
 - `!P=` row fields are parsed in read order: the code (N hex pairs XOR the keystream, N = 6, or 5
   below firmware 103), the PIN (3 pairs), the 4 profile triplets, the expiration date (3 x `%02d`),
   the 4-character pad, then the flags and start date the level has, then the name. **[F]**
+- The stored PIN is not always the one sent. With panel feature 6 on, the panel derives it from
+  the code (its last BCD digit plus 2, mod 10); with it off, it keeps the sent PIN only if one of
+  the user's profiles has menu byte 4 bit 2 set, and otherwise clears it. **[F]** The read-back
+  is **[bench]** (open item 9).
 - The panel's own checks, run only off a plain `!V2` session: the code decoded as BCD with `F`
   digits skipped must not be 0, 984, 6653, 2313 or 8144, nor belong to another user; otherwise
   `-PA` and the remaining rows are dropped (earlier rows stay written). **[F]**
@@ -481,8 +485,10 @@ Profile 000 is always listed, as an all-zero row. **[F]**
 - `!U` private doors: `000` is none and `001`–`016` a bus device; any other value goes through
   a wireless mapping whose inverse is not established, so a door above 16 may store another
   device **[F]**. pydmp writes only `000`–`016`; writing a wireless door is **[bench]** (open item 9).
-- Not established: the blank (unset) encoding of the expiration and start dates, and whether a
-  deleted user still lists on `?P=` **[bench]** (open item 9).
+- Not established: the blank (unset) encoding of the expiration and start dates, whether a
+  deleted user still lists on `?P=`, and whether a schedule or private-door cell's position
+  matters (pydmp's models keep only the set cells, so a profile write packs them first)
+  **[bench]** (open item 9).
 
 ## Programming pages `?Z…`
 
@@ -921,5 +927,7 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
    `?ZH1`, `?ZH2` and `?ZQ` against known programming, and the `?ZQ` mode byte's values.
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.
 9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
-   blank date encoding; whether a deleted user still lists on `?P=`.
+   blank date encoding; whether a deleted user still lists on `?P=`; the PIN read back after a
+   write; whether schedule and private-door cell positions matter; writing a wireless private
+   door.
 10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

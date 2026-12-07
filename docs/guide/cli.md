@@ -107,11 +107,14 @@ pydmp --allow-hazardous write-profile <N> [--name TEXT] [--arm-areas 1,2] [--acc
 pydmp --allow-hazardous forgive-user <N> [--json|-j]
 ```
 These verbs are hazardous ([Safety](safety.md#user-and-profile-writes)): without the global `--allow-hazardous`
-flag they exit with code 18 and send no write. `write-user` changes an existing user: it asks for the new code
-at a hidden prompt, twice, and with `--pin` for the new PIN the same way; no option takes a code or PIN, so
-neither reaches the process list or shell history. Every field not given is kept. `delete-user` clears a user's
-code, PIN, profiles and name. `write-profile` changes an existing profile's name, areas (`""` for none) or output
-group and keeps the rest. `forgive-user` sends `!E009` for one user.
+flag they exit with code 18 and read or send nothing. `write-user` changes an existing user: it asks for the new
+code at a hidden prompt, twice, and with `--pin` for the new PIN the same way, before contacting the panel; no
+option takes a code or PIN, so neither reaches the process list or shell history. Every field not given is
+kept. The panel may store a PIN other than the one given, or none ([Safety](safety.md#user-and-profile-writes)).
+`delete-user` clears a user's code, PIN, profiles and name. `write-profile` changes an existing profile's name,
+areas (`""` for none) or output group and keeps the rest, with its schedule and private-door cells packed first;
+`--arm-areas "" --access-areas ""` on a profile with no menu options and no audit days clears the profile, and
+a profile holding a wireless private door cannot be written. `forgive-user` sends `!E009` for one user.
 
 ### System
 ```bash

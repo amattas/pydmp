@@ -125,7 +125,12 @@ def _write_user_secrets(params: Mapping[str, object]) -> Mapping[str, object]:
 @click.argument("number", type=int)
 @click.option("--name", type=str, default=None, help="New name (default: keep)")
 @click.option("--profile", "profiles", type=int, multiple=True, help="Profile number, repeatable (default: keep)")
-@click.option("--pin", "change_pin", is_flag=True, help="Also prompt for a new PIN (hidden, confirmed)")
+@click.option(
+    "--pin",
+    "change_pin",
+    is_flag=True,
+    help="Also prompt for a new PIN (hidden, confirmed); the panel may store another PIN or none",
+)
 async def write_user(  # noqa: PLR0913 - one keyword per click option, plus the prompted code and PIN
     panel: DMPPanel,
     out: Reporter,
@@ -188,7 +193,11 @@ async def write_profile(  # noqa: PLR0913 - one keyword per click option
     access_areas: str | None,
     output_group: int | None,
 ) -> None:
-    """Change an existing profile's name, areas or output group (hazardous: !U)."""
+    """Change an existing profile's name, areas or output group (hazardous: !U).
+
+    Schedule and private-door cells are written packed first; a profile left with no areas, menu options or audit
+    days is cleared by the panel.
+    """
     arm, access = _areas(arm_areas), _areas(access_areas)
     if not panel.allow_hazardous:
         raise DMPHazardousDisabledError("write_profile")  # before any read

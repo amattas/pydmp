@@ -168,7 +168,8 @@ async def test_identity_cached_and_selects_layout(
     assert [frame[6:-1] for frame in fake.requests] == [b"!V2ABCD1234", b"? ", b"?ZX1"]
     warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
     assert len(warnings) == warns
-    assert all("214" in message and "213" in message for message in warnings)  # the two levels only
+    # The two levels, and the programming pages' refusal of the 6xx line (no newest-layout fallback there).
+    assert all("214" in message and "213" in message and "600" in message for message in warnings)
     await panel.disconnect()
     assert panel.identity is identity
     fake.scenario = dataclasses.replace(fake.scenario, mac="0123456789AB")

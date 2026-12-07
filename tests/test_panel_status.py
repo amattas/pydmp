@@ -9,12 +9,17 @@ import logging
 import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp import DMPPanel
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidResponseError,
+    DMPUnsupportedFirmwareError,
+)
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
@@ -138,6 +143,10 @@ def _zi_row(number: int) -> str:
     return f"{number:03d}" + "--------" + "-NN" + f"OUT {number}"
 
 
+# Zones of a 2-device panel across its slot gaps: 010 then 011, 014 then 021, 024 then (031: no slot) 500.
+_GAPPED_ZONES: Final = (1, 10, 11, 14, 21, 24, 501)
+
+
 def _zf_row(number: int) -> str:
     return f"{number:02d}" + "-" * 50 + f"DEVICE {number}"
 
@@ -149,6 +158,27 @@ def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Rea
         del fake
         scan = await getattr(panel, method)()
         assert ([record.number for record in scan.records], scan.skipped) == (list(numbers), skipped)
+
+    return read
+
+
+_EVERY_PROGRAMMING_READ: Final = (
+    ("get_zone_programming", {}),
+    ("get_zone_programming", {"zone": 5}),
+    ("get_area_programming", {}),
+    ("get_output_programming", {}),
+    ("get_device_programming", {}),
+)
+
+
+def _refused(*calls: tuple[str, dict[str, int]]) -> Read:
+    """Reads that refuse the panel's firmware level before sending (the case's ``sent`` checks nothing went)."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        for method, kwargs in calls:
+            with pytest.raises(DMPUnsupportedFirmwareError):
+                await getattr(panel, method)(**kwargs)
 
     return read
 
@@ -487,9 +517,25 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                     }
                 ),
                 read=_zone_types,
-                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007")},
+                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007", "?Zl500")},
                 warning="*Zl scan skipped 1 malformed rows",
             ),
+        ),
+        _scan(
+            "zones-programming-gaps (?Zl: the next number with a zone slot, 011 after 010, x1 after x4, then 500)",
+            ScanCase(
+                Scenario(device_count=2, programming={"ZL": tuple(_zl_row(n, "NT") for n in _GAPPED_ZONES)}),
+                read=_programming("get_zone_programming", _GAPPED_ZONES),
+                sent={"?Zl": ("?Zl001", "?Zl011", "?Zl021", "?Zl031", "?Zl500", "?Zl502")},
+            ),
+        ),
+        _scan(
+            "programming-firmware-90 (?Za: no layout below 100; refused with nothing sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_area_programming", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "programming-firmware-613 (the 6xx line has its own layouts: every programming read refused, nothing sent)",
+            ScanCase(Scenario(firmware=613), read=_refused(*_EVERY_PROGRAMMING_READ), sent={"?Z": ()}),
         ),
         _scan(
             "areas-programming (?Za<NN>: 6 rows a page, ?Za<last+1>)",
@@ -541,11 +587,19 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>)",
+            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>; past the 8 dense devices, ?ZF17 for 17-96)",
             ScanCase(
-                Scenario(programming={"ZF": tuple(_zf_row(n) for n in range(1, 6))}),
-                read=_programming("get_device_programming", tuple(range(1, 6))),
-                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF06")},
+                Scenario(programming={"ZF": tuple(_zf_row(n) for n in (*range(1, 9), 17))}),
+                read=_programming("get_device_programming", (*range(1, 9), 17)),
+                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF09", "?ZF17", "?ZF18")},
+            ),
+        ),
+        _scan(
+            "devices-programming-17-96-only (?ZF: an empty dense range still reads devices 17-96)",
+            ScanCase(
+                Scenario(programming={"ZF": (_zf_row(17), _zf_row(18))}),
+                read=_programming("get_device_programming", (17, 18)),
+                sent={"?ZF": ("?ZF01", "?ZF17", "?ZF19")},
             ),
         ),
         _scan(

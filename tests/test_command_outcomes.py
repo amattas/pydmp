@@ -118,9 +118,18 @@ def _profiles(panel: DMPPanel) -> Awaitable[object]:
 _ZL_005 = "*ZL005NT01" + "-" * 91 + "FRONT\x1e"
 
 
-async def _zone_programming_5(panel: DMPPanel) -> object:
-    scan = await panel.get_zone_programming(zone=5)
-    return [(zone.number, zone.zone_type, zone.name) for zone in scan.records], scan.skipped
+async def _zone_programming(panel: DMPPanel, zone: int) -> object:
+    """The read zones, the skipped count and the zone handles the read left (none existed before it)."""
+    scan = await panel.get_zone_programming(zone=zone)
+    return [(row.number, row.zone_type, row.name) for row in scan.records], scan.skipped, sorted(panel.zones)
+
+
+def _zone_programming_5(panel: DMPPanel) -> Awaitable[object]:
+    return _zone_programming(panel, 5)
+
+
+def _zone_programming_15(panel: DMPPanel) -> Awaitable[object]:
+    return _zone_programming(panel, 15)
 
 
 def _door_1(panel: DMPPanel) -> Awaitable[object]:
@@ -215,7 +224,7 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(
             _zone_programming_5,
             ("?ZL005", _ZL_005),
-            ([(5, ZoneType.NIGHT, "FRONT")], 0),
+            ([(5, ZoneType.NIGHT, "FRONT")], 0, [5]),
             {},
             None,
             id="zone-programming-ZL005 (?ZL<NNN>)",
@@ -240,17 +249,17 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             id="?ZL005 answered with zone 7's malformed row (?ZL<NNN> returns zone NNN's row)",
         ),
         pytest.param(
-            _zone_programming_5,
-            ("?ZL005", "*ZL"),
-            DMPInvalidResponseError,
-            {},
+            _zone_programming_15,
             None,
-            id="?ZL005 answered with no row (?ZL<NNN> returns zone NNN's row)",
+            ([], 0, []),
+            {},
+            ("?ZL015",),
+            id="zone-programming-no-slot (?ZL<NNN>: a number with no zone slot, 015 with 8 devices, has no row)",
         ),
         pytest.param(
             _zone_programming_5,
             None,
-            ([(5, ZoneType.UNUSED, "")], 0),
+            ([(5, ZoneType.UNUSED, "")], 0, []),
             {},
             ("?ZL005",),
             id="zone-programming-unprogrammed (?ZL<NNN>: an unprogrammed zone reads type UN)",

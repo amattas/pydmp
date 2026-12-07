@@ -7,13 +7,21 @@ invalid ``sensor_reset``): commands are handled one at a time in arrival order, 
 out the row's message has been handled.
 """
 
+import dataclasses
 import json
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from typing import cast
 
 import pytest
 
+from pydmp import Backoff, DMPPanel
+from pydmp.mqtt.commands import BINDINGS, Binding, CommandName
+from pydmp.safety import hazardous
 from pydmp.testing import Scenario
+from pydmp.wire import registry
+from pydmp.wire.replies import Data
+from pydmp.wire.spec import CommandSpec, Tier
 from tests.mqtt.conftest import BASE, BridgeHarness, Harness
 from tests.mqtt.fake_broker import Published
 
@@ -44,6 +52,7 @@ class Row:
     retain: bool = False
     absent: bytes | None = None  # text of the payload that must reach no result and no log record
     drive: Drive = _inject
+    patch: Callable[[pytest.MonkeyPatch], None] | None = None  # applied before the bridge is built
 
     @property
     def body(self) -> bytes:
@@ -76,6 +85,52 @@ def _scripted(*script: tuple[str, ...]) -> Drive:
 
     return drive
 
+
+async def _offline(h: Harness, row: "Row") -> None:
+    """Lose the panel session; the supervisor waits out its backoff on the gated clock, so it stays down."""
+    h.fake.drop()
+    await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)  # the first went out at connect
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    await _inject(h, row)
+
+
+async def _flood(h: Harness, row: "Row") -> None:
+    """With ``queue_size: 1``: one command runs (held 0.5 s), one waits, the row's own message finds it full."""
+    h.fake.delay("!E001", 0.5)
+    assert h.broker.inject(_topic(row), b'{"id":"a"}')
+    await h.until(lambda: any(request.endswith(b"!E001\r") for request in h.fake.requests))
+    assert h.broker.inject(_topic(row), b'{"id":"b"}')
+    await _inject(h, row)
+
+
+async def _unsubscribed(h: Harness, row: "Row") -> None:
+    assert h.broker.subscriptions == []
+    assert not h.broker.inject(_topic(row), row.body)  # no subscription matches: the broker delivers nothing
+
+
+_PROBE: CommandSpec = CommandSpec(
+    name="test_probe", template="?WS", tier=Tier.HAZARDOUS, expects=frozenset({Data}), reply_codes=frozenset({"WS"})
+)
+
+
+async def _probe(self: DMPPanel) -> Data:
+    """A hazardous member sending the harmless ``?WS`` (as tests/test_safety.py's probe)."""
+    return await self._require_session().expect_data(_PROBE.build())
+
+
+def _bind_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register the probe spec and point ``sensor_reset`` at the hazardous ``DMPPanel.probe`` (not configured)."""
+    monkeypatch.setattr(registry, "ALL_SPECS", (*registry.ALL_SPECS, _PROBE))
+    monkeypatch.setattr(registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(_PROBE)})
+    monkeypatch.setattr(DMPPanel, "probe", hazardous(_PROBE)(_probe), raising=False)
+    reset = BINDINGS[CommandName.SENSOR_RESET]
+    probe = dataclasses.replace(reset, method="probe")
+    monkeypatch.setitem(cast("dict[CommandName, Binding]", BINDINGS), CommandName.SENSOR_RESET, probe)
+
+
+_CLOCK = {"time": "2026-12-06T00:05:09"}
+_SET_CLOCK = {"enabled": True, "hazardous": ["set_clock"]}
+_HAZARDOUS_DISABLED = {"ok": False, "error": "hazardous_disabled"}
 
 _ROWS = [
     # Arm !C: always 3 flags; +CB = armed with zones bypassed.
@@ -140,6 +195,42 @@ _ROWS = [
     # Door access: never !J00; the method's CommandSpec.build refuses door 0 before a byte is sent, and the
     # result has no field (only shape errors name one).
     pytest.param(Row("door_access", {"door": 0}, {"ok": False, "error": "invalid_payload"}), id="field-reject"),
+    # Get time ?EM then Set time !D: with no offset code the method echoes the zz of ?EM (scenario clock: 05) for
+    # no shift; hh 12 for midnight, w 1 for Sunday (tests/test_safety.py HAZARDOUS_SAMPLES).
+    pytest.param(
+        Row("set_clock", _CLOCK, _OK, (b"?EMS0000000001", b"!D120509120626105"), commands=_SET_CLOCK),
+        id="hazardous-enabled",
+    ),
+    # Not named in mqtt.commands.hazardous: refused before any byte, the clock read ?EM included.
+    pytest.param(Row("set_clock", _CLOCK, _HAZARDOUS_DISABLED), id="hazardous-blocked"),
+    # set_clock is named, so the panel itself allows hazardous commands: only the dispatcher's per-command gate
+    # stops another hazardous member (the probe's ?WS never reaches the panel).
+    pytest.param(
+        Row("sensor_reset", b"", _HAZARDOUS_DISABLED, commands=_SET_CLOCK, patch=_bind_probe),
+        id="hazardous-other-blocked",
+    ),
+    # The time is converted while parsing, before the gate; the bad value reaches no result and no log.
+    pytest.param(
+        Row("set_clock", {"time": "not-a-time"}, _invalid("time"), absent=b"not-a-time"), id="set-clock-bad-time"
+    ),
+    # The supervisor has lost the panel: answered at once, nothing sent.
+    pytest.param(
+        Row("zone_bypass", {"zone": 1}, {"ok": False, "error": "unavailable"}, drive=_offline), id="unavailable"
+    ),
+    # Back-pressure: a full queue answers busy (with the payload's id) and runs nothing more.
+    pytest.param(
+        Row(
+            "sensor_reset",
+            {"id": "c"},
+            {"ok": False, "error": "busy"},
+            (b"!E001",),
+            commands={"enabled": True, "queue_size": 1},
+            drive=_flood,
+        ),
+        id="queue-full",
+    ),
+    # Read-only by default: no subscription, so nothing can run.
+    pytest.param(Row("disarm", {"areas": [1]}, None, commands=None, drive=_unsubscribed), id="commands-disabled"),
     # Shape errors: the payload must be a JSON object of the command's keys with exact types (bool is not int).
     pytest.param(Row("zone_bypass", b"{", _invalid("payload")), id="not-json"),
     pytest.param(Row("zone_bypass", {"zone": True}, _invalid("zone")), id="bool-as-int"),
@@ -155,19 +246,23 @@ _ROWS = [
 
 
 @pytest.mark.parametrize("row", _ROWS)
-async def test_command_topics(bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture, row: Row) -> None:
+async def test_command_topics(
+    bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, row: Row
+) -> None:
     caplog.set_level("DEBUG", logger="pydmp")
+    if row.patch is not None:
+        row.patch(monkeypatch)
     async with bridge_harness(Scenario(), commands=row.commands) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         before = len(h.fake.requests)
         await row.drive(h, row)
         result_topic = f"{_topic(row)}/result"
-        if row.result is None:
+        if row.result is None and h.broker.subscriptions:
             assert h.broker.inject(*_BARRIER)
             await h.broker.wait_for(f"{_BARRIER[0]}/result")
             results = [m for m in h.broker.publishes if m.topic.endswith("/result")]
             assert [json.loads(m.payload) for m in results] == [_BARRIER_RESULT]
-        else:
+        elif row.result is not None:
             await h.broker.wait_for(result_topic)
             expected = {"command": row.command, "id": row.request_id, **row.result}
             published = h.broker.payloads(result_topic)[0]

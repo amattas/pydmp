@@ -127,10 +127,10 @@ class CommandDispatcher:
         Args:
             message: A message from the command subscription.
         """
-        if message.retain:
-            _LOG.warning("MQTT command on %s ignored: retained (it would run again on every reconnect)", message.topic)
-            return
         name = self._topics.command_name(message.topic)
+        if message.retain:  # the level is publisher text: logged escaped and cut, like an unknown name
+            _LOG.warning("MQTT command %r ignored: retained (it would run again on every reconnect)", (name or "")[:32])
+            return
         if name not in _NAMES:
             _LOG.warning("MQTT command %r ignored: no such command", (name or "")[:32])
             return

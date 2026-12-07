@@ -12,8 +12,12 @@ from hypothesis import strategies as st
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPInvalidParameterError
+from pydmp.model.snapshot import FirmwareLevel
+from pydmp.model.users import UserProfile
 from pydmp.testing import FakePanel
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import fields, registry
+from pydmp.wire.encoders.users import encode_areas_mask, encode_profile_row, encode_user_row
 from pydmp.wire.fields import Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 from tests.fakes import CONNECT_FRAMES
@@ -125,6 +129,29 @@ def _on_panel(call: Callable[[DMPPanel], Awaitable[object]]) -> Callable[[], obj
 
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
+_V213: FirmwareLevel = FirmwareLevel(213)
+_WRITE_USER = KAT_ROWS[1].user
+_WRITE_PROFILE = UserProfile(
+    number=99,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(),
+    name="PYDMP TEST",
+)
+
+
+def _encode_user(**changes: object) -> Callable[[], object]:
+    user = dataclasses.replace(_WRITE_USER, **changes)
+    return lambda: encode_user_row(user, level=_V213, account=1, key_term=0)
+
+
+def _encode_profile(**changes: object) -> Callable[[], object]:
+    return lambda: encode_profile_row(dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213)
 
 
 @pytest.mark.parametrize(
@@ -141,6 +168,15 @@ _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1,
         # "Writes": a user number above 9999 hangs the panel; "?U<NNN>": never send a profile above 100.
         pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
         pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
+        # Write rows are encoded before any Request exists: "Writes" (a user above 9999 hangs the parse loop, a
+        # profile above 100 desynchronises it), "Panel prerequisites and limits" (users 0001-9999), "?P=" (profiles
+        # 1-4), "?U" (32-area masks), "Framing > Reply" (a name ends at 0x1E: one inside would start the next row).
+        pytest.param(_encode_user(number=10000), DMPInvalidParameterError, "10000", id="write-user-10000"),
+        pytest.param(_encode_user(number=0), DMPInvalidParameterError, None, id="write-user-0"),
+        pytest.param(_encode_profile(number=101), DMPInvalidParameterError, "101", id="write-profile-101"),
+        pytest.param(_encode_user(profiles=(1, 2, 3, 4, 5)), DMPInvalidParameterError, None, id="profile-slot-5"),
+        pytest.param(lambda: encode_areas_mask([1, 33]), DMPInvalidParameterError, "33", id="mask-area-33"),
+        pytest.param(_encode_user(name="AB\x1e0002"), DMPInvalidParameterError, "AB\x1e0002", id="name-with-1e"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
         pytest.param(_build("SET_OUTPUT", output="F21", mode="S"), DMPInvalidParameterError, "F21", id="favorite-F21"),
         pytest.param(_build("SET_OUTPUT", output="D00", mode="S"), DMPInvalidParameterError, "D00", id="door-D00"),

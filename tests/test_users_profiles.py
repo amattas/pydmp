@@ -5,15 +5,18 @@ from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from pydmp.crypto import key_term
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
+from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from pydmp.wire.layouts import NumberedPage
-from pydmp.wire.pages.profiles import decode_profile_page, decode_profile_row
-from pydmp.wire.pages.users import decode_user_page, decode_user_row
+from pydmp.wire.pages.profiles import PROFILE_ROWS, decode_profile_page, decode_profile_row
+from pydmp.wire.pages.users import USER_ROWS, decode_user_page, decode_user_row
 from pydmp.wire.replies import Data
 from tests.pages import page_payload
 
@@ -138,6 +141,9 @@ def test_decode_user_row(row: str, level: int, key: str, expected: UserCode) -> 
     decoded = decode_user_row(row, level=FirmwareLevel(level), account=_ACCOUNT, key_term=key_term(key))
     assert decoded == expected
     assert render_user_row(expected, level=level, account=_ACCOUNT, key=key) == row  # the oracle agrees
+    # Writes: "!P=" rows mirror the read row with the same obfuscation; each name ends in 0x1E.
+    encoded = encode_user_row(expected, level=FirmwareLevel(level), account=_ACCOUNT, key_term=key_term(key))
+    assert encoded.text == row + "\x1e"
 
 
 def _decode_user(row: str) -> object:
@@ -192,9 +198,10 @@ _profile = functools.partial(replace, _PROFILE)
 
 
 # docs/protocol.md "?U<NNN> profiles": number(3), arm/disarm mask(8), access mask(8), output group(3), menu
-# options(8), schedules(16), re-arm delay(3), audit days(3, > 171), private doors(12, > 201), name.
+# options(8), schedules(16), re-arm delay(3), audit days(3, > 171), private doors(12, > 201), name. The "!U"
+# row a profile encodes to is the read row ("Writes"), with empty schedule and door slots packed last.
 @pytest.mark.parametrize(
-    ("row", "level", "expected"),
+    ("row", "level", "expected", "written"),
     [
         pytest.param(
             "001" + "80000000" + "00000000" + "003" + "0A1B2C3D" + "01--02--------08" + "005" + "030" + "001002000004"
@@ -210,18 +217,22 @@ _profile = functools.partial(replace, _PROFILE)
                 inactive_audit_days=30,
                 private_doors=(1, 2, 4),
             ),
+            "001" + "80000000" + "00000000" + "003" + "0A1B2C3D" + "010208" + "-" * 10 + "005" + "030" + "001002004000"
+            "ADMIN",
             id="v213-name64",
         ),
         pytest.param(
             "002" + "80000000" + "00000000" + "000" + "00000000" + "-" * 16 + "000" + "014" + "NIGHT",
             190,
             _profile(number=2, name="NIGHT", inactive_audit_days=14),
+            None,
             id="v190-name52",
         ),
         pytest.param(
             "003" + "80000000" + "00000000" + "000" + "00000000" + "-" * 16 + "010" + "GUEST",
             171,
             _profile(number=3, name="GUEST", rearm_delay=10),
+            None,
             id="v171-name49",
         ),
         # Masks: least-significant nibble first, bits reversed in each nibble: C8000001 = areas 1, 2, 5, 32;
@@ -237,12 +248,91 @@ _profile = functools.partial(replace, _PROFILE)
                 inactive_audit_days=0,
                 private_doors=(),
             ),
+            None,
             id="masks-1-2-5-32",
         ),
     ],
 )
-def test_decode_profile_row(row: str, level: int, expected: UserProfile) -> None:
+def test_decode_profile_row(row: str, level: int, expected: UserProfile, written: str | None) -> None:
     assert decode_profile_row(row, level=FirmwareLevel(level)) == expected
+    assert encode_profile_row(expected, level=FirmwareLevel(level)).text == (written or row) + "\x1e"
+
+
+_NAMES = st.text(st.characters(min_codepoint=0x20, max_codepoint=0x7E), max_size=32)
+_DATES = st.text("0123456789", min_size=6, max_size=6)
+
+
+@st.composite
+def _user_case(draw: st.DrawFn) -> tuple[FirmwareLevel, int, int, UserCode]:
+    levels, layout = draw(st.sampled_from(USER_ROWS.entries))
+    names = {spec.name for spec in layout.fields}
+    code_digits = 10 if layout.length == 42 else 12
+
+    def gated[T](name: str, values: st.SearchStrategy[T]) -> T | None:
+        return draw(values) if name in names else None
+
+    user = UserCode(
+        number=draw(st.integers(1, 9999)),
+        code=draw(st.text("0123456789", max_size=code_digits)),
+        pin=draw(st.text("0123456789", max_size=6)),
+        profiles=tuple(draw(st.lists(st.integers(0, 100), max_size=4, unique=True))),
+        expiration_date=draw(_DATES),
+        start_date=gated("start_date", _DATES),
+        active=gated("active", st.booleans()),
+        send_code_to_locks=gated("send_code_to_locks", st.booleans()),
+        temporary=gated("temporary", st.booleans()),
+        name=draw(_NAMES),
+    )
+    return FirmwareLevel(draw(st.sampled_from(levels))), draw(st.integers(0, 99999)), draw(st.integers(0, 255)), user
+
+
+def _user_round_trip(data: st.DataObject) -> None:
+    level, account, term, user = data.draw(_user_case())
+    encoded = encode_user_row(user, level=level, account=account, key_term=term)
+    row, end = encoded.text[:-1], encoded.text[-1]
+    assert end == "\x1e"
+    assert len(row) == USER_ROWS.select(level).length + len(user.name)
+    assert decode_user_row(row, level=level, account=account, key_term=term) == user
+
+
+@st.composite
+def _profile_case(draw: st.DrawFn) -> tuple[FirmwareLevel, UserProfile]:
+    levels, layout = draw(st.sampled_from(PROFILE_ROWS.entries))
+    names = {spec.name for spec in layout.fields}
+    areas = st.lists(st.integers(1, 32), unique=True).map(lambda areas: tuple(sorted(areas)))
+    doors = st.lists(st.integers(1, 96), max_size=4).map(tuple)
+    profile = UserProfile(
+        number=draw(st.integers(0, 100)),
+        arm_disarm_areas=draw(areas),
+        access_areas=draw(areas),
+        output_group=draw(st.integers(0, 20)),
+        menu_options=draw(st.tuples(*(st.integers(0, 255) for _ in range(4)))),
+        schedules=tuple(draw(st.lists(st.integers(1, 99), max_size=8))),
+        rearm_delay=draw(st.integers(0, 999)),
+        inactive_audit_days=draw(st.integers(0, 999)) if "inactive_audit_days" in names else None,
+        private_doors=draw(doors) if "private_doors" in names else None,
+        name=draw(_NAMES),
+    )
+    return FirmwareLevel(draw(st.sampled_from(levels))), profile
+
+
+def _profile_round_trip(data: st.DataObject) -> None:
+    level, profile = data.draw(_profile_case())
+    encoded = encode_profile_row(profile, level=level)
+    assert encoded.text.endswith("\x1e")
+    assert len(encoded.text) == PROFILE_ROWS.select(level).length + len(profile.name) + 1
+    assert decode_profile_row(encoded.text[:-1], level=level) == profile
+
+
+_ROUND_TRIPS: dict[str, Callable[[st.DataObject], None]] = {"user": _user_round_trip, "profile": _profile_round_trip}
+
+
+@pytest.mark.parametrize("kind", list(_ROUND_TRIPS))
+@given(data=st.data())
+def test_row_encoding_round_trips(kind: str, data: st.DataObject) -> None:
+    # Every layout of both tables: any model the layout can carry encodes to a row of the layout's length that the
+    # library decoder reads back unchanged (the fake's independent oracle checks the bytes in the round-trip tests).
+    _ROUND_TRIPS[kind](data)
 
 
 _MASKS_ROW = "004" + "C8000001" + "0F000000" + "000" + "00000000" + "-" * 16 + "000" + "000" + "000000000000" + "MASKS"

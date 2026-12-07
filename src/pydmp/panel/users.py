@@ -114,10 +114,18 @@ class UsersMixin(_PanelCore):
             self._user_cache_loaded = True
 
     async def _drop_user_cache(self) -> None:
-        """Forget the cached users after a write; the next :meth:`check_code` reads them again."""
+        """Forget the cached users after a write; the next :meth:`check_code` reads them again.
+
+        They are forgotten at once (even if this task is cancelled while it waits for the lock), then again under
+        the lock, after any refresh that read the panel before the write.
+        """
+        self._forget_users()
         async with self._user_cache_lock:
-            self._user_cache_by_code, self._user_cache_by_pin = {}, {}
-            self._user_cache_loaded = False
+            self._forget_users()
+
+    def _forget_users(self) -> None:
+        self._user_cache_by_code, self._user_cache_by_pin = {}, {}
+        self._user_cache_loaded = False
 
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:
         user = self._user_cache_by_code.get(code)

@@ -9,9 +9,14 @@ from ..exceptions import DMPInvalidParameterError
 from ..model.users import UserCode, UserProfile
 from ..safety import hazardous, sensitive
 from ..wire import registry
-from ..wire.encoders.users import encode_profile_row, encode_user_row, validate_user_write
+from ..wire.encoders.users import (
+    encode_profile_row,
+    encode_user_row,
+    validate_user_write,
+)
 from ..wire.fields import Digits, EncodedRow
 from ..wire.pages.users import decode_user_page
+from ..wire.spec import Request
 from .actions import read_clock
 from .users import UsersMixin
 
@@ -66,13 +71,24 @@ class HazardousMixin(UsersMixin):
             w=when.isoweekday() % 7 + 1,
             zz=offset_code,
         )
-        _LOGGER.info("Setting the panel clock to %s (offset code %d)", when.isoformat(timespec="seconds"), offset_code)
+        _LOGGER.info(
+            "Setting the panel clock to %s (offset code %d)",
+            when.isoformat(timespec="seconds"),
+            offset_code,
+        )
         await session.expect_ack(request)
 
     def _user_row(self, user: UserCode) -> EncodedRow:
         """Encode ``user`` as a ``!P=`` row for this panel's firmware, account and key."""
         level, account, term = self._row_seed_inputs()
         return encode_user_row(user, level=level, account=account, key_term=term)
+
+    async def _send_user_write(self, request: Request) -> None:
+        """Send one ``!P=`` write and drop the user cache however the send ends (a lost ack may have landed)."""
+        try:
+            await self._require_session().expect_ack(request)
+        finally:
+            await self._drop_user_cache()
 
     @hazardous(registry.WRITE_USER)
     @sensitive
@@ -82,7 +98,7 @@ class HazardousMixin(UsersMixin):
         On a ``!V2`` session the panel skips its own duplicate-code and forbidden-code checks, so every user is
         read first (a full ``?P=`` scan) and the code checked here; the read, the check and the write run under
         one lock, so two writes from this panel never both pass the check (writes from other clients cannot be
-        excluded). The user cache behind :meth:`check_code` is dropped afterwards.
+        excluded). The user cache behind :meth:`check_code` is dropped afterwards, even if the reply is lost.
 
         Args:
             user: The user; it must carry exactly the fields the panel's row layout has (``None`` for the
@@ -98,13 +114,12 @@ class HazardousMixin(UsersMixin):
             DMPInvalidResponseError: If a reply is malformed or answers another command.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
-        session = self._require_session()
+        self._require_session()
         async with self._write_lock:
             validate_user_write(user, await self.get_user_codes())
             row = self._user_row(user)
             _LOGGER.info("Writing user %d", user.number)
-            await session.expect_ack(registry.WRITE_USER.build(row=row))
-            await self._drop_user_cache()
+            await self._send_user_write(registry.WRITE_USER.build(row=row))
 
     @hazardous(registry.WRITE_USER)
     @sensitive
@@ -113,7 +128,7 @@ class HazardousMixin(UsersMixin):
 
         The user's current row is read first (one ``?P=<n>`` page) and every other field written back unchanged
         (docs/protocol.md "Writes (hazardous)"). Whether the panel still lists a deleted user is open item 9
-        **[bench]**. The user cache behind :meth:`check_code` is dropped afterwards.
+        **[bench]**. The user cache behind :meth:`check_code` is dropped afterwards, even if the reply is lost.
 
         Args:
             number: The user, 1-9999.
@@ -139,8 +154,7 @@ class HazardousMixin(UsersMixin):
                 raise DMPInvalidParameterError("delete_user.number: no such user")
             row = self._user_row(replace(current, code="", pin="", profiles=(), name=""))
             _LOGGER.info("Deleting user %d", number)
-            await session.expect_ack(registry.WRITE_USER.build(row=row))
-            await self._drop_user_cache()
+            await self._send_user_write(registry.WRITE_USER.build(row=row))
 
     @hazardous(registry.WRITE_PROFILE)
     async def write_profile(self, profile: UserProfile) -> None:

@@ -722,20 +722,32 @@ async def test_lost_write_ack_drops_the_user_cache(
 
 # A check_code() refresh that read the users before a write must not install them after it, even when the writing
 # task is cancelled right after its ack (an asyncio.timeout() around delete_user expiring during a long ?P= scan).
+# Nor may the discarded read answer the lookup: it reads the users again, so a code the write never touched is
+# still found.
 _MANY_USERS = Scenario(
     users=(TEST_USER, *(replace(TEST_USER, number=n, code=f"{5000 + n}", pin="", name=f"U{n}") for n in range(2, 41)))
 )
+_USER_2, _USER_40 = _MANY_USERS.users[1], _MANY_USERS.users[-1]
 
 
 @pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("code", "deleted", "found"),
+    [
+        pytest.param(TEST_USER.code, TEST_USER, None, id="deleted-code"),
+        pytest.param(_USER_2.code, _USER_40, _USER_2, id="untouched-code"),
+    ],
+)
 @pytest.mark.parametrize("fake_panel", [_MANY_USERS], indirect=True)
-async def test_write_cancelled_after_its_ack_still_drops_an_in_flight_refresh(fake_panel: FakePanel) -> None:
+async def test_write_cancelled_after_its_ack_still_drops_an_in_flight_refresh(
+    fake_panel: FakePanel, code: str, deleted: UserCode, found: UserCode | None
+) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
     try:
-        lookup = asyncio.create_task(panel.check_code(TEST_USER.code))  # the cache is empty: a ?P= scan starts
+        lookup = asyncio.create_task(panel.check_code(code))  # the cache is empty: a ?P= scan starts
         await asyncio.sleep(0)
-        delete = asyncio.create_task(panel.delete_user(TEST_USER.number))
+        delete = asyncio.create_task(panel.delete_user(deleted.number))
         bodies: list[bytes] = []
         while not any(b.startswith(b"!P=") for b in bodies[:-1]):  # a request after the !P=: its ack was read
             await asyncio.sleep(0.001)
@@ -746,8 +758,8 @@ async def test_write_cancelled_after_its_ack_still_drops_an_in_flight_refresh(fa
         delete.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await delete
-        await lookup
-        assert all(u.code != TEST_USER.code for u in fake_panel.scenario.users)  # the delete landed
-        assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is None
+        assert await lookup == found
+        assert all(u.code != deleted.code for u in fake_panel.scenario.users)  # the delete landed
+        assert await panel.check_code(deleted.code, refresh_if_missing=False) is None
     finally:
         await panel.disconnect()

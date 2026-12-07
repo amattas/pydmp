@@ -340,6 +340,36 @@ class KeyFob:
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
+class Holiday:
+    """One programmed ``?ZH`` holiday slot.
+
+    Attributes:
+        number: The slot, 1-40.
+        holiday_class: The holiday class letter as sent (``A``, ``B``, ``C``).
+        month: The month, 1-12.
+        day: The day of the month, 1-31.
+    """
+
+    number: int
+    holiday_class: str
+    month: int
+    day: int
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a holiday carries no secret.
+
+        Returns:
+            The attributes.
+        """
+        del include_secrets
+        return {"number": self.number, "holiday_class": self.holiday_class, "month": self.month, "day": self.day}
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ProgrammingScan[T]:
     """The result of one programming read.
 

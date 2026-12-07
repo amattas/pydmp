@@ -127,6 +127,7 @@ class MqttBridge:
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         while self._panel_calls:  # interrupted panel calls end first, so the logout below still goes out
             await asyncio.gather(*self._panel_calls, return_exceptions=True)
+        await self._panel.stop_keepalive()  # a !H on the wire ends too: disconnect() would cancel it, losing !V0
         await self._supervisor.stop()  # it lets its own reconnect in flight finish too, then logs out
         await _cancel(broker)
 

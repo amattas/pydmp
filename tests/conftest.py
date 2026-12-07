@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from .bench import PanelTarget, select_bench_target
+from .bench import PanelTarget, guard_hazardous_panels, select_bench_target
 from .fakes import FakeWriter, ManualClock, MinimalPanel, make_user_code
 
 if TYPE_CHECKING:
@@ -124,7 +124,8 @@ def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., 
     """The bench XR150 under ``--bench`` for ``bench``-marked tests (see ``tests/bench.py``), else a fake.
 
     Indirect param (fake only): a ``Scenario`` or ``{"nul": bool}``. The fake runs without pacing. A test marked
-    ``bench(hazardous=True)`` is skipped on the bench panel unless ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``.
+    ``bench(hazardous=True)`` is skipped on the bench panel unless ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``, and so is
+    any test that builds an ``allow_hazardous`` panel or session against it (``guard_hazardous_panels``).
     """
     marker = request.node.get_closest_marker("bench")
     real = select_bench_target(
@@ -134,6 +135,7 @@ def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., 
         hazardous=marker is not None and bool(marker.kwargs.get("hazardous")),
     )
     if real is not None:
+        guard_hazardous_panels(request.getfixturevalue("monkeypatch"), os.environ)
         return real
     request.getfixturevalue("rate_limit_off")
     fake = _fake_from_param(request, make_fake_panel)

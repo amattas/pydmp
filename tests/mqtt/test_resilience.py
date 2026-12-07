@@ -7,11 +7,14 @@ import asyncio
 import dataclasses
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from typing import Self
 
 import pytest
 
 from pydmp import Backoff, DMPAuthenticationError
-from pydmp.mqtt.client import Will
+from pydmp.mqtt.client import BrokerConnectionError, Will
+from pydmp.mqtt.state import StatePublisher
+from pydmp.mqtt.topics import Topics
 from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
 from tests.mqtt.fake_broker import Published
 
@@ -150,3 +153,43 @@ async def test_resilience(bridge_harness: BridgeHarness, row: Row) -> None:
     async with bridge_harness(key=row.key, retain=row.retain) as h:
         await row.drive(h)
         assert h.broker.retained.get(_AVAILABILITY) == row.availability
+
+
+class _Connection:
+    """A broker connection whose publish to ``hold`` waits for ``release`` and then fails as lost."""
+
+    def __init__(self, hold: str | None = None) -> None:
+        self.hold, self.release, self.closed = hold, asyncio.Event(), asyncio.Event()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        del exc
+
+    async def publish(self, topic: str, payload: bytes, *, qos: int, retain: bool) -> None:
+        del payload, qos, retain
+        if topic == self.hold:
+            await self.release.wait()
+            raise BrokerConnectionError("connection lost")
+
+    async def wait_closed(self) -> None:
+        await self.closed.wait()
+
+
+async def test_late_publish_failure_spares_the_next_connection() -> None:
+    """A publish that fails on a connection already replaced marks only that connection lost."""
+    publisher, old, new = StatePublisher(Topics(BASE), qos=1, retain=True), _Connection(f"{BASE}/zone/1"), _Connection()
+    serve_old = asyncio.create_task(publisher.serve(old))
+    late = asyncio.create_task(publisher.update(f"{BASE}/zone/1", b"{}"))
+    await asyncio.sleep(0)  # the update is now waiting on the old connection
+    old.closed.set()
+    await serve_old
+    serve_new = asyncio.create_task(publisher.serve(new))
+    await asyncio.sleep(0)
+    old.release.set()
+    assert await late is False
+    await asyncio.sleep(0.01)
+    assert not serve_new.done()  # still serving: the old connection's failure is not the new one's
+    new.closed.set()
+    await serve_new

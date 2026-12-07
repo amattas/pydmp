@@ -407,8 +407,9 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *,
     """Panel-agnostic facts of "Outputs ?WQ<sss>" (open item 4 **[bench]**: the re-send restart row), re-walking
     ``?WQ`` raw.
 
-    Every walk re-sends: only a page of exactly ``---`` ends it, so a non-empty first page is always followed
-    by ``?WQ<last selector>`` and the restart-row assertions run even when the panel lists one page. With
+    Every walk re-sends: it ends on a page of exactly ``---`` or on a re-send page with nothing new, so a
+    non-empty first page is always followed by ``?WQ<last selector>`` and the restart-row assertions run even
+    when the panel lists one page. With
     ``bench`` the last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact: a
     re-send page must carry a new record after its repeated row (the panel must list more than 11 outputs),
     so the walk shows a continuation page and the row can close open item 4. A re-send answered with only the

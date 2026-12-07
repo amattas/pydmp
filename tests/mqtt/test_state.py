@@ -16,6 +16,7 @@ import pytest
 from pydmp import Backoff, PanelSnapshot
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
+from pydmp.mqtt import bridge as bridge_mod
 from pydmp.mqtt.client import Will
 from pydmp.mqtt.inbox import EVENT_QUEUE, RefreshOverlay
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
@@ -53,7 +54,7 @@ async def _unchanged_poll_then_change(h: Harness) -> None:
 async def _shutdown(h: Harness) -> None:
     with pytest.raises(RuntimeError, match="once"):  # bounded: a second run would never end on its own
         await asyncio.wait_for(h.bridge.run(), 1.0)  # one run at a time: it would share the first one's queues
-    await h.bridge.stop()
+    await asyncio.wait_for(h.bridge.stop(), 5.0)  # bounded: a stop that never returns fails
     assert h.broker.publishes[-1].topic == f"{BASE}/availability"
     assert h.fake.requests[-1] == b"@    1!V0\r"
     with pytest.raises(RuntimeError, match="once"):
@@ -92,6 +93,26 @@ async def _shutdown_mid_resync(h: Harness) -> None:
     h.clock.advance(Backoff().initial)
     await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
     await _shutdown(h)
+
+
+async def _shutdown_hung_resync(h: Harness) -> None:
+    started = asyncio.Event()
+
+    async def hang() -> PanelSnapshot:
+        started.set()
+        await asyncio.Event().wait()  # a resync that never returns, with no request on the wire
+        raise AssertionError("unreachable")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bridge_mod, "PANEL_CALL_WAIT_SECONDS", 0.2)
+        h.fake.drop()
+        await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)
+        patch.setattr(h.bridge._panel, "refresh", hang)
+        await h.until(lambda: Backoff().initial in h.clock.sleeps)
+        h.clock.advance(Backoff().initial)
+        await asyncio.wait_for(started.wait(), 2.0)
+        async with asyncio.timeout(2.0):  # bounded by PANEL_CALL_WAIT_SECONDS, then the hung call is cancelled
+            await _shutdown(h)
 
 
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
@@ -240,6 +261,8 @@ _ROWS = [
     ),
     # ...and while the supervisor's resync after a reconnect waits for one.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
+    # ...and when that resync never returns: the shutdown cancels it after PANEL_CALL_WAIT_SECONDS, then logs out.
+    pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_hung_resync), id="shutdown-hung-resync"),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll...
     pytest.param(
         Row(

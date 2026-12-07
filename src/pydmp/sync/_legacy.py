@@ -119,7 +119,10 @@ class AreaSync(_EntityShim):
         """
         self._runner.run(self._panel.disarm_areas([self._target.number]))
 
-    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands), then read .state"
+    )
     def get_state_sync(self) -> AreaState | None:
         """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
@@ -178,7 +181,10 @@ class ZoneSync(_EntityShim):
         """
         self._runner.run(self._panel.restore_zone(self._target.number))
 
-    @deprecated("DMPPanelSync.refresh() (also reads outputs), then read .state")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands), then read .state"
+    )
     def get_state_sync(self) -> ZoneState | None:
         """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 

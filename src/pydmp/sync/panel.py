@@ -188,7 +188,10 @@ class DMPPanelSync:
     check_code = _sync(DMPPanel.check_code)
     """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
 
-    @deprecated("DMPPanelSync.refresh() (also reads outputs)")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands)"
+    )
     def update_status(self) -> None:
         """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
 

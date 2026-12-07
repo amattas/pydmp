@@ -153,8 +153,48 @@ async def _until(condition: Callable[[], bool]) -> None:
             await asyncio.sleep(0)
 
 
-async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[Exception]) -> None:
-    """Lose ``p``'s connection the way ``path`` names; ``lost`` collects ``on_disconnect`` calls."""
+def _delay(monkeypatch: pytest.MonkeyPatch, method: str, seconds: float) -> None:
+    """Make every call of the ``Session`` coroutine ``method`` wait ``seconds`` first."""
+    from pydmp.session.session import Session
+
+    now = getattr(Session, method)
+
+    async def late(self: Session, *args: object, **kwargs: object) -> None:
+        await asyncio.sleep(seconds)
+        await now(self, *args, **kwargs)
+
+    monkeypatch.setattr(Session, method, late)
+
+
+async def _start_slow_disconnect(
+    p: DMPPanel, fake: FakePanel, monkeypatch: pytest.MonkeyPatch, *, step: str, lost: list[Exception]
+) -> asyncio.Task[None] | None:
+    """Start a disconnect that stays pending in ``step`` and return once the panel has let the session go.
+
+    ``"logout"``: an explicit ``disconnect()`` awaits a slow ``!V0`` (its task is returned). ``"close"``: the
+    keep-alive sees ``+V`` and its teardown awaits a slow socket close.
+    """
+    _delay(monkeypatch, step, 0.2)
+    pending = None
+    if step == "logout":
+        pending = asyncio.create_task(p.disconnect())
+    else:
+        fake.script("!H", "+V")
+        await p.start_keepalive(1.0, on_disconnect=lost.append)
+    await _until(lambda: not p.is_connected)
+    return pending
+
+
+async def _lose_connection(
+    p: DMPPanel, fake: FakePanel, path: str, lost: list[Exception], *, monkeypatch: pytest.MonkeyPatch
+) -> asyncio.Task[None] | None:
+    """Lose ``p``'s connection the way ``path`` names; ``lost`` collects ``on_disconnect`` calls.
+
+    Returns the task of a disconnect still pending, if ``path`` leaves one.
+    """
+    if path.startswith("reconnect-during-"):
+        step = path.removeprefix("reconnect-during-")
+        return await _start_slow_disconnect(p, fake, monkeypatch, step=step, lost=lost)
     if path == "stale-teardown":
         # The keep-alive gives up (3 wrong replies) and its own !V0 is never answered; an external
         # disconnect() meanwhile waits for that teardown instead of returning with the old socket open.
@@ -164,7 +204,7 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         await p.start_keepalive(1.0, on_disconnect=lost.append)
         await _until(lambda: b"@    1!V0\r" in fake.requests)
         await p.disconnect()
-        return
+        return None
     if path == "disconnect-during-!H":
         # disconnect() does not wait for a !H already on the wire (nor send !V0 after it): it returns at once.
         fake.script("!H")
@@ -173,7 +213,7 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         async with asyncio.timeout(0.25):  # under the 0.5 s reply timeout
             await p.disconnect()
         assert b"@    1!V0\r" not in fake.requests
-        return
+        return None
     if path == "logout-cancelled":
         # A disconnect() cancelled while its !V0 waits for the reply (a sync close() bound) still releases
         # the guard and closes the socket.
@@ -183,7 +223,7 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        return
+        return None
     if path == "under-keepalive":
         await p.start_keepalive(1.0, on_disconnect=lost.append)
     fake.expire_session() if path == "reconnect-after-+V" else fake.drop()
@@ -197,6 +237,7 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
     else:
         with pytest.raises(DMPSessionExpiredError if path == "reconnect-after-+V" else DMPConnectionError):
             await p.sensor_reset()
+    return None
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -210,24 +251,29 @@ async def _lose_connection(p: DMPPanel, fake: FakePanel, path: str, lost: list[E
         pytest.param("stale-teardown", [DMPTimeoutError], id="stale-teardown"),
         pytest.param("disconnect-during-!H", [], id="disconnect-during-!H"),
         pytest.param("logout-cancelled", [], id="logout-cancelled"),
+        pytest.param("reconnect-during-logout", [], id="reconnect-during-logout"),
+        pytest.param("reconnect-during-close", [], id="reconnect-during-close"),
     ],
 )
 async def test_disconnect_releases_guard_after_socket_drop(
-    fake_panel: FakePanel, path: str, notified: list[type[Exception]]
+    fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, path: str, notified: list[type[Exception]]
 ) -> None:
     # PYDMP-001: an unexpected socket drop must not permanently block reconnecting the same
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) or the panel's +V is not
     # blocked by its own registration. A keep-alive of the lost connection never tears down, notifies
-    # for, or releases the guard of the connection that replaced it.
+    # for, or releases the guard of the connection that replaced it. A reconnect that lands while a
+    # disconnect still awaits (a slow !V0, or the keep-alive's teardown closing the socket) keeps its guard.
     p = DMPPanel(port=fake_panel.port, timeout=0.5)
     await p.connect(fake_panel.host, "1", "ABCD1234")
     lost: list[Exception] = []
-    await _lose_connection(p, fake_panel, path, lost)
+    pending = await _lose_connection(p, fake_panel, path, lost, monkeypatch=monkeypatch)
     assert not p.is_connected
 
     await p.connect(fake_panel.host, "1", "ABCD1234")
     await asyncio.sleep(0.6)  # past the 0.5 s !V0 timeout: time for a stale keep-alive or teardown to act
+    if pending is not None:
+        await pending
     assert p.is_connected
     assert [type(error) for error in lost] == notified
     with pytest.raises(DMPConnectionError):  # the live reconnect still holds the one-connection guard

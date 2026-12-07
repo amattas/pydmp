@@ -21,6 +21,8 @@ AGE_ZERO: Final = ACCOUNT + ' /00000Zx\\041\\t "BU\\z 005"BACK DOOR\\a 001"MAIN\
 """Zone 5 bypassed this minute (age ``00000``)."""
 DOOR: Final = ACCOUNT + ' /00005Zj\\043\\t "DA\\v 001"FRONT DOOR\\u 00002"BOB\\'
 """Door 1 access granted to user 2, 5 minutes ago (door-access buffer)."""
+OLD: Final = ACCOUNT + ' /00090Zq\\039\\t "OP\\a 001"MAIN\\u 00001"ADMIN\\'
+"""Area 1 disarmed 90 minutes ago (outside a 60-minute window)."""
 ESCAPED: Final = ACCOUNT + ' /00007Zr\\041\\t "BU\\z 004"MUD/ROOM\\a 001"BOB\'S\\'
 r"""Zone 4 restored; its names carry ``/`` and ``'`` (the panel's escapes for ``\`` and ``"``)."""
 

@@ -24,6 +24,7 @@ from pydmp.exceptions import (
     DMPSessionExpiredError,
     DMPZoneError,
 )
+from pydmp.model.history import HistoryWindow
 from pydmp.model.programming import ZoneType
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
@@ -152,6 +153,10 @@ def _set_clock_offset_3(panel: DMPPanel) -> Awaitable[object]:
 
 def _set_clock_saturday(panel: DMPPanel) -> Awaitable[object]:
     return panel.set_clock(datetime.fromisoformat("2026-12-05T13:00:00"), offset_code=5)
+
+
+def _event_history(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_event_history(HistoryWindow(older_minutes=60))
 
 
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
@@ -291,6 +296,15 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             {},
             ("!D810000120526705",),
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
+        ),
+        # Get time / event history: a refused window raises; no ?EI is sent.
+        pytest.param(
+            _event_history,
+            ("?EMS0006000000", "--"),
+            DMPCommandRejectedError,
+            {"command": "event_window"},
+            None,
+            id="?EM -> -- (get_event_history)",
         ),
         pytest.param(
             _silence_and_door,

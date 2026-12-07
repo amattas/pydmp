@@ -15,6 +15,7 @@ import pytest
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.model.history import HistoryBuffer, HistoryWindow
 from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
@@ -23,6 +24,7 @@ from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
+from tests import history_rows as rows
 from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
@@ -186,6 +188,28 @@ async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
     """Zone 6's row has an unknown type code: skipped, absent, and its handle keeps no type."""
     await _programming("get_zone_programming", (1, 2, 3, 4), skipped=1)(panel, fake)
     assert [panel.zone(n).zone_type for n in (1, 4, 6)] == [ZoneType.NIGHT, ZoneType.FIRE, None]
+
+
+# Get time / event history: five rows inside a 60-minute window (four fill the first ?EI page), one outside it.
+_HISTORY = (rows.ALARM, rows.ARMED, rows.AGE_ZERO, rows.ESCAPED, rows.DOOR, rows.OLD)
+_LAST_HOUR = HistoryWindow(older_minutes=60)
+
+
+def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Read:
+    """A read that calls ``get_event_history(window)``: the count and one replayed event per expected row."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        history = await panel.get_event_history(window)
+        events = [(event.account, event.minutes_ago, event.raw, event.is_replay) for event in history.events]
+        account = rows.ACCOUNT.strip()
+        assert (history.window, history.count, events) == (
+            window,
+            count,
+            [(account, int(row[7:12]), row[12:], True) for row in expected],
+        )
+
+    return read
 
 
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
@@ -605,6 +629,56 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         _scan(
             "output-options-programming (?ZQ: one record)",
             ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
+        ),
+        _scan(
+            "history-two-pages (?EM window, then ?EI<last+1> until the index reaches the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY),
+                read=_history(_LAST_HOUR, 5, _HISTORY[:5]),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ("?EI00000", "?EI00004")},
+            ),
+        ),
+        _scan(
+            "history-door-buffer (?EM<m>: D reads the door-access buffer)",
+            ScanCase(
+                Scenario(door_history_rows=(rows.DOOR,)),
+                read=_history(HistoryWindow(older_minutes=60, buffer=HistoryBuffer.DOOR_ACCESS), 1, (rows.DOOR,)),
+                sent={"?EM": ("?EMD0006000000",), "?EI": ("?EI00000",)},
+            ),
+        ),
+        _scan(
+            "history-count-zero (an empty window sends no ?EI)",
+            ScanCase(
+                Scenario(history_rows=(rows.OLD,)),
+                read=_history(_LAST_HOUR, 0, ()),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ()},
+            ),
+        ),
+        _scan(
+            "history-early-end (?EI: ----- = no rows ends the walk before the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY[:3]),
+                read=_history(_LAST_HOUR, 3, ()),
+                sent={"?EI": ("?EI00000",)},
+                scripts=(("?EI00000", "+EI-----"),),
+            ),
+        ),
+        _scan(
+            "history-bad-row-skipped (an unsplittable row is skipped with one count-only WARNING)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM, rows.AGE_ZERO, rows.with_lll(rows.ARMED, "0x9"))),
+                read=_history(_LAST_HOUR, 3, (rows.ALARM, rows.AGE_ZERO)),
+                sent={"?EI": ("?EI00000",)},
+                warning="Event history read 2 of 3 events: unreadable rows skipped",
+            ),
+        ),
+        _scan(
+            "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
+            ScanCase(
+                Scenario(history_rows=(rows.AGE_ZERO,)),
+                read=_history(HistoryWindow(older_minutes=0), 1, (rows.AGE_ZERO,)),
+                sent={"?EM": ("?EMS0000000000",), "?EI": ("?EI00000",)},
+            ),
         ),
         _scan(
             "users-bench-test-user (bench item 5: the dedicated test user decodes to its programmed code and PIN)",

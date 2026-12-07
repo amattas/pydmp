@@ -188,6 +188,12 @@ async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
     assert [panel.zone(n).zone_type for n in (1, 4, 6)] == [ZoneType.NIGHT, ZoneType.FIRE, None]
 
 
+async def _holidays_other_half(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError, match="other half"):
+        await panel.get_holidays()
+
+
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
     return tuple(ZoneInfo(number=zone.number, name=zone.name, state=ZoneState(zone.status)) for zone in zones)
 
@@ -606,7 +612,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             "holidays-other-half-raises (?ZH1 answered *ZH2: the reply echoes the request's half)",
             ScanCase(
                 Scenario(),
-                error=DMPInvalidResponseError,
+                read=_holidays_other_half,
                 sent={"?ZH": ("?ZH1",)},
                 scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
             ),

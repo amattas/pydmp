@@ -98,9 +98,12 @@ async def _output_pages(session: Session, level: FirmwareLevel) -> AsyncIterator
 
 
 async def _holiday_halves(session: Session, level: FirmwareLevel) -> AsyncIterator[NumberedPage[Holiday]]:
-    """``?ZH1`` (slots 1-20), then ``?ZH2`` (slots 21-40)."""
+    """``?ZH1`` (slots 1-20), then ``?ZH2`` (slots 21-40); each reply must echo its request's half."""
     for half in _HOLIDAY_HALVES:
-        yield decode_holiday_half(await session.expect_data(registry.HOLIDAY_PROGRAMMING.build(half=half)), level=level)
+        data = await session.expect_data(registry.HOLIDAY_PROGRAMMING.build(half=half))
+        if data.root != f"ZH{half}":
+            raise DMPInvalidResponseError(f"?ZH{half}: a reply for the other half")
+        yield decode_holiday_half(data, level=level)
 
 
 class ProgrammingMixin(_PanelCore):
@@ -240,7 +243,7 @@ class ProgrammingMixin(_PanelCore):
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandRejectedError: If the panel answers a half ``--``.
             DMPCommandNAKError: If the panel refuses a half.
-            DMPInvalidResponseError: If a reply is not a 20-cell ``*ZH1``/``*ZH2`` half.
+            DMPInvalidResponseError: If a reply is not the requested 20-cell ``*ZH1``/``*ZH2`` half.
             DMPUnsupportedFirmwareError: If the panel's firmware level is below 100 or 600 and up (no ``?ZH`` layout).
         """
         pages = _holiday_halves(self._require_session(), self.identity.firmware_level)

@@ -8,12 +8,20 @@ and ``normal``/``trouble``/``null`` per ``?WS`` item ("System status ``?WS``").
 """
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Final, Protocol, final
 
-from .. import AreaState, OutputInfo, PanelIdentity, PanelSnapshot, ParsedEvent, SystemStatus, ZoneState
+from .. import (
+    AreaState,
+    OutputInfo,
+    PanelIdentity,
+    PanelSnapshot,
+    ParsedEvent,
+    SystemStatus,
+    ZoneState,
+)
 
 ONLINE: Final = b"online"
 OFFLINE: Final = b"offline"
@@ -85,6 +93,24 @@ class Topics:
         """``<base>/output/<selector>`` (``001``, ``D01``), retained."""
         return f"{self.base}/output/{selector}"
 
+    def command_filter(self) -> str:
+        """``<base>/command/+``: the one subscription; ``+`` is one level, so results never come back to it."""
+        return f"{self.base}/command/+"
+
+    def command_topic(self, name: str) -> str:
+        """``<base>/command/<name>``: where clients publish a command (never retained)."""
+        return f"{self.base}/command/{name}"
+
+    def command_name(self, topic: str) -> str | None:
+        """The ``<name>`` level of a ``<base>/command/<name>`` topic; ``None`` for any other topic."""
+        prefix = self.command_topic("")
+        name = topic.removeprefix(prefix)
+        return name if topic.startswith(prefix) and name and "/" not in name else None
+
+    def result_topic(self, name: str) -> str:
+        """``<base>/command/<name>/result``: one JSON result per command, never retained."""
+        return f"{self.command_topic(name)}/result"
+
 
 class AreaView(Protocol):
     """An area as a ``?WA`` row (``AreaInfo``) or a live handle (``Area``) reports it."""
@@ -154,7 +180,9 @@ def encode_identity(identity: PanelIdentity) -> bytes:
 
 def encode_system(status: SystemStatus) -> bytes:
     """``<base>/system`` payload: each item ``normal``, ``trouble`` or ``null`` (not used)."""
-    return _json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
+    return _json(
+        {item.name: _name(getattr(status, item.name)) for item in fields(status)}
+    )
 
 
 def encode_area(area: AreaView) -> bytes:
@@ -185,10 +213,14 @@ def encode_zone(zone: ZoneView) -> bytes:
 
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
-    return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
+    return _json(
+        {"selector": output.selector, "name": output.name, "state": _name(output.state)}
+    )
 
 
-def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot) -> Iterator[tuple[str, bytes]]:
+def snapshot_payloads(
+    topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot
+) -> Iterator[tuple[str, bytes]]:
     """Every retained state topic of one refresh with its payload: identity, system, areas, zones, outputs.
 
     Args:
@@ -208,6 +240,22 @@ def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSn
         yield topics.zone(zone.number), encode_zone(zone)
     for output in snapshot.outputs:
         yield topics.output(output.selector), encode_output(output)
+
+
+def encode_result(
+    command: str, request_id: str | None, outcome: Mapping[str, object]
+) -> bytes:
+    """``<base>/command/<name>/result`` payload: ``command`` and ``id`` (``null`` when none) plus ``outcome``.
+
+    Args:
+        command: The command name.
+        request_id: The validated ``id`` of the command payload, or ``None``.
+        outcome: ``ok`` and the outcome's fields (never a payload value).
+
+    Returns:
+        The JSON bytes.
+    """
+    return _json({**outcome, "command": command, "id": request_id})
 
 
 def encode_event(event: ParsedEvent) -> bytes:

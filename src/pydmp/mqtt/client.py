@@ -3,15 +3,19 @@
 This is the only module that imports the MQTT client library (ruff ``TID251`` bans it everywhere else).
 """
 
+import asyncio
 import logging
 import ssl
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
-from typing import Protocol, Self, final, override
+from typing import Final, Protocol, Self, final, override
 
 import aiomqtt
 
 _LOG = logging.getLogger(__name__)
+
+INBOX: Final = 64
+"""Inbound messages held until the bridge reads them; more are dropped (the bridge reads at once)."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +60,21 @@ class BrokerSettings:
     keepalive: int = 60
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InboundMessage:
+    """One message the broker delivered on a subscribed topic; the payload never appears in ``repr``.
+
+    Attributes:
+        topic: The topic it was published to.
+        payload: Its payload bytes (untrusted).
+        retain: Whether the broker delivered it as a retained message.
+    """
+
+    topic: str
+    payload: bytes = field(repr=False)
+    retain: bool
+
+
 class BrokerConnectionError(ConnectionError):
     """The broker cannot be reached, refused the connection, or the connection was lost.
 
@@ -86,6 +105,18 @@ class BrokerClient(Protocol):
         """
         ...
 
+    async def subscribe(self, topic_filter: str, *, qos: int) -> None:
+        """Subscribe this connection to ``topic_filter`` (a clean session: gone after a reconnect).
+
+        Raises:
+            BrokerConnectionError: If the connection is lost or the subscription is not acknowledged.
+        """
+        ...
+
+    def messages(self) -> AsyncIterator[InboundMessage]:
+        """Every message delivered on a subscribed topic while :meth:`wait_closed` runs; ends with the connection."""
+        ...
+
     async def wait_closed(self) -> None:
         """Return once the connection is lost."""
         ...
@@ -107,6 +138,8 @@ class AiomqttClient(BrokerClient):
         """
         self._settings = settings
         self._client: aiomqtt.Client | None = None
+        self._inbox: asyncio.Queue[InboundMessage | None] = asyncio.Queue()
+        self._dropped = 0
 
     @override
     async def __aenter__(self) -> Self:
@@ -134,7 +167,7 @@ class AiomqttClient(BrokerClient):
             await client.__aenter__()
         except aiomqtt.MqttError as exc:
             raise BrokerConnectionError(f"cannot connect to the MQTT broker at {s.host}:{s.port}") from exc
-        self._client = client
+        self._client, self._inbox = client, asyncio.Queue()
         return self
 
     @override
@@ -161,17 +194,45 @@ class AiomqttClient(BrokerClient):
             raise BrokerConnectionError(f"publish to {self._settings.host}:{self._settings.port} failed") from exc
 
     @override
+    async def subscribe(self, topic_filter: str, *, qos: int) -> None:
+        """Subscribe and wait for the broker's acknowledgement.
+
+        Raises:
+            BrokerConnectionError: If not connected, the connection is lost or the subscribe times out.
+        """
+        try:
+            await self._connected().subscribe(topic_filter, qos=qos)
+        except aiomqtt.MqttError as exc:
+            raise BrokerConnectionError(f"subscribe on {self._settings.host}:{self._settings.port} failed") from exc
+
+    @override
+    async def messages(self) -> AsyncIterator[InboundMessage]:
+        """Yield what :meth:`wait_closed` reads, until the connection is lost."""
+        inbox = self._inbox
+        while (message := await inbox.get()) is not None:
+            yield message
+
+    @override
     async def wait_closed(self) -> None:
-        """Return once the connection is lost (the bridge subscribes to nothing, so no message arrives).
+        """Read the connection's messages into :meth:`messages` (at most ``INBOX`` waiting) until it is lost.
 
         Raises:
             BrokerConnectionError: If not connected.
         """
+        inbox = self._inbox
         try:
-            async for _message in self._connected().messages:
-                continue
+            async for message in self._connected().messages:
+                if inbox.qsize() >= INBOX:
+                    self._dropped += 1
+                    _LOG.debug("MQTT inbox full: %d inbound messages dropped so far", self._dropped)
+                    continue
+                payload = message.payload
+                data = bytes(payload) if isinstance(payload, bytes | bytearray) else b""
+                inbox.put_nowait(InboundMessage(topic=message.topic.value, payload=data, retain=message.retain))
         except aiomqtt.MqttError:
             _LOG.debug("MQTT connection to %s:%d lost", self._settings.host, self._settings.port)
+        finally:
+            inbox.put_nowait(None)
 
     def _connected(self) -> aiomqtt.Client:
         if self._client is None:

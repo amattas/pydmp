@@ -73,8 +73,23 @@ class StatePublisher:
         if await self._send(self._topics.event, payload, retain=False):
             return True
         self._dropped_events += 1
-        _LOG.debug("event not published (no broker connection): %d dropped so far", self._dropped_events)
+        _LOG.debug(
+            "event not published (no broker connection): %d dropped so far",
+            self._dropped_events,
+        )
         return False
+
+    async def publish(self, topic: str, payload: bytes) -> bool:
+        """Publish one message that is neither cached nor retained (a command result); dropped while offline.
+
+        Args:
+            topic: The topic.
+            payload: The payload.
+
+        Returns:
+            Whether it was published.
+        """
+        return await self._send(topic, payload, retain=False)
 
     async def serve(self, client: BrokerClient) -> None:
         """Publish through ``client`` until its connection is lost: republish the cache first.

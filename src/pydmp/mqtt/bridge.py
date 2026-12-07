@@ -27,8 +27,9 @@ from .. import (
     account_matches,
 )
 from ..const.events import DMPEventType
-from .client import AiomqttClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
+from .client import AiomqttClient, BrokerClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
+from .dispatch import CommandDispatcher
 from .state import StatePublisher
 from .topics import OFFLINE, ONLINE, Topics, encode_area, encode_event, encode_zone, snapshot_payloads
 
@@ -60,10 +61,20 @@ class MqttBridge:
         self._clock: Clock = clock or MonotonicClock()
         self._topics = Topics(config.base_topic)
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
-        panel = config.panel
-        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout)
+        panel, commands = config.panel, config.commands
+        # Defence in depth: with no hazardous command named, the panel's own @hazardous gate refuses too.
+        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout, allow_hazardous=bool(commands.hazardous))
         credentials = PanelCredentials(host=panel.host, account=panel.account, remote_key=panel.remote_key)
         self._supervisor = PanelSupervisor(self._panel, credentials, resync=self._resync, clock=self._clock)
+        self._dispatcher: CommandDispatcher | None = None
+        if commands.enabled:
+            self._dispatcher = CommandDispatcher(
+                panel=self._panel,
+                publisher=self._publisher,
+                topics=self._topics,
+                config=commands,
+                is_available=lambda: self._supervisor.availability is Availability.AVAILABLE,
+            )
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
@@ -88,6 +99,8 @@ class MqttBridge:
             asyncio.create_task(self._broker_loop(), name="pydmp-mqtt-broker"),
             asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"),
         ]
+        if self._dispatcher is not None:
+            tasks.append(asyncio.create_task(self._dispatcher.run(), name="pydmp-mqtt-commands"))
         stopping = asyncio.create_task(self._stopping.wait())
         try:
             if self._listener is not None:
@@ -145,7 +158,7 @@ class MqttBridge:
                 async with self._factory(settings) as client:
                     delays = Backoff().delays()  # a successful connect starts the backoff over
                     _LOG.info("MQTT broker %s:%d connected as %s", settings.host, settings.port, settings.client_id)
-                    await self._publisher.serve(client)
+                    await self._serve(client)
                 reason = "connection lost"
             except BrokerConnectionError as exc:
                 reason = str(exc)
@@ -153,6 +166,19 @@ class MqttBridge:
             message = "MQTT broker %s:%d unavailable (%s); reconnecting in %.0f s"
             _LOG.warning(message, settings.host, settings.port, reason, delay)
             await self._clock.sleep(delay)
+
+    async def _serve(self, client: BrokerClient) -> None:
+        """Publish through ``client`` until it is lost; with commands on, subscribe first and read them meanwhile."""
+        dispatcher = self._dispatcher
+        if dispatcher is None:
+            await self._publisher.serve(client)
+            return
+        await client.subscribe(self._topics.command_filter(), qos=self._config.qos)  # clean session: every connect
+        reader = asyncio.create_task(_read(client, dispatcher))
+        try:
+            await self._publisher.serve(client)
+        finally:
+            await _cancel([reader])
 
     def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
         self._changes.put_nowait((availability, error))
@@ -250,6 +276,11 @@ class MqttBridge:
             elif event.zone_number is not None:
                 zone = self._panel.zone(event.zone_number)
                 await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))
+
+
+async def _read(client: BrokerClient, dispatcher: CommandDispatcher) -> None:
+    async for message in client.messages():
+        dispatcher.submit(message)
 
 
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:

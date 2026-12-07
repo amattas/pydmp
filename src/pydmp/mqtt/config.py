@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Final, Literal
 
 from .._config import ConfigError, PanelSettings, load_mapping, resolve_secret, settings_from
+from .commands import CommandName
 from .topics import validate_topic_prefix
 
 type QoS = Literal[0, 1, 2]
@@ -23,9 +24,12 @@ MAX_CLIENT_ID: Final = 23
 """Longest client id every MQTT 3.1.1 broker must accept."""
 MIN_POLL: Final = 10.0
 DEFAULT_POLL: Final = 30.0
+DEFAULT_QUEUE: Final = 16
 _QOS: Final[Mapping[object, QoS]] = {0: 0, 1: 1, 2: 2}
 _MAX_PORT: Final = 65535
-_MQTT_KEYS: Final = frozenset({"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener"})
+_MQTT_KEYS: Final = frozenset(
+    {"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener", "commands"}
+)
 _BROKER_KEYS: Final = frozenset({"host", "port", "username", "password"})
 _TLS_KEYS: Final = frozenset({"ca_file", "cert_file", "key_file"})
 
@@ -66,6 +70,21 @@ class ListenerConfig:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class CommandsConfig:
+    """The command topics: off by default (read-only bridge), and the hazardous commands opted into by name.
+
+    Attributes:
+        enabled: Subscribe to ``<base>/command/+`` and run commands.
+        hazardous: Hazardous commands that may run (each must be named; none by default).
+        queue_size: Commands waiting while one runs; more are answered ``busy``.
+    """
+
+    enabled: bool = False
+    hazardous: frozenset[CommandName] = frozenset()
+    queue_size: int = DEFAULT_QUEUE
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class MqttConfig:
     """Everything the bridge needs: the panel, the broker and the topic layout."""
 
@@ -78,6 +97,7 @@ class MqttConfig:
     retain: bool
     poll: PollConfig
     listener: ListenerConfig | None
+    commands: CommandsConfig = CommandsConfig()
 
 
 def load_bridge_config(path: Path) -> MqttConfig:
@@ -109,6 +129,7 @@ def load_bridge_config(path: Path) -> MqttConfig:
         retain=_bool(section.get("retain", True), "mqtt.retain"),
         poll=_poll(_mapping(section.get("poll"), "mqtt.poll")),
         listener=None if "listener" not in section else _listener(_mapping(section["listener"], "mqtt.listener")),
+        commands=_commands(_mapping(section.get("commands"), "mqtt.commands")),
     )
 
 
@@ -211,6 +232,11 @@ def _poll(mapping: Mapping[object, object]) -> PollConfig:
     if isinstance(refresh, bool) or not isinstance(refresh, int | float) or refresh < MIN_POLL:
         raise ConfigError(f"Invalid config: 'mqtt.poll.refresh' must be a number of seconds, at least {MIN_POLL:g}")
     return PollConfig(refresh=float(refresh))
+
+
+def _commands(mapping: Mapping[object, object]) -> CommandsConfig:
+    _check_keys(mapping, frozenset({"enabled"}), "mqtt.commands")
+    return CommandsConfig(enabled=_bool(mapping.get("enabled", False), "mqtt.commands.enabled"))
 
 
 def _listener(mapping: Mapping[object, object]) -> ListenerConfig:

@@ -17,6 +17,7 @@ from .. import (
     Backoff,
     Clock,
     DMPError,
+    DMPInvalidParameterError,
     DMPPanel,
     DMPStatusServer,
     MonotonicClock,
@@ -84,6 +85,8 @@ class MqttBridge:
                 is in use); nothing else has started then.
             DMPAuthenticationError: If the panel refuses the login for good (wrong key or account); the bridge
                 publishes ``offline`` and stops instead of retrying, so the key is never locked out.
+            DMPInvalidParameterError: If the key or account cannot be sent at all (a key over 8 bytes, an account
+                that is not 1-5 digits); likewise terminal.
         """
         self._running = True
         unsubscribe = self._supervisor.on_availability_change(lambda *change: self._changes.put_nowait(change))
@@ -175,13 +178,14 @@ class MqttBridge:
                 await self._on_change(*change)
 
     async def _start_panel(self) -> bool:
-        """Connect the supervisor, retrying with backoff; ``False`` when the panel refuses the key for good."""
+        """Connect the supervisor, retrying with backoff; ``False`` when the key or account can never log in."""
         delays = Backoff().delays()
         while True:
             try:
                 await self._shielded(self._supervisor.start())
             except DMPError as exc:
-                if self._supervisor.availability is Availability.AUTH_FAILED:
+                refused = self._supervisor.availability is Availability.AUTH_FAILED
+                if refused or isinstance(exc, DMPInvalidParameterError):  # a key no login can carry: never sent
                     self._terminal = exc
                     return False
                 delay = next(delays)

@@ -18,6 +18,7 @@ from .._config import ConfigError, PanelSettings, load_mapping, resolve_secret, 
 from ..safety import Tier, iter_tiered
 from ._validate import boolean, check_keys, integer, mapping, text
 from .commands import BINDINGS, CommandName
+from .ha_config import HaDiscoveryConfig, parse_ha_discovery
 from .topics import validate_topic_prefix
 
 _LOG = logging.getLogger(__name__)
@@ -35,7 +36,7 @@ MAX_QUEUE: Final = 256
 _QOS: Final[Mapping[object, QoS]] = {0: 0, 1: 1, 2: 2}
 _MAX_PORT: Final = 65535
 _MQTT_KEYS: Final = frozenset(
-    {"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener", "commands"}
+    {"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener", "commands", "ha_discovery"}
 )
 _BROKER_KEYS: Final = frozenset({"host", "port", "username", "password"})
 _TLS_KEYS: Final = frozenset({"ca_file", "cert_file", "key_file"})
@@ -105,6 +106,7 @@ class MqttConfig:
     poll: PollConfig
     listener: ListenerConfig | None
     commands: CommandsConfig = CommandsConfig()
+    ha_discovery: HaDiscoveryConfig = field(default_factory=HaDiscoveryConfig)
 
 
 def load_bridge_config(path: Path) -> MqttConfig:
@@ -128,6 +130,8 @@ def load_bridge_config(path: Path) -> MqttConfig:
     digits = panel.account.strip().zfill(5)
     broker = _broker(mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
     secured = tls is not None or broker.username is not None
+    commands = _commands(mapping(section.get("commands"), "mqtt.commands"), secured=secured)
+    ha_section = mapping(section.get("ha_discovery"), "mqtt.ha_discovery")
     return MqttConfig(
         panel=panel,
         broker=broker,
@@ -138,7 +142,8 @@ def load_bridge_config(path: Path) -> MqttConfig:
         retain=boolean(section.get("retain", True), "mqtt.retain"),
         poll=_poll(mapping(section.get("poll"), "mqtt.poll")),
         listener=None if "listener" not in section else _listener(mapping(section["listener"], "mqtt.listener")),
-        commands=_commands(mapping(section.get("commands"), "mqtt.commands"), secured=secured),
+        commands=commands,
+        ha_discovery=parse_ha_discovery(ha_section, commands_enabled=commands.enabled),
     )
 
 

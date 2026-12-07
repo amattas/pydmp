@@ -54,7 +54,7 @@ def encode_profile_row(profile: UserProfile, *, level: FirmwareLevel) -> Encoded
         The row, its name ending in ``0x1E``.
 
     Raises:
-        DMPInvalidParameterError: If a field is out of range: profile 0-100 ("never send above 100"), areas 1-32,
+        DMPInvalidParameterError: If a field is out of range: profile 1-100 (``000`` reads as all-zero), areas 1-32,
             output group 0-20, menu masks 0-255, at most 8 schedules 1-99 (``00`` is stored as none), re-arm delay
             and audit days 0-999, at most 4 private doors 1-16, a name of at most 32 printable characters, the
             level's fields set and no others.
@@ -69,7 +69,7 @@ def encode_profile_row(profile: UserProfile, *, level: FirmwareLevel) -> Encoded
     menu = Digits("profile.menu_options", 3, 0, 255)
     schedule = Digits("profile.schedules", 2, 1, 99)
     rendered = {
-        "number": render(Digits("profile.number", 3, 0, 100).render, profile.number),
+        "number": render(Digits("profile.number", 3, 1, 100).render, profile.number),
         "arm_disarm_areas": encode_areas_mask(profile.arm_disarm_areas),
         "access_areas": encode_areas_mask(profile.access_areas),
         "output_group": render(Digits("profile.output_group", 3, 0, 20).render, profile.output_group),

@@ -311,7 +311,7 @@ def _profile_case(draw: st.DrawFn) -> tuple[FirmwareLevel, UserProfile]:
     areas = st.lists(st.integers(1, 32), unique=True).map(lambda areas: tuple(sorted(areas)))
     doors = st.lists(st.integers(1, 16), max_size=4).map(tuple)
     profile = UserProfile(
-        number=draw(st.integers(0, 100)),
+        number=draw(st.integers(1, 100)),
         arm_disarm_areas=draw(areas),
         access_areas=draw(areas),
         output_group=draw(st.integers(0, 20)),

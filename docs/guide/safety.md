@@ -112,8 +112,9 @@ All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`
 - **`delete_user(number)`** reads the user's row first, then writes it back with the code and PIN all `F`, no
   profiles and a blank name. Whether the panel still lists a deleted user is not yet checked against a real
   panel (**[bench]**, protocol reference open item 9).
-- **`write_profile(profile)`** adds or replaces one profile with an `!U` row. Profiles above 100 are refused:
-  the panel would desynchronise. A profile with no areas, no menu options and no inactive audit days is
+- **`write_profile(profile)`** adds or replaces one profile 1-100 with an `!U` row. Profiles above 100 are
+  refused (the panel would desynchronise), and so is profile 0: the panel makes it on read as an all-zero row, so
+  a written one never reads back (where an `!U000` lands is open item 9, **[bench]**). A profile with no areas, no menu options and no inactive audit days is
   unpopulated: the panel clears its schedules and stops listing it, which is the only way to remove a profile.
   The models keep only the set schedule and private-door cells, so a write packs them first (whether a cell's
   position matters is open item 9, **[bench]**). Private doors are written as bus devices 1-16 only; a profile

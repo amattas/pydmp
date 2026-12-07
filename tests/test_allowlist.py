@@ -186,6 +186,15 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         pytest.param(_encode_user(number=10000), DMPInvalidParameterError, "10000", id="write-user-10000"),
         pytest.param(_encode_user(number=0), DMPInvalidParameterError, None, id="write-user-0"),
         pytest.param(_encode_profile(number=101), DMPInvalidParameterError, "101", id="write-profile-101"),
+        # "?U": profile 000 is made on read as all-zero, so a written one never reads back; pydmp writes 001-100.
+        pytest.param(_encode_profile(number=0), DMPInvalidParameterError, None, id="write-profile-0"),
+        # A write row is taken only as an encoded row of its own kind: a profile row is never sent as !P=.
+        pytest.param(
+            _build("WRITE_USER", row=encode_profile_row(_WRITE_PROFILE, level=_V213)),
+            DMPInvalidParameterError,
+            None,
+            id="row-wrong-kind",
+        ),
         pytest.param(_encode_user(profiles=(1, 2, 3, 4, 5)), DMPInvalidParameterError, None, id="profile-slot-5"),
         pytest.param(lambda: encode_areas_mask([1, 33]), DMPInvalidParameterError, "33", id="mask-area-33"),
         pytest.param(_encode_user(name="AB\x1e0002"), DMPInvalidParameterError, "AB\x1e0002", id="name-with-1e"),

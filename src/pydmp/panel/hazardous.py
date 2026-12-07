@@ -164,7 +164,7 @@ class HazardousMixin(UsersMixin):
 
         Args:
             profile: The profile; it must carry exactly the fields the panel's row layout has (``None`` for
-                the others). Profile 0-100 (never above: the panel desynchronises), areas 1-32, private doors
+                the others). Profile 1-100 (000 reads as all-zero; above 100 desynchronises), areas 1-32, private doors
                 1-16. With no areas, menu options or audit days the panel clears it and stops listing it.
 
         Raises:

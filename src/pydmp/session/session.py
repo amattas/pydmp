@@ -240,7 +240,7 @@ class Session(ExpectReplies, CursorLocks):
             check_reply(spec, reply)
         except TimeoutError as exc:
             if KeepAlive in spec.expects:
-                pump.owe()  # its late reply goes to the debt, never to a later request (see _settle)
+                pump.owe(future)  # its late reply goes to the debt, never to a later request (see _settle)
             else:
                 await self.close()
             raise DMPTimeoutError("No reply from panel within the timeout") from exc

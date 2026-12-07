@@ -90,6 +90,12 @@ _MANY_OUTPUTS = (
 _SHORT_WQ_PAGES = tuple(
     (f"?WQ{n:03}", f"*WQ{n:03}O\x1e" + (f"{n + 1:03}O\x1e" if n < 211 else "") + "---") for n in range(1, 212)
 )
+# Outputs ?WQ<sss>: 12 rows on the first page, then a re-send answered with only the repeated row. Both
+# walks re-send, yet no re-send page carries a new record, so the walk never shows a continuation page.
+_ONE_PAGE_WQ = (
+    ("?WQ001", "*WQ" + "".join(f"{n:03}O\x1e" for n in range(1, 13)) + "---"),
+    ("?WQ012", "*WQ012O\x1e---"),
+)
 _WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "500", "501", "D01", "D17", "D18")
 
 
@@ -177,6 +183,7 @@ class ScanCase:
     delay: tuple[str, float] | None = None  # the fake answers requests with this prefix late
     timeout: float = 2.0  # the panel's (session default) reply timeout
     outputs_first: bool = False  # get_outputs() instead of refresh()
+    bench: bool = False  # run the bench setup precondition on the fake too; ``match`` expects it to fail
 
 
 def _scan(row_id: str, case: ScanCase, *marks: pytest.MarkDecorator) -> object:
@@ -200,9 +207,12 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *,
     """Panel-agnostic facts of "Outputs ?WQ<sss>" (open item 4 **[bench]**: the re-send restart row), re-walking
     ``?WQ`` raw.
 
-    With ``bench`` the last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact:
-    the panel must list more than 11 outputs (or a re-send page must carry a new record), so the walk crosses a
-    page and the row can close open item 4. A single-page walk never re-sends and would pass vacuously.
+    Every walk re-sends: only a page of exactly ``---`` ends it, so a non-empty first page is always followed
+    by ``?WQ<last selector>`` and the restart-row assertions run even when the panel lists one page. With
+    ``bench`` the last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact: a
+    re-send page must carry a new record after its repeated row (the panel must list more than 11 outputs),
+    so the walk shows a continuation page and the row can close open item 4. A re-send answered with only the
+    repeated row proves the restart but never that the panel continues past it.
     """
     session = panel._session
     assert session is not None
@@ -231,8 +241,8 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *,
     assert len(selectors) == len(set(selectors))  # no selector repeats
     assert selectors == [output.selector for output in walked]
     assert all(isinstance(output.state, OutputState) for output in snapshot.outputs)
-    # Bench setup: open item 4 closes only if the walk crossed a page, i.e. a re-send page carried a new row.
-    assert not bench or len(selectors) > 11 or any(len(page.records) > 1 for page in pages[1:]), (
+    # Bench setup: open item 4 closes only if a re-send page carried a new row after its repeated first row.
+    assert not bench or any(page.records[1:] for page in pages[1:]), (
         "bench setup: list more than 11 outputs so a ?WQ re-send page carries a new record"
     )
 
@@ -259,6 +269,15 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *, b
     assert headers <= listed  # every ?WB header area is a ?WA area
     assert listed - headers  # bench setup: the zoneless area is in ?WA, never a ?WB header
     await _assert_output_invariants(panel, snapshot, bench=bench)
+
+
+async def _check_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *, bench: bool, refused: str) -> None:
+    """Run the scan invariants; a non-empty ``refused`` expects the bench precondition to fail with it."""
+    if not refused:
+        await _assert_scan_invariants(panel, snapshot, bench=bench)
+        return
+    with pytest.raises(AssertionError, match=refused):
+        await _assert_scan_invariants(panel, snapshot, bench=bench)
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
@@ -323,7 +342,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
     if case.as_dict is not None:
         assert snapshot.to_dict() == case.as_dict
     if case.invariants:
-        await _assert_scan_invariants(panel, snapshot, bench=fake is None)
+        await _check_invariants(panel, snapshot, bench=fake is None or case.bench, refused=case.match)
 
 
 @pytest.mark.parametrize(
@@ -528,8 +547,21 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         _scan(
             "bench-invariants (Zones ?WB: *WB- end page; Areas ?WA<aa>: zoneless area listed; Outputs ?WQ<sss>: "
             "re-send restart row, open item 4; bench needs one zoneless area and more than 11 outputs)",
-            ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES, outputs=_MANY_OUTPUTS), invariants=True, bench=True
+            ),
             pytest.mark.bench,
+        ),
+        _scan(
+            "bench-precondition-one-page (Outputs ?WQ<sss>: 12 outputs on one page, then a re-send with only the "
+            "repeated row; no re-send page carried a new record, so the bench precondition refuses the setup)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                match="bench setup",
+                scripts=_ONE_PAGE_WQ * 2,
+                invariants=True,
+                bench=True,
+            ),
         ),
     ],
     indirect=["panel_target"],

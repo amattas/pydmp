@@ -223,6 +223,22 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         pytest.param(
             _zone_programming_5, ("?ZL005", "--"), DMPCommandRejectedError, {}, None, id="?ZL -> -- (?ZL<NNN>)"
         ),
+        pytest.param(
+            _zone_programming_5,
+            ("?ZL005", _ZL_005.replace("005", "007", 1)),
+            DMPInvalidResponseError,
+            {},
+            None,
+            id="?ZL005 answered with zone 7's row (?ZL<NNN> returns zone NNN's row)",
+        ),
+        pytest.param(
+            _zone_programming_5,
+            None,
+            ([(5, ZoneType.UNUSED, "")], 0),
+            {},
+            ("?ZL005",),
+            id="zone-programming-unprogrammed (?ZL<NNN>: an unprogrammed zone reads type UN)",
+        ),
         # Door access !J<NN>: answered by the fake (8 devices): +J for door 1, -JA for door 9.
         pytest.param(_door_1, None, None, {}, ("!J01",), id="door-access-J (Door access !J<NN>)"),
         pytest.param(

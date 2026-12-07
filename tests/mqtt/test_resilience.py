@@ -100,6 +100,7 @@ async def _broker_outage_change(h: Harness) -> None:
     await h.until(lambda: len(_broker_sleeps(h)) == 2)
     h.clock.advance(_broker_sleeps(h)[-1])
     await h.broker.wait_for(f"{BASE}/zone/2", _BACK_DOOR_OPEN)
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=2)  # the republish ends with availability
 
 
 async def _auth_failed(h: Harness) -> None:

@@ -27,7 +27,7 @@ from .. import (
     account_matches,
 )
 from ..const.events import DMPEventType
-from .client import AiomqttClient, BrokerFactory, BrokerSettings, Will
+from .client import AiomqttClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .state import StatePublisher
 from .topics import (
@@ -144,10 +144,27 @@ class MqttBridge:
         )
 
     async def _broker_loop(self) -> None:
+        """Stay connected to the broker: republish everything after each connect, back off between attempts."""
         settings = self._broker_settings()
-        async with self._factory(settings) as client:
-            _LOG.info("MQTT broker %s:%d connected as %s", settings.host, settings.port, settings.client_id)
-            await self._publisher.serve(client)
+        delays = Backoff().delays()
+        while True:
+            try:
+                async with self._factory(settings) as client:
+                    delays = Backoff().delays()  # a successful connect starts the backoff over
+                    _LOG.info("MQTT broker %s:%d connected as %s", settings.host, settings.port, settings.client_id)
+                    await self._publisher.serve(client)
+                reason = "connection lost"
+            except BrokerConnectionError as exc:
+                reason = str(exc)
+            delay = next(delays)
+            _LOG.warning(
+                "MQTT broker %s:%d unavailable (%s); reconnecting in %.0f s",
+                settings.host,
+                settings.port,
+                reason,
+                delay,
+            )
+            await self._clock.sleep(delay)
 
     def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
         self._changes.put_nowait((availability, error))

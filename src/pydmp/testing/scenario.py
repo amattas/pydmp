@@ -11,10 +11,8 @@ from typing import Final
 
 from ..model.snapshot import PanelClock
 from ..model.users import UserCode, UserProfile
+from ._checks import check_hex, check_name, check_range, check_unique, check_users
 
-_MAX_NAME: Final = 32
-_UPPER_HEX: Final = frozenset("0123456789ABCDEF")
-_FILL: Final = "F"
 _MAC_DIGITS: Final = 12
 _SERIAL_DIGITS: Final = 8
 _MODEL_CHARS: Final = 4
@@ -29,26 +27,7 @@ _KEYPAD_DEVICES: Final = 16
 _ZONES_PER_KEYPAD: Final = 4
 _LX_BUS_FIRST: Final = 500
 _LX_BUS_LAST: Final = 999
-_CODE_DIGITS: Final = 12
-_LEGACY_CODE_DIGITS: Final = 10  # below firmware 103 (docs/protocol.md layout table)
-_LEGACY_CODE_BELOW: Final = 103
-_MAX_AREA: Final = 32
-_SCHEDULE_SLOTS: Final = 8
-_DOOR_SLOTS: Final = 4
-_MAX_BYTE: Final = 0xFF
-_MAX_SCHEDULE: Final = 99
-_MAX_TRIPLET: Final = 999
-_PIN_DIGITS: Final = 6
-_PROFILE_SLOTS: Final = 4
-_NO_PROFILE: Final = 255
 _CLOCK_YEARS: Final = (2000, 2099)  # ?EM sends YY only (Get time ?EM)
-
-
-def _check_name(name: str) -> None:
-    if len(name) > _MAX_NAME or not all(" " <= char <= "~" for char in name):
-        raise ValueError(f"names are at most {_MAX_NAME} printable ASCII characters")
-    if name != name.strip(" "):
-        raise ValueError("names are trimmed: no leading or trailing spaces")
 
 
 def is_zone_number(number: int, devices: int = _KEYPAD_DEVICES) -> bool:
@@ -64,21 +43,6 @@ def is_zone_number(number: int, devices: int = _KEYPAD_DEVICES) -> bool:
     """
     keypad_bus = 1 <= number // 10 <= devices and 1 <= number % 10 <= _ZONES_PER_KEYPAD
     return 1 <= number <= _ONBOARD_ZONES or keypad_bus or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
-
-
-def _check_range(what: str, number: int, low: int, high: int) -> None:
-    if not low <= number <= high:
-        raise ValueError(f"{what} must be {low}-{high}, got {number}")
-
-
-def _check_hex(what: str, text: str, digits: int) -> None:
-    if len(text) != digits or not set(text) <= _UPPER_HEX:
-        raise ValueError(f"{what} must be {digits} uppercase hex digits")
-
-
-def _check_unique(what: str, keys: list[object]) -> None:
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"duplicate {what} numbers")
 
 
 ZONE_TYPES_24H: Final = frozenset({"FI", "PN", "EM", "SV", "FV", "AR", "CO"})
@@ -147,8 +111,8 @@ class FakeArea:
 
     def __post_init__(self) -> None:
         """Validate the area."""
-        _check_range("area", self.number, 1, 32)
-        _check_name(self.name)
+        check_range("area", self.number, 1, 32)
+        check_name(self.name)
         if self.burglary and not self.armed:
             raise ValueError("status B is an armed status")
 
@@ -180,8 +144,8 @@ class FakeZone:
         """Validate the zone."""
         if not is_zone_number(self.number):
             raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
-        _check_range("zone area", self.area, 1, 32)
-        _check_name(self.name)
+        check_range("zone area", self.area, 1, 32)
+        check_name(self.name)
         if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:
             raise ValueError("unknown zone type or status")
 
@@ -212,7 +176,7 @@ class FakeOutput:
         ranges = ((1, 96),) if door else _OUTPUT_RANGES
         if not any(low <= number <= high for low, high in ranges):
             raise ValueError("output selector is outside the panel's output ranges")
-        _check_name(self.name)
+        check_name(self.name)
         if len(self.state) != 1 or self.state not in OUTPUT_STATES:
             raise ValueError("unknown output state letter")
 
@@ -261,44 +225,9 @@ def _check_clock(clock: PanelClock) -> None:
     """Validate a clock ``?EM`` can report: naive, a two-digit year, weekday 1-7 and offset code 0-23."""
     if clock.local_time.tzinfo is not None:
         raise ValueError("the panel clock is naive local time")
-    _check_range("clock year", clock.local_time.year, *_CLOCK_YEARS)
-    _check_range("clock weekday", clock.weekday, 1, 7)
-    _check_range("clock offset code", clock.offset_code, 0, 23)
-
-
-def _check_users(users: tuple[UserCode, ...], profiles: tuple[UserProfile, ...], firmware: int) -> None:
-    """Validate ``?P=`` users (at ``firmware``) and ``?U`` profiles against the reference's ranges and widths."""
-    _check_unique("user", [user.number for user in users])
-    _check_unique("profile", [profile.number for profile in profiles])
-    code_digits = _LEGACY_CODE_DIGITS if firmware < _LEGACY_CODE_BELOW else _CODE_DIGITS
-    for user in users:
-        _check_range("user", user.number, 0, 9999)
-        _check_name(user.name)
-        if len(user.code) > code_digits or len(user.pin) > _PIN_DIGITS or not set(user.code + user.pin) <= _UPPER_HEX:
-            raise ValueError(f"user code and PIN are at most {code_digits} and 6 uppercase hex digits")
-        if user.code.endswith(_FILL) or user.pin.endswith(_FILL):
-            raise ValueError("a user code or PIN cannot end in the fill digit F (unused digits are sent as F)")
-        if len(user.profiles) > _PROFILE_SLOTS or not all(0 <= number < _NO_PROFILE for number in user.profiles):
-            raise ValueError("a user has at most 4 profiles, each 0-254")
-    for profile in profiles:
-        _check_profile(profile)
-
-
-def _check_profile(profile: UserProfile) -> None:
-    """Validate one ``?U`` profile against the row's fields (docs/protocol.md "``?U<NNN>`` profiles")."""
-    _check_range("profile", profile.number, 0, 100)
-    _check_name(profile.name)
-    if not all(1 <= area <= _MAX_AREA for area in (*profile.arm_disarm_areas, *profile.access_areas)):
-        raise ValueError("profile areas must be 1-32")
-    if not all(0 <= option <= _MAX_BYTE for option in profile.menu_options):
-        raise ValueError("menu options are 2 hex digits each")
-    schedules = profile.schedules
-    if len(schedules) > _SCHEDULE_SLOTS or not all(0 <= schedule <= _MAX_SCHEDULE for schedule in schedules):
-        raise ValueError("a profile has at most 8 schedules, each 2 digits")
-    doors = profile.private_doors or ()
-    triplets = (profile.output_group, profile.rearm_delay, profile.inactive_audit_days or 0, *doors)
-    if len(doors) > _DOOR_SLOTS or not all(0 <= value <= _MAX_TRIPLET for value in triplets):
-        raise ValueError("output group, re-arm delay, audit days and at most 4 private doors are 3 digits each")
+    check_range("clock year", clock.local_time.year, *_CLOCK_YEARS)
+    check_range("clock weekday", clock.weekday, 1, 7)
+    check_range("clock offset code", clock.offset_code, 0, 23)
 
 
 @dataclass(frozen=True)
@@ -375,24 +304,24 @@ class Scenario:
             raise ValueError("account must be 1-5 digits")
         if len(self.key) != _KEY_BYTES or not all(" " <= char <= "~" for char in self.key):
             raise ValueError("key must be exactly 8 printable ASCII characters")
-        _check_unique("area", [area.number for area in self.areas])
-        _check_unique("zone", [zone.number for zone in self.zones])
-        _check_unique("output", [output.selector for output in self.outputs])
+        check_unique("area", [area.number for area in self.areas])
+        check_unique("zone", [zone.number for zone in self.zones])
+        check_unique("output", [output.selector for output in self.outputs])
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
         self._check_reports()
-        _check_users(self.users, self.profiles, self.firmware)
+        check_users(self.users, self.profiles, self.firmware)
         _check_clock(self.clock)
-        _check_range("device count", self.device_count, 1, 16)
+        check_range("device count", self.device_count, 1, 16)
 
     def _check_reports(self) -> None:
         """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""
-        _check_range("firmware", self.firmware, 0, 999)
-        _check_range("data_version", self.data_version, 0, 999)
+        check_range("firmware", self.firmware, 0, 999)
+        check_range("data_version", self.data_version, 0, 999)
         if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
             raise ValueError("model must be 4 printable ASCII characters")
-        _check_hex("mac", self.mac, _MAC_DIGITS)
-        _check_hex("serial", self.serial, _SERIAL_DIGITS)
+        check_hex("mac", self.mac, _MAC_DIGITS)
+        check_hex("serial", self.serial, _SERIAL_DIGITS)
         if len(self.system) != _WS_CHARS or not set(self.system) <= _WS_LETTERS:
             raise ValueError("system must be 14 characters of N, R, T and -")
         if any(char != "-" for position, char in enumerate(self.system) if position not in _WS_ITEMS):
@@ -400,7 +329,7 @@ class Scenario:
         if len(self.inventory) != len(_WX_WIDTHS):
             raise ValueError("inventory must be 3 counts")
         for count, width in zip(self.inventory, _WX_WIDTHS, strict=True):
-            _check_range("inventory count", count, 0, 10**width - 1)
+            check_range("inventory count", count, 0, 10**width - 1)
 
     @property
     def account_digits(self) -> str:

@@ -7,6 +7,7 @@ connection lost, so only the broker loop sees a broker outage.
 """
 
 import asyncio
+import contextlib
 import logging
 from typing import final
 
@@ -83,6 +84,9 @@ class StatePublisher:
     async def serve(self, client: BrokerClient) -> None:
         """Publish through ``client`` until its connection is lost: republish the cache first.
 
+        When a publish failed while the connection may still be up (an ack timeout, a full queue), ``offline`` is
+        published once more before returning: the caller then disconnects cleanly, which fires no last will.
+
         Args:
             client: A connected broker client.
         """
@@ -96,6 +100,14 @@ class StatePublisher:
             finally:
                 closed.cancel()
                 lost.cancel()
+            if self._lost.is_set():  # a failed publish: the clean disconnect that follows fires no last will
+                with contextlib.suppress(BrokerConnectionError):
+                    await client.publish(
+                        self._topics.availability,
+                        OFFLINE,
+                        qos=self._qos,
+                        retain=self._retain,
+                    )
         finally:
             self._client = None
 
@@ -108,7 +120,10 @@ class StatePublisher:
                 return
 
     async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
-        client, lost = self._client, self._lost  # a late failure marks only the connection it was sent on
+        client, lost = (
+            self._client,
+            self._lost,
+        )  # a late failure marks only the connection it was sent on
         if client is None or lost.is_set():
             return False
         try:

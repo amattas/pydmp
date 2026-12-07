@@ -270,3 +270,31 @@ async def test_command_topics(
     if row.absent is not None:
         assert row.absent not in b"".join(m.payload for m in h.broker.publishes)
         assert row.absent.decode() not in caplog.text
+
+
+_KEY = "S3CRETK1"
+_CODE = "123456"
+
+
+async def test_never_publishes_sensitive(bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture) -> None:
+    """Neither the remote key (config, ``!V2``) nor a code a client adds to a payload reaches a topic or a log."""
+    caplog.set_level("DEBUG", logger="pydmp")
+    rows = [row for param in _ROWS if (row := cast("Row", param.values[0])).result is not None and row.patch is None]
+    messages = [(_topic(row), row.body) for row in rows if row.drive not in (_offline, _flood)]
+    messages += [
+        (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"}}'.encode()),  # what an HA template may add
+        (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"'.encode()),  # a parse error over it
+        (f"{BASE}/command/arm", b'{"areas":[1]}'),  # scripted -CS below: a NAK
+    ]
+    commands = {"enabled": True, "hazardous": ["set_clock"], "queue_size": len(messages)}
+    async with bridge_harness(Scenario(key=_KEY), commands=commands) as h:
+        await h.broker.wait_for(f"{BASE}/availability", b"online")
+        h.fake.script("!C01,NNN", "-CS" + _HALL)
+        for topic, body in messages:
+            assert h.broker.inject(topic, body)
+        await h.until(lambda: sum(m.topic.endswith("/result") for m in h.broker.publishes) == len(messages))
+    published = [(m.topic, m.payload) for m in h.broker.publishes]
+    assert any(json.loads(payload).get("error") == "nak" for topic, payload in published if topic.endswith("/result"))
+    for secret in (_KEY, _CODE):
+        assert not [topic for topic, payload in published if secret in topic or secret.encode() in payload]
+        assert secret not in caplog.text

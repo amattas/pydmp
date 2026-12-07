@@ -27,10 +27,12 @@ from .. import (
     account_matches,
 )
 from ..const.events import DMPEventType
-from .client import AiomqttClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
+from .client import AiomqttClient, BrokerFactory
 from .config import MqttConfig
+from .connection import broker_settings, stay_connected
+from .payloads import OFFLINE, ONLINE, encode_area, encode_event, encode_zone, snapshot_payloads
 from .state import StatePublisher
-from .topics import OFFLINE, ONLINE, Topics, encode_area, encode_event, encode_zone, snapshot_payloads
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 
@@ -85,7 +87,7 @@ class MqttBridge:
         self._running = True
         unsubscribe = self._supervisor.on_availability_change(self._on_availability)
         tasks = [
-            asyncio.create_task(self._broker_loop(), name="pydmp-mqtt-broker"),
+            asyncio.create_task(self._stay_connected(), name="pydmp-mqtt-broker"),
             asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"),
         ]
         stopping = asyncio.create_task(self._stopping.wait())
@@ -124,35 +126,9 @@ class MqttBridge:
         await self._supervisor.stop()
         await _cancel([broker])
 
-    def _broker_settings(self) -> BrokerSettings:
-        config, broker = self._config, self._config.broker
-        return BrokerSettings(
-            host=broker.host,
-            port=broker.port,
-            client_id=config.client_id,
-            username=broker.username,
-            password=broker.password,
-            tls=None if config.tls is None else config.tls.context,
-            will=Will(self._topics.availability, OFFLINE, config.qos, retain=True),
-        )
-
-    async def _broker_loop(self) -> None:
-        """Stay connected to the broker: republish everything after each connect, back off between attempts."""
-        settings = self._broker_settings()
-        delays = Backoff().delays()
-        while True:
-            try:
-                async with self._factory(settings) as client:
-                    delays = Backoff().delays()  # a successful connect starts the backoff over
-                    _LOG.info("MQTT broker %s:%d connected as %s", settings.host, settings.port, settings.client_id)
-                    await self._publisher.serve(client)
-                reason = "connection lost"
-            except BrokerConnectionError as exc:
-                reason = str(exc)
-            delay = next(delays)
-            message = "MQTT broker %s:%d unavailable (%s); reconnecting in %.0f s"
-            _LOG.warning(message, settings.host, settings.port, reason, delay)
-            await self._clock.sleep(delay)
+    async def _stay_connected(self) -> None:
+        settings = broker_settings(self._config, self._topics)
+        await stay_connected(self._factory, settings, self._publisher, self._clock)
 
     def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
         self._changes.put_nowait((availability, error))

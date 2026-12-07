@@ -11,7 +11,8 @@ import logging
 from typing import final
 
 from .client import BrokerClient, BrokerConnectionError
-from .topics import OFFLINE, Topics
+from .payloads import OFFLINE
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 
@@ -73,7 +74,10 @@ class StatePublisher:
         if await self._send(self._topics.event, payload, retain=False):
             return True
         self._dropped_events += 1
-        _LOG.debug("event not published (no broker connection): %d dropped so far", self._dropped_events)
+        _LOG.debug(
+            "event not published (no broker connection): %d dropped so far",
+            self._dropped_events,
+        )
         return False
 
     async def serve(self, client: BrokerClient) -> None:

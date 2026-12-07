@@ -68,6 +68,7 @@ async def _panel_down_at_start(h: Harness) -> None:
 
 async def _session_expired(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
+    h.clock.advance(Backoff().initial)  # a session that lived that long: its +V is an idle expiry
     since = len(h.broker.publishes)
     h.fake.expire_session()
     await h.broker.wait_for(f"{BASE}/output/D01", count=2)  # the resync republishes everything at once

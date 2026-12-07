@@ -97,7 +97,7 @@ async def _shutdown_mid_resync(h: Harness) -> None:
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZQ_PERIMETER = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER')
 _ZQ_PERIMETER_OPEN = s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')
-_ZR_FRONT = s3_body("Zr", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
+_ZY_FRONT = s3_body("Zy", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
     b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
@@ -130,7 +130,8 @@ async def _restore_as_poll_ends(h: Harness) -> None:
 
     async def refresh_then_restore() -> PanelSnapshot:
         snapshot = await refresh()  # its older scan (zone 1 normal) is in the registry now
-        h.bridge._inbox.put(parse_s3_message(message_from_body("    1", _ZR_FRONT)))  # newer than the Zx
+        # Newer than the Zx; a reset (Zy), as only it takes a zone out of bypassed (?WB letter precedence).
+        h.bridge._inbox.put(parse_s3_message(message_from_body("    1", _ZY_FRONT)))
         return snapshot
 
     h.bridge._panel.refresh = refresh_then_restore  # type: ignore[method-assign]

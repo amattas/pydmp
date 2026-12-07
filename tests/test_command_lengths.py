@@ -105,12 +105,7 @@ _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, 
             b"@    1!M0201^" + b" " * 15 + b"\r",
             id="keypad-clear (Keypad message: ^ + 15 spaces clears)",
         ),
-        pytest.param(
-            "EVENT_WINDOW",
-            {"buffer": "S", "older": 0, "newer": 1},
-            b"@    1?EMS0000000001\r",
-            id="get-time (Get time ?EM: pure clock read)",
-        ),
+        pytest.param("GET_CLOCK", {}, b"@    1?EMS0000000001\r", id="get-time (Get time ?EM: pure clock read)"),
         # Event history ?EM<m><UUUUU><LLLLL> (older, then newer bound, minutes ago) and ?EI<NNNNN> from 00000.
         pytest.param(
             "EVENT_WINDOW",

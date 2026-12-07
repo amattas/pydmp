@@ -26,7 +26,7 @@ async def read_clock(session: Session) -> PanelClock:
         DMPInvalidResponseError: If the reply is malformed or answers another command.
     """
     async with session.cursor(CursorGroup.HISTORY):
-        data = await session.expect_data(registry.EVENT_WINDOW.build(buffer="S", older=0, newer=1))
+        data = await session.expect_data(registry.GET_CLOCK.build())
     return decode_em_header(data)[1]
 
 

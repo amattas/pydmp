@@ -5,6 +5,44 @@ import importlib
 import pytest
 
 from pydmp.exceptions import DMPInvalidParameterError
+from pydmp.wire.layouts import NumberedPage
+from pydmp.wire.replies import Data
+from tests import history_rows as rows
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        # "-----" = no rows.
+        pytest.param("-----", NumberedPage(records=(), last_number=None), id="no-rows"),
+        pytest.param("00000" + rows.ALARM, NumberedPage(records=(rows.ALARM,), last_number=0), id="one-row"),
+        # Rows are concatenated with no separator and split by each frame's LLL (CR counted, CR stripped).
+        pytest.param(
+            "00001" + rows.ALARM + rows.ARMED,
+            NumberedPage(records=(rows.ALARM, rows.ARMED), last_number=1),
+            id="two-rows-split-by-LLL",
+        ),
+        pytest.param(
+            "00001" + rows.ALARM + rows.ARMED + "---",
+            NumberedPage(records=(rows.ALARM, rows.ARMED), last_number=1),
+            id="rows-then-dash-fill",
+        ),
+        # An unsplittable remainder is skipped (counted once); the header's index still advances the pager.
+        pytest.param(
+            "00001" + rows.ALARM + rows.with_lll(rows.ARMED, "0x9"),
+            NumberedPage(records=(rows.ALARM,), last_number=1, skipped=1),
+            id="bad-LLL-digits",
+        ),
+        pytest.param(
+            "00001" + rows.ALARM + rows.ARMED[:-3],
+            NumberedPage(records=(rows.ALARM,), last_number=1, skipped=1),
+            id="truncated-last-row",
+        ),
+    ],
+)
+def test_decode_history_page(payload: str, expected: NumberedPage[str]) -> None:
+    history = importlib.import_module("pydmp.wire.pages.history")
+    assert history.decode_history_page(Data("EI", payload)) == expected
 
 
 def test_history_window_bounds() -> None:

@@ -56,6 +56,10 @@ _PANEL_COMMANDS = [
     ("program", ["areas"]),
     ("program", ["outputs"]),
     ("program", ["devices"]),
+    ("program", ["output-groups"]),
+    ("program", ["key-fobs"]),
+    ("program", ["holidays"]),
+    ("program", ["output-options"]),
 ]
 
 

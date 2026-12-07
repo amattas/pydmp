@@ -14,6 +14,7 @@ import yaml
 from pydmp.mqtt.bridge import MqttBridge
 from pydmp.mqtt.config import ListenerConfig, load_bridge_config
 from pydmp.mqtt.topics import Topics
+from pydmp.testing import S3Client
 from tests.fakes import ManualClock
 from tests.mqtt.fake_broker import FakeBroker
 
@@ -45,6 +46,14 @@ class Harness:
         async with asyncio.timeout(within):
             while not predicate():  # noqa: ASYNC110 -- polls fakes that signal nothing
                 await asyncio.sleep(0.005)
+
+    async def send_s3(self, *frames: bytes) -> None:
+        """Send Serial 3 frames to the bridge's listener, as the panel does, and wait for their ACKs."""
+        listener = self.bridge._listener
+        assert listener is not None, "start the harness with listener=True"
+        async with S3Client("127.0.0.1", listener.port) as client:
+            replies = await client.send(b"".join(frames))
+        assert len(replies) == len(frames)
 
     async def waiting(self, polls: int) -> None:
         """Wait until the panel task has started waiting for its ``polls``-th poll interval."""

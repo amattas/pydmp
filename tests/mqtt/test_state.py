@@ -1,9 +1,11 @@
-"""Retained state topics of the MQTT bridge over ``FakePanel`` and ``FakeBroker``.
+"""State and event topics of the MQTT bridge over ``FakePanel``, ``FakeBroker`` and ``S3Client``.
 
-Each row runs the bridge until the panel is ``online``, drives it, then checks one retained topic's exact bytes.
+Each row runs the bridge until the panel is ``online``, drives it, then checks one topic's exact bytes: the
+retained payload, or for ``event`` the (never retained) publish.
 """
 
 import dataclasses
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -11,7 +13,8 @@ import pytest
 
 from pydmp.mqtt.client import Will
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
-from tests.mqtt.conftest import BASE, BridgeHarness, Harness
+from pydmp.testing.s3 import s3_body, s3_frame
+from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
 from tests.mqtt.fake_broker import Published
 
 type Drive = Callable[[Harness], Awaitable[None]]
@@ -47,14 +50,48 @@ async def _shutdown(h: Harness) -> None:
     assert h.fake.requests[-1] == b"@    1!V0\r"
 
 
+_ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
+_ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
+_ZA_HALL_EVENT = (
+    b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
+    b'"system_code":null,"type_code":"BU","user":null,"zone":3}'
+)
+_FRONT_NORMAL = b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"normal"}'
+
+
+async def _zone_bypassed_by_event(h: Harness) -> None:
+    await h.send_s3(s3_frame(_ZX_FRONT))
+    await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal, then the event's bypassed
+    assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
+
+
+async def _alarm_event(h: Harness) -> None:
+    await h.send_s3(s3_frame(_ZA_HALL))
+    await h.broker.wait_for(f"{BASE}/event")
+
+
+async def _replayed_bypass(h: Harness) -> None:
+    await h.send_s3(s3_frame(_ZX_FRONT, minutes_ago=5), s3_frame(_ZA_HALL))
+    await h.broker.wait_for(f"{BASE}/event", _ZA_HALL_EVENT)  # the replay before it has been handled
+    replay = json.loads(h.broker.payloads(f"{BASE}/event")[0])
+    assert (replay["category"], replay["minutes_ago"], replay["is_replay"]) == ("Zx", 5, True)
+
+
+async def _foreign_bypass(h: Harness) -> None:
+    await h.send_s3(s3_frame(_ZX_FRONT, account="    2"), s3_frame(_ZA_HALL))
+    await h.broker.wait_for(f"{BASE}/event", _ZA_HALL_EVENT)  # the foreign frame before it has been handled
+    assert h.broker.payloads(f"{BASE}/event") == [_ZA_HALL_EVENT]
+
+
 @dataclass(frozen=True)
 class Row:
-    """One state row: the panel, what the test does once online, and the topic it checks."""
+    """One row: the panel, what the test does once online, and the topic it checks."""
 
     scenario: Scenario
     topic: str
     payload: bytes
     drive: Drive = _idle
+    listener: bool = False
 
 
 _ROWS = [
@@ -118,12 +155,36 @@ _ROWS = [
     ),
     # stop() publishes offline itself (a clean disconnect fires no last will), then logs out (!V0).
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
+    # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
+    pytest.param(
+        Row(
+            Scenario(),
+            "zone/1",
+            b'{"bypassed":true,"name":"FRONT DOOR","number":1,"state":"bypassed"}',
+            _zone_bypassed_by_event,
+            listener=True,
+        ),
+        id="s3-zone-immediate",
+    ),
+    # Every event from the panel's account is published, never retained, with its age.
+    pytest.param(Row(Scenario(), "event", _ZA_HALL_EVENT, _alarm_event, listener=True), id="s3-event-json"),
+    # "Realtime events": a late event (minutes_ago > 0) is published but never applied to state.
+    pytest.param(Row(Scenario(), "zone/1", _FRONT_NORMAL, _replayed_bypass, listener=True), id="s3-replay-not-applied"),
+    # Serial 3 is unauthenticated: another account's frame changes no state and reaches no topic.
+    pytest.param(
+        Row(Scenario(), "zone/1", _FRONT_NORMAL, _foreign_bypass, listener=True), id="s3-foreign-account-ignored"
+    ),
 ]
 
 
 @pytest.mark.parametrize("row", _ROWS)
 async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
-    async with bridge_harness(row.scenario) as h:
+    async with bridge_harness(row.scenario, listener=row.listener) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         await row.drive(h)
-        assert h.broker.retained[f"{BASE}/{row.topic}"] == row.payload
+        topic = f"{BASE}/{row.topic}"
+        if row.topic == "event":
+            assert Published(topic, row.payload, 1, retain=False) in h.broker.publishes
+            assert topic not in h.broker.retained
+        else:
+            assert h.broker.retained[topic] == row.payload

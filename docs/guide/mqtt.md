@@ -132,6 +132,9 @@ A successful `arm` adds `ack`: `+C`, `+CB` (zones bypassed) or `+CF` (zones forc
   Assistant discovery never advertises one.
 - Home Assistant controls (switches, buttons, alarm panels) exist only with `mqtt.commands.enabled`; otherwise
   every HA entity is read-only.
+- Serial 3 events update area, zone and alarm-panel state between polls, and the Serial 3 port has no
+  authentication: anyone who reaches it can forge that state until the next poll. Do not drive unlock or
+  disable automations from these states unless the port is firewalled to the panel.
 - Disarm needs the panel's Remote Disarm option; without it the panel answers `-OO`, published as a `nak`
   result ("Panel prerequisites and limits").
 
@@ -212,26 +215,42 @@ and exits. The next bridge start publishes the device again.
 - `compose.yaml`: the `mosquitto` service (digest-pinned image, no anonymous access) and `pydmp-mqtt`, built
   from `Dockerfile` (`python:3.12-slim`, digest-pinned, `pydmp[mqtt]` pinned, unprivileged user).
 - `config.yaml`: the bridge's config, mounted read-only; HA discovery on, commands off.
-- `mosquitto/mosquitto.conf`: one listener, a password file, persistence.
+- `mosquitto/mosquitto.conf`: one listener, a password file, the ACL, persistence.
+- `mosquitto/acl`: the bridge may publish under `pydmp/` and `homeassistant/`; Home Assistant reads both and
+  publishes only `homeassistant/status` (a commented block lets it send commands once you enable them).
 - `private/`: the secret files Compose mounts, git-ignored.
+
+Create the secret files with no secret on a command line or in shell history: `read -s` does not echo, and
+`mosquitto_passwd` without `-b` prompts for the password. On Linux, Compose mounts each file with its host
+owner and mode, so give each to the one container user that reads it (`10001`, the bridge's user in the
+`Dockerfile`; `1883`, Mosquitto's) and make it readable by that user only.
 
 ```bash
 cd examples/mqtt
-printf '%s\n' 'YOURKEY1' > private/pydmp_remote_key
-printf '%s\n' 'a-long-broker-password' > private/mqtt_password
-docker run --rm -v "$PWD/private:/p" eclipse-mosquitto:2.0.23 \
-  mosquitto_passwd -b -c /p/mosquitto_passwd pydmp a-long-broker-password
+umask 077
+printf 'Panel remote key: '; read -rs KEY; echo
+printf '%s\n' "$KEY" > private/pydmp_remote_key; unset KEY
+printf 'Broker password of user pydmp: '; read -rs PASS; echo
+printf '%s\n' "$PASS" > private/mqtt_password; unset PASS
+docker run --rm -it -v "$PWD/private:/p" \
+  eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9 \
+  mosquitto_passwd -c /p/mosquitto_passwd pydmp     # prompts: enter the same broker password
+sudo chown 10001 private/pydmp_remote_key private/mqtt_password
+sudo chown 1883 private/mosquitto_passwd
+sudo chmod 400 private/pydmp_remote_key private/mqtt_password private/mosquitto_passwd
 # edit config.yaml: panel.host and panel.account
-docker compose up -d
+PANEL_FACING_IP=192.168.1.10 docker compose up -d     # this host's address on the panel's LAN
 ```
 
-Add a user for Home Assistant the same way (`mosquitto_passwd -b /p/mosquitto_passwd homeassistant ...`,
-without `-c`). The container user must be able to read the files in `private/`.
+Add a user for Home Assistant the same way (`mosquitto_passwd /p/mosquitto_passwd homeassistant`, without
+`-c`), then repeat the `chown 1883` and `chmod 400` of `private/mosquitto_passwd`. The broker listens on
+`127.0.0.1` only; for Home Assistant on another host set `MQTT_BIND_IP` to this host's LAN address, and add TLS
+beyond a trusted LAN.
 
 The panel must reach the host on port 5001 for Serial 3 events (configure its PC Log reports to this host).
-Serial 3 has no authentication: the bridge drops frames of another account, but the published port must be
-firewalled to the panel's IP address, or published only on the panel-facing interface
-(`"<panel-lan-ip>:5001:5001"` in `compose.yaml`).
+Serial 3 has no authentication: the bridge drops frames of another account, but anyone who reaches the port can
+forge area and zone state. Compose publishes it only on `PANEL_FACING_IP` and refuses to start without it; also
+firewall it to the panel's IP address.
 
 ## Limits
 

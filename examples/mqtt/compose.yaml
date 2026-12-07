@@ -2,7 +2,7 @@
 #   private/pydmp_remote_key   the panel's remote key (one line)
 #   private/mqtt_password      the broker password of user "pydmp" (one line)
 #   private/mosquitto_passwd   Mosquitto's password file, made with mosquitto_passwd (see docs/guide/mqtt.md)
-# then: docker compose -f examples/mqtt/compose.yaml up -d
+# then: PANEL_FACING_IP=<this host's address on the panel's LAN> docker compose -f examples/mqtt/compose.yaml up -d
 name: pydmp-mqtt
 
 services:
@@ -11,9 +11,12 @@ services:
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./private/mosquitto_passwd:/mosquitto/config/passwd:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
       - mosquitto-data:/mosquitto/data
     ports:
-      - "1883:1883"                 # for Home Assistant and other clients; add TLS beyond a trusted LAN
+      # Plaintext MQTT, on this host only by default. For Home Assistant on another host set MQTT_BIND_IP to
+      # this host's LAN address, and add TLS beyond a trusted LAN.
+      - "${MQTT_BIND_IP:-127.0.0.1}:1883:1883"
     restart: unless-stopped
 
   pydmp-mqtt:
@@ -25,9 +28,10 @@ services:
       - mqtt_password
     ports:
       # Serial 3 (the panel's realtime events) has no authentication: the bridge drops frames of another
-      # account, but firewall this port to the panel's IP, or publish it only on the panel-facing
-      # interface, e.g. "<panel-lan-ip>:5001:5001". The panel must reach this host on it.
-      - "5001:5001"
+      # account, but anyone who reaches this port can forge area and zone state. It is published only on
+      # PANEL_FACING_IP (Compose refuses to start without it); also firewall it to the panel's IP. The panel
+      # must reach this host on it.
+      - "${PANEL_FACING_IP:?set PANEL_FACING_IP to this host's address on the panel's LAN}:5001:5001"
     depends_on:
       - mosquitto
     restart: unless-stopped

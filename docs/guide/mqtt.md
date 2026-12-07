@@ -93,8 +93,14 @@ changes state.
 Command topics are off until `mqtt.commands.enabled: true`; the bridge then subscribes `<base>/command/+`. A
 command payload is a JSON object of at most 1024 bytes with the command's keys and exact types (`true` is not a
 number), plus an optional `id` (1-64 of `A-Z a-z 0-9 . _ : -`) echoed in the result. An empty payload is `{}`.
-A retained command is ignored (it would run again on every reconnect), and a topic level that is no command is
-ignored without a result.
+A topic level that is no command is ignored without a result.
+
+Never publish a command with the retain flag. A command the broker replays from its retained store, when the
+bridge subscribes or reconnects, is ignored (it would run again on every reconnect). A retained publish that
+arrives while the bridge is subscribed is delivered live with the retain flag cleared (MQTT 3.1.1, and MQTT 5
+without retain-as-published), so it runs once. Clearing it afterwards with an empty retained publish is
+delivered live too and runs as `{}`: a command with required keys publishes an `invalid_payload` result, and
+`sensor_reset` or `silence_alarm` runs again.
 
 | `<name>` | Payload | Panel request (docs/protocol.md) |
 |---|---|---|

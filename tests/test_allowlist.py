@@ -409,6 +409,13 @@ class _SpoofedSelector(str):
             None,
             id="set-time-over-length (Set time !D: fixed width)",
         ),
+        # "Do not send": !E009<p><uuuu> is fixed-width too; a wider user field would run on past <uuuu>.
+        pytest.param(
+            lambda: dataclasses.replace(registry.FORGIVE_USER, fields=(Digits("user", 5, 1, 9999),)).build(user=1),
+            DMPInvalidParameterError,
+            None,
+            id="forgive-over-length (Do not send: !E009<p><uuuu> fixed width)",
+        ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(
             _on_panel(lambda panel: panel.set_clock(datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC))),

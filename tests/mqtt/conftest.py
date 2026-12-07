@@ -73,8 +73,8 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
     """Start a bridge on a fake panel and a fake broker: ``async with bridge_harness(scenario) as h``.
 
     ``listener=True`` adds a Serial 3 listener on a free loopback port; ``key`` overrides the configured remote
-    key; ``retain`` is ``mqtt.retain``; ``commands`` is written to the ``mqtt.commands`` section (absent by default). The bridge is stopped on
-    exit; a ``run()`` that already ended is left for the test to await.
+    key; ``retain`` is ``mqtt.retain``; ``commands`` is written to the ``mqtt.commands`` section (absent by
+    default). The bridge is stopped on exit; a ``run()`` that already ended is left for the test to await.
     """
     del rate_limit_off
 

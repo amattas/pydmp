@@ -9,7 +9,7 @@ from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
+from .fields import AREA_MAX, AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Row, Text
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
@@ -170,6 +170,36 @@ USER_PROFILES: Final = CommandSpec(
     reply_codes=_codes("U"),
 )
 """``?U<NNN>`` profiles; never send above 100."""
+WRITE_USER: Final = CommandSpec(
+    name="write_user",
+    template="!P={row}----",
+    fields=(Row("row", "user"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("P"),
+)
+"""User write ``!P=<row>----`` (Writes): one encoder-made ``?P=``-shaped row; hazardous, carries a code."""
+WRITE_PROFILE: Final = CommandSpec(
+    name="write_profile",
+    template="!U{row}---",
+    fields=(Row("row", "profile"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("U"),
+)
+"""Profile write ``!U<row>---`` (Writes): one encoder-made ``?U``-shaped row; hazardous."""
+FORGIVE_USER: Final = CommandSpec(
+    name="forgive_user",
+    template="!E0091{user}",
+    fields=(Digits("user", 4, 1, 9999),),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("E"),
+)
+"""Forgive user ``!E009<p><uuuu>`` (Do not send): ``<p>`` is Remote Link's unpadded partition, sent as ``1`` (v213
+ignores the byte); the user is 0001-9999, never ``0000`` (which clears every user). Hazardous."""
 
 # Programming pages (read-only; the page letter is case-sensitive: ?Zi is not the sensitive ?ZI)
 ZONE_PROGRAMMING: Final = CommandSpec(
@@ -314,6 +344,9 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     KEYPAD_CLEAR,
     USER_CODES,
     USER_PROFILES,
+    WRITE_USER,
+    WRITE_PROFILE,
+    FORGIVE_USER,
     ZONE_PROGRAMMING,
     ZONE_PROGRAMMING_LIST,
     AREA_PROGRAMMING,

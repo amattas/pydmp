@@ -9,6 +9,7 @@ and a NUL between frames is skipped.
 from typing import Final, final
 
 from ..exceptions import DMPInvalidParameterError, DMPInvalidResponseError
+from .fields import RECORD_END
 
 MAX_FRAME_BYTES: Final = 4096
 """Largest frame :class:`FrameReader` buffers before it gives up on the stream."""
@@ -44,8 +45,8 @@ def encode_request(account: str, body: str) -> bytes:
     Args:
         account: Panel account, 1-5 digits; surrounding spaces are stripped and the digits are
             right-justified to 5 characters with spaces (``00001`` is kept as given).
-        body: Class, root and arguments, e.g. ``"!H"``; non-empty printable ASCII (0x20-0x7E), so
-            no CR, LF, STX or NUL can end, split or smuggle a frame.
+        body: Class, root and arguments, e.g. ``"!H"``; non-empty printable ASCII (0x20-0x7E) or the ``0x1E``
+            that ends a write row's name ("Writes"), so no CR, LF, STX or NUL can end, split or smuggle a frame.
 
     Returns:
         ``@`` + account + body + CR.
@@ -55,7 +56,7 @@ def encode_request(account: str, body: str) -> bytes:
             the body, which may carry the remote key.
     """
     field = account_field(account)
-    if not body or not all(" " <= char <= "~" for char in body):
+    if not body or not all(" " <= char <= "~" or char == RECORD_END for char in body):
         raise DMPInvalidParameterError("request body must be non-empty printable ASCII")
     return b"@" + field.encode("ascii") + body.encode("ascii") + b"\r"
 

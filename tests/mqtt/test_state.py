@@ -15,8 +15,8 @@ import pytest
 from pydmp import Backoff
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
-from pydmp.mqtt.bridge import EVENT_QUEUE
 from pydmp.mqtt.client import Will
+from pydmp.mqtt.inbox import EVENT_QUEUE
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
 from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
@@ -84,7 +84,7 @@ _ZA_HALL_EVENT = (
 _FRONT_NORMAL = b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"normal"}'
 
 
-def _applied_at_once(body: bytes, topic: str) -> Drive:
+def _applied_at_once(body: str, topic: str) -> Drive:
     async def drive(h: Harness) -> None:
         await h.send_s3(s3_frame(body))
         await h.broker.wait_for(f"{BASE}/{topic}", count=2)  # the poll's state, then the event's
@@ -264,9 +264,9 @@ async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytes
     caplog.set_level(logging.WARNING, logger="pydmp.mqtt")
     async with bridge_harness() as h:  # no listener, so nothing drains the queue
         for _ in range(EVENT_QUEUE + 1):
-            h.bridge._on_event(foreign)
-        assert h.bridge._events.qsize() == 0
+            h.bridge._inbox.put(foreign)
+        assert h.bridge._inbox.qsize() == 0
         for _ in range(EVENT_QUEUE + 8):
-            h.bridge._on_event(event)
-        assert h.bridge._events.qsize() == EVENT_QUEUE
+            h.bridge._inbox.put(event)
+        assert h.bridge._inbox.qsize() == EVENT_QUEUE
     assert sum("event queue full" in record.getMessage() for record in caplog.records) == 4

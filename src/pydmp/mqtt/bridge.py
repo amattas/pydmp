@@ -1,17 +1,16 @@
 """``MqttBridge``: one supervised panel session published to an existing MQTT broker.
 
-The panel side is a :class:`pydmp.PanelSupervisor`: its ``resync`` hook only refreshes and queues the snapshot,
-its availability callback only queues the change. One panel task publishes from that queue and polls
-``refresh()`` every ``poll.refresh`` seconds while the panel is available. The broker side is one broker task.
-Every publish goes through the :class:`~pydmp.mqtt.state.StatePublisher`, so a broker error never reaches the
-panel side, and the bridge sends no wire request of its own: only ``refresh()`` (docs/protocol.md "Session":
-``?WA``/``?WB``/``?WX`` share one cursor).
+The supervisor's ``resync`` hook and availability callback only queue; one panel task publishes from that queue
+and polls ``refresh()`` every ``poll.refresh`` s while available. Every publish goes through the ``StatePublisher``,
+so a broker error never reaches the panel side. The bridge sends no wire request of its own, only ``refresh()``
+(docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share one cursor).
 """
 
 import asyncio
+import functools
 import logging
 from collections.abc import Awaitable, Coroutine
-from typing import Final, final
+from typing import final
 
 from .. import (
     Availability,
@@ -25,21 +24,18 @@ from .. import (
     PanelSnapshot,
     PanelSupervisor,
     ParsedEvent,
-    account_matches,
 )
 from .._config import ConfigError
 from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerFactory
 from .config import MqttConfig
 from .connection import broker_settings, stay_connected
+from .inbox import EventInbox
 from .payloads import OFFLINE, ONLINE, encode_area, encode_event, encode_zone, snapshot_payloads
 from .state import StatePublisher
 from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
-
-EVENT_QUEUE: Final = 256
-"""Serial 3 events held for publishing; when full the oldest is dropped (like the listener's own queue)."""
 
 type _Change = tuple[Availability, DMPError | None] | PanelSnapshot | None
 """An availability change and its error, a resync snapshot, or ``None``: time to poll."""
@@ -60,10 +56,11 @@ class MqttBridge:
             clock: Time source of every wait (poll interval, reconnect backoff); default ``MonotonicClock``.
         """
         self._config = config
-        self._factory = broker_factory
         self._clock: Clock = clock or MonotonicClock()
         self._topics = Topics(config.base_topic)
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
+        settings = broker_settings(config, self._topics)
+        self._broker = functools.partial(stay_connected, broker_factory, settings, self._publisher, self._clock)
         panel = config.panel
         self._panel = DMPPanel(port=panel.port, timeout=panel.timeout)
         credentials = PanelCredentials(host=panel.host, account=panel.account, remote_key=panel.remote_key)
@@ -71,8 +68,7 @@ class MqttBridge:
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
-        self._events: asyncio.Queue[ParsedEvent] = asyncio.Queue(EVENT_QUEUE)
-        self._foreign_events = self._dropped_events = 0
+        self._inbox = EventInbox(panel.account)
         self._stopping = asyncio.Event()
         self._finished = asyncio.Event()
         self._running = False
@@ -90,12 +86,12 @@ class MqttBridge:
                 publishes ``offline`` and stops instead of retrying, so the key is never locked out.
         """
         self._running = True
-        unsubscribe = self._supervisor.on_availability_change(self._on_availability)
+        unsubscribe = self._supervisor.on_availability_change(lambda *change: self._changes.put_nowait(change))
         stopping = asyncio.create_task(self._stopping.wait())
         tasks: list[asyncio.Task[None]] = []
         try:
             await self._start_listener()  # first: a bind failure starts no broker connection and no panel session
-            tasks.append(asyncio.create_task(self._stay_connected(), name="pydmp-mqtt-broker"))
+            tasks.append(asyncio.create_task(self._broker(), name="pydmp-mqtt-broker"))
             tasks.append(asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"))
             if self._listener is not None:
                 tasks.append(asyncio.create_task(self._event_loop(), name="pydmp-mqtt-events"))
@@ -122,7 +118,7 @@ class MqttBridge:
         listener, config = self._listener, self._config.listener
         if listener is None or config is None:
             return
-        listener.subscribe(self._on_event)
+        listener.subscribe(self._inbox.put)
         try:
             await listener.start()
         except OSError as exc:
@@ -139,25 +135,6 @@ class MqttBridge:
             await asyncio.gather(*self._panel_calls, return_exceptions=True)
         await self._supervisor.stop()  # no await since the drain: no panel call can have started in between
         await _cancel(broker)
-
-    async def _stay_connected(self) -> None:
-        settings = broker_settings(self._config, self._topics)
-        await stay_connected(self._factory, settings, self._publisher, self._clock)
-
-    def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
-        self._changes.put_nowait((availability, error))
-
-    def _on_event(self, event: ParsedEvent) -> None:
-        if not account_matches(event.account, self._config.panel.account):  # before the queue: no slot taken
-            self._foreign_events += 1
-            _LOG.debug("Serial 3 event of another account dropped (%d so far)", self._foreign_events)
-            return
-        if self._events.full():
-            self._events.get_nowait()
-            self._dropped_events += 1
-            if self._dropped_events & (self._dropped_events - 1) == 0:  # 1, 2, 4, ...: a flood cannot flood the log
-                _LOG.warning("MQTT event queue full (%d): %d oldest events dropped", EVENT_QUEUE, self._dropped_events)
-        self._events.put_nowait(event)
 
     async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:
         """Await a panel call that a cancel cannot interrupt; :meth:`_shutdown` waits for it instead.
@@ -253,7 +230,7 @@ class MqttBridge:
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
         while True:
-            event = await self._events.get()
+            event = await self._inbox.get()
             await self._publisher.publish_event(encode_event(event))
             if not self._panel.apply_event(event):
                 continue
@@ -270,5 +247,4 @@ class MqttBridge:
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:
     for task in tasks:
         task.cancel()
-    if tasks:
-        await asyncio.wait(tasks)
+    await asyncio.gather(*tasks, return_exceptions=True)  # waits only; run() reads each task's outcome

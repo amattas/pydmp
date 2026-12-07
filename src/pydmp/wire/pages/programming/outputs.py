@@ -52,7 +52,7 @@ def decode_output_page(
     """Decode one ``*Zi`` reply: rows from the requested output, then a ``-`` fill.
 
     The walk re-sends ``?Zi<last number>``; that row comes back first and is dropped here, so it is neither
-    returned nor counted twice (docs/protocol.md "``?Zi<NNN>`` outputs", inferred).
+    returned nor counted twice (docs/protocol.md "``?Zi<NNN>`` outputs", inferred; **[bench]**, open item 7).
 
     Args:
         data: The reply.

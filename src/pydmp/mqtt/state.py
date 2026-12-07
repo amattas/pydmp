@@ -108,14 +108,14 @@ class StatePublisher:
                 return
 
     async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
-        client = self._client
-        if client is None or self._lost.is_set():
+        client, lost = self._client, self._lost  # a late failure marks only the connection it was sent on
+        if client is None or lost.is_set():
             return False
         try:
             await client.publish(topic, payload, qos=self._qos, retain=retain)
         except BrokerConnectionError as exc:
             _LOG.debug("publish topic=%s failed: %s", topic, exc)
-            self._lost.set()
+            lost.set()
             return False
         _LOG.debug("publish topic=%s bytes=%d", topic, len(payload))
         return True

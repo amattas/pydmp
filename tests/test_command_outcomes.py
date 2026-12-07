@@ -416,8 +416,9 @@ async def test_command_outcomes(
     sent: tuple[str, ...] | None,
 ) -> None:
     fake = panel_target.fake
-    # Hazardous allowed for the set_clock rows; no other row's command is hazardous (test_registry_is_the_allow_list).
-    panel = DMPPanel(port=panel_target.port, timeout=2.0, allow_hazardous=True)
+    # Hazardous rows (set_clock, the writes, forgive) run on the fake only: on the bench panel the @hazardous gate
+    # refuses them, whatever the row's marks (bench writes go through bench(hazardous=True) tests).
+    panel = DMPPanel(port=panel_target.port, timeout=2.0, allow_hazardous=panel_target.fake is not None)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
         if fake is not None and script is not None:

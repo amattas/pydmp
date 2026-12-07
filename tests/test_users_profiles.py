@@ -442,7 +442,11 @@ async def _ensure_test_profile(panel: DMPPanel) -> UserProfile:
     return profile
 
 
-async def _profile_written_and_read(panel: DMPPanel) -> None:
+type _Record = Callable[[str, object], None]
+
+
+async def _profile_written_and_read(panel: DMPPanel, record: _Record) -> None:
+    del record
     profile = _zero_rights_profile(panel.identity.firmware_level)
     if any(p.number == profile.number for p in await panel.get_user_profiles()):
         pytest.skip(f"profile {profile.number} is in use")
@@ -457,7 +461,7 @@ def _deleted(user: UserCode) -> bool:
     return (user.code, user.pin, user.profiles) == ("", "", ())
 
 
-async def _user_written_read_and_deleted(panel: DMPPanel) -> None:
+async def _user_written_read_and_deleted(panel: DMPPanel, record: _Record) -> None:
     await _ensure_test_profile(panel)
     users = await panel.get_user_codes()
     if not all(_deleted(u) for u in users if u.number == _TEST_USER_NUMBER):
@@ -468,7 +472,11 @@ async def _user_written_read_and_deleted(panel: DMPPanel) -> None:
     user = _test_user(panel.identity.firmware_level, dates)
     try:
         await panel.write_user(user)
-        assert [u for u in await panel.get_user_codes() if u.number == user.number] == [user]
+        (read,) = [u for u in await panel.get_user_codes() if u.number == user.number]
+        # Open item 9 [bench]: the panel may derive the PIN from the code (feature 6) or clear it ("Writes" [F]), so
+        # the PIN is not compared; its length (never its value) is recorded as the B3 evidence.
+        assert replace(read, pin=user.pin) == user
+        record("pin_digits_read_back", len(read.pin))
     finally:
         with contextlib.suppress(DMPInvalidParameterError):  # the write never landed: no such user
             await panel.delete_user(user.number)
@@ -476,7 +484,7 @@ async def _user_written_read_and_deleted(panel: DMPPanel) -> None:
     assert all(_deleted(u) for u in await panel.get_user_codes() if u.number == user.number)
 
 
-_HAZARDOUS_ROUND_TRIPS: dict[str, Callable[[DMPPanel], Awaitable[None]]] = {
+_HAZARDOUS_ROUND_TRIPS: dict[str, Callable[[DMPPanel, _Record], Awaitable[None]]] = {
     "user": _user_written_read_and_deleted,
     "profile": _profile_written_and_read,
 }
@@ -486,7 +494,9 @@ _HAZARDOUS_ROUND_TRIPS: dict[str, Callable[[DMPPanel], Awaitable[None]]] = {
 # PYDMP_BENCH_ALLOW_HAZARDOUS=1 on top of --bench (guard-unset proves the tests/conftest.py guard).
 @pytest.mark.bench(hazardous=True)
 @pytest.mark.parametrize("row", [*_HAZARDOUS_ROUND_TRIPS, "guard-unset"])
-async def test_hazardous_write_round_trip(panel_target: PanelTarget, row: str) -> None:
+async def test_hazardous_write_round_trip(
+    panel_target: PanelTarget, row: str, record_property: Callable[[str, object], None]
+) -> None:
     if row == "guard-unset":
         environ = dict.fromkeys(BENCH_ENV, "set")
         with pytest.raises(pytest.skip.Exception, match="PYDMP_BENCH_ALLOW_HAZARDOUS"):
@@ -496,7 +506,7 @@ async def test_hazardous_write_round_trip(panel_target: PanelTarget, row: str) -
     panel = DMPPanel(port=panel_target.port, timeout=5.0, allow_hazardous=True)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
-        await _HAZARDOUS_ROUND_TRIPS[row](panel)
+        await _HAZARDOUS_ROUND_TRIPS[row](panel, record_property)
     finally:
         await panel.disconnect()
 

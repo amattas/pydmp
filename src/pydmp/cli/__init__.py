@@ -28,7 +28,10 @@ _LOG = logging.getLogger(__name__)
 class _PydmpGroup(SectionedGroup):
     sections = (
         ("Panel Control", ("arm", "disarm", "sensor-reset")),
-        ("Status & Query", ("get-areas", "get-zones", "get-outputs", "get-users", "get-profiles", "check-code")),
+        (
+            "Status & Query",
+            ("get-areas", "get-zones", "get-outputs", "get-users", "get-profiles", "check-code", "event-history"),
+        ),
         ("Zones", ("set-zone-bypass", "set-zone-restore")),
         ("Outputs", ("set-output",)),
         ("Doors, Keypads & Clock", ("door-access", "keypad-message", "get-clock", "set-clock")),

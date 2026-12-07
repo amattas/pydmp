@@ -1,4 +1,4 @@
-"""Realtime Serial 3 event command of the PyDMP CLI."""
+"""Serial 3 event commands of the PyDMP CLI: the realtime listener and the panel's event history."""
 
 import asyncio
 import json
@@ -7,8 +7,18 @@ from typing import Final
 
 import click
 
-from .. import DMPStatusServer, ParsedEvent
-from ._render import console
+from .. import DMPPanel, DMPStatusServer, HistoryBuffer, HistoryWindow, ParsedEvent
+from ._render import Reporter, console
+from ._runner import panel_command
+
+
+def _line(evt: ParsedEvent) -> str:
+    """One event as a text line (rich markup)."""
+    replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
+    return (
+        f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
+        f"{evt.system_text or ''}{replay}"
+    )
 
 
 @click.command("listen")
@@ -23,11 +33,7 @@ def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
         if as_json:
             click.echo(json.dumps(asdict(evt)))
         else:
-            replay = f" (replay, {evt.minutes_ago} min ago)" if evt.is_replay else ""
-            console.print(
-                f"[blue]{evt.category}[/blue] {evt.type_code} a={evt.area} z={evt.zone} v={evt.device} "
-                f"{evt.system_text or ''}{replay}"
-            )
+            console.print(_line(evt))
 
     async def run() -> None:
         server = DMPStatusServer(host=host, port=port)
@@ -41,4 +47,23 @@ def listen(*, host: str, port: int, duration: int, as_json: bool) -> None:
     asyncio.run(run())
 
 
-COMMANDS: Final[tuple[click.Command, ...]] = (listen,)
+@panel_command("event-history")
+@click.option("--older", type=int, required=True, help="Older bound of the window, minutes ago (0-65535)")
+@click.option("--newer", type=int, default=0, show_default=True, help="Newer bound of the window, minutes ago")
+@click.option("--door", is_flag=True, help="Read the door-access buffer instead of the standard one")
+async def event_history(panel: DMPPanel, out: Reporter, *, older: int, newer: int, door: bool) -> None:
+    """Read past events from the panel's event buffer (?EM, ?EI). Every event is a replay."""
+    buffer = HistoryBuffer.DOOR_ACCESS if door else HistoryBuffer.STANDARD
+    window = HistoryWindow(older_minutes=older, newer_minutes=newer, buffer=buffer)
+    out.progress(f"Reading events from {older} to {newer} minutes ago")
+    history = await panel.get_event_history(window)
+    if not out.as_json:
+        for evt in history.events:
+            console.print(_line(evt))
+    out.done(
+        f"{len(history.events)} of {history.count} events",
+        {"count": history.count, "events": [asdict(evt) for evt in history.events]},
+    )
+
+
+COMMANDS: Final[tuple[click.Command, ...]] = (listen, event_history)

@@ -48,6 +48,9 @@ class _ForgedKey(str):
         del width, fillchar
         return self
 
+    def upper(self) -> str:
+        return "\r@    1!E004"
+
 
 @pytest.mark.parametrize(
     ("spec_name", "values", "expected"),
@@ -172,6 +175,12 @@ class _ForgedKey(str):
         pytest.param("DEVICE_PROGRAMMING", {"start": 1}, b"@    1?ZF01\r", id="device-programming-01 (?ZF<NN>)"),
         # str/int subclasses (enums included) render as the plain value each field validated.
         pytest.param("LOGIN", {"key": _ForgedKey("TESTKEY")}, b"@    1!V2TESTKEY \r", id="key-str-subclass"),
+        pytest.param(
+            "KEYPAD_MESSAGE",
+            {"keypad": 1, "length": 5, "text": _ForgedKey("Hello")},
+            b"@    1!M0105HELLO" + b" " * 11 + b"\r",
+            id="text-str-subclass",
+        ),
         pytest.param("DISARM", {"areas": [_ForgedInt(1)]}, b"@    1!O01\r", id="digits-int-subclass"),
         pytest.param("SET_OUTPUT", {"output": 1, "mode": _Mode.STEADY}, b"@    1!Q001S\r", id="choice-str-enum"),
         pytest.param("OUTPUT_STATUS", {"output": _Door.D01}, b"@    1?WQD01\r", id="selector-str-enum"),

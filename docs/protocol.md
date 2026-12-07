@@ -513,9 +513,18 @@ is not checked against known programming **[bench]** (open item 5).
 Field meanings (the `L id` columns below) are not yet checked against known programming on a
 panel **[bench]** (open item 7); widths and offsets are **[F+L]**.
 
-**`?ZL<NNN>` one zone / `?Zl<NNN>` list.** `?ZL<NNN>` returns zone `NNN`'s row; an
-unprogrammed zone reads type `UN`. `?Zl<NNN>` lists programmed zones from `NNN`: at most 2
-rows, then `---`; loop `?Zl<last+1>` until a page has no row or last ≥ 999. **[F]**
+**`?ZL<NNN>` one zone / `?Zl<NNN>` list.** The request number is mapped to a dense zone
+slot: 1–10 on-board, `k1`–`k4` for each configured keypad-bus device `k` (the panel's
+device count, XR150 preset 8), and 500–999 LX-Bus; every other number maps to no slot.
+**[F]** `?ZL<NNN>` returns zone `NNN`'s row; an unprogrammed zone reads type `UN`, and a
+number with no slot (for example `015`, or `100` on an XR150) returns no row. **[F]**
+`?Zl<NNN>` lists programmed zones in slot order from `NNN`'s slot: at most 2 rows, then
+`---`; a number with no slot returns no row, so the walk does not re-send `<last+1>` blindly.
+**[F]** The next request is the next number that can have a slot: `<last+1>` below 10, from
+500, and after `k1`–`k3`; `011` after `010`; `(k+1)1` after `k4` (`021` after `014`). A page
+with no row from below 500 continues at `?Zl500` (a keypad decade past the device count has
+no slot); a page with no row from 500 on, or last ≥ 999, ends the walk. **[F]** The device
+count that bounds the keypad decades is not checked against a panel **[bench]** (open item 7).
 Zone type codes **[F]**, names **[name: L]**: `NT` Night, `DY` Day, `EX` Exit, `FI` Fire,
 `PN` Panic, `EM` Emergency, `SV` Supervisory, `A1` Auxiliary 1, `A2` Auxiliary 2, `FV` Fire
 Verify, `AR` Arming, `CO` Carbon Monoxide, `IN` Instant, `DB` Doorbell; `--` Blank; `UN`
@@ -605,8 +614,17 @@ selector are open item 7 **[bench]**.
 | 12 | 1 | Real-time status (`RT_STAT`) | Y/N | all |
 | 13 | 1 | Trip with panel bell (`TRIPWBELL`) | Y/N | all |
 
-**`?ZF<NN>` device setup.** Lists devices from `NN` (01–96): at most 4 rows, then `--`; loop
-`?ZF<last+1>` until a page has no row or last ≥ 96. **[F]** (Remote Link's "max partitions"
+**`?ZF<NN>` device setup.** Devices 1 to the panel's device count (XR150 preset 8; at most
+16) are one dense range, and devices 17–96 a separate table. **[F]** A page lists devices
+from `NN`: at most 4 rows, then `--`. From inside the dense range a page stops at its last
+device and continues into 17–96 only when the device count is 16; a request past the dense
+range below 17 gets the short `--` reply (no row); 17–96 is reached only by a request of 17
+or more. **[F]** Walk: `?ZF01`, then `?ZF<last+1>`; once the dense range ends (a page with no
+row, or the short reply), continue at `?ZF17`; a page with no row from 17 on, or last ≥ 96,
+ends the walk. **[F]** Whether the short reply reads `*ZF--` or a bare `--` (the generic
+reject) is **[bench]** (open item 7); pydmp treats both as the end of the dense range, but only
+for a request after `?ZF01` below 17. A firmware feature flag can redirect the exhausted dense
+range to 17 within one page; the walk handles both. **[F]** (Remote Link's "max partitions"
 use of `?ZF01` applies only to another panel family.)
 
 | Off | Len | Field (L id) | Encoding | Levels |
@@ -767,5 +785,6 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
    profile programming.
 6. `!Q000O`, `!QD01S`, `!J01`, `!M01…`, `!D` + `?EM` round trip, full `?EM`/`?EI` paging.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
-   selector, and how does a `?Zi` walk terminate (page cut, fill length).
+   selector, and how does a `?Zi` walk terminate (page cut, fill length); the keypad-bus device
+   count bounding `?ZL`/`?Zl` slots; the text of `?ZF`'s short reply past the dense devices.
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

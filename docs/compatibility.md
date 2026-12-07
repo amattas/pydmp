@@ -124,7 +124,8 @@ Users are numbered 0001–9999 and profiles 000–100 on every model.
 Row layouts of the user-code and profile pages depend on the panel's firmware level, so older firmware
 returns narrower rows. pydmp selects the layout from the level the panel reports at connect; a panel older
 than every layout pydmp knows raises `DMPUnsupportedFirmwareError`, and a panel newer than v213 (the newest
-the evidence covers) is read with the newest layouts and logs one warning per connection.
+the evidence covers) is read with the newest layouts and logs one warning per connection; the programming
+pages have no newest-layout fallback and refuse levels 600 and up (the 6xx line) before sending.
 
 ## Network Topologies
 

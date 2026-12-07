@@ -67,7 +67,7 @@ print(identity.mac, identity.serial, identity.model, identity.firmware_level, id
 `mac` is 12 lowercase hex digits (as SDDP discovery reports it), `serial` 8 uppercase hex digits, and `model` the
 version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`. A panel newer than
 firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
-newest row layouts.
+newest row layouts, except the programming pages, which refuse levels 600 and up.
 
 `refresh()` also reads the system status (`?WS`) into `snapshot.system`; `get_system_status()` reads it alone:
 
@@ -138,11 +138,11 @@ The programming pages are the only source of a zone's **type** (night, exit, fir
 ```python
 from pydmp import ZoneType
 
-scan = await panel.get_zone_programming()  # ?Zl001, ?Zl003, …: every programmed zone
+scan = await panel.get_zone_programming()  # ?Zl001, ?Zl003, … (numbers with a zone slot): every programmed zone
 for zone in scan.records:
     print(zone.number, zone.name, zone.zone_type.name, zone.area)
 print(panel.zone(1).zone_type)  # the read also sets each zone handle's type
-one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone
+one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone (no row for a number with no zone slot)
 unused = one.skipped == 0 and [zone.zone_type for zone in one.records] == [ZoneType.UNUSED]
 ```
 

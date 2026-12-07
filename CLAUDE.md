@@ -103,10 +103,10 @@ that tag here, with its open-item number.
 | `?EM…` / `?EI<NNNNN>` | `+EM…` / `+EI…`; full paging and row-split arithmetic **[bench]** (open item 6) | Get time / event history `?EM` `?EI` |
 | `?P=<NNNN>` | `*P=` + 0..2 rows + `----`; LFSR obfuscation seeded by the user **number** (seed with short, lowercase or non-hex keys **[bench]**, open item 5) | `?P=<NNNN>` user codes |
 | `?U<NNN>` (000–100 only) | `*U` + 0..2 rows + `----` | `?U<NNN>` profiles |
-| `?ZL<NNN>` / `?Zl<NNN>` (zones 001–999) | `*ZL` one zone (unprogrammed reads type `UN`) / `*Zl` + 0..2 rows + `---`; loop `?Zl<last+1>`; fixed width by firmware level (98 on v213); field meanings **[bench]** (open item 7) | Programming pages `?ZL<NNN>` |
+| `?ZL<NNN>` / `?Zl<NNN>` (zones 001–999) | `*ZL` one zone (unprogrammed reads type `UN`) / `*Zl` + 0..2 rows + `---`; loop from the next number with a zone slot (`011` after `010`, `(k+1)1` after `k4`, `500` after an empty page below 500), a number with no slot returns no row; fixed width by firmware level (98 on v213); field meanings **[bench]** (open item 7) | Programming pages `?ZL<NNN>` |
 | `?Za<NN>` (areas 01–32) | `*Za` + 0..6 rows + `--`; loop `?Za<last+1>`; no layout below level 100; field meanings **[bench]** (open item 7) | Programming pages `?Za<NN>` |
 | `?Zi<NNN>` (3-digit output only) | `*Zi` rows cut at a 150-byte budget + `-` fill; re-send `?Zi<last>` and drop the repeat, inferred (medium); walk termination and `Dnn`/`Fnn` selector **[bench]** (open item 7) | Programming pages `?Zi<NNN>` |
-| `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>`; field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
+| `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>` over the dense devices 1..device count, then from `?ZF17` for 17-96 (the short reply past the dense range: `*ZF--` or `--` **[bench]**, open item 7); field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
 
 **Three tiers** (maintainer decisions D3, D3a):
 1. Normal API: everything in the table above except `!D`.

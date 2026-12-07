@@ -244,9 +244,11 @@ owner and mode, so give each to the one container user that reads it (`10001`, t
 `Dockerfile`; `1883`, Mosquitto's) and make it readable by that user only. Mosquitto checks the ACL file the
 same way as its password file: Mosquitto 2.0.23 warns at every start when either is readable by others or not
 owned by user and group `mosquitto` (`1883`), and the warning says future versions will refuse to load it.
-After the `chown`, editing `mosquitto/acl` needs `sudo`. `mosquitto/acl` is a tracked file: a `git checkout` or
-`git pull` that changes it rewrites it with your owner and mode `0644`, so repeat its `chown 1883:1883` and
-`chmod 400` after every such update.
+After the `chown`, editing `mosquitto/acl` needs `sudo`. `mosquitto/acl` is a tracked file that git can then no
+longer read, so `git status` shows it as modified and a `git checkout` or `git pull` that changes it stops with
+"local changes would be overwritten". To take such an update, give the file back to your user first
+(`sudo chown "$USER" mosquitto/acl; chmod 644 mosquitto/acl`), run the git command, then reapply its
+`chown 1883:1883` and `chmod 400`.
 
 ```bash
 cd examples/mqtt

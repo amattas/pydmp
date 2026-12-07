@@ -105,6 +105,17 @@ _AREA_WIDTHS = [
             {213: {"number": (0, 3), "out_num1": (3, 3), "out_num2": (6, 3), "out_num8": (24, 3)}},
             id="ZG [Programming pages ?ZG]",
         ),
+        pytest.param(
+            "KEY_FOB_LAYOUTS",
+            [(1, 600, 78)],
+            {
+                213: {"number": (0, 3), "user_num": (3, 5), "kf_serial": (8, 8), "sup_time": (16, 1)}
+                | {"buttons": (17, 1), "action_b1": (18, 2), "areas_b1": (20, 8), "press_tm1": (28, 1)}
+                | {"output_b1": (29, 3), "out_act_b1": (32, 1), "action_b4": (33, 2), "action_b2": (48, 2)}
+                | {"action_b3": (63, 2), "out_act_b3": (77, 1)},
+            },
+            id="ZK [Programming pages ?ZK]",
+        ),
     ],
 )
 def test_layout_widths_match_reference(
@@ -118,7 +129,7 @@ def test_layout_widths_match_reference(
         names = [spec.name for spec in layout.fields]
         assert len(names) == len(set(names))
         assert "name" not in names
-        assert layout.named
+        assert layout.named is (table not in _UNNAMED)
         spans = sorted((spec.start, spec.start + spec.width) for spec in layout.fields)
         assert all(end <= start for (_, end), (start, _) in pairwise(spans))
         assert spans[-1][1] <= layout.length
@@ -132,6 +143,7 @@ def test_layout_widths_match_reference(
 type Pairs = tuple[tuple[str, str], ...]
 
 _RS = "\x1e"
+_UNNAMED = frozenset({"KEY_FOB_LAYOUTS", "HOLIDAY_LAYOUTS", "OUTPUT_OPTIONS_LAYOUTS"})
 
 
 def _row(pairs: Pairs, name: str) -> str:
@@ -291,6 +303,37 @@ def _group_pairs(number: str, *outputs: str) -> Pairs:
 _GROUP_001 = _group_pairs("001", "001", "D01", *("000",) * 6)
 _GROUP_003 = _group_pairs("003", "G02", "F01", "450", "000", "005", "000", "000", "000")
 
+# ?ZK: 78-character records, no name: number, user (32000 none), serial (00000000 none), supervision, button
+# count, then 15-character buttons top, bottom, left, right: action, areas (?U mask), press time, output, output
+# action.
+_FOB_401 = "".join(
+    (
+        "401" + "00012" + "05012345" + "1" + "4",
+        "01" + "80000000" + "0" + "001" + "S",  # top: arming, area 1, short, output 001, steady
+        "02" + "C0000000" + "1" + "000" + "O",  # bottom: disarming, areas 1 and 2, long, no output
+        "05" + "00000001" + "0" + "D01" + "P",  # left: panic, area 32, door 1, pulse
+        "00" + "00000000" + "0" + "G02" + "T",  # right: unused, group 2, toggle
+    )
+)
+_FOB_402 = "402" + "32000" + "00000000" + "0" + "1" + ("00" + "00000000" + "0" + "000" + "O") * 4
+
+
+def _key_fob_401() -> object:
+    button = model.KeyFobButton
+    return model.KeyFob(
+        number=401,
+        user_number=12,
+        serial="05012345",
+        supervision="1",
+        button_count=4,
+        buttons=(
+            button(position="top", action="01", areas=(1,), press_time="0", output="001", output_action="S"),
+            button(position="bottom", action="02", areas=(1, 2), press_time="1", output=None, output_action="O"),
+            button(position="left", action="05", areas=(32,), press_time="0", output="D01", output_action="P"),
+            button(position="right", action="00", areas=(), press_time="0", output="G02", output_action="T"),
+        ),
+    )
+
 
 @pytest.mark.parametrize(
     ("decoder", "reply", "level", "expected"),
@@ -433,6 +476,43 @@ _GROUP_003 = _group_pairs("003", "G02", "F01", "450", "000", "005", "000", "000"
                 last_number=3,
             ),
             id="ZG-v213 [Programming pages ?ZG]",
+        ),
+        pytest.param(
+            "decode_key_fob_page",
+            Data("ZK", _FOB_401 + "---"),
+            213,
+            lambda: NumberedPage(records=(_key_fob_401(),), last_number=401),
+            id="ZK-v213 [Programming pages ?ZK]",
+        ),
+        pytest.param(
+            "decode_key_fob_page",
+            Data("ZK", _FOB_402 + "403" + _FOB_401[3:46] + "---"),
+            213,
+            lambda: NumberedPage(
+                records=(
+                    model.KeyFob(
+                        number=402,
+                        user_number=None,
+                        serial=None,
+                        supervision="0",
+                        button_count=1,
+                        buttons=tuple(
+                            model.KeyFobButton(
+                                position=position,
+                                action="00",
+                                areas=(),
+                                press_time="0",
+                                output=None,
+                                output_action="O",
+                            )
+                            for position in ("top", "bottom", "left", "right")
+                        ),
+                    ),
+                ),
+                last_number=403,
+                skipped=1,
+            ),
+            id="zk-truncated-skipped (user 32000 and serial 00000000 read as none)",
         ),
     ],
 )

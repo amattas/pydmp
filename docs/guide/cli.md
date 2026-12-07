@@ -174,7 +174,9 @@ Starts the S3 listener and prints parsed events. Use `Ctrl+C` to stop or `--dura
 ```bash
 pydmp mqtt
 ```
-Runs the MQTT bridge (`pip install pydmp[mqtt]`; also `pydmp-mqtt --config FILE`) from the config file's `mqtt:` section until `Ctrl+C` or SIGTERM: retained panel state under `pydmp/<account>/…`, with an `availability` topic. See `config.yaml.example` for the section. A config error exits 1; a refused remote key exits 4 without retrying.
+Runs the MQTT bridge (`pip install pydmp[mqtt]`; also `pydmp-mqtt --config FILE`) from the config file's `mqtt:` section until `Ctrl+C` or SIGTERM: retained panel state under `pydmp/<account>/…`, with an `availability` topic. See `config.yaml.example` for the section. A config error exits 1; a refused remote key exits 4 without retrying. With `ha_discovery.enabled` it also
+publishes Home Assistant MQTT discovery; `pydmp-mqtt --config FILE --purge-ha-discovery` deletes that HA device
+(run it with the bridge stopped) and exits. See the [MQTT bridge](mqtt.md) guide for topics and configuration.
 
 ## Examples
 ```bash

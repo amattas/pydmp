@@ -79,6 +79,11 @@ panel.refresh()
 state = panel.get_area(1).state
 ```
 
+## New in 2.4
+
+MQTT bridge: `pip install pydmp[mqtt]`, run `pydmp-mqtt`; optional Home Assistant MQTT discovery
+(`mqtt.ha_discovery`). See the [MQTT bridge](mqtt.md) guide. Nothing changes for existing code.
+
 ## Breaking changes
 
 ### 1. Authentication and sessions

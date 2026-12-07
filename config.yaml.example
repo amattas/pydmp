@@ -50,3 +50,10 @@ panel:
 #     enabled: false
 #     hazardous: []                       # hazardous commands to allow, by name, e.g. [set_clock]
 #     queue_size: 16                      # commands waiting while one runs; more are answered "busy"
+#   # Home Assistant MQTT discovery (docs/guide/mqtt.md), off by default. Controls appear only with commands.
+#   ha_discovery:
+#     enabled: false
+#     prefix: homeassistant               # HA's discovery prefix
+#     jitter: 5                           # most seconds of random delay before a republish on HA's birth
+#     zone_device_classes: {1: door}      # optional HA device class per zone number
+#     alarm_panels: []                    # only for area sets you configure; needs commands.enabled

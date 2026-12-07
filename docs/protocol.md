@@ -486,7 +486,10 @@ Common rules:
   **[F]**
 - Areas 1–32, zones 1–999, outputs 001–999, devices 01–96. **[F]**
 - Ranges of firmware levels below are Remote Link's; L also lists 6xx/7xx tables, a separate
-  firmware line not covered here. The firmware proves only v213: one field per page is gated
+  firmware line not covered here. On that line the session level is not the version: the login
+  finalizer subtracts 500 from a version of 600 or more **[F]**, and L's 6xx layouts are their
+  own (the `?Zl` one is not this table's row at version − 500), so pydmp's newest-layout
+  fallback (with its connect-time WARNING) does not cover a 6xx panel. The firmware proves only v213: one field per page is gated
   at level `> 0xca` (203) by the v213 emitter but at 211 by L (`COMPWIRE` on `?ZL`,
   `FREQ1100T` on `?ZF`). L's boundary is used; levels 203–210 cannot be checked on an XR150.
 
@@ -503,7 +506,11 @@ v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0
 `?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10.
 
 Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
-reversed within each nibble (as in `?U<NNN>` profiles). **[F]**
+reversed within each nibble (as in `?U<NNN>` profiles). **[F]** Reading bit `a-1` as area `a`
+is not checked against known programming **[bench]** (open item 5).
+
+Field meanings (the `L id` columns below) are not yet checked against known programming on a
+panel **[bench]** (open item 7); widths and offsets are **[F+L]**.
 
 **`?ZL<NNN>` one zone / `?Zl<NNN>` list.** `?ZL<NNN>` returns zone `NNN`'s row; an
 unprogrammed zone reads type `UN`. `?Zl<NNN>` lists programmed zones from `NNN`: at most 2
@@ -584,7 +591,8 @@ loop `?Za<last+1>` until a page has no row or last ≥ 32. **[F]**
 panel's output order, each keyed by its 3-digit number; there is no fixed row count, the page
 is cut at a 150-byte budget, and a request whose number is not a listed output returns no row.
 Loop: re-send `?Zi<last number>` (that row comes back first; drop it) until a page brings
-nothing new. The walk and its namespace are **inferred, medium confidence** from the v213
+nothing new. The last number is the page's final row's, malformed or not; a final row without
+a 3-digit number cannot be re-sent, so the walk ends there. The walk and its namespace are **inferred, medium confidence** from the v213
 finalizer **[F]**; whether `?Zi` accepts a `Dnn`/`Fnn` selector is open item 7 **[bench]**.
 
 | Off | Len | Field (L id) | Encoding | Levels |

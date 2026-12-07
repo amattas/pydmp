@@ -143,15 +143,18 @@ for zone in scan.records:
     print(zone.number, zone.name, zone.zone_type.name, zone.area)
 print(panel.zone(1).zone_type)  # the read also sets each zone handle's type
 one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone
-unused = one.skipped == 0 and all(zone.zone_type is ZoneType.UNUSED for zone in one.records)
+unused = one.skipped == 0 and [zone.zone_type for zone in one.records] == [ZoneType.UNUSED]
 ```
 
 `get_area_programming()`, `get_output_programming()` and `get_device_programming()` return the same
 `ProgrammingScan`: `records` in panel order and `skipped`, the number of malformed rows that were dropped. A
 zone missing from `records` is not proof that it was removed, because its row may have been skipped: treat a
-zone as stale only when it reads `ZoneType.UNUSED`, and only in a scan with `skipped == 0`. Each record keeps
-every field of its row as sent in `fields`; `to_dict()` leaves the area account number out unless
-`include_secrets=True`. The rows' layout depends on the panel's firmware level; `?Za` needs level 100 or later.
+zone as stale only when it reads `ZoneType.UNUSED`, and only in a scan with `skipped == 0`; a read that returns
+no row at all proves nothing. Each record keeps every field of its row as sent in `fields`; `to_dict()` leaves
+the area account number out unless `include_secrets=True`. The rows' layout depends on the panel's firmware
+level; `?Za` needs level 100 or later. Field meanings are not yet checked against known programming, and the
+area lists (`armed_areas`, `access_areas`, `egress_areas`) read mask bit `a-1` as area `a` (**[bench]**, open
+items 5 and 7).
 
 ## Realtime Status
 

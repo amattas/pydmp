@@ -3,7 +3,13 @@
 Rows are read with the fake's own oracle (:func:`pydmp.testing.obfuscation.read_user_row` and the inverse of the
 ``?U`` renderer), never with :mod:`pydmp.wire`, and change the served scenario. Misuse the panel would choke on is
 recorded as a violation: a row that does not fit the layout, more than 6 rows, a missing tail, a profile above
-100, a forgive of user ``0000`` or without its 4 user digits.
+100 or ``000`` (made on read as all-zero, so where a write lands is not established), a private door above 16 (the
+wireless mapping is not established), a forgive of user ``0000`` or without its 4 user digits; such a profile is not
+stored.
+
+The stored PIN follows the firmware rule with panel feature 6 off **[F]**: the sent PIN is kept only if one of the
+user's profiles has menu byte 4 bit 2 set, otherwise it is cleared. Feature 6 (a PIN derived from the code) is not
+modelled; the read-back on a real panel is open item 9 **[bench]**.
 """
 
 from collections.abc import Callable
@@ -22,6 +28,8 @@ WRITE_ROOTS: Final = ("!P=", "!U", "!E009")
 _RECORD_END: Final = "\x1e"
 _MAX_ROWS: Final = 6
 _LAST_PROFILE: Final = 100
+_BUS_DOORS: Final = 16
+_PIN_ALLOWED: Final = 0x04  # menu byte 4 bit 2
 
 
 def _rows(body: str, root: str, tail: str, violate: Violate) -> list[str]:
@@ -42,10 +50,27 @@ def _write_users(scenario: Scenario, body: str, violate: Violate) -> tuple[list[
         except ValueError:
             violate("!P= row does not fit the ?P= layout")
             continue
-        users[user.number] = user
+        users[user.number] = _stored_pin(scenario.profiles, user)
     return ["+P"], _checked(
         scenario, violate, lambda: replace(scenario, users=tuple(sorted(users.values(), key=_number)))
     )
+
+
+def _stored_pin(profiles: tuple[UserProfile, ...], user: UserCode) -> UserCode:
+    """``user`` with the PIN the panel keeps: the sent one only if a profile of the user allows a PIN."""
+    allowed = any(p.number in user.profiles and p.menu_options[3] & _PIN_ALLOWED for p in profiles)
+    return user if allowed else replace(user, pin="")
+
+
+def _profile_violation(profile: UserProfile) -> str | None:
+    """Why the fake does not store ``profile``, or ``None`` if it does."""
+    if profile.number > _LAST_PROFILE:
+        return "!U profile above 100 (desynchronises the panel)"
+    if profile.number == 0:
+        return "!U profile 000 (the panel serves it as all-zero; a write is not established)"
+    if any(door > _BUS_DOORS for door in profile.private_doors or ()):
+        return "!U private door above 16 (the wireless mapping is not established)"
+    return None
 
 
 def _write_profiles(scenario: Scenario, body: str, violate: Violate) -> tuple[list[str], Scenario]:
@@ -56,8 +81,9 @@ def _write_profiles(scenario: Scenario, body: str, violate: Violate) -> tuple[li
         except ValueError:
             violate("!U row does not fit the ?U layout")
             continue
-        if profile.number > _LAST_PROFILE:
-            violate("!U profile above 100 (desynchronises the panel)")
+        reason = _profile_violation(profile)
+        if reason is not None:
+            violate(reason)
             continue
         # A profile left unpopulated is rewritten with menu byte 3 = 0x40 and no schedules ("Writes").
         menu = profile.menu_options

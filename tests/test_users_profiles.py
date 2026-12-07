@@ -19,7 +19,7 @@ from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
-from pydmp.testing.scenario import TEST_USER, Scenario
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER, Scenario
 from pydmp.wire.encoders.profiles import encode_profile_row
 from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.layouts import NumberedPage
@@ -609,6 +609,31 @@ async def test_delete_user_writes_only_the_users_own_row(
         await panel.disconnect()
     assert [frame[6:] for frame in fake_panel.requests[mark:-1]] == [b"?P=0005\r"]  # then only the !V0 logout
     assert fake_panel.scenario.users == (TEST_USER, _SEVEN)
+
+
+# "Writes" [F], panel feature 6 off (the fake's model): the sent PIN is kept only if one of the user's profiles has
+# menu byte 4 bit 2 set, otherwise it is cleared. The read-back on a real panel is open item 9 [bench].
+_PIN_PROFILE = replace(DEFAULT_PROFILES[0], number=2, menu_options=(0, 0, 0, 0x04), name="PIN")
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("fake_panel", "profile", "pin"),
+    [
+        pytest.param(Scenario(profiles=(*DEFAULT_PROFILES, _PIN_PROFILE)), 2, "7531", id="profile-allows-pin"),
+        pytest.param(Scenario(profiles=(*DEFAULT_PROFILES, _PIN_PROFILE)), 1, "", id="pin-cleared"),
+    ],
+    indirect=["fake_panel"],
+)
+async def test_fake_stores_a_written_pin_by_the_profile_rule(fake_panel: FakePanel, profile: int, pin: str) -> None:
+    user = replace(TEST_USER, number=6, code="482913", pin="7531", profiles=(profile,), name="PIN TEST")
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    try:
+        await panel.write_user(user)
+        assert [u for u in await panel.get_user_codes() if u.number == 6] == [replace(user, pin=pin)]
+    finally:
+        await panel.disconnect()
 
 
 # A write whose ack never arrives may still have landed: the user cache behind check_code() is dropped anyway, so

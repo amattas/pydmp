@@ -371,7 +371,7 @@ _LOG_WRITE: Final = dataclasses.replace(_LOG_USER, number=6, code="482913", pin=
 
 async def _write_user(panel: DMPPanel, fake: FakePanel) -> None:
     await panel.write_user(_LOG_WRITE)
-    assert fake.scenario.users[-1] == _LOG_WRITE
+    assert fake.scenario.users[-1] == dataclasses.replace(_LOG_WRITE, pin="")  # MASTER grants no PIN ("Writes" [F])
 
 
 async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionError:

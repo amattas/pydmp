@@ -25,7 +25,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     Raises:
         SystemExit: On a config error (status 1) or a terminal ``DMPError`` such as a refused remote key (its
-            ``EXIT_CODES`` status), after ``Error: <message>`` on stderr and without a traceback.
+            ``EXIT_CODES`` status), after ``Error: <message>`` on stderr and without a traceback; 130 on a
+            Ctrl-C that reached the loop as ``KeyboardInterrupt`` (no signal handlers on Windows' event loops).
     """
     parser = argparse.ArgumentParser(prog="pydmp-mqtt", description="Publish a DMP panel to an MQTT broker.")
     parser.add_argument("--config", "-c", type=Path, default=Path("config.yaml"), help="configuration file path")
@@ -40,6 +41,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     except (ConfigError, DMPError) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         raise SystemExit(exit_code_for(exc)) from None
+    except KeyboardInterrupt:  # asyncio.run cancelled the bridge first, so it has already stopped cleanly
+        raise SystemExit(130) from None
 
 
 async def _serve(config: MqttConfig) -> None:

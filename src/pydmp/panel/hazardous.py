@@ -92,11 +92,11 @@ class HazardousMixin(UsersMixin):
         """Add or replace one user: ``!P=<row>----`` (docs/protocol.md "Writes (hazardous)").
 
         On a ``!V2`` session the panel skips its own duplicate-code and forbidden-code checks, so the user is
-        checked and encoded first, then every user is read (a full ``?P=`` scan, never the cache) and the code
-        checked against them; a user row that cannot be read stops the write, since its code could be the
-        duplicate. The read, the check and the write run under one lock, so two writes from this panel never both
-        pass the check (writes from other clients cannot be excluded). The user cache behind :meth:`check_code`
-        is dropped afterwards, even if the reply is lost.
+        checked first, then every user is read (a full ``?P=`` scan, never the cache) and the code checked
+        against them; a user row that cannot be read stops the write, since its code could be the duplicate.
+        The read, the check, the encoding and the write run under one lock, on one connection, so two writes
+        from this panel never both pass the check (writes from other clients cannot be excluded). The user
+        cache behind :meth:`check_code` is dropped afterwards, even if the reply is lost.
 
         Args:
             user: The user; it must carry exactly the fields the panel's row layout has (``None`` for the
@@ -116,9 +116,10 @@ class HazardousMixin(UsersMixin):
         """
         self._require_session()
         validate_user_write(user, ())  # every check but the duplicate one, before the scan
-        row = self._user_row(user)
         async with self._write_lock:
             validate_user_write(user, await self._user_codes(refuse_skips="write_user"))
+            # Encoded after the scan with no await before the send: one connection's seed, users and session.
+            row = self._user_row(user)
             _LOGGER.info("Writing user %d", user.number)
             await self._send_user_write(registry.WRITE_USER.build(row=row))
 

@@ -61,7 +61,7 @@ ROWS = {
     "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
     # stop() while the reconnect's resync has a request on the wire: the attempt finishes, then !V0 logs out.
     "stop-in-resync": Row("stop-in-resync", (A, U, S), (10.0,), resyncs=1, logins=2, fault="slow-in-resync"),
-    # stop() while the reconnect's resync never returns: stop() waits ATTEMPT_WAIT_SECONDS, then cancels it.
+    # stop() while the reconnect's resync never returns: stop() waits ATTEMPT_WAIT_SECONDS, cancels it, then !V0.
     "stop-in-hung-resync": Row("stop-in-hung-resync", (A, U, S), (10.0,), 1, 2, fault="hang-in-resync"),
 }
 
@@ -86,6 +86,7 @@ class _Observer:
     supervisor: PanelSupervisor | None = None
     states: list[Availability] = field(default_factory=list)
     resyncs: int = 0
+    resync_cancelled: bool = False
 
     async def resync(self) -> None:
         self.resyncs += 1
@@ -102,7 +103,11 @@ class _Observer:
             await _until(lambda: self.fake.requests[-1] == b"@    1!H\r")
             await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
         if self.resyncs == 1 and self.row.fault == "hang-in-resync":
-            await asyncio.Event().wait()  # never returns
+            try:
+                await asyncio.Event().wait()  # never returns
+            except asyncio.CancelledError:
+                self.resync_cancelled = True
+                raise
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
         self.states.append(state)
@@ -150,6 +155,8 @@ async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: Manu
         await _until(lambda: observer.resyncs == 1)
         async with asyncio.timeout(2):  # bounded by ATTEMPT_WAIT_SECONDS (0.2 s here)
             await supervisor.stop()
+        # The hung attempt was cancelled; the session it left open is still logged out.
+        assert (observer.resync_cancelled, fake.requests[-1]) == (True, b"@    1!V0\r")
     if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
         await _until(lambda: observer.states.count(A) == 2)
         fake.drop()

@@ -564,6 +564,10 @@ _TEST_USER_ROW = render_user_row(TEST_USER, level=213, account=1, key="ABCD1234"
 _UNREADABLE_PAGE = "*P=" + _TEST_USER_ROW[:4] + "G" + _TEST_USER_ROW[5:] + "\x1e----"  # a non-hex code digit
 # "Writes": the panel compares codes as BCD with F digits skipped, so a stored 12F34 is 1234.
 _INTERIOR_F_PAGE = "*P=" + render_user_row(replace(TEST_USER, code="12F34"), level=213, account=1, key="ABCD1234")
+# A row seed mismatch (a row coded with another key term) never makes a row unreadable: XOR output is always hex. It
+# decodes to a code with A-E digits, which the panel never stores, so the row's true code is unknown.
+_OTHER_KEY = "WXYZ9876"
+_MISDECODED_PAGE = "*P=" + render_user_row(TEST_USER, level=213, account=1, key=_OTHER_KEY) + "\x1e----"
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -588,6 +592,12 @@ _INTERIOR_F_PAGE = "*P=" + render_user_row(replace(TEST_USER, code="12F34"), lev
             _UNREADABLE_PAGE,
             (DMPInvalidResponseError, r"^write_user: 1 row\(s\) could not be read"),
             id="unreadable-user-row",
+        ),
+        pytest.param(
+            replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
+            _MISDECODED_PAGE,
+            (DMPInvalidResponseError, r"^write_user: a user row did not decode"),
+            id="misdecoded-user-row",
         ),
     ],
 )
@@ -615,16 +625,21 @@ async def test_write_user_rejects_conflicting_codes(
     assert roots[0] == b"?P="  # a fresh scan after the cache was loaded
 
 
-async def _write_queued_across_a_reconnect(panel: DMPPanel, other: FakePanel) -> None:
+async def _write_queued_across_a_reconnect(panel: DMPPanel, other: FakePanel, queued_call: str) -> None:
     written = replace(TEST_USER, number=3, code="246810", pin="", name="QUEUED")
-    async with panel._write_lock:  # stands in for another write_user still running
-        queued = asyncio.create_task(panel.write_user(written))
+    calls = {"write": lambda: panel.write_user(written), "delete": lambda: panel.delete_user(TEST_USER.number)}
+    async with panel._write_lock:  # stands in for another write still running
+        queued = asyncio.create_task(calls[queued_call]())
         await asyncio.sleep(0)  # the write now waits on the lock
         await panel.disconnect()
         panel.port = other.port
         await panel.connect(other.host, other.scenario.account, other.scenario.key)
     await queued
-    (read,) = [user for user in await panel.get_user_codes() if user.number == written.number]
+    users = {user.number: user for user in await panel.get_user_codes()}
+    if queued_call == "delete":
+        assert TEST_USER.number not in users or _deleted(users[TEST_USER.number])
+        return
+    read = users[written.number]
     assert hmac.compare_digest(read.code, written.code), "the queued write stored another code (value withheld)"
 
 
@@ -633,16 +648,22 @@ async def _write_queued_across_a_reconnect(panel: DMPPanel, other: FakePanel) ->
 # reconnects (another remote key, so another row seed) encodes its row on the connection it scanned.
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    "other_key", [pytest.param(None, id="same-session"), pytest.param("WXYZ9876", id="reconnect-while-queued")]
+    "queued_call",
+    [
+        pytest.param(None, id="same-session"),
+        pytest.param("write", id="reconnect-while-queued"),
+        pytest.param("delete", id="delete-reconnect-while-queued"),
+    ],
 )
 async def test_concurrent_writes_never_both_pass_the_duplicate_check(
-    fake_panel: FakePanel, make_fake_panel: Callable[..., FakePanel], other_key: str | None
+    fake_panel: FakePanel, make_fake_panel: Callable[..., FakePanel], queued_call: str | None
 ) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
     try:
-        if other_key is not None:
-            await _write_queued_across_a_reconnect(panel, make_fake_panel(Scenario(key=other_key)))
+        if queued_call is not None:
+            other = make_fake_panel(Scenario(key=_OTHER_KEY))
+            await _write_queued_across_a_reconnect(panel, other, queued_call)
             return
         results = await asyncio.gather(
             *(panel.write_user(replace(TEST_USER, number=n, code="777123", pin="")) for n in (2, 3)),
@@ -665,6 +686,10 @@ _FIVE_ROW = render_user_row(replace(TEST_USER, number=5), level=213, account=1, 
 _SEVEN_ROW = render_user_row(_SEVEN, level=213, account=1, key="ABCD1234")
 
 
+def _five_page(key: str = "ABCD1234", **changes: Any) -> str:
+    return "*P=" + render_user_row(replace(TEST_USER, number=5, **changes), level=213, account=1, key=key) + "\x1e----"
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     ("fake_panel", "page", "error"),
@@ -677,6 +702,20 @@ _SEVEN_ROW = render_user_row(_SEVEN, level=213, account=1, key="ABCD1234")
             "*P=" + _FIVE_ROW[:4] + "G" + _FIVE_ROW[5:] + "\x1e" + _SEVEN_ROW + "\x1e----",
             (DMPInvalidResponseError, r"^delete_user: the user's row could not be read"),
             id="unreadable-row",
+        ),
+        # A row that cannot be a stored record (A-E code or PIN digit, profile 101-254) did not decode.
+        *(
+            pytest.param(
+                _TWO_USERS,
+                page,
+                (DMPInvalidResponseError, r"^delete_user: a user row did not decode"),
+                id=f"misdecoded-row-{name}",
+            )
+            for name, page in (
+                ("other-key", _five_page(_OTHER_KEY)),
+                ("pin-not-bcd", _five_page(pin="5B")),
+                ("profile-150", _five_page(profiles=(150,))),
+            )
         ),
     ],
     indirect=["fake_panel"],

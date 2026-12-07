@@ -69,33 +69,24 @@ def _approved(spec: CommandSpec) -> bool:
 def _gated_offenders(specs: tuple[CommandSpec, ...]) -> dict[str, list[str]]:
     return {
         "gated prefix outside APPROVED_GATED_SPECS": [
-            s.name
-            for s in specs
-            if s.template.startswith(_GATED_PREFIXES) and not _approved(s)
+            s.name for s in specs if s.template.startswith(_GATED_PREFIXES) and not _approved(s)
         ],
         "APPROVED_GATED_SPECS entry not in ALL_SPECS as listed": [
             name
             for name, entry in APPROVED_GATED_SPECS.items()
-            if not any(
-                getattr(registry, name, None) is s and (s.template, s.tier) == entry
-                for s in specs
-            )
+            if not any(getattr(registry, name, None) is s and (s.template, s.tier) == entry for s in specs)
         ],
     }
 
 
 def _registry_offenders() -> dict[str, list[str]]:
     specs = registry.ALL_SPECS
-    module_specs = [
-        value for value in vars(registry).values() if isinstance(value, CommandSpec)
-    ]
+    module_specs = [value for value in vars(registry).values() if isinstance(value, CommandSpec)]
     names = [spec.name for spec in specs]
     sensor_reset_fields = (Choice("selector", frozenset({"001"})),)
     report = {
         **_gated_offenders(specs),
-        "never-send prefix": [
-            s.name for s in specs if s.template.startswith(_NEVER_SEND)
-        ],
+        "never-send prefix": [s.name for s in specs if s.template.startswith(_NEVER_SEND)],
         # "Do not send": an !E selector is truncated to 8 bits, so no spec may take a free one.
         "free !E selector": [
             s.name
@@ -105,33 +96,18 @@ def _registry_offenders() -> dict[str, list[str]]:
             and not (s.tier is Tier.HAZARDOUS and s.template[2:5].isdigit())
         ],
         "!E template off the allow-list": [
-            s.name
-            for s in specs
-            if s.template.startswith("!E") and s.template not in _E_TEMPLATES
+            s.name for s in specs if s.template.startswith("!E") and s.template not in _E_TEMPLATES
         ],
-        "placeholders != fields": [
-            s.name
-            for s in specs
-            if _placeholders(s.template) != [f.name for f in s.fields]
-        ],
+        "placeholders != fields": [s.name for s in specs if _placeholders(s.template) != [f.name for f in s.fields]],
         "duplicate names": sorted({name for name in names if names.count(name) > 1}),
-        "module spec missing from ALL_SPECS": [
-            s.name for s in module_specs if not any(s is a for a in specs)
-        ],
+        "module spec missing from ALL_SPECS": [s.name for s in module_specs if not any(s is a for a in specs)],
         "ALL_SPECS entry repeated or not module-level": [
-            s.name
-            for s in specs
-            if sum(s is m for m in module_specs) != 1 or sum(s is a for a in specs) != 1
+            s.name for s in specs if sum(s is m for m in module_specs) != 1 or sum(s is a for a in specs) != 1
         ],
         "Tier.HAZARDOUS iff a HAZARDOUS_ONLY_PREFIXES prefix": [
-            s.name
-            for s in specs
-            if (s.tier is Tier.HAZARDOUS)
-            != s.template.startswith(tuple(HAZARDOUS_ONLY_PREFIXES))
+            s.name for s in specs if (s.tier is Tier.HAZARDOUS) != s.template.startswith(tuple(HAZARDOUS_ONLY_PREFIXES))
         ],
-        "frame control byte": [
-            s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")
-        ],
+        "frame control byte": [s.name for s in specs if any(char in s.template for char in "\r\n\x02\x00")],
     }
     return {key: offenders for key, offenders in report.items() if offenders}
 
@@ -144,9 +120,7 @@ def _build(spec_name: str, **values: object) -> Callable[[], object]:
     return lambda: getattr(registry, spec_name).build(**values)
 
 
-async def _connected(
-    fake: FakePanel, call: Callable[[DMPPanel], Awaitable[object]]
-) -> object:
+async def _connected(fake: FakePanel, call: Callable[[DMPPanel], Awaitable[object]]) -> object:
     panel = DMPPanel(port=fake.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
     try:
@@ -201,9 +175,7 @@ def _encode_user(**changes: Any) -> Callable[[], object]:
 
 
 def _encode_profile(**changes: Any) -> Callable[[], object]:
-    return lambda: encode_profile_row(
-        dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213
-    )
+    return lambda: encode_profile_row(dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213)
 
 
 @pytest.mark.parametrize(
@@ -262,9 +234,7 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
             "10000",
             id="write-user-10000",
         ),
-        pytest.param(
-            _encode_user(number=0), DMPInvalidParameterError, None, id="write-user-0"
-        ),
+        pytest.param(_encode_user(number=0), DMPInvalidParameterError, None, id="write-user-0"),
         pytest.param(
             _encode_profile(number=101),
             DMPInvalidParameterError,
@@ -292,17 +262,13 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         # "Writes": a decoded code of AA... keeps the old code and all F deletes it, so a written code is 4-6 digits
         # (project rule); the panel's forbidden values (0, 984, 6653, 2313, 8144) are refused by the client.
         pytest.param(
-            lambda: validate_user_write(
-                dataclasses.replace(_WRITE_USER, code="AAAAAA"), ()
-            ),
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="AAAAAA"), ()),
             DMPInvalidParameterError,
             "AAAAAA",
             id="code-non-digit",
         ),
         pytest.param(
-            lambda: validate_user_write(
-                dataclasses.replace(_WRITE_USER, code="0984"), ()
-            ),
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="0984"), ()),
             DMPInvalidParameterError,
             "0984",
             id="code-forbidden",
@@ -340,9 +306,7 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
             "33",
             id="area-33",
         ),
-        pytest.param(
-            _build("DISARM", areas=[]), DMPInvalidParameterError, None, id="area-empty"
-        ),
+        pytest.param(_build("DISARM", areas=[]), DMPInvalidParameterError, None, id="area-empty"),
         pytest.param(
             _build("DISARM", areas=[2, 2]),
             DMPInvalidParameterError,
@@ -425,9 +389,7 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         ),
         # ... nor around the encoders: a copy of an encoded row cannot swap its text (user 10000 hangs "Writes").
         pytest.param(
-            lambda: dataclasses.replace(
-                _encode_user()(), text="10000" + "Z" * 40 + "\x1e"
-            ),
+            lambda: dataclasses.replace(_encode_user()(), text="10000" + "Z" * 40 + "\x1e"),
             ValueError,
             None,
             id="row-replace-text",
@@ -452,12 +414,8 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
             id="event-rows-100000",
         ),
         # "Door access !J<NN>": never !J00 (out-of-bounds write); 2-digit doors up to 96.
-        pytest.param(
-            _build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"
-        ),
-        pytest.param(
-            _build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"
-        ),
+        pytest.param(_build("DOOR_ACCESS", door=0), DMPInvalidParameterError, None, id="door-00"),
+        pytest.param(_build("DOOR_ACCESS", door=97), DMPInvalidParameterError, "97", id="door-97"),
         # "Panel prerequisites and limits" / "Programming pages": areas 1-32, devices 01-96.
         pytest.param(
             _build("AREA_PROGRAMMING", start=33),
@@ -507,21 +465,13 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(
-            _on_panel(
-                lambda panel: panel.set_clock(
-                    datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC)
-                )
-            ),
+            _on_panel(lambda panel: panel.set_clock(datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC))),
             DMPInvalidParameterError,
             None,
             id="set-time-aware (Set time !D: panel-local wall time)",
         ),
         pytest.param(
-            _on_panel(
-                lambda panel: panel.set_clock(
-                    datetime.fromisoformat("2100-01-01T00:00:00")
-                )
-            ),
+            _on_panel(lambda panel: panel.set_clock(datetime.fromisoformat("2100-01-01T00:00:00"))),
             DMPInvalidParameterError,
             "2100",
             id="set-time-year-2100 (Set time !D: YY)",
@@ -529,9 +479,7 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
     ],
 )
 @pytest.mark.usefixtures("rate_limit_off")
-def test_allowlist_rejects(
-    attempt: Callable[[], object], raises: type[Exception], probe: str | None
-) -> None:
+def test_allowlist_rejects(attempt: Callable[[], object], raises: type[Exception], probe: str | None) -> None:
     with pytest.raises(raises) as exc_info:
         attempt()
     if raises is TypeError:
@@ -553,14 +501,8 @@ def _digits_property(data: st.DataObject) -> None:
     # Framing/Request: panel parsers read a space as 0 and do not reject non-digits, so only an exact
     # run of ASCII digits for an in-range int may ever be rendered.
     field = data.draw(_digits_fields())
-    value = data.draw(
-        st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6))
-    )
-    valid = (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and field.lo <= value <= field.hi
-    )
+    value = data.draw(st.one_of(st.integers(-(10**6), 10**6), st.booleans(), st.text(max_size=6)))
+    valid = isinstance(value, int) and not isinstance(value, bool) and field.lo <= value <= field.hi
     if valid:
         rendered = field.render(value)
         assert len(rendered) == field.width

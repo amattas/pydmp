@@ -63,7 +63,8 @@ class MqttBridge:
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
         panel, commands = config.panel, config.commands
         # Defence in depth: with no hazardous command named, the panel's own @hazardous gate refuses too.
-        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout, allow_hazardous=bool(commands.hazardous))
+        allow_hazardous = commands.enabled and bool(commands.hazardous)
+        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout, allow_hazardous=allow_hazardous)
         credentials = PanelCredentials(host=panel.host, account=panel.account, remote_key=panel.remote_key)
         self._supervisor = PanelSupervisor(self._panel, credentials, resync=self._resync, clock=self._clock)
         self._dispatcher: CommandDispatcher | None = None

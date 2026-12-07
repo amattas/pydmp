@@ -64,13 +64,9 @@ class FakeBroker:
 
     def inject(self, topic: str, payload: bytes, *, retain: bool = False) -> bool:
         """Deliver a message another client published; ``False`` when no subscription of this connection matches."""
-        if not self._connected or not any(
-            _matches(pattern, topic) for pattern in self._filters
-        ):
+        if not self._connected or not any(_matches(pattern, topic) for pattern in self._filters):
             return False
-        self._inbox.put_nowait(
-            InboundMessage(topic=topic, payload=payload, retain=retain)
-        )
+        self._inbox.put_nowait(InboundMessage(topic=topic, payload=payload, retain=retain))
         return True
 
     async def __aenter__(self) -> Self:
@@ -100,9 +96,7 @@ class FakeBroker:
         while (message := await inbox.get()) is not None:
             yield message
 
-    async def publish(
-        self, topic: str, payload: bytes, *, qos: int, retain: bool
-    ) -> None:
+    async def publish(self, topic: str, payload: bytes, *, qos: int, retain: bool) -> None:
         await asyncio.sleep(0)
         if not self._connected:
             raise BrokerConnectionError("not connected")
@@ -140,6 +134,4 @@ class FakeBroker:
 def _matches(pattern: str, topic: str) -> bool:
     """MQTT filter match for the bridge's filters: ``+`` stands for exactly one level (``#`` is not used)."""
     levels, wanted = topic.split("/"), pattern.split("/")
-    return len(levels) == len(wanted) and all(
-        want in ("+", level) for want, level in zip(wanted, levels, strict=True)
-    )
+    return len(levels) == len(wanted) and all(want in ("+", level) for want, level in zip(wanted, levels, strict=True))

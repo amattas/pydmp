@@ -180,9 +180,7 @@ def encode_identity(identity: PanelIdentity) -> bytes:
 
 def encode_system(status: SystemStatus) -> bytes:
     """``<base>/system`` payload: each item ``normal``, ``trouble`` or ``null`` (not used)."""
-    return _json(
-        {item.name: _name(getattr(status, item.name)) for item in fields(status)}
-    )
+    return _json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
 
 
 def encode_area(area: AreaView) -> bytes:
@@ -213,14 +211,10 @@ def encode_zone(zone: ZoneView) -> bytes:
 
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
-    return _json(
-        {"selector": output.selector, "name": output.name, "state": _name(output.state)}
-    )
+    return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
 
 
-def snapshot_payloads(
-    topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot
-) -> Iterator[tuple[str, bytes]]:
+def snapshot_payloads(topics: Topics, identity: PanelIdentity, snapshot: PanelSnapshot) -> Iterator[tuple[str, bytes]]:
     """Every retained state topic of one refresh with its payload: identity, system, areas, zones, outputs.
 
     Args:
@@ -242,9 +236,7 @@ def snapshot_payloads(
         yield topics.output(output.selector), encode_output(output)
 
 
-def encode_result(
-    command: str, request_id: str | None, outcome: Mapping[str, object]
-) -> bytes:
+def encode_result(command: str, request_id: str | None, outcome: Mapping[str, object]) -> bytes:
     """``<base>/command/<name>/result`` payload: ``command`` and ``id`` (``null`` when none) plus ``outcome``.
 
     Args:

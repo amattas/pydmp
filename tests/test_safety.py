@@ -82,9 +82,7 @@ def probe(monkeypatch: pytest.MonkeyPatch) -> None:
     """Register ``SPEC`` and attach ``probe`` to ``DMPPanel`` and ``DMPPanelSync`` for one test."""
     # Always registered, so the "off" rows prove the tier gate refuses, not the registry-membership check.
     monkeypatch.setattr(registry, "ALL_SPECS", (*registry.ALL_SPECS, SPEC))
-    monkeypatch.setattr(
-        registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(SPEC)}
-    )
+    monkeypatch.setattr(registry, "REGISTERED_SPEC_IDS", registry.REGISTERED_SPEC_IDS | {id(SPEC)})
     member = hazardous(SPEC)(_probe)
     monkeypatch.setattr(DMPPanel, "probe", member, raising=False)
     monkeypatch.setattr(DMPPanelSync, "probe", _sync(member), raising=False)
@@ -100,9 +98,7 @@ class _Sample:
     cli_argv: tuple[str, ...]
     spec_values: dict[str, object]
     wire: bytes
-    root: str | None = (
-        None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
-    )
+    root: str | None = None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
 
 
 HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
@@ -125,9 +121,7 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
     ),
 }
 """Every ``@hazardous`` member of ``DMPPanel`` (check ``hazardous-samples-complete``) -> its sample call."""
-_PROBE_SAMPLE: Final = _Sample(
-    args=(), kwargs={}, cli_argv=("probe",), spec_values={}, wire=b"?WS\r", root="WS"
-)
+_PROBE_SAMPLE: Final = _Sample(args=(), kwargs={}, cli_argv=("probe",), spec_values={}, wire=b"?WS\r", root="WS")
 
 
 def _sample(member: str) -> _Sample:
@@ -167,15 +161,11 @@ def _via_sync(fake: FakePanel, member: str, *, allow: bool) -> str | None:
 
 async def _via_session(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     # A forgotten decorator: the request reaches Session.request with no @hazardous method around it.
-    session = Session(
-        account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow
-    )
+    session = Session(account=fake.scenario.account, pacer=IntervalPacer(0), allow_hazardous=allow)
     await session.open(fake.host, fake.port, timeout=2.0)
     try:
         await session.login(fake.scenario.key)
-        return _root(
-            await session.request(_spec_of(member).build(**_sample(member).spec_values))
-        )
+        return _root(await session.request(_spec_of(member).build(**_sample(member).spec_values)))
     finally:
         await session.close()
 
@@ -189,9 +179,7 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
             f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
         )
         opt_in = ["--allow-hazardous"] if allow else []
-        result = CliRunner().invoke(
-            cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"]
-        )
+        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"])
     payload = json.loads(result.output)
     if result.exit_code == 0:
         root: object = payload.get("root")
@@ -208,9 +196,7 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     raise DMPHazardousDisabledError(name)
 
 
-_SURFACES: Final[
-    dict[str, Callable[..., str | Coroutine[object, object, str | None] | None]]
-] = {
+_SURFACES: Final[dict[str, Callable[..., str | Coroutine[object, object, str | None] | None]]] = {
     "async": _via_async,
     "sync": _via_sync,
     "cli": _via_cli,
@@ -250,9 +236,7 @@ def _run(surface: str, fake: FakePanel, member: str, *, allow: bool) -> str | No
 
 _GATE_ROWS: Final = [
     *(
-        pytest.param(
-            member, surface, allow, id=f"{member}-{surface}-{'on' if allow else 'off'}"
-        )
+        pytest.param(member, surface, allow, id=f"{member}-{surface}-{'on' if allow else 'off'}")
         for member in ("probe", *HAZARDOUS_SAMPLES)
         for surface in _SURFACES
         for allow in (False, True)
@@ -263,9 +247,7 @@ _GATE_ROWS: Final = [
 
 @pytest.mark.usefixtures("probe", "rate_limit_off")
 @pytest.mark.parametrize(("member", "surface", "allow"), _GATE_ROWS)
-def test_hazardous_gate(
-    fake_panel: FakePanel, member: str, surface: str | None, *, allow: bool
-) -> None:
+def test_hazardous_gate(fake_panel: FakePanel, member: str, surface: str | None, *, allow: bool) -> None:
     # D3: a hazardous command needs the explicit opt-in on every surface; refused means nothing was sent.
     if surface is None:
         asyncio.run(_REFUSALS[member](fake_panel))
@@ -276,9 +258,7 @@ def test_hazardous_gate(
         assert _run(surface, fake_panel, member, allow=True) == sample.root
         assert _sent(fake_panel, sample.wire) == 1
     else:
-        with pytest.raises(
-            DMPHazardousDisabledError, match=rf"^{_spec_of(member).name} is hazardous"
-        ):
+        with pytest.raises(DMPHazardousDisabledError, match=rf"^{_spec_of(member).name} is hazardous"):
             _run(surface, fake_panel, member, allow=False)
         assert _sent(fake_panel, sample.wire) == 0
 
@@ -296,19 +276,11 @@ _LOG_USER: Final = UserCode(
     name="LOG USER",
 )
 _USERS: Final = Scenario(users=(_LOG_USER,))
-_USER_ROW: Final = render_user_row(
-    _LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key
-)
-_WIRE_SECRET: Final = _USER_ROW[
-    4:22
-]  # the obfuscated code, PIN and profile bytes as the panel sends them
+_USER_ROW: Final = render_user_row(_LOG_USER, level=_USERS.firmware, account=1, key=_USERS.key)
+_WIRE_SECRET: Final = _USER_ROW[4:22]  # the obfuscated code, PIN and profile bytes as the panel sends them
 # The default scenario's MASTER profile row as the fake sends it, after its 3-digit number.
-_PROFILE_ROWS: Final = (
-    (profile_page(Scenario(), "000") or "").removeprefix("*U").split("\x1e")
-)
-_PROFILE_PAYLOAD: Final = next(
-    row[3:] for row in _PROFILE_ROWS if row.endswith("MASTER")
-)
+_PROFILE_ROWS: Final = (profile_page(Scenario(), "000") or "").removeprefix("*U").split("\x1e")
+_PROFILE_PAYLOAD: Final = next(row[3:] for row in _PROFILE_ROWS if row.endswith("MASTER"))
 
 
 def _sensitive(direction: str, root: str) -> str:
@@ -349,9 +321,7 @@ async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionErro
     del fake
 
     def broken(frame: bytes) -> Data:
-        raise ValueError(
-            f"invalid literal: {frame.decode()}"
-        )  # a decoder bug echoing the frame it choked on
+        raise ValueError(f"invalid literal: {frame.decode()}")  # a decoder bug echoing the frame it choked on
 
     with (
         mock.patch("pydmp.session._pump.decode_reply", broken),
@@ -420,9 +390,7 @@ async def test_wire_logging_redacts_secrets(
     shown = caplog.text + repr(result)
     assert [secret for secret in case.secrets if secret in shown] == []
     assert any(record.getMessage().startswith(">>> ") for record in caplog.records)
-    assert [
-        pattern for pattern in case.required if not re.search(pattern, caplog.text)
-    ] == []
+    assert [pattern for pattern in case.required if not re.search(pattern, caplog.text)] == []
 
 
 class _ProbePanel(DMPPanel):
@@ -441,14 +409,8 @@ class Panel:
 
 
 def _hazardous_specs_match() -> None:
-    specs = sorted(
-        spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS
-    )
-    marked = sorted(
-        m.spec.name
-        for m in iter_tiered(DMPPanel)
-        if m.tier is Tier.HAZARDOUS and m.spec is not None
-    )
+    specs = sorted(spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS)
+    marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
     assert marked == specs
     # Positive control: a hazardous member is enumerated with the very spec it sends.
     assert [m.spec for m in iter_tiered(_ProbePanel) if m.name == "probe"] == [SPEC]
@@ -463,11 +425,7 @@ def _ast_references_decorated() -> None:
     root = Path(pydmp.__file__).parent
     sources = sorted([*root.glob("panel/*.py"), *root.glob("entities/*.py")])
     assert sources
-    assert [
-        f"{path.name}:{hit}"
-        for path in sources
-        for hit in undecorated_references(path.read_text(), names)
-    ] == []
+    assert [f"{path.name}:{hit}" for path in sources for hit in undecorated_references(path.read_text(), names)] == []
 
 
 def _synthetic_undecorated() -> None:
@@ -477,9 +435,7 @@ def _synthetic_undecorated() -> None:
 
 def _hazardous_samples_complete() -> None:
     # A hazardous member without a sample would get no test_hazardous_gate row: fail, never skip.
-    hazardous = sorted(
-        m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS
-    )
+    hazardous = sorted(m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS)
     assert hazardous == sorted(HAZARDOUS_SAMPLES)
 
 
@@ -498,16 +454,9 @@ def _sync_marks_equal() -> None:
 
 def _mqtt_bindings() -> None:
     # Every hazardous member is decided for MQTT: bound (and then gated per command) or listed as not exposed.
-    members = {
-        binding.method: inspect.getattr_static(DMPPanel, binding.method)
-        for binding in BINDINGS.values()
-    }
-    hazardous_members = {
-        m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS
-    }
-    bound = {
-        name for name, member in members.items() if tier_of(member) is Tier.HAZARDOUS
-    }
+    members = {binding.method: inspect.getattr_static(DMPPanel, binding.method) for binding in BINDINGS.values()}
+    hazardous_members = {m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS}
+    bound = {name for name, member in members.items() if tier_of(member) is Tier.HAZARDOUS}
     assert hazardous_members == bound | set(NOT_EXPOSED)
     assert not bound & set(NOT_EXPOSED)
     assert [name for name, member in members.items() if is_sensitive(member)] == []

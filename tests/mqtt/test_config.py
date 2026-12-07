@@ -124,7 +124,7 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
         ),
     ],
 )
-def test_config(
+def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
@@ -138,9 +138,7 @@ def test_config(
     ref_file.write_text("s3cr3t-3\n")
     monkeypatch.setenv("PYDMP_TEST_MQTT_PASSWORD", "s3cr3t-2")
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(
-        _PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt
-    )
+    config_file.write_text(_PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt)
     caplog.set_level(logging.DEBUG)
 
     if isinstance(expected, str):
@@ -150,13 +148,7 @@ def test_config(
         assert expected in shown
     else:
         config = load_bridge_config(config_file)
-        assert {
-            path: operator.attrgetter(path)(config) for path in expected
-        } == expected
+        assert {path: operator.attrgetter(path)(config) for path in expected} == expected
         shown = repr(config)
-    assert (
-        sum(record.levelno == logging.WARNING for record in caplog.records) == warnings
-    )
-    assert not [
-        secret for secret in _SENTINELS if secret in shown or secret in caplog.text
-    ]
+    assert sum(record.levelno == logging.WARNING for record in caplog.records) == warnings
+    assert not [secret for secret in _SENTINELS if secret in shown or secret in caplog.text]

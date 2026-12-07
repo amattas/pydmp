@@ -11,6 +11,7 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from typing import Final, override
 
@@ -38,6 +39,7 @@ class CommandName(StrEnum):
     SENSOR_RESET = "sensor_reset"
     DOOR_ACCESS = "door_access"
     SILENCE_ALARM = "silence_alarm"
+    SET_CLOCK = "set_clock"
 
 
 type PanelResult = ArmResult | None
@@ -202,6 +204,22 @@ def _output(fields: Fields) -> Invocation:
     return invoke
 
 
+def _set_clock(fields: Fields) -> Invocation:
+    _only(fields, "time")
+    text = fields.get("time")
+    try:
+        when = datetime.fromisoformat(text) if isinstance(text, str) else None
+    except ValueError:
+        when = None
+    if when is None:
+        raise CommandPayloadError("time", "ISO-8601 local time")
+
+    async def invoke(method: PanelCall) -> PanelResult:
+        return await method(when)
+
+    return invoke
+
+
 BINDINGS: Final[Mapping[CommandName, Binding]] = {
     binding.name: binding
     for binding in (
@@ -213,6 +231,7 @@ BINDINGS: Final[Mapping[CommandName, Binding]] = {
         Binding(name=CommandName.SENSOR_RESET, method="sensor_reset", prepare=_no_args),
         Binding(name=CommandName.DOOR_ACCESS, method="door_access", prepare=_number("door")),
         Binding(name=CommandName.SILENCE_ALARM, method="silence_alarm", prepare=_no_args),
+        Binding(name=CommandName.SET_CLOCK, method="set_clock", prepare=_set_clock),  # hazardous
     )
 }
 """Every command a broker client may send, by name."""
@@ -247,6 +266,26 @@ def _decode(payload: bytes) -> dict[str, object]:
     return document
 
 
+def _valid_id(fields: Fields) -> str | None:
+    raw = fields.get("id")
+    return raw if isinstance(raw, str) and _ID.fullmatch(raw) else None
+
+
+def request_id_of(payload: bytes) -> str | None:
+    """Return the payload's ``id`` when it is valid, else ``None``; never raises (for a ``busy`` result).
+
+    Args:
+        payload: A command payload.
+
+    Returns:
+        The ``id``, or ``None``.
+    """
+    try:
+        return _valid_id(_decode(payload))
+    except CommandPayloadError:
+        return None
+
+
 def parse_command(name: str, payload: bytes) -> ParsedCommand:
     """Check a command payload's shape and bind its arguments.
 
@@ -265,10 +304,9 @@ def parse_command(name: str, payload: bytes) -> ParsedCommand:
         raise CommandPayloadError("command", "a command name")
     command = CommandName(name)
     fields = _decode(payload)
-    raw_id = fields.get("id")
-    if raw_id is not None and not (isinstance(raw_id, str) and _ID.fullmatch(raw_id)):
+    request_id = _valid_id(fields)
+    if request_id is None and "id" in fields:
         raise CommandPayloadError("id", "1-64 of A-Z a-z 0-9 . _ : -")
-    request_id = raw_id if isinstance(raw_id, str) else None
     try:
         invoke = BINDINGS[command].prepare(fields)
     except CommandPayloadError as exc:

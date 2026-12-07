@@ -9,6 +9,7 @@ it, and a result carries structured fields only, never an exception's text.
 """
 
 import asyncio
+import inspect
 import logging
 from collections.abc import Callable, Mapping
 from enum import StrEnum
@@ -24,8 +25,18 @@ from .. import (
     DMPInvalidParameterError,
     DMPPanel,
 )
+from ..safety import Tier, is_sensitive, tier_of
 from .client import InboundMessage
-from .commands import BINDINGS, CommandName, CommandPayloadError, Invocation, PanelCall, PanelResult, parse_command
+from .commands import (
+    BINDINGS,
+    CommandName,
+    CommandPayloadError,
+    Invocation,
+    PanelCall,
+    PanelResult,
+    parse_command,
+    request_id_of,
+)
 from .config import CommandsConfig
 from .state import StatePublisher
 from .topics import Topics, encode_result
@@ -97,11 +108,17 @@ class CommandDispatcher:
             topics: The bridge's topics.
             config: The ``mqtt.commands`` settings.
             is_available: Whether the panel session is up.
+
+        Raises:
+            TypeError: If a binding names a ``@sensitive`` member (its result carries secrets: never published).
         """
+        sensitive = sorted(b.method for b in BINDINGS.values() if is_sensitive(inspect.getattr_static(panel, b.method)))
+        if sensitive:
+            raise TypeError(f"MQTT bindings target @sensitive members: {', '.join(sensitive)}")
         self._panel, self._publisher, self._topics = panel, publisher, topics
-        self._config, self._is_available = config, is_available
+        self._hazardous, self._is_available = config.hazardous, is_available
         self._queue: asyncio.Queue[tuple[CommandName, bytes]] = asyncio.Queue(config.queue_size)
-        self._busy: asyncio.Queue[CommandName] = asyncio.Queue(config.queue_size)
+        self._busy: asyncio.Queue[tuple[CommandName, str | None]] = asyncio.Queue(config.queue_size)
         self._running: asyncio.Future[PanelResult] | None = None
 
     def submit(self, message: InboundMessage) -> None:
@@ -121,8 +138,8 @@ class CommandDispatcher:
         try:
             self._queue.put_nowait((command, message.payload))
         except asyncio.QueueFull:
-            if not self._busy.full():
-                self._busy.put_nowait(command)
+            if not self._busy.full():  # beyond that, a flood is dropped unanswered
+                self._busy.put_nowait((command, request_id_of(message.payload)))
 
     async def run(self) -> None:
         """Run the worker until cancelled; a command already sent to the panel finishes (see :meth:`settle`)."""
@@ -140,8 +157,8 @@ class CommandDispatcher:
 
     async def _answer_busy(self) -> None:
         while True:
-            name = await self._busy.get()
-            await self._publish(name, None, _failed(ResultError.BUSY))
+            name, request_id = await self._busy.get()
+            await self._publish(name, request_id, _failed(ResultError.BUSY))
 
     async def _execute(self, name: CommandName, payload: bytes) -> tuple[str | None, Outcome]:
         try:
@@ -150,8 +167,12 @@ class CommandDispatcher:
             return exc.request_id, _failed(ResultError.INVALID_PAYLOAD, field=exc.field)
         if not self._is_available():
             return parsed.request_id, _failed(ResultError.UNAVAILABLE)
-        method = getattr(self._panel, BINDINGS[name].method)
-        return parsed.request_id, await self._call(name, parsed.invoke, method)
+        method_name = BINDINGS[name].method
+        # The gate reads the member the call below resolves, and invoke gets only that bound method: a binding
+        # cannot run another member than the one checked. Runs before any byte (set_clock's ?EM read included).
+        if tier_of(inspect.getattr_static(self._panel, method_name)) is not Tier.NORMAL and name not in self._hazardous:
+            return parsed.request_id, _failed(ResultError.HAZARDOUS_DISABLED)
+        return parsed.request_id, await self._call(name, parsed.invoke, getattr(self._panel, method_name))
 
     async def _call(self, name: CommandName, invoke: Invocation, method: PanelCall) -> Outcome:
         # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() settles it.

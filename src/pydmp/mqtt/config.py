@@ -6,15 +6,20 @@ password must be a ``{env: NAME}`` or ``{file: PATH}`` reference; no secret reac
 message.
 """
 
+import logging
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final, Literal
 
+from .. import DMPPanel
 from .._config import ConfigError, PanelSettings, load_mapping, resolve_secret, settings_from
-from .commands import CommandName
+from ..safety import Tier, iter_tiered
+from .commands import BINDINGS, CommandName
 from .topics import validate_topic_prefix
+
+_LOG = logging.getLogger(__name__)
 
 type QoS = Literal[0, 1, 2]
 
@@ -25,6 +30,7 @@ MAX_CLIENT_ID: Final = 23
 MIN_POLL: Final = 10.0
 DEFAULT_POLL: Final = 30.0
 DEFAULT_QUEUE: Final = 16
+MAX_QUEUE: Final = 256
 _QOS: Final[Mapping[object, QoS]] = {0: 0, 1: 1, 2: 2}
 _MAX_PORT: Final = 65535
 _MQTT_KEYS: Final = frozenset(
@@ -119,9 +125,11 @@ def load_bridge_config(path: Path) -> MqttConfig:
     _check_keys(section, _MQTT_KEYS, "mqtt")
     tls = None if "tls" not in section else _tls(_mapping(section["tls"], "mqtt.tls"))
     digits = panel.account.strip().zfill(5)
+    broker = _broker(_mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
+    secured = tls is not None or broker.username is not None
     return MqttConfig(
         panel=panel,
-        broker=_broker(_mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None),
+        broker=broker,
         tls=tls,
         client_id=_client_id(section.get("client_id", f"pydmp-{digits}")),
         base_topic=_base_topic(section.get("base_topic", f"pydmp/{digits}")),
@@ -129,7 +137,7 @@ def load_bridge_config(path: Path) -> MqttConfig:
         retain=_bool(section.get("retain", True), "mqtt.retain"),
         poll=_poll(_mapping(section.get("poll"), "mqtt.poll")),
         listener=None if "listener" not in section else _listener(_mapping(section["listener"], "mqtt.listener")),
-        commands=_commands(_mapping(section.get("commands"), "mqtt.commands")),
+        commands=_commands(_mapping(section.get("commands"), "mqtt.commands"), secured=secured),
     )
 
 
@@ -234,9 +242,34 @@ def _poll(mapping: Mapping[object, object]) -> PollConfig:
     return PollConfig(refresh=float(refresh))
 
 
-def _commands(mapping: Mapping[object, object]) -> CommandsConfig:
-    _check_keys(mapping, frozenset({"enabled"}), "mqtt.commands")
-    return CommandsConfig(enabled=_bool(mapping.get("enabled", False), "mqtt.commands.enabled"))
+def _commands(mapping: Mapping[object, object], *, secured: bool) -> CommandsConfig:
+    _check_keys(mapping, frozenset({"enabled", "hazardous", "queue_size"}), "mqtt.commands")
+    commands = CommandsConfig(
+        enabled=_bool(mapping.get("enabled", False), "mqtt.commands.enabled"),
+        hazardous=_hazardous(mapping.get("hazardous", [])),
+        queue_size=_int(mapping.get("queue_size", DEFAULT_QUEUE), "mqtt.commands.queue_size", 1, MAX_QUEUE),
+    )
+    if commands.enabled and not secured:
+        _LOG.warning("MQTT commands are enabled on a broker with neither TLS nor credentials: use both, and ACLs")
+    if commands.enabled and commands.hazardous:
+        _LOG.info("MQTT hazardous commands enabled: %s", ", ".join(sorted(commands.hazardous)))
+    return commands
+
+
+def _hazardous(value: object) -> frozenset[CommandName]:
+    """The ``mqtt.commands.hazardous`` names: each a command bound to a hazardous ``DMPPanel`` member."""
+    path = "mqtt.commands.hazardous"
+    if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+        raise ConfigError(f"Invalid config: '{path}' must be a list of command names")
+    tiered = {member.name for member in iter_tiered(DMPPanel) if member.tier is Tier.HAZARDOUS}
+    valid = sorted(name for name, binding in BINDINGS.items() if binding.method in tiered)
+    for name in value:
+        if name in BINDINGS and name not in valid:
+            raise ConfigError(f"Invalid config: '{path}': {name} is a normal command (no opt-in needed)")
+        if name not in valid:
+            shown = ", ".join(valid)
+            raise ConfigError(f"Invalid config: '{path}': {name[:32]!r} is no hazardous command; valid: {shown}")
+    return frozenset(CommandName(name) for name in value)
 
 
 def _listener(mapping: Mapping[object, object]) -> ListenerConfig:

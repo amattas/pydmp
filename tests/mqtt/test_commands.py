@@ -180,9 +180,7 @@ _ROWS = [
     # Outputs !Q<SSS><M>: door selector, mode name -> letter.
     pytest.param(Row("output_set", {"output": "D01", "mode": "steady"}, _OK, (b"!QD01S",)), id="output-set"),
     # Sensor reset !E001; an empty payload is {}.
-    pytest.param(
-        Row("sensor_reset", b"", _OK, (b"!E001",), drive=_scripted(("!E001", "+E"))), id="sensor-reset"
-    ),
+    pytest.param(Row("sensor_reset", b"", _OK, (b"!E001",), drive=_scripted(("!E001", "+E"))), id="sensor-reset"),
     # Door access !J<NN>.
     pytest.param(Row("door_access", {"door": 3}, _OK, (b"!J03",)), id="door-access"),
     # Outputs !Q (Alarm silence): !Q000O.

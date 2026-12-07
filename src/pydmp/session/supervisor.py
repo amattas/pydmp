@@ -9,8 +9,9 @@ reconnecting, even from a callback or ``resync``. A reconnect's login and ``resy
 up to :data:`ATTEMPT_WAIT_SECONDS` to finish first, so a login the panel accepted is logged out with ``!V0``
 instead of held until its idle expiry; one still running then (a ``resync`` that never returns) is cancelled.
 A cancel that lands while a request is on the wire closes that socket without ``!V0``; one that lands in
-consumer code leaves the session open, and ``stop()`` logs it out with ``!V0``. :meth:`PanelSupervisor.start`
-waits the same way.
+consumer code leaves the session open, and ``stop()`` logs it out with ``!V0``. A ``resync`` that ignores the
+cancel is abandoned after another :data:`ATTEMPT_WAIT_SECONDS`: ``stop()`` still disconnects and reports
+``STOPPED``, and nothing is reported when that ``resync`` ends. :meth:`PanelSupervisor.start` waits the same way.
 """
 
 import asyncio
@@ -146,7 +147,8 @@ class PanelSupervisor:
         first: cancelling it would close the socket after a login the panel accepted, with no ``!V0``, and the
         panel would hold that login until its idle expiry. One still running after that is cancelled; if the
         cancel lands while a request is on the wire, that socket closes without ``!V0``, otherwise the
-        session stays open and is logged out with ``!V0`` here.
+        session stays open and is logged out with ``!V0`` here. A ``resync`` that ignores the cancel is
+        abandoned after another :data:`ATTEMPT_WAIT_SECONDS` and may still be running when this returns.
         """
         self._stopping = True
         await self._cancel_reconnect()

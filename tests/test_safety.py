@@ -27,12 +27,14 @@ import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
 from pydmp._config import FALLBACK_EXIT_CODE, exit_code_for
 from pydmp.cli._runner import panel_command
+from pydmp.crypto import key_term
 from pydmp.exceptions import (
     DMPConnectionError,
     DMPHazardousDisabledError,
     DMPInvalidParameterError,
 )
-from pydmp.model.users import UserCode
+from pydmp.model.snapshot import FirmwareLevel
+from pydmp.model.users import UserCode, UserProfile
 from pydmp.mqtt.commands import BINDINGS, NOT_EXPOSED
 from pydmp.safety import hazardous, is_sensitive, iter_tiered, tier_of
 from pydmp.session.session import Session
@@ -42,7 +44,9 @@ from pydmp.testing import Scenario
 from pydmp.testing._pages import profile_page
 from pydmp.testing.frames import page
 from pydmp.testing.obfuscation import render_user_row
+from pydmp.testing.scenario import TEST_USER
 from pydmp.wire import registry
+from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
 from tests.safety_support import secret_returning_methods, undecorated_references
@@ -101,6 +105,31 @@ class _Sample:
     root: str | None = None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
 
 
+# Writes (hazardous), over the default scenario (account 1, key ABCD1234, v213, TEST_USER 1 with code 1234): the
+# wire rows come from the fake's own oracle, the session rows from the encoder.
+_GATE_USER: Final = dataclasses.replace(TEST_USER, number=9990, code="482913", pin="", name="PYDMP TEST")
+_GATE_DELETE: Final = dataclasses.replace(TEST_USER, code="", pin="", profiles=(), name="")
+_GATE_PROFILE: Final = UserProfile(
+    number=99,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(),
+    name="PYDMP TEST",
+)
+_V213: Final = FirmwareLevel(213)
+
+
+def _user_sample(args: tuple[object, ...], user: UserCode) -> _Sample:
+    row = render_user_row(user, level=213, account=1, key="ABCD1234")
+    encoded = encode_user_row(user, level=_V213, account=1, key_term=key_term("ABCD1234"))
+    return _Sample(args=args, kwargs={}, cli_argv=(), spec_values={"row": encoded}, wire=f"!P={row}\x1e----\r".encode())
+
+
 HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
     # Set time !D: 00:05:09 on Sunday 2026-12-06 -> hh 12, w 1; offset code 05 given, so no ?EM read.
     "set_clock": _Sample(
@@ -119,6 +148,17 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
         },
         wire=b"!D120509120626105\r",
     ),
+    "write_user": _user_sample((_GATE_USER,), _GATE_USER),
+    # delete_user reads ?P=0001 first, then writes the delete fill over the user's other fields.
+    "delete_user": _user_sample((1,), _GATE_DELETE),
+    "write_profile": _Sample(
+        args=(_GATE_PROFILE,),
+        kwargs={},
+        cli_argv=(),
+        spec_values={"row": encode_profile_row(_GATE_PROFILE, level=_V213)},
+        wire=b"!U099" + b"0" * 8 * 2 + b"000" + b"0" * 8 + b"-" * 16 + b"000000" + b"0" * 12 + b"PYDMP TEST\x1e---\r",
+    ),
+    "forgive_user": _Sample(args=(9990,), kwargs={}, cli_argv=(), spec_values={"user": 9990}, wire=b"!E00919990\r"),
 }
 """Every ``@hazardous`` member of ``DMPPanel`` (check ``hazardous-samples-complete``) -> its sample call."""
 _PROBE_SAMPLE: Final = _Sample(args=(), kwargs={}, cli_argv=("probe",), spec_values={}, wire=b"?WS\r", root="WS")
@@ -239,6 +279,7 @@ _GATE_ROWS: Final = [
         pytest.param(member, surface, allow, id=f"{member}-{surface}-{'on' if allow else 'off'}")
         for member in ("probe", *HAZARDOUS_SAMPLES)
         for surface in _SURFACES
+        if surface != "cli" or _sample(member).cli_argv
         for allow in (False, True)
     ),
     *(pytest.param(row, None, False, id=row) for row in _REFUSALS),
@@ -317,6 +358,14 @@ async def _check_code(panel: DMPPanel, fake: FakePanel) -> UserCode | None:
     return user
 
 
+_LOG_WRITE: Final = dataclasses.replace(_LOG_USER, number=6, code="482913", pin="7531", name="LOG WRITE")
+
+
+async def _write_user(panel: DMPPanel, fake: FakePanel) -> None:
+    await panel.write_user(_LOG_WRITE)
+    assert fake.scenario.users[-1] == _LOG_WRITE
+
+
 async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionError:
     del fake
 
@@ -363,6 +412,18 @@ _LOG_CASES: Final = {
         (_PROFILE_PAYLOAD,),
         (_sensitive(">>>", "?U"), _sensitive("<<<", "*U")),
     ),
+    # Writes (hazardous): the !P= body and its *P= scan are logged as root and length only.
+    "write-user-body": _LogCase(
+        _USERS,
+        _write_user,
+        (
+            _LOG_WRITE.code,
+            _LOG_WRITE.pin,
+            render_user_row(_LOG_WRITE, level=_USERS.firmware, account=1, key=_USERS.key)[4:22],
+            _WIRE_SECRET,
+        ),
+        (_sensitive(">>>", "!P="), _sensitive("<<<", "*P=")),
+    ),
     # Session: no command carries a user code on a !V2 session, so check_code compares locally.
     "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
     # Audit: a reader-task crash ends the session; the error it hands the caller names the failure, not the frame.
@@ -379,7 +440,7 @@ async def test_wire_logging_redacts_secrets(
 ) -> None:
     case = _LOG_CASES[row]
     fake = make_fake_panel(case.scenario)
-    panel = DMPPanel(port=fake.port, timeout=2.0)
+    panel = DMPPanel(port=fake.port, timeout=2.0, allow_hazardous=True)
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
         try:

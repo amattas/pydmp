@@ -1,23 +1,31 @@
+import contextlib
 import functools
 import logging
+import os
+import secrets
 import traceback
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from pydmp import DMPPanel
 from pydmp.crypto import key_term
-from pydmp.exceptions import DMPInvalidResponseError
+from pydmp.exceptions import DMPInvalidParameterError, DMPInvalidResponseError
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode, UserProfile
+from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
+from pydmp.testing.scenario import TEST_USER
 from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages.profiles import PROFILE_ROWS, decode_profile_page, decode_profile_row
 from pydmp.wire.pages.users import USER_ROWS, decode_user_page, decode_user_row
 from pydmp.wire.replies import Data
+from tests.bench import BENCH_ENV, PanelTarget, select_bench_target
+from tests.fakes import CONNECT_FRAMES
 from tests.pages import page_payload
 
 
@@ -378,3 +386,139 @@ def test_decode_numbered_page(
     root = "P=" if body.startswith("*P=") else "U"
     assert decode(Data(root, page_payload(body, root))) == expected
     assert caplog.records == []  # page decoders are pure: the panel logs the count
+
+
+# B3 (bench): an unused user and profile, zero rights; overridable for the bench panel.
+_TEST_USER_NUMBER = int(os.environ.get("PYDMP_BENCH_TEST_USER", "9990"))
+_TEST_PROFILE_NUMBER = int(os.environ.get("PYDMP_BENCH_TEST_PROFILE", "99"))
+
+
+def _zero_rights_profile(level: FirmwareLevel) -> UserProfile:
+    names = {spec.name for spec in PROFILE_ROWS.select(level).fields}
+    return UserProfile(
+        number=_TEST_PROFILE_NUMBER,
+        arm_disarm_areas=(),
+        access_areas=(),
+        output_group=0,
+        menu_options=(0, 0, 0, 0),
+        schedules=(),
+        rearm_delay=0,
+        inactive_audit_days=0 if "inactive_audit_days" in names else None,
+        private_doors=() if "private_doors" in names else None,
+        name="PYDMP TEST",
+    )
+
+
+def _test_user(level: FirmwareLevel) -> UserCode:
+    names = {spec.name for spec in USER_ROWS.select(level).fields}
+    flags = {
+        flag: (flag == "active") if flag in names else None for flag in ("active", "send_code_to_locks", "temporary")
+    }
+    return UserCode(
+        number=_TEST_USER_NUMBER,
+        code=f"{secrets.randbelow(900000) + 100000}",  # never printed: UserCode hides it from repr
+        pin="",
+        profiles=(_TEST_PROFILE_NUMBER,),
+        expiration_date="000000",
+        start_date="000000" if "start_date" in names else None,
+        name="PYDMP TEST",
+        **flags,
+    )
+
+
+async def _ensure_test_profile(panel: DMPPanel) -> UserProfile:
+    """The zero-rights test profile, written when absent; skip if the number holds another profile."""
+    profile = _zero_rights_profile(panel.identity.firmware_level)
+    current = [p for p in await panel.get_user_profiles() if p.number == profile.number]
+    if current and current != [profile]:
+        pytest.skip(f"profile {profile.number} is in use")
+    if not current:
+        await panel.write_profile(profile)
+    return profile
+
+
+async def _profile_written_and_read(panel: DMPPanel) -> None:
+    profile = _zero_rights_profile(panel.identity.firmware_level)
+    if any(p.number == profile.number for p in await panel.get_user_profiles()):
+        pytest.skip(f"profile {profile.number} is in use")
+    try:
+        await panel.write_profile(profile)
+        assert [p for p in await panel.get_user_profiles() if p.number == profile.number] == [profile]
+    finally:
+        await panel.write_profile(profile)  # no profile delete on the wire: leave the zero-rights row
+
+
+def _deleted(user: UserCode) -> bool:
+    return (user.code, user.pin, user.profiles) == ("", "", ())
+
+
+async def _user_written_read_and_deleted(panel: DMPPanel) -> None:
+    await _ensure_test_profile(panel)
+    user = _test_user(panel.identity.firmware_level)
+    if not all(_deleted(u) for u in await panel.get_user_codes() if u.number == user.number):
+        pytest.skip(f"user {user.number} is in use")
+    try:
+        await panel.write_user(user)
+        assert [u for u in await panel.get_user_codes() if u.number == user.number] == [user]
+    finally:
+        with contextlib.suppress(DMPInvalidParameterError):  # the write never landed: no such user
+            await panel.delete_user(user.number)
+    # Open item 9 [bench]: a deleted user is either gone or still listed with the delete fill.
+    assert all(_deleted(u) for u in await panel.get_user_codes() if u.number == user.number)
+
+
+_HAZARDOUS_ROUND_TRIPS: dict[str, Callable[[DMPPanel], Awaitable[None]]] = {
+    "user": _user_written_read_and_deleted,
+    "profile": _profile_written_and_read,
+}
+
+
+# Writes (hazardous), B3: the fake reads every row with its own oracle; the bench panel needs
+# PYDMP_BENCH_ALLOW_HAZARDOUS=1 on top of --bench (guard-unset proves the tests/conftest.py guard).
+@pytest.mark.bench(hazardous=True)
+@pytest.mark.parametrize("row", [*_HAZARDOUS_ROUND_TRIPS, "guard-unset"])
+async def test_hazardous_write_round_trip(panel_target: PanelTarget, row: str) -> None:
+    if row == "guard-unset":
+        environ = dict.fromkeys(BENCH_ENV, "set")
+        with pytest.raises(pytest.skip.Exception, match="PYDMP_BENCH_ALLOW_HAZARDOUS"):
+            select_bench_target(bench=True, marked=True, hazardous=True, environ=environ)
+        assert panel_target.fake is None or panel_target.fake.requests == ()
+        return
+    panel = DMPPanel(port=panel_target.port, timeout=5.0, allow_hazardous=True)
+    await panel.connect(panel_target.host, panel_target.account, panel_target.key)
+    try:
+        await _HAZARDOUS_ROUND_TRIPS[row](panel)
+    finally:
+        await panel.disconnect()
+
+
+# Writes: the panel skips its duplicate-code check on a !V2 session, so write_user reads every user first.
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("user", "error"),
+    [
+        pytest.param(
+            replace(TEST_USER, number=_TEST_USER_NUMBER, pin="", name="PYDMP TEST"),
+            "already assigned",
+            id="other-users-code",
+        ),
+        pytest.param(replace(TEST_USER, pin="", name="RENAMED"), None, id="same-user-own-code"),
+    ],
+)
+async def test_write_user_rejects_conflicting_codes(fake_panel: FakePanel, user: UserCode, error: str | None) -> None:
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    try:
+        assert await panel.check_code(TEST_USER.code) == TEST_USER  # loads the user cache
+        if error is None:
+            await panel.write_user(user)
+            # The write invalidated the cache: the next lookup reads the renamed user, not the cached one.
+            assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) == user
+        else:
+            with pytest.raises(DMPInvalidParameterError, match=rf"^write_user\.code: {error}"):
+                await panel.write_user(user)
+    finally:
+        await panel.disconnect()
+    roots = [frame[6:9] for frame in fake_panel.requests[CONNECT_FRAMES:]]
+    assert roots.count(b"!P=") == (error is None)
+    assert b"?P=" in roots

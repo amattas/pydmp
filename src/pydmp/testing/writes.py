@@ -98,7 +98,7 @@ def _forgive(scenario: Scenario, body: str, violate: Violate) -> tuple[list[str]
     user = fixed_digits(body[6:], 4)
     if user is None or len(body) != len("!E009p0000"):
         violate("!E009 without its 4 user digits")
-        return ["--"], scenario  # a fake convention: the firmware's handler reads 4 digits and answers +E
+        return ["+E"], scenario  # v213's handler emits only +E ("Do not send"); nothing is forgiven here
     if user == 0:
         violate("!E009 with user 0000 (clears every user)")
     return ["+E"], replace(scenario, forgiven=(*scenario.forgiven, user))
@@ -126,8 +126,8 @@ def apply_write(scenario: Scenario, body: str, violate: Violate) -> tuple[list[s
         violate: Records a protocol violation.
 
     Returns:
-        The reply bodies (``+P``, ``+U``, ``+E``, or ``--`` for a malformed ``!E009``, a fake convention) and the
-        new scenario.
+        The reply bodies (``+P``, ``+U`` or ``+E``, the last also for a malformed ``!E009``, as v213 answers) and
+        the new scenario.
     """
     if body.startswith("!P="):
         return _write_users(scenario, body, violate)

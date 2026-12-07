@@ -237,9 +237,9 @@ ONE_AREA = Scenario(areas=(FakeArea(1, "MAIN"),), zones=(), outputs=())
             ONE_AREA,
             True,
             [LOGIN, b"@    1!E00910000\r", b"@    1!E009X\r"],
-            [BANNER, b"\x02@     1+E\r\x00", b"\x02@     1--\r\x00"],
+            [BANNER, b"\x02@     1+E\r\x00", b"\x02@     1+E\r\x00"],
             2,
-            id="Do not send > !E009: user 0000 or no 4 user digits -> violation (fake convention: -- to the latter)",
+            id="Do not send > !E009: user 0000 or no 4 user digits -> violation (v213's handler emits only +E)",
         ),
     ],
 )

@@ -393,6 +393,8 @@ _TEST_PROFILE_NUMBER = int(os.environ.get("PYDMP_BENCH_TEST_PROFILE", "99"))
 
 
 def _zero_rights_profile(level: FirmwareLevel) -> UserProfile:
+    # "?U" [F]: a profile with no area, no menu bit and no audit days is unpopulated, cleared by !U and never listed,
+    # so the audit days (999, no right) are its only nonzero field; levels <= 171 have none (not bench-covered).
     names = {spec.name for spec in PROFILE_ROWS.select(level).fields}
     return UserProfile(
         number=_TEST_PROFILE_NUMBER,
@@ -402,7 +404,7 @@ def _zero_rights_profile(level: FirmwareLevel) -> UserProfile:
         menu_options=(0, 0, 0, 0),
         schedules=(),
         rearm_delay=0,
-        inactive_audit_days=0 if "inactive_audit_days" in names else None,
+        inactive_audit_days=999 if "inactive_audit_days" in names else None,
         private_doors=() if "private_doors" in names else None,
         name="PYDMP TEST",
     )

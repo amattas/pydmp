@@ -427,6 +427,9 @@ number.
 ### `?U<NNN>` profiles
 → `*U` + 0..2 rows + `----`. Profiles 000–100 (the number is truncated to 8 bits; never send
 above 100). Unpopulated profiles are skipped. Loop `?U<last+1>` until no rows or last ≥ 100.
+Profile 000 is always populated; a profile 001–100 is populated when its arm/disarm or access
+mask, menu byte 1 or 2, menu byte 3 or 4 ignoring bit `0x40`, or its inactive user audit days
+is nonzero. The output group, schedules, re-arm delay and private doors do not count. **[F]**
 
 Row (v202+) **[F]**, names **[name: L]**:
 
@@ -457,7 +460,9 @@ Profile 000 is always listed, as an all-zero row. **[F]**
   of `AA AA AA AA AA AA` keeps the existing code. **Delete** = a normal row carrying deleted
   values: code and PIN all `F`, profiles 255, blank name **[L]** (the panel logs it as "code
   deleted"). Up to 6 rows.
-- `!U<rows>---` → `+U`. Up to 6 rows.
+- `!U<rows>---` → `+U`. Up to 6 rows. A row that leaves the profile unpopulated (see `?U`) is
+  written again with menu byte 3 = `0x40` and every schedule cleared; `?U` then skips it. There
+  is no other profile delete. **[F]**
 - On a `!V2` session the panel **skips** its duplicate-code and forbidden-code checks, so the
   client must validate. A user number above 9999 hangs the panel's parse loop; a profile
   number above 100 desynchronises it. **[F]**

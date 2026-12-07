@@ -197,7 +197,7 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
     """Render ``?U<NNN>``: up to 2 profiles from ``NNN`` (truncated to 8 bits) inclusive + the ``----`` fill.
 
     A selector above 100 gets the empty page. Profile 000, which a real panel always lists as an all-zero row,
-    is listed only when the scenario has it.
+    is listed only when the scenario has it; an unpopulated profile 1-100 is skipped (:func:`populated`).
 
     Args:
         scenario: Panel state.
@@ -210,9 +210,24 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
     if start is None:
         return None
     start &= 0xFF
-    listed = (profile for profile in scenario.profiles if start <= profile.number and start <= _LAST_PROFILE)
+    listed = (
+        profile
+        for profile in scenario.profiles
+        if start <= profile.number and start <= _LAST_PROFILE and populated(profile)
+    )
     profiles = sorted(listed, key=lambda profile: profile.number)
     return page("U", (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]), "----")
+
+
+def populated(profile: UserProfile) -> bool:
+    """Whether ``?U`` lists ``profile`` (docs/protocol.md "?U<NNN>"; the output group does not count).
+
+    Profile 0 always; 1-100 when an area mask, menu byte 1 or 2, menu byte 3 or 4 without bit ``0x40``, or the
+    audit days is nonzero.
+    """
+    menu = profile.menu_options
+    rights = profile.arm_disarm_areas or profile.access_areas or menu[0] or menu[1]
+    return profile.number == 0 or bool(rights or menu[2] & ~0x40 or menu[3] & ~0x40 or profile.inactive_audit_days)
 
 
 def _mask(areas: tuple[int, ...]) -> str:

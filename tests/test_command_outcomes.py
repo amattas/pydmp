@@ -184,14 +184,14 @@ _NEW_PROFILE = UserProfile(
     menu_options=(0, 0, 0, 0),
     schedules=(),
     rearm_delay=0,
-    inactive_audit_days=0,
+    inactive_audit_days=999,
     private_doors=(),
     name="PYDMP TEST",
 )
 # The rows as the fake's own oracle renders them (default scenario: account 1, key ABCD1234, v213), never the
 # encoder under test; "?U": number, two masks, group, menu, schedules, re-arm, audit days, doors, name.
 _NEW_USER_ROW = render_user_row(_NEW_USER, level=213, account=1, key="ABCD1234") + "\x1e"
-_NEW_PROFILE_ROW = "099" + "00000000" * 2 + "000" + "00000000" + "-" * 16 + "000" + "000" + "0" * 12 + "PYDMP TEST\x1e"
+_NEW_PROFILE_ROW = "099" + "00000000" * 2 + "000" + "00000000" + "-" * 16 + "000" + "999" + "0" * 12 + "PYDMP TEST\x1e"
 
 
 def _write_user(panel: DMPPanel) -> Awaitable[object]:

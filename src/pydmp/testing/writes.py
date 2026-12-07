@@ -11,6 +11,7 @@ from dataclasses import replace
 from typing import Final
 
 from ..model.users import UserCode, UserProfile
+from ._pages import populated
 from .obfuscation import read_user_row
 from .scenario import Scenario, fixed_digits
 
@@ -41,9 +42,10 @@ def _areas(mask: str) -> tuple[int, ...]:
     return tuple(4 * digit + bit + 1 for digit, nibble in enumerate(nibbles) for bit in range(4) if nibble >> bit & 1)
 
 
-def _numbers(text: str, width: int, empty: str) -> tuple[int, ...]:
+def _numbers(text: str, width: int) -> tuple[int, ...]:
+    """The cells' numbers; a cell starting ``-`` or of value 0 is none (``!U`` stores it as ``0xFF``)."""
     cells = (text[at : at + width] for at in range(0, len(text), width))
-    return tuple(int(cell) for cell in cells if cell != empty)
+    return tuple(int(cell) for cell in cells if not cell.startswith("-") and int(cell))
 
 
 def read_profile_row(row: str, level: int) -> UserProfile:
@@ -71,10 +73,10 @@ def read_profile_row(row: str, level: int) -> UserProfile:
         access_areas=_areas(row[11:19]),
         output_group=int(row[19:22]),
         menu_options=(int(menu[0:2], 16), int(menu[2:4], 16), int(menu[4:6], 16), int(menu[6:8], 16)),
-        schedules=_numbers(row[30:46], 2, "--"),
+        schedules=_numbers(row[30:46], 2),
         rearm_delay=int(row[46:49]),
         inactive_audit_days=int(row[49:52]) if audit else None,
-        private_doors=_numbers(row[52:64], 3, "000") if doors else None,
+        private_doors=_numbers(row[52:64], 3) if doors else None,
         name=row[name_at:],
     )
 
@@ -104,7 +106,10 @@ def _write_profiles(scenario: Scenario, body: str, violate: Violate) -> tuple[li
         if profile.number > _LAST_PROFILE:
             violate("!U profile above 100 (desynchronises the panel)")
             continue
-        profiles[profile.number] = profile
+        # A profile left unpopulated is rewritten with menu byte 3 = 0x40 and no schedules ("Writes").
+        menu = profile.menu_options
+        unpopulated = replace(profile, menu_options=(*menu[:2], 0x40, menu[3]), schedules=())
+        profiles[profile.number] = profile if populated(profile) else unpopulated
     return ["+U"], _checked(
         scenario, violate, lambda: replace(scenario, profiles=tuple(sorted(profiles.values(), key=_number)))
     )

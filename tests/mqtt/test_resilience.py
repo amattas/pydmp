@@ -1,0 +1,140 @@
+"""Panel and broker outages of the MQTT bridge: backoff on the injected clock, full resync, terminal auth.
+
+Every wait runs on the harness's gated ``ManualClock``: a reconnect happens only when the test advances it.
+"""
+
+import asyncio
+import dataclasses
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+
+import pytest
+
+from pydmp import Backoff, DMPAuthenticationError
+from pydmp.mqtt.client import Will
+from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
+from tests.mqtt.fake_broker import Published
+
+_AVAILABILITY = f"{BASE}/availability"
+_STATE_TOPICS = frozenset(
+    f"{BASE}/{topic}"
+    for topic in ("identity", "system", "area/1", "area/2", "zone/1", "zone/2", "zone/3", "output/001", "output/D01")
+)
+_LOGIN = b"@    1!V2"
+_LOGOUT = b"@    1!V0\r"
+_BACK_DOOR_OPEN = b'{"bypassed":false,"name":"BACK DOOR","number":2,"state":"open"}'
+
+
+def _logins(h: Harness) -> int:
+    return sum(request.startswith(_LOGIN) for request in h.fake.requests)
+
+
+def _republished_before_online(h: Harness, since: int) -> bool:
+    """Whether every state topic was published after ``since`` and before the next ``online``."""
+    later = h.broker.publishes[since:]
+    online = later.index(Published(_AVAILABILITY, b"online", 1, retain=True))
+    return {message.topic for message in later[:online]} >= _STATE_TOPICS
+
+
+def _broker_sleeps(h: Harness) -> list[float]:
+    return [delay for delay in h.clock.sleeps if delay != POLL]
+
+
+async def _panel_drop(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    h.fake.drop()
+    await h.broker.wait_for(_AVAILABILITY, b"offline", count=2)  # the first went out at connect
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)  # the supervisor's first reconnect delay
+    since = len(h.broker.publishes)
+    h.clock.advance(Backoff().initial)
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=2)
+    assert _republished_before_online(h, since)
+    assert _logins(h) == 2
+
+
+async def _session_expired(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    since = len(h.broker.publishes)
+    h.fake.expire_session()
+    await h.broker.wait_for(f"{BASE}/output/D01", count=2)  # the resync republishes everything at once
+    assert {message.topic for message in h.broker.publishes[since:]} >= _STATE_TOPICS
+    assert _logins(h) == 2
+    assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[since:]
+
+
+async def _broker_drop(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    first_online = len(h.broker.publishes)
+    delays = Backoff().delays()
+    first, second = next(delays), next(delays)
+    h.broker.fail_connects(1)
+    h.broker.drop()
+    await h.until(lambda: _broker_sleeps(h) == [first])
+    h.clock.advance(first)  # refused
+    await h.until(lambda: _broker_sleeps(h) == [first, second])
+    since = len(h.broker.publishes)
+    h.clock.advance(second)
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=2)
+    assert _republished_before_online(h, since)
+    h.broker.drop()  # a successful connect started a fresh backoff
+    await h.until(lambda: _broker_sleeps(h) == [first, second, first])
+    h.clock.advance(first)
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=3)
+    will = Will(_AVAILABILITY, b"offline", 1, retain=True)
+    assert [settings.will for settings in h.broker.settings] == [will] * 4
+    assert (_logins(h), _LOGOUT in h.fake.requests) == (1, False)  # the panel session stayed up
+    assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[first_online:]
+
+
+async def _broker_outage_change(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    first = Backoff().initial
+    h.broker.fail_connects(1)
+    h.broker.drop()
+    await h.until(lambda: _broker_sleeps(h) == [first])
+    zones = tuple(dataclasses.replace(zone, status="O") if zone.number == 2 else zone for zone in h.fake.scenario.zones)
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=zones)
+    h.clock.advance(POLL)  # the poll reads the change while the broker is down; the reconnect is refused
+    await h.until(lambda: h.bridge._publisher.cached(f"{BASE}/zone/2") == _BACK_DOOR_OPEN)
+    assert h.broker.payloads(f"{BASE}/zone/2")[-1] != _BACK_DOOR_OPEN
+    await h.until(lambda: len(_broker_sleeps(h)) == 2)
+    h.clock.advance(_broker_sleeps(h)[-1])
+    await h.broker.wait_for(f"{BASE}/zone/2", _BACK_DOOR_OPEN)
+
+
+async def _auth_failed(h: Harness) -> None:
+    with pytest.raises(DMPAuthenticationError):
+        await asyncio.wait_for(h.run, 2.0)  # bounded: a bridge that keeps retrying would never end
+    assert b"online" not in h.broker.payloads(_AVAILABILITY)
+    assert h.broker.publishes[-1] == Published(_AVAILABILITY, b"offline", 1, retain=True)
+    assert _logins(h) == 1
+
+
+@dataclass(frozen=True)
+class Row:
+    """One outage: how the test drives it, the configured key, and the availability it ends with."""
+
+    drive: Callable[[Harness], Awaitable[None]]
+    availability: bytes
+    key: str | None = None
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # Lost connection: offline, backoff, reconnect, resync, every state topic again, then online.
+        pytest.param(Row(_panel_drop, b"online"), id="panel-drop"),
+        # "Session": the panel's +V expires the session; the supervisor logs in at once and resyncs.
+        pytest.param(Row(_session_expired, b"online"), id="session-expired"),
+        # Backoff().delays() between attempts, fresh after each connect; the last will on every attempt.
+        pytest.param(Row(_broker_drop, b"online"), id="broker-drop"),
+        # State read while the broker is down is published on reconnect.
+        pytest.param(Row(_broker_outage_change, b"online"), id="broker-outage-change"),
+        # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
+        pytest.param(Row(_auth_failed, b"offline", key="WRONGKEY"), id="auth-failed-terminal"),
+    ],
+)
+async def test_resilience(bridge_harness: BridgeHarness, row: Row) -> None:
+    async with bridge_harness(key=row.key) as h:
+        await row.drive(h)
+        assert h.broker.retained[_AVAILABILITY] == row.availability

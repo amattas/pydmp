@@ -241,6 +241,11 @@ _PROGRAMMING: Final = {
 }
 
 
+# ?ZF: dense devices 1..device count (at most 16), then the separate 17-96 table.
+_LAST_DENSE_DEVICE: Final = 16
+_FIRST_SECONDARY_DEVICE: Final = 17
+_LAST_ROW_NUMBER: Final = 999
+
 # ?ZL/?Zl fixed width by firmware level, newest first (docs/protocol.md "Programming pages").
 _ZONE_WIDTHS: Final = ((213, 98), (211, 88), (191, 87), (181, 86), (172, 85), (109, 83), (1, 82))
 
@@ -254,10 +259,12 @@ def _unprogrammed_zone(zone: int, firmware: int) -> str:
 def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
     """Render a programming page from the scenario's rows, then the page's fill.
 
-    ``?ZL<NNN>`` serves zone ``NNN``'s row, or an unprogrammed (``UN``) row when the scenario has none.
-    ``?Zi<NNN>`` serves rows from output ``NNN``'s row, none when ``NNN`` is not listed; its 150-byte budget is
-    modelled as 3 rows, so a re-sent last number repeats that row first. The other pages serve rows numbered
-    from ``NNN`` on.
+    ``?ZL<NNN>`` serves zone ``NNN``'s row, or an unprogrammed (``UN``) row when the scenario has none; a
+    number with no zone slot (outside 1-10, ``k1``-``k4`` of the ``device_count`` keypad-bus devices, and
+    500-999) serves no row, and ``?Zl`` from one an empty page. ``?Zi<NNN>`` serves rows from output ``NNN``'s
+    row, none when ``NNN`` is not listed; its 150-byte budget is modelled as 3 rows, so a re-sent last number
+    repeats that row first. ``?ZF<NN>`` follows :func:`_device_rows`. The other pages serve rows numbered from
+    ``NNN`` on.
 
     Args:
         scenario: Panel state.
@@ -265,7 +272,8 @@ def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
         args: The arguments after the root.
 
     Returns:
-        The page body, or ``None`` when ``args`` is not the page's number width (or ``?ZL000``).
+        The page body, or ``None`` when ``args`` is not the page's number width (or ``?ZL000``), or for the
+        ``?ZF`` short reply.
     """
     key, width, rows, fill = _PROGRAMMING[root]
     start = fixed_digits(args, width)
@@ -273,9 +281,26 @@ def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
         return None
     listed = scenario.programming.get(key, ())
     numbers = [fixed_digits(row[:width], width) for row in listed]
+    if key == "ZL" and not is_zone_number(start, scenario.device_count):
+        return page(root, (), fill)
     if root == "ZL":
         served = [row for row, number in zip(listed, numbers, strict=True) if number == start]
         return page(root, served or [_unprogrammed_zone(start, scenario.firmware)], fill)
     if root == "Zi":
         return page(root, listed[numbers.index(start) :][:rows] if start in numbers else [], fill)
-    return page(root, [row for row, number in zip(listed, numbers, strict=True) if (number or 0) >= start][:rows], fill)
+    if root == "ZF" and scenario.device_count < start < _FIRST_SECONDARY_DEVICE:
+        return None
+    high = _page_end(scenario, root, start)
+    served = [row for row, number in zip(listed, numbers, strict=True) if start <= (number or 0) <= high]
+    return page(root, served[:rows], fill)
+
+
+def _page_end(scenario: Scenario, root: str, start: int) -> int:
+    """The highest row number a page from ``start`` serves.
+
+    ``?ZF`` (docs/protocol.md "``?ZF<NN>`` device setup") from inside a dense range of fewer than 16 devices
+    stops at its last device; with all 16 configured it runs on into the separate 17-96 table.
+    """
+    if root == "ZF" and start <= scenario.device_count < _LAST_DENSE_DEVICE:
+        return scenario.device_count
+    return _LAST_ROW_NUMBER

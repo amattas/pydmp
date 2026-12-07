@@ -41,16 +41,18 @@ def _check_name(name: str) -> None:
         raise ValueError("names are trimmed: no leading or trailing spaces")
 
 
-def is_zone_number(number: int) -> bool:
+def is_zone_number(number: int, devices: int = _KEYPAD_DEVICES) -> bool:
     """Whether a zone with this number can exist (Panel prerequisites and limits).
 
     Args:
         number: Zone number.
+        devices: Keypad-bus devices whose zones count: all 16 by default; a panel has zone slots only for its
+            configured device count (docs/protocol.md "``?ZL<NNN>`` one zone / ``?Zl<NNN>`` list").
 
     Returns:
-        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
+        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-``devices``) and 500-999 LX-Bus.
     """
-    keypad_bus = 1 <= number // 10 <= _KEYPAD_DEVICES and 1 <= number % 10 <= _ZONES_PER_KEYPAD
+    keypad_bus = 1 <= number // 10 <= devices and 1 <= number % 10 <= _ZONES_PER_KEYPAD
     return 1 <= number <= _ONBOARD_ZONES or keypad_bus or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
 
 
@@ -303,7 +305,8 @@ class Scenario:
         profiles: The ``?U`` profiles, rendered at ``firmware``.
         clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged.
         device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
-            others ``-JA`` (Door access ``!J<NN>``).
+            others ``-JA`` (Door access ``!J<NN>``); it also bounds the ``?ZL``/``?Zl`` keypad-bus zone slots and
+            ``?ZF``'s dense device range.
         programming: Raw programming-page rows (without ``0x1E``) in panel order, by page: ``"ZL"`` zones
             (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices. Served as given, so a row may
             be malformed on purpose; only its leading number is read.

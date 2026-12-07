@@ -162,7 +162,7 @@ def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Rea
     return read
 
 
-_EVERY_PROGRAMMING_READ: Final = (
+_EVERY_PROGRAMMING_READ: Final[tuple[tuple[str, dict[str, int]], ...]] = (
     ("get_zone_programming", {}),
     ("get_zone_programming", {"zone": 5}),
     ("get_area_programming", {}),
@@ -595,11 +595,11 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "devices-programming-17-96-only (?ZF: an empty dense range still reads devices 17-96)",
+            "devices-programming-17-96-only (?ZF: an empty dense range still reads devices 17-96; 96 ends it)",
             ScanCase(
-                Scenario(programming={"ZF": (_zf_row(17), _zf_row(18))}),
-                read=_programming("get_device_programming", (17, 18)),
-                sent={"?ZF": ("?ZF01", "?ZF17", "?ZF19")},
+                Scenario(programming={"ZF": (_zf_row(17), _zf_row(18), _zf_row(96))}),
+                read=_programming("get_device_programming", (17, 18, 96)),
+                sent={"?ZF": ("?ZF01", "?ZF17")},
             ),
         ),
         _scan(

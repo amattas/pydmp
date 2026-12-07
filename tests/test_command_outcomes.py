@@ -132,6 +132,10 @@ def _zone_programming_15(panel: DMPPanel) -> Awaitable[object]:
     return _zone_programming(panel, 15)
 
 
+def _devices(panel: DMPPanel) -> Awaitable[object]:
+    return panel.get_device_programming()
+
+
 def _door_1(panel: DMPPanel) -> Awaitable[object]:
     return panel.door_access(1)
 
@@ -263,6 +267,10 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             {},
             ("?ZL005",),
             id="zone-programming-unprogrammed (?ZL<NNN>: an unprogrammed zone reads type UN)",
+        ),
+        # ?ZF: only a -- past the first request below 17 is the short reply; a rejected ?ZF01 raises.
+        pytest.param(
+            _devices, ("?ZF01", "--"), DMPCommandRejectedError, {}, None, id="?ZF01 -> -- (?ZF<NN> device setup)"
         ),
         # Door access !J<NN>: answered by the fake (8 devices): +J for door 1, -JA for door 9.
         pytest.param(_door_1, None, None, {}, ("!J01",), id="door-access-J (Door access !J<NN>)"),

@@ -41,6 +41,11 @@ On the command line, pass the global `--allow-hazardous` flag (`pydmp --allow-ha
 command exits with code 18 and reports
 `refused: <command> is hazardous; re-run with --allow-hazardous` (see [CLI exit codes](cli.md#exit-codes)).
 
+The MQTT bridge (`pip install pydmp[mqtt]`) runs no command until `mqtt.commands.enabled: true`, and a
+hazardous command only when it is named in `mqtt.commands.hazardous` (for example `[set_clock]`): naming one
+does not open the others. A `@sensitive` method is never exposed as an MQTT command, and command payloads are
+never logged.
+
 ## What is marked
 
 The table below is generated from the code: a test fails if it drifts.

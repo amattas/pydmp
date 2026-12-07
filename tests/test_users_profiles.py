@@ -713,6 +713,7 @@ def _five_page(key: str = "ABCD1234", **changes: Any) -> str:
             )
             for name, page in (
                 ("other-key", _five_page(_OTHER_KEY)),
+                ("code-not-bcd", _five_page(code="12A4")),
                 ("pin-not-bcd", _five_page(pin="5B")),
                 ("profile-150", _five_page(profiles=(150,))),
             )

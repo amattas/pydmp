@@ -302,7 +302,8 @@ class MqttBridge:
             await self._publisher.update(topic, payload, force=force)
         if self._ha is not None:
             await self._ha.publish_discovery(identity, snapshot)
-            await self._ha.publish_alarm_states(self._panel.areas)
+            # The refresh, not the registry: a handle the refresh no longer names keeps its last state.
+            await self._ha.publish_alarm_states({area.number: area for area in snapshot.areas})
 
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""

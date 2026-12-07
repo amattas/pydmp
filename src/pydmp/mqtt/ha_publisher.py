@@ -2,8 +2,9 @@
 
 Every publish goes through the bridge's :class:`~pydmp.mqtt.state.StatePublisher` (cached, so a broker reconnect
 republishes the device payload too, and a broker error never reaches the panel side). The publisher remembers
-each component's platform: a component missing from a later payload is sent once as ``{"p": <platform>}``
-(HA's removal), then omitted. HA's birth message (``online`` on ``<prefix>/status``) schedules one forced
+the platform of each component of the last payload that reached the broker: a component missing from a later
+payload is sent as ``{"p": <platform>}`` (HA's removal) until a payload carrying that removal reaches the broker,
+then omitted. HA's birth message (``online`` on ``<prefix>/status``) schedules one forced
 republish after a random delay; another ``online`` meanwhile reschedules it.
 
 HA commands take exactly the path of a ``<base>/command/<name>`` message: :meth:`HaDiscoveryPublisher.handle`
@@ -81,6 +82,7 @@ class HaDiscoveryPublisher:
         self._platforms: dict[str, str] = {}
         self._latest: tuple[PanelIdentity, PanelSnapshot] | None = None
         self._pending: asyncio.Task[None] | None = None
+        self._closed = False
 
     async def start(self, client: BrokerClient) -> None:
         """Subscribe on a new broker connection: HA's birth topic, and with commands the HA command topics.
@@ -138,11 +140,12 @@ class HaDiscoveryPublisher:
         removed: dict[str, JsonObject] = {
             cid: {"p": platform} for cid, platform in self._platforms.items() if cid not in components
         }
-        self._platforms = {cid: str(component["p"]) for cid, component in components.items()}
         payload = device_payload(identity, self._cfg, self._topics, qos=self._qos, components=components | removed)
         topic = self._topics.ha_device_config(node_id(identity))
         if await self._publisher.update(topic, encode_json(payload), force=force):
             _LOG.info("HA discovery published: %d components, %d removed", len(components), len(removed))
+        if self._publisher.delivered(topic):  # HA has the removals now; until then every payload repeats them
+            self._platforms = {cid: str(component["p"]) for cid, component in components.items()}
 
     async def publish_alarm_states(self, areas: Mapping[int, AreaView]) -> None:
         """Publish each configured alarm panel's state (when it changed; nothing while it is unknown).
@@ -156,7 +159,8 @@ class HaDiscoveryPublisher:
                 await self._publisher.update(self._topics.ha_alarm_state(panel.id), state.encode())
 
     async def aclose(self) -> None:
-        """Cancel a pending birth republish and wait for it to end."""
+        """Cancel a pending birth republish and wait for it to end; later birth messages schedule nothing."""
+        self._closed = True
         pending, self._pending = self._pending, None
         if pending is not None:
             pending.cancel()
@@ -164,6 +168,8 @@ class HaDiscoveryPublisher:
                 await pending
 
     def _schedule_republish(self) -> None:
+        if self._closed:  # shutting down: a task created now would outlive the bridge
+            return
         if self._pending is not None:
             self._pending.cancel()  # a second "online" while one is pending: start the delay over
         self._pending = asyncio.get_running_loop().create_task(self._republish())
@@ -174,6 +180,8 @@ class HaDiscoveryPublisher:
         await self._sleep(delay)
         if self._latest is not None:
             await self.publish_discovery(*self._latest, force=True)
+        if not self._publisher.retain:  # nothing retained for HA to read: every state and availability again
+            await self._publisher.republish_all()
 
     def _command(self, message: InboundMessage) -> tuple[HaCommand, str] | None:
         """The command a message on a ``<base>/ha/...`` topic asks for, and its request id."""

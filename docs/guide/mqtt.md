@@ -155,9 +155,11 @@ Unnamed zones and outputs appear as `Zone <n>` and `Output <sss>`. Every HA cont
 message (with `id` `ha:<entity>`), so its result appears on `<base>/command/<name>/result` like any other.
 
 When HA (re)starts it publishes `online` on `<prefix>/status`; the bridge then republishes the device payload
-once, after a random delay of up to `jitter` seconds (several bridges do not answer at the same instant). A zone or output that
-disappears from the panel is removed from HA by the next payload. Do not run HA discovery and the hass-dmp
-integration for the same panel: you would get every entity twice.
+once, after a random delay of up to `jitter` seconds (several bridges do not answer at the same instant); with
+`retain: false` it also republishes every state topic and `availability`, since the broker kept none. A zone or
+output that disappears from the panel is removed from HA by the next payload that reaches the broker (a removal
+read while the broker is down waits for the reconnect). Do not run HA discovery and the hass-dmp integration
+for the same panel: you would get every entity twice.
 
 ### Alarm panels
 
@@ -175,7 +177,7 @@ mqtt:
       - id: house                    # 1-32 of a-z 0-9 _; names the topics
         name: House
         areas: [1, 2, 3]             # 1-32, unique; DISARM disarms them all
-        modes:                       # each a subset of areas
+        modes:                       # each a subset of areas, no two the same set
           armed_home: [1]
           armed_night: [1, 2]
           armed_away: [1, 2, 3]

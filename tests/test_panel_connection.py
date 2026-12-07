@@ -21,21 +21,30 @@ if TYPE_CHECKING:
     from pydmp.testing import FakePanel
 
 
-def _delay_open(monkeypatch: pytest.MonkeyPatch, seconds: float) -> None:
-    """Make every ``Session.open`` wait ``seconds`` before connecting."""
+def _delay(monkeypatch: pytest.MonkeyPatch, method: str, seconds: float) -> None:
+    """Make every call of the ``Session`` coroutine ``method`` wait ``seconds`` first."""
     from pydmp.session.session import Session
 
-    open_now = Session.open
+    now = getattr(Session, method)
 
-    async def open_late(self: Session, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109
+    async def late(self: Session, *args: object, **kwargs: object) -> None:
         await asyncio.sleep(seconds)
-        await open_now(self, host, port, timeout=timeout)
+        await now(self, *args, **kwargs)
 
-    monkeypatch.setattr(Session, "open", open_late)
+    monkeypatch.setattr(Session, method, late)
 
 
 @pytest.mark.usefixtures("rate_limit_off")
-@pytest.mark.parametrize("path", ["disconnect-first", "reconnect-direct", "reconnect-keepalive"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "disconnect-first",
+        "reconnect-direct",
+        "reconnect-keepalive",
+        "reconnect-during-logout",
+        "reconnect-during-close",
+    ],
+)
 async def test_disconnect_releases_guard_after_socket_drop(
     fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
@@ -43,7 +52,9 @@ async def test_disconnect_releases_guard_after_socket_drop(
     # instance: disconnect() swallows the failing !V0 send and still releases the registration,
     # and connect() directly after a drop (seen by a failing command) is not blocked by its own
     # registration. "reconnect-keepalive": a keep-alive of the dropped session that ticks while the
-    # reconnect is still opening must neither tear the new session down nor notify.
+    # reconnect is still opening must neither tear the new session down nor notify. A reconnect that
+    # lands while a disconnect still awaits (a slow !V0, or the keep-alive's own disconnect closing the
+    # socket) keeps its guard entry, and the keep-alive does not report the newer session as disconnected.
     import pydmp.panel.core as panel_mod
 
     p = DMPPanel(port=fake_panel.port)
@@ -58,19 +69,34 @@ async def test_disconnect_releases_guard_after_socket_drop(
         while b"@    1!H\r" not in fake_panel.requests:  # noqa: ASYNC110 - polls the fake's request log
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
-        _delay_open(monkeypatch, 0.5)
-    fake_panel.drop()
+        _delay(monkeypatch, "open", 0.5)
+    pending = None
+    if path == "reconnect-during-logout":
+        _delay(monkeypatch, "logout", 0.2)
+        pending = asyncio.create_task(p.disconnect())
+    elif path == "reconnect-during-close":
+        _delay(monkeypatch, "close", 0.2)
+        fake_panel.script("!H", "+V")  # the keep-alive fails and its disconnect closes the session
+        await p.start_keepalive(1.0, on_disconnect=seen.append)
+    else:
+        fake_panel.drop()
     if path == "disconnect-first":
         await p.disconnect()
         assert key not in panel_mod._ACTIVE_CONNECTIONS
-    else:
+    elif path in ("reconnect-direct", "reconnect-keepalive"):
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()
+    else:
+        async with asyncio.timeout(2):
+            while p._session is not None:  # noqa: ASYNC110 - waits until the disconnect swaps the session out
+                await asyncio.sleep(0.01)
     assert not p.is_connected
 
     await p.connect(fake_panel.host, "1", "ABCD1234")
-    await asyncio.sleep(0.3)  # past any keep-alive tick of the dropped session
-    assert (p.is_connected, seen) == (True, [])
+    await asyncio.sleep(0.3)  # past any keep-alive tick or pending disconnect of the old session
+    if pending is not None:
+        await pending
+    assert (p.is_connected, key in panel_mod._ACTIVE_CONNECTIONS, seen) == (True, True, [])
     await p.disconnect()
     assert key not in panel_mod._ACTIVE_CONNECTIONS
 
@@ -83,7 +109,7 @@ async def test_disconnect_while_connecting_leaves_nothing_open(
     # a guard entry behind, so the next connect() logs in again.
     import pydmp.panel.core as panel_mod
 
-    _delay_open(monkeypatch, 0.2)
+    _delay(monkeypatch, "open", 0.2)
     p = DMPPanel(port=fake_panel.port)
     connecting = asyncio.create_task(p.connect(fake_panel.host, "1", "ABCD1234"))
     await asyncio.sleep(0.05)

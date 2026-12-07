@@ -218,6 +218,14 @@ def test_cli_help_sections() -> None:
         ),
         # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
         pytest.param(_LOCKED, "Cannot read config file", _ARM, 1, id="permission-denied"),
+        # Only verbs that open a panel session read the key: 'listen' runs with an unresolvable key reference.
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: {env: PYDMP_TEST_UNSET_KEY}\n",
+            "Usage: cli listen",
+            ["listen", "--help"],
+            0,
+            id="listen-unset-key-ref",
+        ),
         # pydmp mqtt runs pydmp.mqtt.__main__.main: a bad mqtt: section is a config error (exit 1)...
         pytest.param(
             "panel:\n  host: h\n  account: '1'\n  remote_key: SECRET12\nmqtt:\n  broker:\n    port: 1883\n",

@@ -77,12 +77,14 @@ def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
 
 
 def _normalise(pattern: str) -> str:
-    # Ruff resolves patterns as paths, so a trailing ``/``, ``.``/``..`` segments and an absolute path
-    # under the project root all name the same files as their plain relative form (``.`` is the root).
+    # Ruff resolves patterns against the project root, so a trailing ``/``, ``.``/``..`` segments (also one
+    # that leaves the root and re-enters through its own name) and an absolute path under the root all
+    # name the same files as their plain relative form (``.`` is the root).
     root = ROOT.as_posix()
-    if pattern == root or pattern.startswith(f"{root}/"):
-        pattern = pattern[len(root) :].lstrip("/") or "."
-    return posixpath.normpath(pattern.rstrip("/") or "/")
+    resolved = posixpath.normpath(posixpath.join(root, pattern))
+    if resolved == root:
+        return "."
+    return resolved.removeprefix(f"{root}/")
 
 
 def _applies_to_src(pattern: str) -> bool:
@@ -213,6 +215,16 @@ _IGNORE: Final = ' = ["C901"]'
             f'"{{root}}/src/pydmp/panel/core.py"{_IGNORE}',
             id="absolute",
         ),
+        pytest.param(
+            "ruff.toml",
+            "[lint.per-file-ignores]",
+            f'"../{{rootname}}/src/pydmp/panel/core.py"{_IGNORE}',
+            id="dotdot-through-root",
+        ),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["{root}/../{rootname}/src"]', id="absolute-dotdot"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["."]', id="root-dot"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["./"]', id="root-dot-slash"),
+        pytest.param("ruff.toml", "", 'extend-exclude = ["{root}"]', id="root-absolute"),
         pytest.param("ruff.toml", "", 'extend = "base.toml"', id="extend-config"),
         pytest.param(".ruff.toml", "", "", id="shadowing-root-config"),
         pytest.param("src/pydmp/ruff.toml", "", "", id="nested-config"),
@@ -230,7 +242,7 @@ def test_src_ruff_baseline_guard_sees_every_form(
     (tmp_path / "src/pydmp/panel").mkdir(parents=True)
     (tmp_path / "src/pydmp/panel/core.py").touch()
     text = RUFF_TOML.read_text(encoding="utf-8")
-    line = line.replace("{root}", tmp_path.as_posix())
+    line = line.replace("{rootname}", tmp_path.name).replace("{root}", tmp_path.as_posix())
     if file == "ruff.toml" and not header:
         text = f"{line}\n{text}"
     elif file == "ruff.toml":

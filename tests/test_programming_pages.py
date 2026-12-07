@@ -275,6 +275,11 @@ _DEVICE_01 = (*_device_pairs("01", "80000000"), ("private_dr", "N"), ("freq1100t
 _DEVICE_02 = _device_pairs("02", "--------")
 
 
+def _numbered(pairs: Pairs, number: str) -> Pairs:
+    """The same row under another number (out-of-range numbers: areas 1-32, outputs 001-999, devices 01-96)."""
+    return (("number", number), *pairs[1:])
+
+
 @pytest.mark.parametrize(
     ("decoder", "reply", "level", "expected"),
     [
@@ -354,6 +359,13 @@ _DEVICE_02 = _device_pairs("02", "--------")
             id="za-v181",
         ),
         pytest.param(
+            "decode_area_page",
+            Data("Za", _row(_numbered(_AREA_01, "00"), "ZERO") + _row(_numbered(_AREA_01, "33"), "HIGH") + "--"),
+            202,
+            NumberedPage(records=(), last_number=33, skipped=2),
+            id="za-number-out-of-range-skipped (areas 1-32)",
+        ),
+        pytest.param(
             "decode_output_page",
             _row(_OUTPUT_001, "SIREN") + _row(_OUTPUT_002, "STROBE") + "----",
             213,
@@ -365,6 +377,13 @@ _DEVICE_02 = _device_pairs("02", "--------")
                 end=False,
             ),
             id="zi",
+        ),
+        pytest.param(
+            "decode_output_page",
+            _row(_numbered(_OUTPUT_001, "000"), "ZERO") + "----",
+            213,
+            ScanPage((), end=False, skipped=1),
+            id="zi-number-000-skipped (outputs 001-999)",
         ),
         pytest.param(
             "decode_device_page",
@@ -403,6 +422,13 @@ _DEVICE_02 = _device_pairs("02", "--------")
                 last_number=2,
             ),
             id="zf-v201",
+        ),
+        pytest.param(
+            "decode_device_page",
+            Data("ZF", _row(_numbered(_DEVICE_01, "00"), "ZERO") + _row(_numbered(_DEVICE_01, "97"), "HIGH") + "--"),
+            211,
+            NumberedPage(records=(), last_number=97, skipped=2),
+            id="zf-number-out-of-range-skipped (devices 01-96)",
         ),
     ],
 )

@@ -98,6 +98,7 @@ class MqttBridge:
         self._running = False
         self._terminal: DMPError | None = None
         self._refreshing: asyncio.Task[PanelSnapshot] | None = None
+        self._refreshed_areas: frozenset[int] = frozenset()  # the areas of the last published refresh
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -300,10 +301,21 @@ class MqttBridge:
         identity = self._panel.identity
         for topic, payload in snapshot_payloads(self._topics, identity, snapshot):
             await self._publisher.update(topic, payload, force=force)
+        self._refreshed_areas = frozenset(area.number for area in snapshot.areas)
         if self._ha is not None:
             await self._ha.publish_discovery(identity, snapshot)
             # The refresh, not the registry: a handle the refresh no longer names keeps its last state.
             await self._ha.publish_alarm_states({area.number: area for area in snapshot.areas})
+
+    async def _publish_area_event(self, number: int) -> None:
+        area = self._panel.area(number)
+        await self._publisher.update(self._topics.area(area.number), encode_area(area))
+        if self._ha is None:
+            return
+        areas = {n: a for n, a in self._panel.areas.items() if n in self._refreshed_areas}
+        if any(a.in_alarm for a in areas.values()):
+            self._changes.put_nowait(None)  # an event carries no alarm flag: refresh it from ?WA
+        await self._ha.publish_alarm_states(areas)
 
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
@@ -317,10 +329,7 @@ class MqttBridge:
             if not self._panel.apply_event(event):
                 continue
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
-                area = self._panel.area(event.area_number)
-                await self._publisher.update(self._topics.area(area.number), encode_area(area))
-                if self._ha is not None:
-                    await self._ha.publish_alarm_states(self._panel.areas)
+                await self._publish_area_event(event.area_number)
             elif event.zone_number is not None:
                 zone = self._panel.zone(event.zone_number)
                 await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))

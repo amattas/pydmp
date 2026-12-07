@@ -190,7 +190,8 @@ mqtt:
 
 The state published to `<base>/ha/alarm/<id>/state`: `triggered` when a covered area has the alarm flag;
 `disarmed` when no covered area is armed; the mode whose areas equal the armed covered areas exactly; otherwise
-`fallback_state`. Nothing is published while a covered area is unknown. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`,
+`fallback_state`. Nothing is published while a covered area is unknown. A Serial 3 event carries no alarm flag,
+so an arming event while a covered area is in alarm starts a poll at once. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`,
 `ARM_VACATION` and `ARM_CUSTOM_BYPASS` arm the configured mode's areas (an unconfigured mode is ignored with a
 warning); `DISARM` disarms every covered area; `TRIGGER` is ignored. The panel accepts `!C` for an area already
 armed, so arming a larger set from a smaller one is safe. HA asks for no code (`code_arm_required: false`): the

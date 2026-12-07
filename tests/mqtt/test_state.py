@@ -89,6 +89,16 @@ async def _zone_bypassed_by_event(h: Harness) -> None:
     assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
 
 
+async def _bypass_during_poll(h: Harness) -> None:
+    h.fake.delay("?WB", 0.5)
+    zone_scans = sum(request.startswith(b"@    1?WB") for request in h.fake.requests)
+    await h.next_poll(1)
+    await h.until(lambda: sum(request.startswith(b"@    1?WB") for request in h.fake.requests) > zone_scans)
+    await h.send_s3(s3_frame(_ZX_FRONT))  # applied while the poll still reads the older zone status
+    await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal at connect, then the event's bypassed
+    await h.waiting(2)  # that poll has ended and published what it was going to
+
+
 async def _alarm_event(h: Harness) -> None:
     await h.send_s3(s3_frame(_ZA_HALL))
     await h.broker.wait_for(f"{BASE}/event")
@@ -193,6 +203,17 @@ _ROWS = [
             listener=True,
         ),
         id="s3-zone-immediate",
+    ),
+    # ...also while a poll is scanning: its older scan never overwrites the event's newer state.
+    pytest.param(
+        Row(
+            Scenario(),
+            "zone/1",
+            b'{"bypassed":true,"name":"FRONT DOOR","number":1,"state":"bypassed"}',
+            _bypass_during_poll,
+            listener=True,
+        ),
+        id="s3-event-during-poll",
     ),
     # Every event from the panel's account is published, never retained, with its age.
     pytest.param(Row(Scenario(), "event", _ZA_HALL_EVENT, _alarm_event, listener=True), id="s3-event-json"),

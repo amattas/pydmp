@@ -24,6 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 
 _LAST_USER: Final = 9999
 _LAST_PROFILE: Final = 100
+_CACHE_READS: Final = 3
+"""Reads of the users a cache refresh makes before giving up when a write invalidates each one."""
 
 
 async def _scan[T](
@@ -127,28 +129,31 @@ class UsersMixin(_PanelCore):
     async def _refresh_user_cache(self) -> None:
         """Refresh internal user code cache from panel.
 
-        A read that a write invalidated while it ran (:meth:`_drop_user_cache`) is discarded, leaving the cache
-        unloaded, so the next :meth:`check_code` reads the users again.
+        A read that a write invalidated while it ran (:meth:`_drop_user_cache`) is discarded and the users are
+        read again, up to :data:`_CACHE_READS` reads, so a caller never takes an unloaded cache as "no such user".
 
         Raises:
             DMPConnectionError: If the connection the users were read on is no longer the panel's (a
                 ``disconnect()`` or reconnect ran during the read); the cache stays
                 as that call left it.
+            DMPInvalidResponseError: If a write invalidated every read; the cache stays unloaded.
         """
         async with self._user_cache_lock:
-            session, generation = self._session, self._user_cache_generation
-            users = await self.get_user_codes()
-            if self._session is not session:
-                raise DMPConnectionError("Not connected to panel")
-            if self._user_cache_generation != generation:
-                return
-            # Build the replacement maps fully, then swap the references atomically so a concurrent
-            # check_code() never observes a partially-populated (or emptied) cache.
-            self._user_cache_by_code, self._user_cache_by_pin = (
-                {user.code: user for user in users if user.code},
-                {user.pin: user for user in users if user.pin},
-            )
-            self._user_cache_loaded = True
+            for _ in range(_CACHE_READS):
+                session, generation = self._session, self._user_cache_generation
+                users = await self.get_user_codes()
+                if self._session is not session:
+                    raise DMPConnectionError("Not connected to panel")
+                if self._user_cache_generation == generation:
+                    # Build the replacement maps fully, then swap the references atomically so a concurrent
+                    # check_code() never observes a partially-populated (or emptied) cache.
+                    self._user_cache_by_code, self._user_cache_by_pin = (
+                        {user.code: user for user in users if user.code},
+                        {user.pin: user for user in users if user.pin},
+                    )
+                    self._user_cache_loaded = True
+                    return
+        raise DMPInvalidResponseError(f"user cache: a write changed the users during each of {_CACHE_READS} reads")
 
     def _drop_user_cache(self) -> None:
         """Forget the cached users after a write; the next :meth:`check_code` reads them again.

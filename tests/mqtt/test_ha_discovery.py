@@ -284,17 +284,19 @@ _JITTER = 2.5  # the patched jitter: half of the default 5 s maximum
 
 
 def _cmps(payload: bytes) -> dict[str, object]:
-    return json.loads(payload)["cmps"]
+    components: dict[str, object] = json.loads(payload)["cmps"]
+    return components
 
 
 async def _birth(h: Harness, *payloads: bytes) -> None:
-    """HA publishes on its birth topic; then the scheduled jitter delay passes once."""
+    """HA publishes on its birth topic; then the scheduled jitter delay passes, and exactly one delay ran."""
     await h.broker.wait_for(_DEVICE)
     for payload in payloads:
         assert h.broker.inject("homeassistant/status", payload)
-    await h.until(lambda: h.clock.sleeps.count(_JITTER) == payloads.count(b"online"))
+    await h.until(lambda: _JITTER in h.clock.sleeps)
     h.clock.advance(_JITTER)
     await h.broker.wait_for(_DEVICE, count=2)
+    assert h.clock.sleeps.count(_JITTER) == 1  # offline scheduled nothing; a second online replaced the first
 
 
 async def _offline_then_online(h: Harness) -> None:
@@ -323,9 +325,10 @@ async def _vanished_zone(h: Harness) -> None:
 
 async def _purge(h: Harness) -> None:
     await h.broker.wait_for(_DEVICE)
-    assert h.bridge._ha is not None
-    await h.bridge._ha.purge(h.bridge._panel.identity)
+    await h.bridge.stop()  # pydmp-mqtt --purge-ha-discovery runs with the bridge stopped
+    await h.bridge.purge_ha_discovery()
     assert h.broker.publishes[-1] == Published(_DEVICE, b"", 1, retain=True)
+    assert h.fake.requests[-1] == b"@    1!V0\r"  # logged out of the panel again
 
 
 async def _disabled(h: Harness) -> None:
@@ -363,7 +366,7 @@ class LifecycleRow:
         pytest.param(LifecycleRow(_disabled, {"enabled": False}), id="disabled"),
         # A zone gone from the refresh: removed once as {"p": <platform>}, then omitted.
         pytest.param(LifecycleRow(_vanished_zone, commands=_ON), id="vanished-zone-removed-once"),
-        # The empty retained payload deletes the whole device.
+        # The empty retained payload deletes the whole device (its identity read with one login).
         pytest.param(LifecycleRow(_purge), id="purge"),
         # The derived alarm-panel state is published after a refresh and after a Serial 3 arming event.
         pytest.param(

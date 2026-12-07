@@ -30,6 +30,7 @@ from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .dispatch import CommandDispatcher
+from .ha_discovery import node_id
 from .ha_publisher import HaDiscoveryPublisher
 from .state import StatePublisher
 from .topics import OFFLINE, ONLINE, Topics, encode_area, encode_event, encode_zone, snapshot_payloads
@@ -85,6 +86,7 @@ class MqttBridge:
                 cfg=config.ha_discovery,
                 qos=config.qos,
                 dispatcher=self._dispatcher,
+                sleep=self._clock.sleep,
             )
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
@@ -137,6 +139,26 @@ class MqttBridge:
         if self._running:
             await self._finished.wait()
 
+    async def purge_ha_discovery(self) -> None:
+        """Delete this panel's Home Assistant device: publish an empty retained payload to its discovery topic.
+
+        Run it instead of :meth:`run` (``pydmp-mqtt --purge-ha-discovery``), with the bridge stopped: it logs in
+        to the panel once for the ``?ZX1`` identity that names the device, then connects to the broker.
+
+        Raises:
+            DMPError: If the panel cannot be reached or refuses the login.
+            BrokerConnectionError: If the broker cannot be reached or the publish fails.
+        """
+        panel = self._config.panel
+        await self._panel.connect(panel.host, panel.account, panel.remote_key)
+        try:
+            topic = self._topics.ha_device_config(node_id(self._panel.identity))
+        finally:
+            await self._panel.disconnect()
+        async with self._factory(self._broker_settings()) as client:
+            await client.publish(topic, b"", qos=self._config.qos, retain=True)
+        _LOG.info("HA discovery device purged: %s", topic)
+
     async def _shutdown(self, tasks: list[asyncio.Task[None]]) -> None:
         broker, *others = tasks
         if self._listener is not None:
@@ -146,6 +168,8 @@ class MqttBridge:
             await asyncio.gather(self._refreshing, return_exceptions=True)
         if self._dispatcher is not None:  # ...and so does an interrupted command
             await self._dispatcher.settle()
+        if self._ha is not None:
+            await self._ha.aclose()
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         await self._supervisor.stop()
         await _cancel([broker])
@@ -273,8 +297,12 @@ class MqttBridge:
         await self._publish_snapshot(snapshot, force=force)
 
     async def _publish_snapshot(self, snapshot: PanelSnapshot, *, force: bool) -> None:
-        for topic, payload in snapshot_payloads(self._topics, self._panel.identity, snapshot):
+        identity = self._panel.identity
+        for topic, payload in snapshot_payloads(self._topics, identity, snapshot):
             await self._publisher.update(topic, payload, force=force)
+        if self._ha is not None:
+            await self._ha.publish_discovery(identity, snapshot)
+            await self._ha.publish_alarm_states(self._panel.areas)
 
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
@@ -290,6 +318,8 @@ class MqttBridge:
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
                 area = self._panel.area(event.area_number)
                 await self._publisher.update(self._topics.area(area.number), encode_area(area))
+                if self._ha is not None:
+                    await self._ha.publish_alarm_states(self._panel.areas)
             elif event.zone_number is not None:
                 zone = self._panel.zone(event.zone_number)
                 await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))

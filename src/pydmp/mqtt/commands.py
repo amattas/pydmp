@@ -145,47 +145,41 @@ def _int_list(fields: Fields, key: str) -> list[int]:
     return list(value)
 
 
-def _no_args(fields: Fields) -> Invocation:
-    _only(fields)
+def _with(*args: object, **kwargs: object) -> Invocation:
+    """The invocation calling the gated method with exactly these (checked) arguments."""
 
     async def invoke(method: PanelCall) -> PanelResult:
-        return await method()
+        return await method(*args, **kwargs)
 
     return invoke
+
+
+def _no_args(fields: Fields) -> Invocation:
+    _only(fields)
+    return _with()
 
 
 def _number(key: str) -> Prepare:
     def prepare(fields: Fields) -> Invocation:
         _only(fields, key)
-        number = _int(fields, key)
-
-        async def invoke(method: PanelCall) -> PanelResult:
-            return await method(number)
-
-        return invoke
+        return _with(_int(fields, key))
 
     return prepare
 
 
 def _areas(fields: Fields) -> Invocation:
     _only(fields, "areas")
-    areas = _int_list(fields, "areas")
-
-    async def invoke(method: PanelCall) -> PanelResult:
-        return await method(areas)
-
-    return invoke
+    return _with(_int_list(fields, "areas"))
 
 
 def _arm(fields: Fields) -> Invocation:
     _only(fields, "areas", "bypass", "force", "instant")
-    areas = _int_list(fields, "areas")
-    bypass, force, instant = _flag(fields, "bypass"), _flag(fields, "force"), _flag(fields, "instant")
-
-    async def invoke(method: PanelCall) -> PanelResult:
-        return await method(areas, bypass_faulted=bypass, force_arm=force, instant=instant)
-
-    return invoke
+    return _with(
+        _int_list(fields, "areas"),
+        bypass_faulted=_flag(fields, "bypass"),
+        force_arm=_flag(fields, "force"),
+        instant=_flag(fields, "instant"),
+    )
 
 
 def _output(fields: Fields) -> Invocation:
@@ -197,11 +191,7 @@ def _output(fields: Fields) -> Invocation:
     mode = _MODES.get(name) if isinstance(name, str) else None
     if mode is None:
         raise CommandPayloadError("mode", " or ".join(sorted(_MODES)))
-
-    async def invoke(method: PanelCall) -> PanelResult:
-        return await method(selector, mode)
-
-    return invoke
+    return _with(selector, mode)
 
 
 def _set_clock(fields: Fields) -> Invocation:
@@ -213,11 +203,7 @@ def _set_clock(fields: Fields) -> Invocation:
         when = None
     if when is None:
         raise CommandPayloadError("time", "ISO-8601 local time")
-
-    async def invoke(method: PanelCall) -> PanelResult:
-        return await method(when)
-
-    return invoke
+    return _with(when)
 
 
 BINDINGS: Final[Mapping[CommandName, Binding]] = {

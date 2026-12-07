@@ -111,6 +111,24 @@ pydmp system inventory [--json|-j]
 Normal, Trouble or Not used; `inventory` shows the counts of programmed areas, zones and users (`?WX`, slow).
 With `--json` each prints `{"ok": true, "identity"|"system"|"inventory": {...}}`.
 
+### Programming (read-only)
+```bash
+pydmp program zones [--json|-j]
+pydmp program areas [--json|-j]
+pydmp program outputs [--json|-j]
+pydmp program devices [--json|-j]
+```
+Reads the programming pages (protocol reference "Programming pages"): `zones` lists every programmed zone with
+its type, area, armed areas and wireless serial (`?Zl`, one round trip per 2 zones, so a large panel takes a
+while); `areas` lists areas with their bad-zones and dual-authority settings (`?Za`); `outputs` lists outputs
+and their serial numbers (`?Zi`, walk inferred from firmware, **[bench]** open item 7); `devices` lists doors
+and keypads with their access and egress areas (`?ZF`). Nothing is written to the panel.
+
+With `--json` each prints `{"ok": true, "zones"|"areas"|"outputs"|"devices": [...], "skipped": <n>}`: one
+object per row with its typed fields and a `fields` object holding every field of the row as sent. `skipped`
+counts malformed rows that were dropped (text mode prints a line when it is not 0). The per-area account
+number identifies the panel, so it is left out unless the global `--show-secrets` flag is given.
+
 ### Discovery
 ```bash
 pydmp discover [--timeout|-t 3] [--bind|-b 0.0.0.0] [--target HOST[:PORT]] [--json|-j]

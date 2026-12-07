@@ -131,6 +131,28 @@ print(await panel.get_clock())  # read it back: +D proves nothing
 first and sends it back unchanged. Every field is checked before anything is sent, because the panel answers
 `+D` to every `!D`, even one it ignored (**[bench]**, open item 6): confirm the change with `get_clock()`.
 
+## Zone types and other programming
+
+The programming pages are the only source of a zone's **type** (night, exit, fire, …). They are read-only:
+
+```python
+from pydmp import ZoneType
+
+scan = await panel.get_zone_programming()  # ?Zl001, ?Zl003, …: every programmed zone
+for zone in scan.records:
+    print(zone.number, zone.name, zone.zone_type.name, zone.area)
+print(panel.zone(1).zone_type)  # the read also sets each zone handle's type
+one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone
+unused = one.skipped == 0 and all(zone.zone_type is ZoneType.UNUSED for zone in one.records)
+```
+
+`get_area_programming()`, `get_output_programming()` and `get_device_programming()` return the same
+`ProgrammingScan`: `records` in panel order and `skipped`, the number of malformed rows that were dropped. A
+zone missing from `records` is not proof that it was removed, because its row may have been skipped: treat a
+zone as stale only when it reads `ZoneType.UNUSED`, and only in a scan with `skipped == 0`. Each record keeps
+every field of its row as sent in `fields`; `to_dict()` leaves the area account number out unless
+`include_secrets=True`. The rows' layout depends on the panel's firmware level; `?Za` needs level 100 or later.
+
 ## Realtime Status
 
 Use the realtime S3 server to receive events as they happen. See the [Realtime Status (S3)](realtime-status.md) guide for details.

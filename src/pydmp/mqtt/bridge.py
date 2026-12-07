@@ -10,7 +10,7 @@ panel side, and the bridge sends no wire request of its own: only ``refresh()`` 
 
 import asyncio
 import logging
-from typing import final
+from typing import Final, final
 
 from .. import (
     Availability,
@@ -18,11 +18,15 @@ from .. import (
     Clock,
     DMPError,
     DMPPanel,
+    DMPStatusServer,
     MonotonicClock,
     PanelCredentials,
     PanelSnapshot,
     PanelSupervisor,
+    ParsedEvent,
+    account_matches,
 )
+from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .state import StatePublisher
@@ -31,6 +35,7 @@ from .topics import (
     ONLINE,
     Topics,
     encode_area,
+    encode_event,
     encode_identity,
     encode_output,
     encode_system,
@@ -38,6 +43,9 @@ from .topics import (
 )
 
 _LOG = logging.getLogger(__name__)
+
+EVENT_QUEUE: Final = 256
+"""Serial 3 events held for publishing; when full the oldest is dropped (like the listener's own queue)."""
 
 type _Change = tuple[Availability, DMPError | None] | PanelSnapshot | None
 """An availability change and its error, a resync snapshot, or ``None``: time to poll."""
@@ -66,7 +74,11 @@ class MqttBridge:
         self._panel = DMPPanel(port=panel.port, timeout=panel.timeout)
         credentials = PanelCredentials(host=panel.host, account=panel.account, remote_key=panel.remote_key)
         self._supervisor = PanelSupervisor(self._panel, credentials, resync=self._resync, clock=self._clock)
+        listener = config.listener
+        self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
+        self._events: asyncio.Queue[ParsedEvent] = asyncio.Queue(EVENT_QUEUE)
+        self._foreign_events = 0
         self._stopping = asyncio.Event()
         self._finished = asyncio.Event()
         self._running = False
@@ -87,6 +99,10 @@ class MqttBridge:
         ]
         stopping = asyncio.create_task(self._stopping.wait())
         try:
+            if self._listener is not None:
+                tasks.append(asyncio.create_task(self._event_loop(), name="pydmp-mqtt-events"))
+                self._listener.subscribe(self._on_event)
+                await self._listener.start()
             await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopping.cancel()
@@ -108,6 +124,8 @@ class MqttBridge:
 
     async def _shutdown(self, tasks: list[asyncio.Task[None]]) -> None:
         broker, *others = tasks
+        if self._listener is not None:
+            await self._listener.stop()
         await _cancel(others)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         await self._supervisor.stop()
@@ -133,6 +151,12 @@ class MqttBridge:
 
     def _on_availability(self, availability: Availability, error: DMPError | None) -> None:
         self._changes.put_nowait((availability, error))
+
+    def _on_event(self, event: ParsedEvent) -> None:
+        if self._events.full():
+            self._events.get_nowait()
+            _LOG.warning("MQTT event queue full (%d): dropped the oldest event", EVENT_QUEUE)
+        self._events.put_nowait(event)
 
     async def _resync(self) -> None:
         self._changes.put_nowait(await self._panel.refresh())
@@ -208,6 +232,24 @@ class MqttBridge:
             await update(topics.zone(zone.number), encode_zone(zone), force=force)
         for output in snapshot.outputs:
             await update(topics.output(output.selector), encode_output(output), force=force)
+
+    async def _event_loop(self) -> None:
+        """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
+        while True:
+            event = await self._events.get()
+            if not account_matches(event.account, self._config.panel.account):
+                self._foreign_events += 1
+                _LOG.debug("Serial 3 event of another account dropped (%d so far)", self._foreign_events)
+                continue
+            await self._publisher.publish_event(encode_event(event))
+            if not self._panel.apply_event(event):
+                continue
+            if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
+                area = self._panel.area(event.area_number)
+                await self._publisher.update(self._topics.area(area.number), encode_area(area))
+            elif event.zone_number is not None:
+                zone = self._panel.zone(event.zone_number)
+                await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))
 
 
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:

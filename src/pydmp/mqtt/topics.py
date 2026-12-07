@@ -12,7 +12,7 @@ from dataclasses import dataclass, fields
 from enum import Enum
 from typing import Final, Protocol, final
 
-from .. import AreaState, OutputInfo, PanelIdentity, SystemStatus, ZoneState
+from .. import AreaState, OutputInfo, PanelIdentity, ParsedEvent, SystemStatus, ZoneState
 
 ONLINE: Final = b"online"
 OFFLINE: Final = b"offline"
@@ -185,3 +185,21 @@ def encode_zone(zone: ZoneView) -> bytes:
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
     return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
+
+
+def encode_event(event: ParsedEvent) -> bytes:
+    """``<base>/event`` payload: the event's category, codes, area, zone, user, age and qualifiers."""
+    return _json(
+        {
+            "category": event.category,
+            "type_code": event.type_code,
+            "area": event.area_number,
+            "area_name": event.area_name,
+            "zone": event.zone_number,
+            "user": event.user,
+            "minutes_ago": event.minutes_ago,
+            "is_replay": event.is_replay,
+            "qualifiers": list(event.qualifiers),
+            "system_code": event.system_code,
+        }
+    )

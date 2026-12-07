@@ -32,6 +32,7 @@ class StatePublisher:
         self._cache: dict[str, bytes] = {topics.availability: OFFLINE}
         self._client: BrokerClient | None = None
         self._lost = asyncio.Event()
+        self._dropped_events = 0
 
     def cached(self, topic: str) -> bytes | None:
         """The last payload of a retained topic, published or not (``None`` when never set).
@@ -59,6 +60,21 @@ class StatePublisher:
             return False
         self._cache[topic] = payload
         return await self._send(topic, payload, retain=self._retain)
+
+    async def publish_event(self, payload: bytes) -> bool:
+        """Publish one Serial 3 event, never retained; while no broker is up it is dropped (counted).
+
+        Args:
+            payload: The event payload.
+
+        Returns:
+            Whether it was published.
+        """
+        if await self._send(self._topics.event, payload, retain=False):
+            return True
+        self._dropped_events += 1
+        _LOG.debug("event not published (no broker connection): %d dropped so far", self._dropped_events)
+        return False
 
     async def serve(self, client: BrokerClient) -> None:
         """Publish through ``client`` until its connection is lost: republish the cache first.

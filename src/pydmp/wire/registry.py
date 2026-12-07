@@ -227,7 +227,12 @@ KEY_FOB_PROGRAMMING: Final = CommandSpec(
     expects=_DATA,
     reply_codes=_codes("ZK"),
 )
-"""``?ZK<NNN>``: programmed key fobs from ``NNN``, at most 2 per page."""
+"""``?ZK<NNN>``: programmed key fobs from ``NNN``, at most 2 per page.
+
+A fob's number is a zone number, so ``NNN`` takes the zone range 1-999 (docs/protocol.md "Programming pages
+``?Z…``"); Remote Link places XR150/XR550 key fobs at zones 400-449, and the numbers a panel sends are
+**[bench]** (open item 7).
+"""
 HOLIDAY_PROGRAMMING: Final = CommandSpec(
     name="holiday_programming",
     template="?ZH{half}",

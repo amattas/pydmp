@@ -16,6 +16,7 @@ _STOP: Final = 600
 _PAGE: Final = "ZK"
 _FILL: Final = "---"
 _LAST: Final = 999
+"""A fob's number is a zone number, 1-999 (Remote Link: 400-449 on XR150/XR550; **[bench]**, open item 7)."""
 _NO_USER: Final = 32000
 _NO_SERIAL: Final = "00000000"
 _ACTIONS: Final = frozenset("OPSMFT")

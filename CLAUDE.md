@@ -108,9 +108,9 @@ that tag here, with its open-item number.
 | `?Zi<NNN>` (3-digit output only) | `*Zi` rows cut at a 150-byte budget + `-` fill; re-send `?Zi<last>` and drop the repeat, inferred (medium); walk termination and `Dnn`/`Fnn` selector **[bench]** (open item 7) | Programming pages `?Zi<NNN>` |
 | `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>`; field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
 | `?ZG<NNN>` (groups 001–020) | `*ZG` rows cut at a 150-byte budget + a 4-byte tail (`---` + `-` or an output character); loop `?ZG<last+1>` until no row or last ≥ 20; the exact tail and field meanings **[bench]** (open item 7) | Programming pages `?ZG<NNN>` |
-| `?ZK<NNN>` | `*ZK` + 0..2 78-char records (no name, no `0x1E`) + `---`; loop `?ZK<last+1>`; field meanings **[bench]** (open item 7), area-mask bit order **[bench]** (open item 5) | Programming pages `?ZK<NNN>` |
+| `?ZK<NNN>` | `*ZK` + 0..2 78-char records (no name, no `0x1E`) + `---`; loop `?ZK<last+1>`; fob numbers are zone numbers (L: 400–449) **[bench]** (open item 7); field meanings **[bench]** (open item 7), area-mask bit order **[bench]** (open item 5) | Programming pages `?ZK<NNN>` |
 | `?ZH1` / `?ZH2` | `*ZH1`/`*ZH2` (the request's half echoed) + 20 cells of class + day + month, `A0000` empty, no fill; no layout below level 100; **[bench]** (open item 7) | Programming pages `?ZH1`/`?ZH2` |
-| `?ZQ` | `*ZQ` + one fixed record, 59/74/77/80/83 by level, no fill; the mode-dependent block **[bench]** (open item 7) | Programming pages `?ZQ` |
+| `?ZQ` | `*ZQ` + one fixed record, 59/74/77/80/83 by level, no fill; the length at levels 114–170 **[bench]** (open item 7); the mode-dependent block **[bench]** (open item 7) | Programming pages `?ZQ` |
 
 **Three tiers** (maintainer decisions D3, D3a):
 1. Normal API: everything in the table above except `!D`.

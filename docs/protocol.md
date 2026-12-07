@@ -489,6 +489,9 @@ Common rules:
   their position in the reply row-family state (`+0x3e`/`+0x40`/`+0x44`, `0x80033fbc`), which
   every request in normal mode resets. They can run between `?WB` pages. **[F]**
 - Areas 1–32, zones 1–999, outputs 001–999, devices 01–96, output groups 001–020. **[F]**
+  A key fob's number is a zone number (`%03u`): the firmware adds the record index to a key-fob
+  base it reads at run time **[F]**, and Remote Link places XR150/XR550 key fobs at zones
+  400–449 **[L]**. The numbers a panel sends are **[bench]** (open item 7).
 - **Output selector** (3 chars, Remote Link kind 9): the output's visible number as `%03u`,
   then a leading `2` is written `D` (door, `Dnn`), a leading `3` `G` (output group, `Gnn`), and
   a leading `4` with a second digit `0`–`4` `F` (favorite, `Fnn`) (formatter `0x800364e4`).
@@ -519,7 +522,7 @@ v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0
 `?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10;
 `?ZQ` 59 base, `> 0xaa` +15, `> 0xb6` +3, `> 0xbe` +3, `> 0xbf` +3 (`0x80035e40`). `?ZQ`'s +15
 gate is at 171 in v213 but 114 in L; L's boundary is used, and levels 114–170 cannot be
-checked on an XR150. `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
+checked on an XR150 **[bench]** (open item 7). `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
 
 Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
 reversed within each nibble (as in `?U<NNN>` profiles). **[F]** Reading bit `a-1` as area `a`
@@ -667,7 +670,8 @@ or cut by the budget) the tail's 4th byte is that group's first output character
 **`?ZK<NNN>` key fobs.** Lists programmed key fobs from `NNN`: at most 2 records, then `---`;
 loop `?ZK<last+1>` until a page has no record. A record is exactly 78 characters with no name
 and no `0x1E`; the next record follows at once. Its number is the panel's key-fob base plus the
-record index, and a request at or below the base starts at the first fob. Handler
+record index (a zone number; see the common rules), and a request at or below the base starts
+at the first fob. Handler
 `0x800342a8`. **[F]** Remote Link layout
 `aaaUUUUUPPPPPPPPRcAAEEEEEEEEWIIIMDDHHHHHHHHZLLLQBBFFFFFFFFXJJJNCCGGGGGGGGYKKKO` (all levels).
 **[F+L]**
@@ -890,5 +894,7 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
    selector, and how does a `?Zi` walk terminate (page cut, fill length). `?ZG001`, `?ZK001`,
    `?ZH1`, `?ZH2` and `?ZQ` against known programming, the `?ZQ` mode byte's values, and the
-   `?ZG` page tail (`----`, or `---` and an output character).
+   `?ZG` page tail (`----`, or `---` and an output character); the `?ZQ` record length at levels
+   114–170 (v213 gates the +15 at 171, L at 114); the key-fob numbers a panel sends (L: zones
+   400–449).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.

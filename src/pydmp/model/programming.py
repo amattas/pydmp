@@ -4,10 +4,13 @@ docs/protocol.md "Programming pages ``?Z…``". Each record carries typed attrib
 the encoding, and every other field of the row as its raw wire text in ``fields``, keyed by Remote Link's field
 id in lower case (``ARMD_AREAS`` -> ``"armd_areas"``). ``fields`` is read-only and left out of the hash, so every
 record is hashable. Code letters are the reference's; member names are Remote Link's **[name: L]**.
+
+Field meanings follow Remote Link's field ids and are not yet checked against known programming (**[bench]**,
+open item 7); widths and offsets are **[F+L]**.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 from typing import Final, Literal, final
 
@@ -36,7 +39,7 @@ class ZoneType(StrEnum):
 
 
 class BadZones(StrEnum):
-    """What an area does with faulted zones when armed (``?Za`` offset 8)."""
+    """What an area does with faulted zones when armed (``?Za`` offset 8; meaning **[bench]**, open item 7)."""
 
     BYPASS = "B"
     FORCE = "F"
@@ -44,7 +47,7 @@ class BadZones(StrEnum):
 
 
 class DualAuthority(StrEnum):
-    """Which area actions need two users (``?Za`` offset 15, firmware 182 and later)."""
+    """Which area actions need two users (``?Za`` offset 15, firmware 182 and later; **[bench]**, open item 7)."""
 
     NO = "N"
     ARM = "R"
@@ -60,6 +63,9 @@ def _plain(fields: Mapping[str, str], *, drop: frozenset[str] = frozenset()) -> 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ZoneProgramming:
     """One ``?ZL``/``?Zl`` zone row.
+
+    Field meanings follow Remote Link's field ids and are not yet checked against known programming
+    (**[bench]**, open item 7); widths and offsets are **[F+L]**.
 
     Attributes:
         number: The zone number, 1-999.
@@ -109,6 +115,9 @@ class ZoneProgramming:
 class AreaProgramming:
     """One ``?Za`` area row.
 
+    Field meanings follow Remote Link's field ids and are not yet checked against known programming
+    (**[bench]**, open item 7); widths and offsets are **[F+L]**.
+
     Attributes:
         number: The area number, 1-32.
         name: The area name, trimmed.
@@ -156,6 +165,9 @@ class AreaProgramming:
 class OutputProgramming:
     """One ``?Zi`` output row.
 
+    Field meanings follow Remote Link's field ids and are not yet checked against known programming
+    (**[bench]**, open item 7); widths and offsets are **[F+L]**.
+
     Attributes:
         number: The output number, 1-999.
         name: The output name, trimmed.
@@ -185,6 +197,9 @@ class OutputProgramming:
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DeviceProgramming:
     """One ``?ZF`` device row.
+
+    Field meanings follow Remote Link's field ids and are not yet checked against known programming
+    (**[bench]**, open item 7); widths and offsets are **[F+L]**.
 
     Attributes:
         number: The device number, 1-96.
@@ -288,14 +303,7 @@ class KeyFobButton:
             The attributes, the areas as a list.
         """
         del include_secrets
-        return {
-            "position": self.position,
-            "action": self.action,
-            "areas": list(self.areas),
-            "press_time": self.press_time,
-            "output": self.output,
-            "output_action": self.output_action,
-        }
+        return {**asdict(self), "areas": list(self.areas)}
 
 
 @final

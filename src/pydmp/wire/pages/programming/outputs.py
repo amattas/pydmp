@@ -32,8 +32,9 @@ OUTPUT_LAYOUTS: Final = LayoutTable(
         ),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?Zi`` row layout (levels 600 and above use it too)."""
+"""``?Zi`` row layout (the 6xx line, levels 600 and up, has its own layouts and is refused)."""
 
 
 def _output(fields: Mapping[str, str]) -> OutputProgramming:
@@ -51,7 +52,7 @@ def decode_output_page(
     """Decode one ``*Zi`` reply: rows from the requested output, then a ``-`` fill.
 
     The walk re-sends ``?Zi<last number>``; that row comes back first and is dropped here, so it is neither
-    returned nor counted twice (docs/protocol.md "``?Zi<NNN>`` outputs", inferred).
+    returned nor counted twice (docs/protocol.md "``?Zi<NNN>`` outputs", inferred; **[bench]**, open item 7).
 
     Args:
         data: The reply.

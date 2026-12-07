@@ -68,8 +68,12 @@ ZONE_LAYOUTS: Final = LayoutTable(
         (range(213, _STOP), fixed_layout("zones_v213", *_V213)),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZL``/``?Zl`` row layouts by firmware level (Remote Link's ranges; levels 600 and above use the newest)."""
+"""``?ZL``/``?Zl`` row layouts by firmware level (Remote Link's ranges).
+
+The 6xx line, levels 600 and up, has its own layouts and is refused.
+"""
 
 _ROOTS: Final = ("ZL", "Zl")
 

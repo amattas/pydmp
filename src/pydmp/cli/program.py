@@ -53,7 +53,7 @@ async def areas(panel: DMPPanel, out: Reporter) -> None:
 
 @panel_command("outputs")
 async def outputs(panel: DMPPanel, out: Reporter) -> None:
-    """List output programming (walk inferred from firmware; see the protocol reference)."""
+    """List output programming (walk inferred from firmware, [bench] open item 7; see the protocol reference)."""
     scan = await panel.get_output_programming()
     table = listing("Output programming", "Serial")
     for output in scan.records:

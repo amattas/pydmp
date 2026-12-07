@@ -41,8 +41,9 @@ HOLIDAY_LAYOUTS: Final = LayoutTable(
         ),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZH`` cell layout from level 100 (levels 600 and above use it too)."""
+"""``?ZH`` cell layout from level 100; the 6xx line, levels 600 and up, is refused."""
 
 
 def _class(text: str) -> str:

@@ -508,6 +508,14 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "outputs-programming-999 (?Zi: outputs 001-999 at 2 new rows a page walk past 200 pages)",
+            ScanCase(
+                Scenario(programming={"Zi": tuple(_zi_row(n) for n in range(1, 1000))}),
+                read=_programming("get_output_programming", tuple(range(1, 1000))),
+                sent={"?Zi": ("?Zi001", *(f"?Zi{n:03d}" for n in range(3, 1000, 2)))},
+            ),
+        ),
+        _scan(
             "outputs-programming-malformed-last-row (?Zi: re-send the page's last row number, malformed or not)",
             ScanCase(
                 Scenario(programming={"Zi": (_zi_row(1), _zi_row(2), "003SHORT", _zi_row(4), _zi_row(5))}),

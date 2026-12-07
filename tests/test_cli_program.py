@@ -65,13 +65,14 @@ class _ProgramPanel(MinimalPanel):
 
 
 @pytest.mark.parametrize(
-    ("verb", "record", "skipped"),
+    ("verb", "record", "skipped", "global_args"),
     [
-        pytest.param("zones", _ZONE, 1, id="zones"),
+        pytest.param("zones", _ZONE, 1, (), id="zones"),
         # The area account number identifies the panel: left out unless --show-secrets.
-        pytest.param("areas", _AREA, 2, id="areas"),
-        pytest.param("outputs", _OUTPUT, 3, id="outputs"),
-        pytest.param("devices", _DEVICE, 4, id="devices"),
+        pytest.param("areas", _AREA, 2, (), id="areas"),
+        pytest.param("areas", _AREA, 2, ("--show-secrets",), id="areas-show-secrets"),
+        pytest.param("outputs", _OUTPUT, 3, (), id="outputs"),
+        pytest.param("devices", _DEVICE, 4, (), id="devices"),
     ],
 )
 def test_cli_program(
@@ -81,17 +82,18 @@ def test_cli_program(
     verb: str,
     record: ZoneProgramming | AreaProgramming | OutputProgramming | DeviceProgramming,
     skipped: int,
+    global_args: tuple[str, ...],
 ) -> None:
     cli_panel(_ProgramPanel)
-    args = ["-c", str(cli_cfg()), "program", verb]
+    args = ["-c", str(cli_cfg()), *global_args, "program", verb]
     res = CliRunner().invoke(cli.cli, [*args, "--json"])
     assert res.exit_code == 0
     assert json.loads(res.output) == {
         "ok": True,
-        verb: [record.to_dict()],
+        verb: [record.to_dict(include_secrets=bool(global_args))],
         "skipped": skipped,
     }
-    assert _ACCOUNT not in res.output
+    assert (_ACCOUNT in res.output) == bool(global_args)
     text = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert text.exit_code == 0
     assert record.name in text.output

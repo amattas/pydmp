@@ -22,7 +22,7 @@ Global options:
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
 - `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
-- `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`)
+- `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`) and include area account numbers (`program areas`)
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
 

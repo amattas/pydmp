@@ -105,7 +105,7 @@ that tag here, with its open-item number.
 | `?U<NNN>` (000–100 only) | `*U` + 0..2 rows + `----` | `?U<NNN>` profiles |
 | `?ZL<NNN>` / `?Zl<NNN>` (zones 001–999) | `*ZL` one zone (unprogrammed reads type `UN`) / `*Zl` + 0..2 rows + `---`; loop `?Zl<last+1>`; fixed width by firmware level (98 on v213); field meanings **[bench]** (open item 7) | Programming pages `?ZL<NNN>` |
 | `?Za<NN>` (areas 01–32) | `*Za` + 0..6 rows + `--`; loop `?Za<last+1>`; no layout below level 100; field meanings **[bench]** (open item 7) | Programming pages `?Za<NN>` |
-| `?Zi<NNN>` (3-digit output only) | `*Zi` rows cut at a 150-byte budget + `-` fill; re-send `?Zi<last>` and drop the repeat, inferred (medium); `Dnn`/`Fnn` selector **[bench]** (open item 7) | Programming pages `?Zi<NNN>` |
+| `?Zi<NNN>` (3-digit output only) | `*Zi` rows cut at a 150-byte budget + `-` fill; re-send `?Zi<last>` and drop the repeat, inferred (medium); walk termination and `Dnn`/`Fnn` selector **[bench]** (open item 7) | Programming pages `?Zi<NNN>` |
 | `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>`; field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
 
 **Three tiers** (maintainer decisions D3, D3a):

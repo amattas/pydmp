@@ -105,8 +105,9 @@ OUTPUT_OPTIONS_LAYOUTS: Final = LayoutTable(
         for index, (levels, template) in enumerate(_TEMPLATES, 1)
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZQ`` record layouts (levels 600 and above use the newest)."""
+"""``?ZQ`` record layouts; the 6xx line, levels 600 and up, is refused."""
 
 
 def _cutoff(text: str) -> tuple[int, ...]:

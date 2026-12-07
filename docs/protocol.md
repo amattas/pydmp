@@ -496,7 +496,8 @@ Common rules:
   firmware line not covered here. On that line the session level is not the version: the login
   finalizer subtracts 500 from a version of 600 or more **[F]**, and L's 6xx layouts are their
   own (the `?Zl` one is not this table's row at version − 500), so pydmp's newest-layout
-  fallback (with its connect-time WARNING) does not cover a 6xx panel. The firmware proves only v213: one field per page is gated
+  fallback (with its connect-time WARNING) does not cover a 6xx panel: the programming pages refuse
+  levels 600 and up. The firmware proves only v213: one field per page is gated
   at level `> 0xca` (203) by the v213 emitter but at 211 by L (`COMPWIRE` on `?ZL`,
   `FREQ1100T` on `?ZF`). L's boundary is used; levels 203–210 cannot be checked on an XR150.
 
@@ -606,8 +607,9 @@ panel's output order, each keyed by its 3-digit number; there is no fixed row co
 is cut at a 150-byte budget, and a request whose number is not a listed output returns no row.
 Loop: re-send `?Zi<last number>` (that row comes back first; drop it) until a page brings
 nothing new. The last number is the page's final row's, malformed or not; a final row without
-a 3-digit number cannot be re-sent, so the walk ends there. The walk and its namespace are **inferred, medium confidence** from the v213
-finalizer **[F]**; whether `?Zi` accepts a `Dnn`/`Fnn` selector is open item 7 **[bench]**.
+a 3-digit number cannot be re-sent, so the walk ends there. The walk, its termination and its namespace are **inferred, medium confidence** from the v213
+finalizer **[F]**; the termination (page cut, fill length) and whether `?Zi` accepts a `Dnn`/`Fnn`
+selector are open item 7 **[bench]**.
 
 | Off | Len | Field (L id) | Encoding | Levels |
 |---|---|---|---|---|

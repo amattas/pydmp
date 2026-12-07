@@ -2,7 +2,7 @@ from itertools import pairwise
 
 import pytest
 
-from pydmp.exceptions import DMPInvalidResponseError
+from pydmp.exceptions import DMPInvalidResponseError, DMPUnsupportedFirmwareError
 from pydmp.model import programming as model
 from pydmp.model.programming import (
     AreaProgramming,
@@ -152,6 +152,9 @@ def test_layout_widths_match_reference(
     for level, expected in anchors.items():
         fields = {spec.name: (spec.start, spec.width) for spec in layouts.select(FirmwareLevel(level)).fields}
         assert {name: fields.get(name) for name in expected} == expected
+    # The 6xx line has its own layouts: no newest-layout fallback past the last range.
+    with pytest.raises(DMPUnsupportedFirmwareError):
+        layouts.select(FirmwareLevel(widths[-1][1]))
 
 
 # KAT rows typed from docs/protocol.md "Programming pages ``?Z…``" as (field id, text) pairs in row order; the

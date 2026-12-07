@@ -52,7 +52,11 @@ class _PydmpGroup(SectionedGroup):
 @click.option("--quiet", "-q", is_flag=True, help="Reduce output (WARNING)")
 @click.option("--debug", "-d", is_flag=True, help="Enable debug logging (overrides other flags)")
 @click.option("--allow-hazardous", is_flag=True, help="Allow hazardous commands (see the Safety guide)")
-@click.option("--show-secrets", is_flag=True, help="Show user codes and PINs instead of ****")
+@click.option(
+    "--show-secrets",
+    is_flag=True,
+    help="Show user codes, PINs and area account numbers (masked or left out by default)",
+)
 @click.pass_context
 def cli(
     ctx: click.Context, *, config: Path, quiet: bool, debug: bool, allow_hazardous: bool, show_secrets: bool

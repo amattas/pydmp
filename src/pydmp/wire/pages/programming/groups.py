@@ -33,8 +33,9 @@ OUTPUT_GROUP_LAYOUTS: Final = LayoutTable(
         ),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZG`` row layout (levels 600 and above use it too)."""
+"""``?ZG`` row layout; the 6xx line, levels 600 and up, is refused."""
 
 
 def _group(fields: Mapping[str, str]) -> OutputGroup:

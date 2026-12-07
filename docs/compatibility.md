@@ -40,6 +40,8 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 | Sensor reset | `sensor_reset()` | [F+L] |
 | User codes | `get_user_codes()`, `check_code()` | [F] rows, [F+L] obfuscation; the seed with short, lowercase or non-hex keys [bench] (5) |
 | Profiles | `get_user_profiles()` | [F]; the area-mask bit order [bench] (5) |
+| Zone, area and device programming | `get_zone_programming()`, `get_area_programming()`, `get_device_programming()` | [F+L] widths and offsets; field meanings [bench] (7); the area-mask bit order [bench] (5) |
+| Output programming | `get_output_programming()` | [F+L] layout; the walk inferred (medium) from firmware; its termination and a `Dnn`/`Fnn` selector [bench] (7) |
 | Realtime events (Serial 3) | `DMPStatusServer` | [F+L] (CRC-16/ARC), [L] (ACK/NAK reply) |
 | Discovery (SDDP) | `discover()`, `SddpListener` | [F]; the advertised `Type`, re-send interval, unicast `SEARCH` and MAC case [bench] |
 

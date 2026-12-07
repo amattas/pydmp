@@ -233,6 +233,22 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
         ),
         pytest.param(
             _zone_programming_5,
+            ("?ZL005", _ZL_005.replace("005NT", "007ZZ", 1)),
+            DMPInvalidResponseError,
+            {},
+            None,
+            id="?ZL005 answered with zone 7's malformed row (?ZL<NNN> returns zone NNN's row)",
+        ),
+        pytest.param(
+            _zone_programming_5,
+            ("?ZL005", "*ZL"),
+            DMPInvalidResponseError,
+            {},
+            None,
+            id="?ZL005 answered with no row (?ZL<NNN> returns zone NNN's row)",
+        ),
+        pytest.param(
+            _zone_programming_5,
             None,
             ([(5, ZoneType.UNUSED, "")], 0),
             {},

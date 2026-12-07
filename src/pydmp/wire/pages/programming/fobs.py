@@ -52,8 +52,9 @@ KEY_FOB_LAYOUTS: Final = LayoutTable(
         ),
     ),
     build=dict[str, str],
+    fallback=False,
 )
-"""``?ZK`` record layout (levels 600 and above use it too)."""
+"""``?ZK`` record layout; the 6xx line, levels 600 and up, is refused."""
 
 
 def _action(text: str) -> str:

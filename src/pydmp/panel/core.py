@@ -123,11 +123,20 @@ class _PanelCore:
             DMPTimeoutError: If the connection attempt or the login reply times out.
         """
         await session.open(host, self.port, timeout=self.timeout)
+        self._check_current(session)  # a disconnect() during the open: never send !V2
         _LOGGER.info("Authenticating panel session")
         try:
             await session.login(remote_key)
         except (DMPCommandError, DMPProtocolError) as exc:
             raise DMPConnectionError(f"Panel login failed: {exc}") from exc
+        self._check_current(session)
+
+    def _check_current(self, session: Session) -> None:
+        """Fail a connect whose ``session`` was swapped out by ``disconnect()``.
+
+        Raises:
+            DMPConnectionError: If ``session`` is no longer the panel's session.
+        """
         if self._session is not session:
             raise DMPConnectionError("Disconnected while connecting")
 

@@ -3,10 +3,11 @@
 Per message, in :meth:`CommandDispatcher.submit` (never blocks): a message delivered with the retain flag (a
 replay from the broker's retained store at subscribe or reconnect) is dropped, since it would run again on every
 reconnect; a retained publish delivered live arrives with the flag cleared and runs once. A topic level that
-names no command is dropped (no result topic is built from it); a full queue answers ``busy``. The single worker then parses the payload and calls the bound ``DMPPanel``
-method, which builds and checks the request. The worker plus the session's wire lock keep one request on the
-wire at a time (docs/protocol.md "Framing"). No payload byte is ever logged: a client may put a user code in
-it, and a result carries structured fields only, never an exception's text.
+names no command is dropped (no result topic is built from it); a full queue answers ``busy``. The single worker
+then parses the payload and calls the bound ``DMPPanel`` method, which builds and checks the request. The worker
+plus the session's wire lock keep one request on the wire at a time (docs/protocol.md "Framing"). No payload
+byte is ever logged: a client may put a user code in it, and a result carries structured fields only, never an
+exception's text.
 """
 
 import asyncio

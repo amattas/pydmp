@@ -68,10 +68,7 @@ def wb_pages(scenario: Scenario, args: str) -> list[str] | None:
         return None
     if not start or not is_zone_number(start):
         return []
-    zones = sorted(
-        (zone for zone in scenario.zones if zone.number >= start),
-        key=lambda zone: zone.number,
-    )
+    zones = sorted((zone for zone in scenario.zones if zone.number >= start), key=lambda zone: zone.number)
     groups = [[_zone_record(zone) for zone in zones if zone.zone_type in ZONE_TYPES_24H]] if args[2:3] == "Y" else []
     for area in sorted(scenario.areas, key=lambda area: area.number):
         listed = [zone for zone in zones if zone.area == area.number and zone.zone_type not in ZONE_TYPES_24H]
@@ -93,10 +90,7 @@ def wa_page(scenario: Scenario, args: str) -> str | None:
     start = fixed_digits(args, 2)
     if start is None:
         return None
-    areas = sorted(
-        (area for area in scenario.areas if area.number >= start),
-        key=lambda area: area.number,
-    )
+    areas = sorted((area for area in scenario.areas if area.number >= start), key=lambda area: area.number)
     return page("WA", (_area_row(area) for area in areas[:_WA_ROWS]), "--")
 
 
@@ -122,18 +116,12 @@ def wq_page(scenario: Scenario, args: str) -> str | None:
     start = selector_key(args)
     if start is None:
         return None
-    outputs = sorted(
-        (output for output in scenario.outputs if _walk_key(output) >= start),
-        key=_walk_key,
-    )
+    outputs = sorted((output for output in scenario.outputs if _walk_key(output) >= start), key=_walk_key)
     return page("WQ", (_output_row(output) for output in outputs[:_WQ_ROWS]), "---")
 
 
 def _walk_key(output: FakeOutput) -> tuple[int, int]:
-    return selector_key(output.selector) or (
-        0,
-        0,
-    )  # never None: FakeOutput validated the selector
+    return selector_key(output.selector) or (0, 0)  # never None: FakeOutput validated the selector
 
 
 def _output_row(output: FakeOutput) -> str:
@@ -195,10 +183,7 @@ def user_page(scenario: Scenario, args: str) -> str | None:
     start = fixed_digits(args[1:], 4) if args[:1] == "=" else None
     if start is None:
         return None
-    users = sorted(
-        (user for user in scenario.users if user.number >= start),
-        key=lambda user: user.number,
-    )
+    users = sorted((user for user in scenario.users if user.number >= start), key=lambda user: user.number)
     account, level = int(scenario.account_digits), scenario.firmware
     rows = (render_user_row(user, level=level, account=account, key=scenario.key) for user in users[:_NUMBERED_ROWS])
     return page("P=", rows, "----")
@@ -223,11 +208,7 @@ def profile_page(scenario: Scenario, args: str) -> str | None:
     start &= 0xFF
     listed = (profile for profile in scenario.profiles if start <= profile.number and start <= _LAST_PROFILE)
     profiles = sorted(listed, key=lambda profile: profile.number)
-    return page(
-        "U",
-        (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]),
-        "----",
-    )
+    return page("U", (_profile_row(profile, scenario.firmware) for profile in profiles[:_NUMBERED_ROWS]), "----")
 
 
 def _mask(areas: tuple[int, ...]) -> str:
@@ -261,23 +242,12 @@ _PROGRAMMING: Final = {
 
 
 # ?ZL/?Zl fixed width by firmware level, newest first (docs/protocol.md "Programming pages").
-_ZONE_WIDTHS: Final = (
-    (213, 98),
-    (211, 88),
-    (191, 87),
-    (181, 86),
-    (172, 85),
-    (109, 83),
-    (1, 82),
-)
+_ZONE_WIDTHS: Final = ((213, 98), (211, 88), (191, 87), (181, 86), (172, 85), (109, 83), (1, 82))
 
 
 def _unprogrammed_zone(zone: int, firmware: int) -> str:
     """An unprogrammed zone's ``?ZL`` row: type ``UN``, area ``01``, every other position ``-``, no name."""
-    width = next(
-        (width for level, width in _ZONE_WIDTHS if firmware >= level),
-        _ZONE_WIDTHS[-1][1],
-    )
+    width = next((width for level, width in _ZONE_WIDTHS if firmware >= level), _ZONE_WIDTHS[-1][1])
     return f"{zone:03d}UN01".ljust(width, "-")
 
 
@@ -307,13 +277,5 @@ def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
         served = [row for row, number in zip(listed, numbers, strict=True) if number == start]
         return page(root, served or [_unprogrammed_zone(start, scenario.firmware)], fill)
     if root == "Zi":
-        return page(
-            root,
-            listed[numbers.index(start) :][:rows] if start in numbers else [],
-            fill,
-        )
-    return page(
-        root,
-        [row for row, number in zip(listed, numbers, strict=True) if (number or 0) >= start][:rows],
-        fill,
-    )
+        return page(root, listed[numbers.index(start) :][:rows] if start in numbers else [], fill)
+    return page(root, [row for row, number in zip(listed, numbers, strict=True) if (number or 0) >= start][:rows], fill)

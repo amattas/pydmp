@@ -15,25 +15,10 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import (
-    DEFAULT_PORT,
-    Area,
-    AreaInfo,
-    AreaState,
-    PanelSnapshot,
-    __version__,
-    _config,
-    exceptions,
-)
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, _config, exceptions
 from pydmp.cli import _render
 from pydmp.exceptions import DMPError
-from pydmp.model.snapshot import (
-    FirmwareLevel,
-    Inventory,
-    PanelClock,
-    PanelIdentity,
-    SystemStatus,
-)
+from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
 from pydmp.model.state import OutputState, SystemItemState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
@@ -109,10 +94,7 @@ def _instance(cls: type[Exception]) -> Exception:
     if issubclass(cls, exceptions.DMPUnsupportedFirmwareError):
         return cls(102)
     if issubclass(cls, exceptions.DMPCommandNAKError):
-        return cls(
-            "sensor_reset",
-            Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E),
-        )
+        return cls("sensor_reset", Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E))
     if issubclass(cls, exceptions.DMPCommandError):
         return cls("sensor_reset", Rejected())
     if issubclass(cls, exceptions.DMPAuthenticationError):
@@ -138,23 +120,14 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     exit_code: int,
 ) -> None:
     # listen and discover need no panel session.
-    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {
-        "listen",
-        "discover",
-    }
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
     assert dict(_config.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []
     raised = _instance(error)
 
     class FailingPanel(MinimalPanel):
-        def __init__(
-            self,
-            port: int = 2011,
-            timeout: float = 10.0,
-            *,
-            allow_hazardous: bool = False,
-        ) -> None:
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
             super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             calls.append(("built", port, timeout))
 
@@ -216,25 +189,17 @@ def test_cli_help_sections() -> None:
             "Error parsing config: line 6, column 1",
             id="bad-yaml",
         ),
-        pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  port: abc\n",
-            "Invalid config: 'port'",
-            id="bad-number",
-        ),
+        pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
         pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
         pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", id="empty-host"),
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n",
-            "Invalid config: 'port'",
-            id="port-fraction",
+            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", id="port-fraction"
         ),
         pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
         pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
         # Valid YAML whose timestamp-shaped scalar is an impossible date: datetime raises ValueError.
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n",
-            "Error parsing config",
-            id="bad-timestamp",
+            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n", "Error parsing config", id="bad-timestamp"
         ),
         # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
         pytest.param(_LOCKED, "Cannot read config file", id="permission-denied"),
@@ -271,11 +236,7 @@ def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected
     ("argv", "expected"),
     [
         pytest.param(None, "pydmp group", id="outside-group"),
-        pytest.param(
-            ["arm", "1,x"],
-            "not a comma-separated list of area numbers",
-            id="arm-bad-areas",
-        ),
+        pytest.param(["arm", "1,x"], "not a comma-separated list of area numbers", id="arm-bad-areas"),
     ],
 )
 def test_cli_usage_errors_never_build_a_panel(
@@ -284,13 +245,7 @@ def test_cli_usage_errors_never_build_a_panel(
     built: list[int] = []
 
     class RecordingPanel(MinimalPanel):
-        def __init__(
-            self,
-            port: int = 2011,
-            timeout: float = 10.0,
-            *,
-            allow_hazardous: bool = False,
-        ) -> None:
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
             super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             built.append(port)
 
@@ -311,15 +266,7 @@ def _area(panel: object, info: AreaInfo) -> Area:
 
 
 class _Zone:
-    def __init__(
-        self,
-        n: int,
-        name: str,
-        state: str,
-        *,
-        normal: bool = False,
-        fault: bool = False,
-    ) -> None:
+    def __init__(self, n: int, name: str, state: str, *, normal: bool = False, fault: bool = False) -> None:
         self.number = n
         self.name = name
         self.state = state
@@ -368,25 +315,10 @@ class _StatusPanel(MinimalPanel):
         return [
             _area(
                 self,
-                AreaInfo(
-                    number=1,
-                    name="A1",
-                    state=AreaState.DISARMED,
-                    in_alarm=False,
-                    in_schedule=False,
-                    late=False,
-                ),
+                AreaInfo(number=1, name="A1", state=AreaState.DISARMED, in_alarm=False, in_schedule=False, late=False),
             ),
             _area(
-                self,
-                AreaInfo(
-                    number=2,
-                    name="A2",
-                    state=AreaState.ARMED,
-                    in_alarm=True,
-                    in_schedule=False,
-                    late=True,
-                ),
+                self, AreaInfo(number=2, name="A2", state=AreaState.ARMED, in_alarm=True, in_schedule=False, late=True)
             ),
         ]
 
@@ -419,10 +351,7 @@ class _StatusPanel(MinimalPanel):
         return _CLOCK
 
 
-_OUTPUTS_JSON = [
-    {"number": 1, "name": "Out1", "state": "S"},
-    {"number": 2, "name": "Out2", "state": "S"},
-]
+_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
 _AREAS_JSON = [
     {
@@ -431,12 +360,7 @@ _AREAS_JSON = [
         "state": "D",
         **dict(zip(_AREA_FLAGS, (False, False, False, False, True), strict=True)),
     },
-    {
-        "number": 2,
-        "name": "A2",
-        "state": "A",
-        **dict(zip(_AREA_FLAGS, (True, False, True, True, False), strict=True)),
-    },
+    {"number": 2, "name": "A2", "state": "A", **dict(zip(_AREA_FLAGS, (True, False, True, True, False), strict=True))},
 ]
 
 
@@ -447,71 +371,28 @@ _AREAS_JSON = [
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
         pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
-        pytest.param(
-            ["get-areas"],
-            ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"),
-            id="get-areas-text",
-        ),
+        pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
         # System status ?WS labels: R/N normal, T trouble, - not used.
+        pytest.param(["system", "status"], ("AC power", "Trouble", "Battery", "Normal", "Not used"), id="status-text"),
+        pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "areas": [1]}, id="disarm-json"),
+        pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
+        pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),
+        pytest.param(["sensor-reset", "--json"], {"ok": True, "action": "sensor_reset"}, id="sensor-reset-json"),
         pytest.param(
-            ["system", "status"],
-            ("AC power", "Trouble", "Battery", "Normal", "Not used"),
-            id="status-text",
+            ["system", "identity", "--json"], {"ok": True, "identity": _IDENTITY.to_dict()}, id="identity-json"
         ),
+        pytest.param(["system", "status", "--json"], {"ok": True, "system": _SYSTEM.to_dict()}, id="status-json"),
         pytest.param(
-            ["disarm", "1", "--json"],
-            {"ok": True, "action": "disarm", "areas": [1]},
-            id="disarm-json",
-        ),
-        pytest.param(
-            ["get-areas", "--json"],
-            {"ok": True, "areas": _AREAS_JSON},
-            id="get-areas-json",
-        ),
-        pytest.param(
-            ["get-outputs", "--json"],
-            {"ok": True, "outputs": _OUTPUTS_JSON},
-            id="get-outputs-json",
-        ),
-        pytest.param(
-            ["sensor-reset", "--json"],
-            {"ok": True, "action": "sensor_reset"},
-            id="sensor-reset-json",
-        ),
-        pytest.param(
-            ["system", "identity", "--json"],
-            {"ok": True, "identity": _IDENTITY.to_dict()},
-            id="identity-json",
-        ),
-        pytest.param(
-            ["system", "status", "--json"],
-            {"ok": True, "system": _SYSTEM.to_dict()},
-            id="status-json",
-        ),
-        pytest.param(
-            ["system", "inventory", "--json"],
-            {"ok": True, "inventory": _INVENTORY.to_dict()},
-            id="inventory-json",
+            ["system", "inventory", "--json"], {"ok": True, "inventory": _INVENTORY.to_dict()}, id="inventory-json"
         ),
         pytest.param(["door-access", "1"], "Door 1 access granted", id="door-access-text"),
-        pytest.param(
-            ["keypad-message", "1", "hi"],
-            "Message sent to keypad 1",
-            id="keypad-message-text",
-        ),
-        pytest.param(
-            ["get-clock", "--json"],
-            {"ok": True, "clock": _CLOCK.to_dict()},
-            id="get-clock-json",
-        ),
+        pytest.param(["keypad-message", "1", "hi"], "Message sent to keypad 1", id="keypad-message-text"),
+        pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
     ],
 )
 def test_cli_command_success(
-    cli_panel: CliPanel,
-    cli_cfg: ConfigFactory,
-    argv: list[str],
-    expected: str | tuple[str, ...] | dict[str, object],
+    cli_panel: CliPanel, cli_cfg: ConfigFactory, argv: list[str], expected: str | tuple[str, ...] | dict[str, object]
 ) -> None:
     cli_panel(_StatusPanel)
     r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv])
@@ -542,24 +423,10 @@ def test_fmt_ddmmyy_valid_and_invalid() -> None:
 
 def test_normalize_config_shapes() -> None:
     def settings(*, remote_key: str = "SECRETKEY", timeout: float = _config.DEFAULT_TIMEOUT) -> _config.PanelSettings:
-        return _config.PanelSettings(
-            host="h",
-            account="1",
-            remote_key=remote_key,
-            port=DEFAULT_PORT,
-            timeout=timeout,
-        )
+        return _config.PanelSettings(host="h", account="1", remote_key=remote_key, port=DEFAULT_PORT, timeout=timeout)
 
     # panel mapping
-    raw = {
-        "panel": {
-            "host": "h",
-            "account": "1",
-            "remote_key": "SECRETKEY",
-            "port": "",
-            "timeout": 5,
-        }
-    }
+    raw = {"panel": {"host": "h", "account": "1", "remote_key": "SECRETKEY", "port": "", "timeout": 5}}
     cfg = _config._normalize_config(raw)
     assert cfg == settings(timeout=5.0)
     assert "SECRETKEY" not in repr(cfg)

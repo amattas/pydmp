@@ -139,11 +139,7 @@ def _normalize_config(raw: object) -> PanelSettings | None:
 
 def _coerce(mapping: Mapping[object, object]) -> PanelSettings | None:
     """Build the settings; a missing or empty ``host``/``account`` is an unknown shape, an empty key is blank."""
-    host, account, remote_key = (
-        mapping.get("host"),
-        mapping.get("account"),
-        mapping.get("remote_key"),
-    )
+    host, account, remote_key = mapping.get("host"), mapping.get("account"), mapping.get("remote_key")
     if host is None or account is None or not str(host).strip() or not str(account).strip():
         return None
     try:

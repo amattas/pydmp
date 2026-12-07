@@ -136,7 +136,7 @@ class MqttBridge:
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         while self._panel_calls:  # interrupted panel calls end first, so the logout below still goes out
             await asyncio.gather(*self._panel_calls, return_exceptions=True)
-        await self._supervisor.stop()  # no await since the drain: no panel call can have started in between
+        await self._supervisor.stop()  # it lets its own reconnect in flight finish too, then logs out
         await _cancel(broker)
 
     async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:

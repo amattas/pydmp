@@ -135,6 +135,7 @@ class PanelSupervisor:
         self._last_error: DMPError | None = None
         self._callbacks: list[AvailabilityCallback] = []
         self._task: asyncio.Task[None] | None = None
+        self._attempting: asyncio.Future[None] | None = None  # a reconnect's login and resync, run to the end
         self._stopping = False
 
     @property
@@ -182,12 +183,19 @@ class PanelSupervisor:
         await self._set(Availability.AVAILABLE, None)
 
     async def stop(self) -> None:
-        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent)."""
+        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent).
+
+        A reconnect that is logging in or resyncing finishes first: cancelling it would close the socket after
+        a login the panel accepted, with no ``!V0``, and the panel would hold that login until its idle expiry.
+        """
         self._stopping = True
         task, self._task = self._task, None
         if task is not None and task is not asyncio.current_task():
             task.cancel()
             await asyncio.wait([task])
+        attempt = self._attempting
+        if attempt is not None and attempt is not asyncio.current_task():
+            await asyncio.gather(attempt, return_exceptions=True)  # its outcome is superseded by the stop
         await self._panel.disconnect()
         await self._set(Availability.STOPPED, None)
 
@@ -241,10 +249,9 @@ class PanelSupervisor:
 
     async def _attempt(self) -> Availability | None:
         """One reconnect attempt; the final availability, or ``None`` to try again."""
+        self._attempting = asyncio.ensure_future(self._login_and_resync())
         try:
-            await self._connect()
-            if self._resync is not None:
-                await self._resync()
+            await asyncio.shield(self._attempting)  # a stop() waits for it instead of cancelling it
         except DMPError as exc:
             await self._panel.disconnect()
             state = _failed(exc)
@@ -253,6 +260,11 @@ class PanelSupervisor:
         _LOGGER.info("Panel reconnected")
         await self._set(Availability.AVAILABLE, None)
         return Availability.AVAILABLE
+
+    async def _login_and_resync(self) -> None:
+        await self._connect()
+        if self._resync is not None:
+            await self._resync()
 
     async def _set(self, availability: Availability, error: DMPError | None) -> None:
         self._last_error = error

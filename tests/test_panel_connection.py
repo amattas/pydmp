@@ -56,6 +56,25 @@ async def _start_slow_disconnect(
     return pending
 
 
+async def _cancel_logout(p: DMPPanel, fake_panel: FakePanel, *, paced: bool) -> tuple[bool, bool]:
+    """Cancel a ``disconnect()`` in its logout; return (old session still connected, ``!V0`` sent).
+
+    Unpaced: ``!V0`` is sent and never answered. Paced: ``!V0`` still waits on the pacer when cancelled.
+    """
+    old = p._session
+    assert old is not None
+    task = asyncio.create_task(p.disconnect())
+    if paced:
+        await asyncio.sleep(0.05)
+    else:
+        fake_panel.script("!V0")  # no answer
+        await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    return old.is_connected, b"@    1!V0\r" in fake_panel.requests
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     "path",
@@ -103,23 +122,8 @@ async def test_disconnect_releases_guard_after_socket_drop(
         _delay(monkeypatch, "open", 0.5)
     pending = None
     if path.startswith("logout-"):
-        old = p._session
-        task = asyncio.create_task(p.disconnect())
-        if path == "logout-cancelled":
-            fake_panel.script("!V0")  # no answer
-            await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
-        else:
-            await asyncio.sleep(0.05)  # !V0 waits on the pacer
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        sent = b"@    1!V0\r" in fake_panel.requests
-        assert old is not None
-        assert (key in panel_mod._ACTIVE_CONNECTIONS, old.is_connected, sent) == (
-            False,
-            False,
-            path == "logout-cancelled",
-        )
+        old_connected, sent = await _cancel_logout(p, fake_panel, paced=path == "logout-paced-cancelled")
+        assert (key in panel_mod._ACTIVE_CONNECTIONS, old_connected, sent) == (False, False, path == "logout-cancelled")
     elif path.startswith("reconnect-during-"):
         pending = await _start_slow_disconnect(
             p, fake_panel, monkeypatch, step=path.removeprefix("reconnect-during-"), seen=seen

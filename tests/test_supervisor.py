@@ -39,7 +39,7 @@ class Row:
     scripted: tuple[str, ...] = ()
     start_refused: AuthFailure | None = None
     idle: float = 0.0  # seconds the session lived before the trigger
-    fault: str = ""  # drop-, raise-, block-, slow-, hang-in-resync | drop-, stop-in-callback | stop-in-connect
+    fault: str = ""  # drop/raise/block/slow/hang/swallow-in-resync | drop/stop-in-callback | stop-in-connect
 
 
 ROWS = {
@@ -62,8 +62,14 @@ ROWS = {
     "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
     # stop() while the reconnect's resync has a request on the wire: the attempt finishes, then !V0 logs out.
     "stop-in-resync": Row("stop-in-resync", (A, U, S), (10.0,), resyncs=1, logins=2, fault="slow-in-resync"),
-    # stop() while the reconnect's resync never returns: stop() waits ATTEMPT_WAIT_SECONDS, cancels it, then !V0.
+    # stop() while the reconnect's resync never returns: stop() waits ATTEMPT_WAIT_SECONDS, cancels it, waits for
+    # the resync's cleanup on that cancel, then !V0.
     "stop-in-hung-resync": Row("stop-in-hung-resync", (A, U, S), (10.0,), 1, 2, fault="hang-in-resync"),
+    # As above with the resync hung in a request (!E001 never answered): the cancel closes that socket, no !V0.
+    "stop-in-hung-resync-request": Row("stop-in-hung-resync", (A, U, S), (10.0,), 1, 2, fault="block-in-resync"),
+    # A resync that swallows the cancel is abandoned: stop() returns after the second wait and reports STOPPED;
+    # nothing is reported when that resync later fails.
+    "stop-in-resync-ignoring-cancel": Row("stop-in-hung-resync", (A, U, S), (10.0,), 1, 2, fault="swallow-in-resync"),
 }
 
 
@@ -94,11 +100,29 @@ class _Observer:
     states: list[Availability] = field(default_factory=list)
     resyncs: int = 0
     resync_cancelled: bool = False
+    connected_after_cleanup: bool | None = None
+    released: asyncio.Event = field(default_factory=asyncio.Event)
+    resync_ended: bool = False
 
     async def resync(self) -> PanelSnapshot:
         # The documented resync is panel.refresh (it returns the snapshot).
         self.resyncs += 1
         snapshot = await self.panel.refresh()
+        try:
+            await self._resync_fault()
+        except asyncio.CancelledError:
+            self.resync_cancelled = True
+            if self.row.fault == "hang-in-resync":  # cleanup on the cancel, which stop() waits for
+                await asyncio.sleep(0.05)
+                self.connected_after_cleanup = self.panel.is_connected
+            if self.row.fault != "swallow-in-resync":
+                raise
+            await self.released.wait()  # still running after stop() returned
+            self.resync_ended = True
+            raise RuntimeError("resync bug after its cancel") from None
+        return snapshot
+
+    async def _resync_fault(self) -> None:
         if self.resyncs == 1 and self.row.fault == "drop-in-resync":
             self.fake.drop()
             await asyncio.sleep(0.1)  # the new connection is lost before resync returns
@@ -112,13 +136,8 @@ class _Observer:
             # refresh() may have sent its scans after it, so look for an !H since the reconnect's login.
             await _until(lambda: b"@    1!H\r" in _since_last_login(self.fake))
             await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
-        if self.resyncs == 1 and self.row.fault == "hang-in-resync":
-            try:
-                await asyncio.Event().wait()  # never returns
-            except asyncio.CancelledError:
-                self.resync_cancelled = True
-                raise
-        return snapshot
+        if self.resyncs == 1 and self.row.fault in {"hang-in-resync", "swallow-in-resync"}:
+            await asyncio.Event().wait()  # never returns
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
         self.states.append(state)
@@ -163,14 +182,28 @@ async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: Manu
         await supervisor.stop()
         assert fake.requests[-2:] == (b"@    1!E001\r", b"@    1!V0\r")
     if row.trigger == "stop-in-hung-resync":
-        await _until(lambda: observer.resyncs == 1)
-        async with asyncio.timeout(2):  # bounded by ATTEMPT_WAIT_SECONDS (0.2 s here)
-            await supervisor.stop()
-        # The hung attempt was cancelled; the session it left open is still logged out.
-        assert (observer.resync_cancelled, fake.requests[-1]) == (True, b"@    1!V0\r")
+        await _stop_in_hung_resync(supervisor, observer)
     if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
         await _until(lambda: observer.states.count(A) == 2)
         fake.drop()
+
+
+async def _stop_in_hung_resync(supervisor: PanelSupervisor, observer: _Observer) -> None:
+    """``stop()`` while the reconnect's ``resync`` does not return before ``ATTEMPT_WAIT_SECONDS``."""
+    row, fake = observer.row, observer.fake
+    on_wire = row.fault == "block-in-resync"
+    await _until(lambda: (b"@    1!E001\r" in fake.requests) if on_wire else observer.resyncs == 1)
+    async with asyncio.timeout(2):  # bounded by twice ATTEMPT_WAIT_SECONDS (0.2 s here)
+        await supervisor.stop()
+    assert (observer.resync_cancelled, supervisor.availability) == (True, S)
+    if row.fault == "hang-in-resync":  # stop() waited for the cleanup; the session left open is logged out
+        assert (observer.connected_after_cleanup, fake.requests[-1]) == (True, b"@    1!V0\r")
+    if on_wire:  # the cancel landed while !E001 waited for its reply: that socket closed without !V0
+        await asyncio.sleep(0.05)
+        assert fake.requests[-1] == b"@    1!E001\r"
+    if row.fault == "swallow-in-resync":
+        observer.released.set()
+        await _until(lambda: observer.resync_ended)
 
 
 def _lingering_send(send: Callable[[Transport, bytes], Awaitable[None]]) -> Callable[..., Awaitable[None]]:
@@ -205,7 +238,7 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
         monkeypatch.setattr(panel, "connect", stopped_then_connect)
     if row.fault == "slow-in-resync":
         monkeypatch.setattr(Transport, "send", _lingering_send(Transport.send))
-    if row.fault == "hang-in-resync":
+    if row.trigger == "stop-in-hung-resync":
         monkeypatch.setattr(supervisor_mod, "ATTEMPT_WAIT_SECONDS", 0.2)
     unhandled: list[dict[str, object]] = []
     asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))

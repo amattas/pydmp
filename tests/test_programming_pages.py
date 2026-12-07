@@ -122,6 +122,16 @@ _AREA_WIDTHS = [
             {213: {"class": (0, 1), "date": (1, 4)}},
             id="ZH [Programming pages ?ZH]",
         ),
+        pytest.param(
+            "OUTPUT_OPTIONS_LAYOUTS",
+            [(1, 114, 59), (114, 183, 74), (183, 191, 77), (191, 192, 80), (192, 600, 83)],
+            {
+                213: {"cutoff_out": (0, 2), "cutoff_tim": (2, 2), "comm_fail": (4, 3), "disarm_out": (52, 3)}
+                | {"heat_saver": (55, 2), "burglary": (59, 3), "hm_per_out": (65, 3), "zonemn_out": (80, 3)},
+                150: {"burglary": None, "hm_per_out": (65, 3), "sleep_out": (71, 3), "co_out": None},
+            },
+            id="ZQ [Programming pages ?ZQ]",
+        ),
     ],
 )
 def test_layout_widths_match_reference(
@@ -326,6 +336,52 @@ _FOB_402 = "402" + "32000" + "00000000" + "0" + "1" + ("00" + "00000000" + "0" +
 
 # ?ZH1: 20 cells of class letter, day, month (slots 1-20); A0000 is an empty slot, day 32 is malformed.
 _HOLIDAYS_1 = "A2512" + "A0000" + "B0407" + "C3202" + "A0000" * 16
+
+
+# ?ZQ: cutoff mask (2 hex, ?U digit rule), cutoff minutes, 17 output selectors, heat and cool temperatures (00 off),
+# then by level: burglary, AC fail (59), home/perimeter, all/away, sleep (65), CO (74), lockdown (77), zone mon (80).
+_ZQ_FIXED = "".join(
+    (
+        "C0" + "15",  # cutoff outputs 1 and 2, 15 minutes
+        "001" + "002" + "000" + "D01",  # comm fail, fire, fire trouble, ambush
+        "000" + "000" + "G01" + "000" + "000" + "000" + "003",  # entry .. sensor reset
+        "F01" + "000" + "000" + "000" + "000" + "000",  # panic .. disarmed
+        "68" + "00",  # heat saver 68, cool saver off
+    )
+)
+_ZQ_213 = _ZQ_FIXED + "------" + "004" + "005" + "---" + "006" + "000" + "007"  # 59-64 never written by v213
+_ZQ_150 = "00" + "00" + "000" * 17 + "00" + "00" + "------" + "010" + "011" + "012"
+
+
+def _output_options(level: int) -> object:
+    from pydmp.model.output_options import OutputAssignments, OutputOptions
+
+    if level == 150:
+        return OutputOptions(
+            cutoff_outputs=(),
+            cutoff_minutes=0,
+            heat_saver_temperature=None,
+            cool_saver_temperature=None,
+            assignments=OutputAssignments(home_perimeter="010", all_away="011", sleep="012"),
+        )
+    return OutputOptions(
+        cutoff_outputs=(1, 2),
+        cutoff_minutes=15,
+        heat_saver_temperature=68,
+        cool_saver_temperature=None,
+        assignments=OutputAssignments(
+            comm_fail="001",
+            fire_alarm="002",
+            ambush="D01",
+            ready="G01",
+            sensor_reset="003",
+            panic_alarm="F01",
+            home_perimeter="004",
+            all_away="005",
+            carbon_monoxide="006",
+            zone_monitor="007",
+        ),
+    )
 
 
 def _key_fob_401() -> object:
@@ -563,6 +619,23 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             213,
             DMPInvalidResponseError,
             id="zh-short-raises",
+        ),
+        pytest.param(
+            "decode_output_options",
+            Data("ZQ", _ZQ_213),
+            213,
+            lambda: _output_options(213),
+            id="ZQ-v213 [Programming pages ?ZQ] (59-64 unwritten, sleep unwritten)",
+        ),
+        pytest.param(
+            "decode_output_options",
+            Data("ZQ", _ZQ_150),
+            150,
+            lambda: _output_options(150),
+            id="ZQ-v114-182 [Programming pages ?ZQ] (dash gap and later roles are None)",
+        ),
+        pytest.param(
+            "decode_output_options", Data("ZQ", _ZQ_213[:80]), 213, DMPInvalidResponseError, id="zq-short-raises"
         ),
         pytest.param(
             "decode_device_page",

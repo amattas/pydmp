@@ -185,6 +185,45 @@ async def _start_slow_disconnect(
     return pending
 
 
+async def _cancel_logout(p: DMPPanel, fake: FakePanel, *, paced: bool) -> None:
+    """Cancel a ``disconnect()`` in its logout (a sync ``close()`` bound).
+
+    The guard is released at once, and the old socket is closed by the teardown task the cancel does not
+    reach (bounded by the ``!V0`` timeout). Unpaced: ``!V0`` is sent and never answered. Paced: ``!V0`` still
+    waits on the pacer (not yet sent) when the cancel lands.
+    """
+    old = p._session
+    assert old is not None
+    task = asyncio.create_task(p.disconnect())
+    if paced:
+        await asyncio.sleep(0.05)
+    else:
+        fake.script("!V0")  # no answer
+        await _until(lambda: b"@    1!V0\r" in fake.requests)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert (p.is_connected, b"@    1!V0\r" in fake.requests) == (False, not paced)
+    await _until(lambda: not old.is_connected)
+
+
+async def _restart_keepalive_during_disconnect(p: DMPPanel, fake: FakePanel, lost: list[Exception]) -> None:
+    """``start_keepalive()`` again while the old keep-alive's ``!H`` is on the wire, and ``disconnect()`` meanwhile.
+
+    The restarted keep-alive then watches the session ``disconnect()`` let go; when that session ends it neither
+    notifies nor touches the panel (``lost()`` checks it still watches the panel's session).
+    """
+    fake.script("!H")  # recorded, never answered: the restart waits for it (up to the 0.5 s reply timeout)
+    await p.start_keepalive(1.0, on_disconnect=lost.append)
+    await _until(lambda: b"@    1!H\r" in fake.requests)
+    restart = asyncio.create_task(p.start_keepalive(1.0, on_disconnect=lost.append))
+    await asyncio.sleep(0)  # the restart now waits for the old keep-alive
+    await p.disconnect()
+    await restart
+    watcher = p._keepalive
+    await _until(lambda: watcher is None or watcher._task is None or watcher._task.done())
+
+
 async def _lose_connection(
     p: DMPPanel, fake: FakePanel, path: str, lost: list[Exception], *, monkeypatch: pytest.MonkeyPatch
 ) -> asyncio.Task[None] | None:
@@ -214,15 +253,11 @@ async def _lose_connection(
             await p.disconnect()
         assert b"@    1!V0\r" not in fake.requests
         return None
-    if path == "logout-cancelled":
-        # A disconnect() cancelled while its !V0 waits for the reply (a sync close() bound) still releases
-        # the guard and closes the socket.
-        fake.script("!V0")
-        task = asyncio.create_task(p.disconnect())
-        await _until(lambda: b"@    1!V0\r" in fake.requests)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+    if path.startswith("logout-"):
+        await _cancel_logout(p, fake, paced=path == "logout-paced-cancelled")
+        return None
+    if path == "restart-keepalive-during-disconnect":
+        await _restart_keepalive_during_disconnect(p, fake, lost)
         return None
     if path == "under-keepalive":
         await p.start_keepalive(1.0, on_disconnect=lost.append)
@@ -251,6 +286,8 @@ async def _lose_connection(
         pytest.param("stale-teardown", [DMPTimeoutError], id="stale-teardown"),
         pytest.param("disconnect-during-!H", [], id="disconnect-during-!H"),
         pytest.param("logout-cancelled", [], id="logout-cancelled"),
+        pytest.param("logout-paced-cancelled", [], id="logout-paced-cancelled"),
+        pytest.param("restart-keepalive-during-disconnect", [], id="restart-keepalive-during-disconnect"),
         pytest.param("reconnect-during-logout", [], id="reconnect-during-logout"),
         pytest.param("reconnect-during-close", [], id="reconnect-during-close"),
     ],
@@ -264,8 +301,13 @@ async def test_disconnect_releases_guard_after_socket_drop(
     # blocked by its own registration. A keep-alive of the lost connection never tears down, notifies
     # for, or releases the guard of the connection that replaced it. A reconnect that lands while a
     # disconnect still awaits (a slow !V0, or the keep-alive's teardown closing the socket) keeps its guard.
+    import pydmp.session.transport as transport_mod
+
     p = DMPPanel(port=fake_panel.port, timeout=0.5)
+    if path == "logout-paced-cancelled":
+        monkeypatch.setattr(transport_mod, "RATE_LIMIT_SECONDS", 1.0)  # read when the session opens
     await p.connect(fake_panel.host, "1", "ABCD1234")
+    monkeypatch.setattr(transport_mod, "RATE_LIMIT_SECONDS", 0)  # the reconnect is not paced
     lost: list[Exception] = []
     pending = await _lose_connection(p, fake_panel, path, lost, monkeypatch=monkeypatch)
     assert not p.is_connected

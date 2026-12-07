@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -11,12 +12,13 @@ import pytest
 from pydmp.exceptions import DMPAuthenticationError, DMPError, DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.session.supervisor import Availability, Backoff, PanelCredentials, PanelSupervisor
+from pydmp.session.transport import Transport
 from pydmp.wire.codes import AuthFailure
 
 from .fakes import ManualClock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
@@ -28,7 +30,7 @@ A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH
 class Row:
     """One supervisor scenario: login replies scripted after (or before) start, a trigger, what follows."""
 
-    trigger: str  # none | drop | expire | stop | restart | restart-in-resync
+    trigger: str  # none | drop | expire | stop | restart | restart-in-resync | stop-in-resync
     states: tuple[Availability, ...]
     sleeps: tuple[float, ...] = ()
     resyncs: int = 0
@@ -36,7 +38,7 @@ class Row:
     scripted: tuple[str, ...] = ()
     start_refused: AuthFailure | None = None
     idle: float = 0.0  # seconds the session lived before the trigger
-    fault: str = ""  # drop-, raise-, block-in-resync | drop-, stop-in-callback | stop-in-connect
+    fault: str = ""  # drop-, raise-, block-, slow-in-resync | drop-, stop-in-callback | stop-in-connect
 
 
 ROWS = {
@@ -57,6 +59,8 @@ ROWS = {
     "restart-mid-backoff": Row("restart", (A, U, A, U), (10.0, 10.0), logins=2),
     # start() again (refused -VB) while the reconnect's resync waits for a reply: nothing reconnects after it.
     "restart-in-resync": Row("restart-in-resync", (A, U), (10.0,), resyncs=1, logins=3, fault="block-in-resync"),
+    # stop() while the reconnect's resync has a request on the wire: the attempt finishes, then !V0 logs out.
+    "stop-in-resync": Row("stop-in-resync", (A, U, S), (10.0,), resyncs=1, logins=2, fault="slow-in-resync"),
 }
 
 
@@ -68,6 +72,12 @@ async def _until(condition: Callable[[], bool]) -> None:
 
 def _logins(fake: FakePanel) -> int:
     return sum(frame[6:9] == b"!V2" for frame in fake.requests)
+
+
+def _since_last_login(fake: FakePanel) -> tuple[bytes, ...]:
+    requests = tuple(fake.requests)
+    last = max(i for i, frame in enumerate(requests) if frame[6:9] == b"!V2")
+    return requests[last + 1 :]
 
 
 @dataclass
@@ -93,6 +103,11 @@ class _Observer:
         if self.resyncs == 1 and self.row.fault == "block-in-resync":
             self.fake.script("!E001")  # recorded, never answered
             await self.panel.sensor_reset()
+        if self.resyncs == 1 and self.row.fault == "slow-in-resync":
+            # After the new keep-alive's first !H (a !H on the wire at disconnect is cancelled, with no !V0);
+            # refresh() may have sent its scans after it, so look for an !H since the reconnect's login.
+            await _until(lambda: b"@    1!H\r" in _since_last_login(self.fake))
+            await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
         return snapshot
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:
@@ -120,7 +135,7 @@ async def _start(supervisor: PanelSupervisor, fake: FakePanel, row: Row) -> None
 
 async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: ManualClock) -> None:
     row, fake = observer.row, observer.fake
-    if row.trigger in {"drop", "stop", "restart", "restart-in-resync"}:
+    if row.trigger in {"drop", "stop", "restart", "restart-in-resync", "stop-in-resync"}:
         fake.drop()
     elif row.trigger == "expire":
         clock.now += row.idle
@@ -133,9 +148,24 @@ async def _trigger(supervisor: PanelSupervisor, observer: _Observer, clock: Manu
         fake.script("!V2", "-VB")
         with pytest.raises(DMPAuthenticationError):
             await supervisor.start()
+    if row.trigger == "stop-in-resync":
+        await _until(lambda: b"@    1!E001\r" in fake.requests)
+        await supervisor.stop()
+        assert fake.requests[-2:] == (b"@    1!E001\r", b"@    1!V0\r")
     if row.trigger == "restart":  # the restart's connection is supervised, not the stale reconnect's
         await _until(lambda: observer.states.count(A) == 2)
         fake.drop()
+
+
+def _lingering_send(send: Callable[[Transport, bytes], Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+    """``Transport.send`` that stays in the call 0.2 s after an ``!E001`` frame is written."""
+
+    async def lingering(self: Transport, frame: bytes) -> None:
+        await send(self, frame)
+        if b"!E001" in frame:
+            await asyncio.sleep(0.2)
+
+    return lingering
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -157,6 +187,10 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
             await connect(host, account, remote_key)
 
         monkeypatch.setattr(panel, "connect", stopped_then_connect)
+    if row.fault == "slow-in-resync":
+        monkeypatch.setattr(Transport, "send", _lingering_send(Transport.send))
+    unhandled: list[dict[str, object]] = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: unhandled.append(context))
     await _start(supervisor, fake_panel, row)
     await _trigger(supervisor, observer, clock)
     await _until(lambda: tuple(observer.states) == row.states and observer.resyncs == row.resyncs)
@@ -174,6 +208,8 @@ async def test_supervisor_transitions(fake_panel: FakePanel, row: Row, monkeypat
     await supervisor.stop()
     assert supervisor.availability is S
     assert not panel.is_connected
+    gc.collect()
+    assert unhandled == []  # e.g. no task exception was never retrieved
 
 
 @pytest.mark.parametrize(

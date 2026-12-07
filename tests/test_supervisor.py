@@ -95,6 +95,8 @@ class _Observer:
             self.fake.script("!E001")  # recorded, never answered
             await self.panel.sensor_reset()
         if self.resyncs == 1 and self.row.fault == "slow-in-resync":
+            # After the new keep-alive's first !H (a !H on the wire at disconnect is cancelled, with no !V0).
+            await _until(lambda: self.fake.requests[-1] == b"@    1!H\r")
             await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
 
     async def changed(self, state: Availability, _error: DMPError | None) -> None:

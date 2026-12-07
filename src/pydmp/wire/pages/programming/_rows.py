@@ -10,7 +10,7 @@ from typing import Final
 
 from ....exceptions import DMPInvalidResponseError
 from ....model.snapshot import FirmwareLevel
-from ...layouts import LayoutTable, NumberedPage, decode_fixed_row, decode_numbered_page
+from ...layouts import LayoutTable, NumberedPage, decode_fixed_row, decode_numbered_page, decode_numbered_rows
 from ...replies import Data
 from ..profiles import decode_areas_mask
 
@@ -108,5 +108,37 @@ def decode_page[T](
         root,
         number_width=layout.fields[0].width,
         fill=None,
+        decode=lambda row: build(decode_fixed_row(row, layout)),
+    )
+
+
+def decode_record_page[T](
+    data: Data,
+    root: str,
+    *,
+    level: FirmwareLevel,
+    layouts: LayoutTable[dict[str, str]],
+    build: Callable[[Mapping[str, str]], T],
+) -> NumberedPage[T]:
+    """Decode a page of fixed-width records with no name and no ``0x1E`` (``*ZK``), then a ``-`` fill.
+
+    Records are cut every ``layout.length`` characters up to the first one starting ``-``; a short last
+    record is malformed (counted in ``skipped``), never part of the fill.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``root`` page, or text other than ``-`` follows the fill.
+    """
+    layout = layouts.select(level)
+    if data.root != root:
+        raise DMPInvalidResponseError(f"*{root} page: a reply with another root")
+    payload, width = data.payload, layout.length
+    end = next((start for start in range(0, len(payload), width) if payload[start] == _UNWRITTEN), len(payload))
+    if payload[end:].strip(_UNWRITTEN):
+        raise DMPInvalidResponseError(f"*{root} page without its - fill")
+    return decode_numbered_rows(
+        [payload[start : start + width] for start in range(0, end, width)],
+        root,
+        number_width=layout.fields[0].width,
         decode=lambda row: build(decode_fixed_row(row, layout)),
     )

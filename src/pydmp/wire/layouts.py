@@ -9,7 +9,7 @@ raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure
 
 import contextlib
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, final
 
@@ -250,6 +250,27 @@ def decode_numbered_page[T](
     *rows, tail = data.payload.split(_RECORD_END)
     if (tail != fill) if fill is not None else bool(tail.strip("-")):
         raise DMPInvalidResponseError(f"*{root} page without its {fill or '-'} fill")
+    return decode_numbered_rows(rows, root, number_width=number_width, decode=decode)
+
+
+def decode_numbered_rows[T](
+    rows: Sequence[str], root: str, *, number_width: int, decode: Callable[[str], T]
+) -> NumberedPage[T]:
+    """Decode a numbered page's rows, already split, as :func:`decode_numbered_page` does.
+
+    Args:
+        rows: The rows, in page order.
+        root: The page's data root, for error messages.
+        number_width: Width of the clear number that starts every row.
+        decode: Decodes one row; raises ``DMPInvalidResponseError`` when malformed.
+
+    Returns:
+        The page: a rejected row is counted in ``skipped`` and its clear number still sets ``last_number``.
+
+    Raises:
+        DMPInvalidResponseError: If there are rows and none starts with a number.
+        DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
+    """
     records: list[T] = []
     last: int | None = None
     for row in rows:

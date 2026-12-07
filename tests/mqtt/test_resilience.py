@@ -150,7 +150,9 @@ def _stop_mid_connect(*, reconnect: bool) -> Callable[[Harness], Awaitable[None]
         identities = 1 + reconnect
         await h.until(lambda: sum(request.startswith(b"@    1?ZX1") for request in h.fake.requests) == identities)
         await h.bridge.stop()
-        assert h.fake.requests[-1] == _LOGOUT  # the connect finished first, so the logout still went out
+        # The connect finished first, so the logout still went out; a reconnect's resync (ending in ?WS) did too.
+        tail = (b"@    1?WS\r", _LOGOUT) if reconnect else (_LOGOUT,)
+        assert tuple(h.fake.requests[-len(tail) :]) == tail
 
     return drive
 

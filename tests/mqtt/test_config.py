@@ -12,6 +12,13 @@ from pydmp.mqtt.config import load_bridge_config
 _PANEL = "panel:\n  host: 10.0.0.5\n  account: '1'\n  remote_key: {key}\n"
 _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 9))
 _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    hazardous: [{name}]\n"
+_HA = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: {on}\n  ha_discovery:\n    enabled: true\n    {extra}\n"
+_P = "{id: house, name: House, areas: [1, 2]"  # an alarm panel; each row closes it with its own keys
+_P0 = "'mqtt.ha_discovery.alarm_panels[0]"
+
+
+def _ha(extra: str, *, commands: bool = True) -> str:
+    return _HA.format(on=str(commands).lower(), extra=extra)
 
 
 @pytest.mark.parametrize(
@@ -121,6 +128,67 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             {"commands.enabled": True, "commands.hazardous": frozenset()},
             1,
             id="commands-insecure-warning",
+        ),
+        # mqtt.ha_discovery: each rule names its key path. Area numbers: protocol.md "Panel prerequisites and
+        # limits" (XR550: 32 areas). Rows with commands on and no TLS or credentials log the insecure warning.
+        pytest.param(
+            "K",
+            _ha("alarm_panels: [{id: house, name: House, areas: [1, 33]}]"),
+            f"{_P0}.areas' must be unique area numbers 1-32",
+            1,
+            id="area-1-32",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_away: [1, 3]}}, fallback_state: armed_custom_bypass}}]"),
+            f"{_P0}.modes.armed_away' must be a subset of its areas",
+            1,
+            id="mode-subset",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_party: [1]}}, fallback_state: armed_custom_bypass}}]"),
+            f"{_P0}.modes' keys must be armed_away, armed_custom_bypass, armed_home, armed_night or armed_vacation",
+            1,
+            id="ha-arm-state",
+        ),
+        pytest.param(
+            "K",
+            _ha("alarm_panels: [{id: House, name: House, areas: [1]}]"),
+            f"{_P0}.id' must be 1-32 of a-z 0-9 _",
+            1,
+            id="slug",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_home: [1]}}}}]"),
+            "missing required key 'mqtt.ha_discovery.alarm_panels[0].fallback_state'",
+            1,
+            id="fallback-required",
+        ),
+        # Two panels with one id would share their state and command topics.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}}}, {_P}}}]"),
+            "'mqtt.ha_discovery.alarm_panels[1].id' must be unique",
+            1,
+            id="duplicate-panel-id",
+        ),
+        # An alarm panel is a command surface: the read-only default (mqtt.commands off) wins.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}}}]", commands=False),
+            "'mqtt.ha_discovery.alarm_panels' needs 'mqtt.commands.enabled: true'",
+            0,
+            id="alarm-panels-need-commands",
+        ),
+        # A wildcard prefix would turn the <prefix>/status subscription into a broker-wide filter.
+        pytest.param(
+            "K",
+            _ha("prefix: 'ha/#'", commands=False),
+            "'mqtt.ha_discovery.prefix' must be a non-empty topic without '+', '#' or NUL",
+            0,
+            id="ha-prefix-wildcard",
         ),
     ],
 )

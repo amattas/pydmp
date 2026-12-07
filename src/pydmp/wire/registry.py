@@ -245,15 +245,32 @@ OUTPUT_OPTIONS_PROGRAMMING: Final = CommandSpec(
 )
 """``?ZQ``: the output options record."""
 
-# Panel clock
-GET_CLOCK: Final = CommandSpec(
-    name="get_clock",
-    template="?EMS0000000001",
+# Panel clock and event history
+_MINUTES_AGO: Final = 65535
+EVENT_WINDOW: Final = CommandSpec(
+    name="event_window",
+    template="?EM{buffer}{older}{newer}",
+    fields=(
+        Choice("buffer", frozenset({"S", "D"})),
+        Digits("older", 5, 0, _MINUTES_AGO),
+        Digits("newer", 5, 0, _MINUTES_AGO),
+    ),
     cursor=CursorGroup.HISTORY,
     expects=_DATA,
     reply_codes=_codes("EM"),
 )
-"""Get time ``?EMS0000000001``: a pure clock read; it re-opens the session's event window, so it holds HISTORY."""
+"""Event window ``?EM<m><UUUUU><LLLLL>`` (``S`` standard or ``D`` door-access buffer; older, then newer bound in
+minutes ago): answered with the window's count and the clock. ``?EMS0000000001`` is the pure clock read. It
+replaces the session's window, so it holds HISTORY."""
+EVENT_ROWS: Final = CommandSpec(
+    name="event_rows",
+    template="?EI{index}",
+    fields=(Digits("index", 5, 0, 99999),),
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EI"),
+)
+"""Event history ``?EI<NNNNN>``: the open window's rows from ``NNNNN``; paged with ``<last + 1>``."""
 SET_CLOCK: Final = CommandSpec(
     name="set_clock",
     template="!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}",
@@ -306,7 +323,8 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     KEY_FOB_PROGRAMMING,
     HOLIDAY_PROGRAMMING,
     OUTPUT_OPTIONS_PROGRAMMING,
-    GET_CLOCK,
+    EVENT_WINDOW,
+    EVENT_ROWS,
     SET_CLOCK,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""

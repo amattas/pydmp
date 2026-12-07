@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import tempfile
+import threading
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol, cast
@@ -31,10 +32,18 @@ from pydmp.exceptions import (
     DMPConnectionError,
     DMPHazardousDisabledError,
     DMPInvalidParameterError,
+    DMPInvalidResponseError,
 )
 from pydmp.model.users import UserCode
 from pydmp.mqtt.commands import BINDINGS, NOT_EXPOSED
-from pydmp.safety import hazardous, is_sensitive, iter_tiered, tier_of
+from pydmp.safety import (
+    hazardous,
+    is_sensitive,
+    iter_tiered,
+    refuse_unless_allowed,
+    sensitive,
+    tier_of,
+)
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
@@ -223,9 +232,47 @@ async def _mis_tiered_spec(fake: FakePanel) -> None:
         hazardous(registry.SYSTEM_STATUS)
 
 
+async def _session_non_bool(fake: FakePanel) -> None:
+    # A truthy string from a config file ("0", "false") must not open the gate: the constructor rejects it.
+    with pytest.raises(DMPInvalidParameterError, match="allow_hazardous"):
+        Session(account=fake.scenario.account, allow_hazardous=cast("bool", "0"))
+
+
+async def _async_non_bool(fake: FakePanel) -> None:
+    with pytest.raises(DMPInvalidParameterError, match="allow_hazardous"):
+        DMPPanel(port=fake.port, allow_hazardous=cast("bool", "false"))
+
+
+async def _sync_non_bool(fake: FakePanel) -> None:
+    # The refused construction must not leave its loop thread running.
+    before = threading.active_count()
+    with pytest.raises(DMPInvalidParameterError, match="allow_hazardous"):
+        DMPPanelSync(port=fake.port, allow_hazardous=cast("bool", "0"))
+    assert threading.active_count() == before
+
+
+async def _gate_fails_closed(fake: FakePanel) -> None:
+    # The one raise site, for any other HazardGate: only True opens it.
+    del fake
+    with pytest.raises(DMPHazardousDisabledError):
+        refuse_unless_allowed(SPEC, allowed=cast("bool", "0"))
+
+
+async def _decorator_before_connection(fake: FakePanel) -> None:
+    # @hazardous refuses before any connection check or I/O: an unconnected panel still says "hazardous".
+    panel = DMPPanel(port=fake.port)
+    with pytest.raises(DMPHazardousDisabledError, match=r"^test_probe is hazardous"):
+        await cast("_Probed", panel).probe()
+
+
 _REFUSALS: Final[dict[str, Callable[[FakePanel], Coroutine[object, object, None]]]] = {
+    "decorator-before-connection": _decorator_before_connection,
     "session-unregistered-spec": _unregistered_spec,
     "mis-tiered-spec-rejected-at-decoration": _mis_tiered_spec,
+    "session-truthy-non-bool": _session_non_bool,
+    "async-truthy-non-bool": _async_non_bool,
+    "sync-truthy-non-bool": _sync_non_bool,
+    "gate-truthy-non-bool": _gate_fails_closed,
 }
 
 
@@ -285,11 +332,25 @@ _PROFILE_PAYLOAD: Final = next(row[3:] for row in _PROFILE_ROWS if row.endswith(
 
 def _sensitive(direction: str, root: str) -> str:
     """The record of a frame logged in a sensitive call: direction, root and length only."""
-    return rf"{direction} {re.escape(root)}\w* \[\d+ bytes, sensitive\]"
+    return rf"{direction} {re.escape(root)} \[\d+ bytes, sensitive\]"
 
 
-async def _login_only(panel: DMPPanel, fake: FakePanel) -> None:
-    del panel, fake
+async def _status(panel: DMPPanel) -> Data:
+    return await panel._require_session().expect_data(registry.SYSTEM_STATUS.build())
+
+
+async def _scoped_status(panel: DMPPanel, fake: FakePanel) -> Data:
+    # A non-sensitive spec inside a @sensitive call: the reader task logs the reply with the caller's scope.
+    del fake
+    return await sensitive(_status)(panel)
+
+
+async def _secret_reply_to_normal_request(panel: DMPPanel, fake: FakePanel) -> DMPInvalidResponseError:
+    # A desynced *P= answers the non-sensitive ?WS: it is delivered (and logged) as that request's reply.
+    fake.script("?WS", page("P=", [_USER_ROW], "----"))
+    with pytest.raises(DMPInvalidResponseError) as caught:
+        await panel._require_session().request(registry.SYSTEM_STATUS.build())
+    return caught.value
 
 
 async def _user_codes(panel: DMPPanel, fake: FakePanel) -> list[UserCode]:
@@ -340,8 +401,20 @@ class _LogCase:
 
 
 _LOG_CASES: Final = {
-    # Login !V2: the remote key.
-    "v2-key": _LogCase(Scenario(key="S3CRETK1"), _login_only, ("S3CRETK1",)),
+    # A secret-bearing reply delivered to a non-sensitive request is logged through redact().
+    "secret-reply-to-normal-request": _LogCase(
+        _USERS,
+        _secret_reply_to_normal_request,
+        (_WIRE_SECRET,),
+        (r"<<< '.*\*P=<redacted>",),
+    ),
+    # @sensitive scope: a non-sensitive spec sent inside it is logged as root and length, reply included.
+    "sensitive-scope": _LogCase(
+        Scenario(),
+        _scoped_status,
+        (),
+        (_sensitive(">>>", "?WS"), _sensitive("<<<", "*WS")),
+    ),
     # ?P=<NNNN> user codes: inside get_user_codes() the request and its rows are logged as root and length.
     "p-eq-rows": _LogCase(
         _USERS,

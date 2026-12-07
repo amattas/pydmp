@@ -7,11 +7,13 @@ connection lost, so only the broker loop sees a broker outage.
 """
 
 import asyncio
+import contextlib
 import logging
 from typing import final
 
 from .client import BrokerClient, BrokerConnectionError
-from .topics import OFFLINE, Topics
+from .payloads import OFFLINE
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 
@@ -112,6 +114,9 @@ class StatePublisher:
     async def serve(self, client: BrokerClient) -> None:
         """Publish through ``client`` until its connection is lost: republish the cache first.
 
+        When a publish failed while the connection may still be up (an ack timeout, a full queue), ``offline`` is
+        published once more before returning: the caller then disconnects cleanly, which fires no last will.
+
         Args:
             client: A connected broker client.
         """
@@ -125,6 +130,9 @@ class StatePublisher:
             finally:
                 closed.cancel()
                 lost.cancel()
+            if self._lost.is_set():  # a failed publish: the clean disconnect that follows fires no last will
+                with contextlib.suppress(BrokerConnectionError):
+                    await client.publish(self._topics.availability, OFFLINE, qos=self._qos, retain=self._retain)
         finally:
             self._client = None
 
@@ -144,14 +152,14 @@ class StatePublisher:
         return sent
 
     async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
-        client = self._client
-        if client is None or self._lost.is_set():
+        client, lost = self._client, self._lost  # a late failure marks only the connection it was sent on
+        if client is None or lost.is_set():
             return False
         try:
             await client.publish(topic, payload, qos=self._qos, retain=retain)
         except BrokerConnectionError as exc:
             _LOG.debug("publish topic=%s failed: %s", topic, exc)
-            self._lost.set()
+            lost.set()
             return False
         _LOG.debug("publish topic=%s bytes=%d", topic, len(payload))
         return True

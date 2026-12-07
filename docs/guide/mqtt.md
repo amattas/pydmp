@@ -127,7 +127,7 @@ A successful `arm` adds `ack`: `+C`, `+CB` (zones bypassed) or `+CF` (zones forc
   never logged and never echoed in a result.
 - Anyone who can publish to `<base>/command/#` or `<base>/ha/#` can arm and disarm the panel. Use broker
   credentials and TLS, and a broker ACL that lets only trusted clients publish there. The bridge warns at start
-  when commands are on over a broker with neither TLS nor credentials.
+  when commands are on without TLS, and when a broker password is configured without TLS.
 - Hazardous commands (see [Safety tiers](safety.md)) run only when named in `commands.hazardous`, and Home
   Assistant discovery never advertises one.
 - Home Assistant controls (switches, buttons, alarm panels) exist only with `mqtt.commands.enabled`; otherwise
@@ -251,7 +251,8 @@ PANEL_FACING_IP=192.168.1.10 docker compose up -d     # this host's address on t
 Add a user for Home Assistant the same way (`mosquitto_passwd /p/mosquitto_passwd homeassistant`, without
 `-c`), then repeat the `chown 1883` and `chmod 400` of `private/mosquitto_passwd`. The broker listens on
 `127.0.0.1` only; for Home Assistant on another host set `MQTT_BIND_IP` to this host's LAN address, and add TLS
-beyond a trusted LAN.
+beyond a trusted LAN. The bridge reaches the broker over the Compose network without TLS, so it logs the
+password-without-TLS warning at start.
 
 The panel must reach the host on port 5001 for Serial 3 events (configure its PC Log reports to this host).
 Serial 3 has no authentication: the bridge drops frames of another account, but anyone who reaches the port can

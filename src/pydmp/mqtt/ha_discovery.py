@@ -25,7 +25,8 @@ from .. import (
 )
 from .commands import CommandName
 from .ha_config import ARM_STATES, AlarmPanelConfig, HaArmState, HaDiscoveryConfig
-from .topics import OFFLINE, ONLINE, AreaView, Topics, encode_json
+from .payloads import OFFLINE, ONLINE, AreaView, encode_json
+from .topics import Topics
 
 type HaAlarmState = HaArmState | Literal["disarmed", "triggered"]
 """A state published for an HA alarm panel (never ``arming`` or ``pending``: the panel reports neither)."""

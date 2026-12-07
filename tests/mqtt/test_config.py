@@ -10,7 +10,7 @@ from pydmp._config import ConfigError
 from pydmp.mqtt.config import load_bridge_config
 
 _PANEL = "panel:\n  host: 10.0.0.5\n  account: '1'\n  remote_key: {key}\n"
-_SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 9))
+_SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
 _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    hazardous: [{name}]\n"
 _HA = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: {on}\n  ha_discovery:\n    enabled: true\n    {extra}\n"
 _P = "{id: house, name: House, areas: [1, 2]"  # an alarm panel; each row closes it with its own keys
@@ -51,9 +51,9 @@ def _ha(extra: str, *, commands: bool = True) -> str:
         ),
         pytest.param(
             "K",
-            "mqtt:\n  broker:\n    host: b\n    username: bridge\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
-            {"broker.username": "bridge", "broker.password": "s3cr3t-2"},
-            0,
+            "mqtt:\n  broker:\n    host: b\n    username: s3cr3t-9\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
+            {"broker.username": "s3cr3t-9", "broker.password": "s3cr3t-2"},
+            1,
             id="password-env",
         ),
         pytest.param(
@@ -212,8 +212,40 @@ def _ha(extra: str, *, commands: bool = True) -> str:
                 "commands.enabled": False,
                 "ha_discovery.enabled": True,
             },
-            0,
+            1,  # the password without TLS warning: the example's broker is on the Compose network only
             id="example-config-loads",
+        ),
+        # Credentials without TLS: the password and every command cross the network in cleartext.
+        pytest.param(
+            "K",
+            "mqtt:\n  broker:\n    host: b\n    username: bridge\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n"
+            "  commands:\n    enabled: true\n",
+            {"commands.enabled": True, "broker.username": "bridge"},
+            2,
+            id="commands-plaintext-credentials-warning",
+        ),
+        # NaN passes a plain `< 10` check, and sleep(nan) returns at once: polls would run back to back.
+        pytest.param(
+            "s3cr3t-10",
+            "mqtt:\n  broker:\n    host: b\n  poll:\n    refresh: .nan\n",
+            "mqtt.poll.refresh",
+            0,
+            id="poll-nan",
+        ),
+        # MQTT 3.1.1 sends no password without a username; aiomqtt would silently log in anonymously.
+        pytest.param(
+            "s3cr3t-11",
+            "mqtt:\n  broker:\n    host: b\n    password: {env: PYDMP_TEST_MQTT_PASSWORD}\n",
+            "'mqtt.broker.password' needs 'mqtt.broker.username'",
+            0,
+            id="password-without-username",
+        ),
+        pytest.param(
+            "K",
+            "mqtt:\n  broker:\n    host: b\n    username: u\n    password: {env: ''}\n",
+            "'mqtt.broker.password' env reference must not be empty",
+            1,
+            id="empty-env-reference",
         ),
     ],
 )
@@ -248,5 +280,8 @@ def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns
         config = load_bridge_config(config_file)
         assert {path: operator.attrgetter(path)(config) for path in expected} == expected
         shown = repr(config)
+        # No row sets mqtt.tls, so a broker password always travels in clear text: one warning says so.
+        cleartext = [r for r in caplog.records if "password is sent without TLS" in r.getMessage()]
+        assert len(cleartext) == (config.broker.password is not None)
     assert sum(record.levelno == logging.WARNING for record in caplog.records) == warnings
     assert not [secret for secret in _SENTINELS if secret in shown or secret in caplog.text]

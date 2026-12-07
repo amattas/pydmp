@@ -73,9 +73,9 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
     """Start a bridge on a fake panel and a fake broker: ``async with bridge_harness(scenario) as h``.
 
     ``listener=True`` adds a Serial 3 listener on a free loopback port; ``key`` overrides the configured remote
-    key; ``retain`` sets ``mqtt.retain``; ``commands`` and ``ha_discovery`` are written to the
-    ``mqtt.commands`` and ``mqtt.ha_discovery`` sections (absent by default). The bridge is stopped on exit; a
-    ``run()`` that already ended is left for the test to await.
+    key; ``retain`` is ``mqtt.retain``; ``commands`` and ``ha_discovery`` are written to the ``mqtt.commands``
+    and ``mqtt.ha_discovery`` sections (absent by default). The bridge is stopped on exit; a ``run()`` that
+    already ended is left for the test to await.
     """
     del rate_limit_off
 
@@ -85,9 +85,9 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
         *,
         listener: bool = False,
         key: str | None = None,
+        retain: bool = True,
         commands: Mapping[str, object] | None = None,
         ha_discovery: Mapping[str, object] | None = None,
-        retain: bool = True,
     ) -> AsyncIterator[Harness]:
         fake = make_fake_panel(scenario)
         panel = {"host": fake.host, "port": fake.port, "account": fake.scenario.account, "timeout": 2.0}
@@ -107,7 +107,7 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
         try:
             yield Harness(bridge, broker, fake, clock, Topics(config.base_topic, config.ha_discovery.prefix), run)
         finally:
-            await bridge.stop()
+            await asyncio.wait_for(bridge.stop(), 5.0)  # bounded: a stop that never returns fails
             await asyncio.wait([run])
             if not run.cancelled():
                 run.exception()  # retrieved: a test that expects run() to raise checks it itself

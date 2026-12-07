@@ -17,6 +17,8 @@ from pydmp.crypto import key_term, row_seed
     [
         # (300 & 0xFF) + 300 = 344; h(A,B) ^ h(3,4) = 0xAB ^ 0x34 = 0x9F; (0x158 ^ 0x9F) & 0xFF = 0xC7.
         pytest.param(300, 300, "ABCD1234", 0xC7, id="acct300-user300"),
+        # Firmware reading only: short, lowercase and non-hex keys are [bench] (docs/protocol.md open item 5), so
+        # a bench result that differs corrects these three rows rather than breaking them.
         # h(a,b) = 0xEF (lowercase is not in the table); 0xEF ^ 0x34 = 0xDB; 2 ^ 0xDB = 0xD9.
         pytest.param(1, 1, "abcd1234", 0xD9, id="lowercase"),
         # "1234" sent space-padded: h(1,2) = 0x12, h(' ',' ') = 0xEF; 0x12 ^ 0xEF = 0xFD; 2 ^ 0xFD = 0xFF.

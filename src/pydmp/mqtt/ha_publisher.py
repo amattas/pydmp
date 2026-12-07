@@ -35,8 +35,9 @@ from .ha_discovery import (
     device_payload,
     node_id,
 )
+from .payloads import ONLINE, AreaView, encode_json
 from .state import StatePublisher
-from .topics import ONLINE, AreaView, Topics, encode_json
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 _SHOWN: Final = 96

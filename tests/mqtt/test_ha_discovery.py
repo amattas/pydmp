@@ -414,7 +414,7 @@ async def _alarm_event_burst(h: Harness) -> None:
     )
     await h.send_s3(*[armed, disarmed] * 4)  # each one changes area 2
     await h.broker.wait_for(f"{BASE}/event", count=8)
-    await h.until(lambda: h.bridge._events.empty() and h.bridge._changes.empty())
+    await h.until(lambda: h.bridge._inbox.qsize() == 0 and h.bridge._changes.empty())
     await h.waiting(2)
     assert _scans(h) - before <= 2  # merged: not one full refresh per event
 

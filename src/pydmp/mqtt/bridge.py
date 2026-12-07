@@ -83,6 +83,7 @@ class MqttBridge:
         self._finished = asyncio.Event()
         self._running = False
         self._terminal: DMPError | None = None
+        self._refreshing: asyncio.Task[PanelSnapshot] | None = None
 
     async def run(self) -> None:
         """Run until :meth:`stop`, or until the panel refuses the key or account.
@@ -127,6 +128,8 @@ class MqttBridge:
         if self._listener is not None:
             await self._listener.stop()
         await _cancel(others)
+        if self._refreshing is not None:  # an interrupted poll ends first, so the logout below still goes out
+            await asyncio.gather(self._refreshing, return_exceptions=True)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
         await self._supervisor.stop()
         await _cancel([broker])
@@ -231,8 +234,10 @@ class MqttBridge:
             self._terminal = error
 
     async def _refresh(self, *, force: bool) -> None:
+        # Shielded: a request whose caller is cancelled closes the session (fail-closed); stop() waits instead.
+        self._refreshing = asyncio.ensure_future(self._panel.refresh())
         try:
-            snapshot = await self._panel.refresh()
+            snapshot = await asyncio.shield(self._refreshing)
         except DMPError as exc:
             _LOG.warning("Panel refresh failed (%s); the supervisor reconnects a lost session", type(exc).__name__)
             return

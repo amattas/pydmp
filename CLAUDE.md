@@ -42,16 +42,16 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 |---|---|
 | `__init__.py` | Public facade: `__all__`, `__version__` |
 | `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler` |
-| `wire/` | Pure wire format: `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code) |
-| `session/` | `transport`: `Transport` (one request on the wire under the wire lock, read to one frame, fail-closed), `Pacer`/`IntervalPacer`, `ConnectionFactory` |
-| `crypto.py` | `DMPCrypto` LFSR obfuscation |
-| `panel/` | `DMPPanel` controller |
+| `wire/` | Pure wire format: `spec` (`CommandSpec`, `Request`, `Tier`, `CursorGroup`), `registry` (the allow-list: every `CommandSpec` pydmp may send, `require_registered`), `fields` (exact-width validators), `codes` (`AckCode`, `NakCode`, `AuthFailure`), `replies` (closed `Reply` union, `decode_reply`), `framing` (`encode_request`, `strip_account`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `pages/_legacy` (legacy `*WB`/`*WQ`/`*P=`/`*U` page parsers) |
+| `session/` | `transport` (`Transport`: one request on the wire under the wire lock, read to one frame, fail-closed; `Pacer`/`IntervalPacer`, `ConnectionFactory`, `log_frame`), `session` (`Session`: login, typed request/reply, desync guard, wire and cursor locks), `_outcome` (`check_reply` and `error_for`, the single reply-to-exception mapping) |
+| `panel/` | `DMPPanel` = `_PanelCore` (`core`: connect/disconnect, keep-alive) + mixins `status`, `control` (arm/disarm, bypass/restore, outputs), `users`, `events` |
 | `sync/` | Blocking facades on a private loop thread: `LoopThread` (`_runner`), `_sync`/`_sync_property` (`_adapter`), `DMPPanelSync` (`panel`), `DMPTransportSync` (`session`), deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`) |
 | `_compat.py` | `deprecated`, `Deprecation`, `iter_deprecated`: the only deprecation mechanism |
-| `entities/` | `Area`, `Zone`, `Output` handles (`area`, `zone`, `output`) and the `CommandSender` protocol (`sender`) |
-| `model/` | `results`: `ArmResult`, `FaultedZone` |
+| `entities/` | `Area`, `Zone`, `Output` handles (`area`, `zone`, `output`) over the `CommandSender` Protocol (`sender`) |
+| `model/` | `results` (`ArmResult`, `FaultedZone`) |
+| `crypto.py` | `DMPCrypto` LFSR obfuscation |
 | `user.py`, `profile.py` | `UserCode`, `UserProfile` records |
-| `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandNAKError`), `DMPInvalidParameterError`, `DMPAreaError`, `DMPZoneError`, `DMPOutputError` |
+| `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPSessionExpiredError`, `DMPTimeoutError`), `DMPProtocolError` (→ `DMPInvalidResponseError`), `DMPCommandError` (→ `DMPCommandRejectedError`, `DMPCommandNAKError` → `DMPAreaError` (→ `DMPArmRefusedError`), `DMPZoneError`, `DMPOutputError`), `DMPInvalidParameterError` |
 | `status_server.py` / `status_parser.py` | Serial 3 listener (`DMPStatusServer`, `S3Message`) / `parse_s3_message` → `ParsedEvent` |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events` |
 | `const/` | `events`, `responses`, `strings` constants |

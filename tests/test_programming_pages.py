@@ -2,6 +2,7 @@ from itertools import pairwise
 
 import pytest
 
+from pydmp.model import programming as model
 from pydmp.model.programming import (
     AreaProgramming,
     BadZones,
@@ -12,6 +13,7 @@ from pydmp.model.programming import (
     ZoneType,
 )
 from pydmp.model.snapshot import FirmwareLevel
+from pydmp.wire import layouts as layout_module
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages import programming
 from pydmp.wire.pages.scans import ScanPage
@@ -96,6 +98,12 @@ _AREA_WIDTHS = [
                 | {"comm_type": (49, 1), "private_dr": (50, 1), "freq1100t": (51, 1)},
             },
             id="zf-programming-pages",
+        ),
+        pytest.param(
+            "OUTPUT_GROUP_LAYOUTS",
+            [(1, 600, 27)],
+            {213: {"number": (0, 3), "out_num1": (3, 3), "out_num2": (6, 3), "out_num8": (24, 3)}},
+            id="ZG [Programming pages ?ZG]",
         ),
     ],
 )
@@ -274,6 +282,14 @@ def _device_pairs(number: str, access: str) -> Pairs:
 _DEVICE_01 = (*_device_pairs("01", "80000000"), ("private_dr", "N"), ("freq1100t", "0"))  # name at 52
 _DEVICE_02 = _device_pairs("02", "--------")
 
+# ?ZG: number, then 8 output selectors (``000`` none; ``Dnn`` door, ``Gnn`` group, ``Fnn`` favorite); name at 27.
+def _group_pairs(number: str, *outputs: str) -> Pairs:
+    return (("number", number), *((f"out_num{n}", text) for n, text in enumerate(outputs, 1)))
+
+
+_GROUP_001 = _group_pairs("001", "001", "D01", *("000",) * 6)
+_GROUP_003 = _group_pairs("003", "G02", "F01", "450", "000", "005", "000", "000", "000")
+
 
 @pytest.mark.parametrize(
     ("decoder", "reply", "level", "expected"),
@@ -404,7 +420,42 @@ _DEVICE_02 = _device_pairs("02", "--------")
             ),
             id="zf-v201",
         ),
+        pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + _row(_GROUP_003, "SIRENS") + "----"),
+            213,
+            lambda: NumberedPage(
+                records=(
+                    model.OutputGroup(number=1, outputs=("001", "D01"), name="LIGHTS"),
+                    model.OutputGroup(number=3, outputs=("G02", "F01", "450", "005"), name="SIRENS"),
+                ),
+                last_number=3,
+            ),
+            id="ZG-v213 [Programming pages ?ZG]",
+        ),
     ],
 )
 def test_programming_page_decode(decoder: str, reply: object, level: int, expected: object) -> None:
-    assert getattr(programming, decoder)(reply, level=FirmwareLevel(level)) == expected
+    # PR 19 rows give the expected value as a thunk so a missing record class fails the row, not collection.
+    want = expected() if callable(expected) else expected
+    assert getattr(programming, decoder)(reply, level=FirmwareLevel(level)) == want
+
+
+# Remote Link layout templates (docs/protocol.md "Programming pages ``?Z…``") run-length encoded; a letter
+# that recurs apart or has no item is a transcription error.
+@pytest.mark.parametrize(
+    ("template", "expected"),
+    [
+        pytest.param("aab--c", (("x", 2), ("y", 1), ("_2", 2), ("z", 1)), id="runs-and-spacer"),
+        pytest.param("aab-a", ValueError, id="template-noncontiguous-raises"),
+        pytest.param("aaq", ValueError, id="template-unknown-letter-raises"),
+    ],
+)
+def test_template_fields(template: str, expected: object) -> None:
+    template_fields = getattr(layout_module, "template_fields")  # noqa: B009 - resolved per row (red run)
+    items = {"a": "x", "b": "y", "c": "z"}
+    if expected is ValueError:
+        with pytest.raises(ValueError, match="template"):
+            template_fields(template, items)
+    else:
+        assert template_fields(template, items) == expected

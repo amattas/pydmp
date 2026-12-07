@@ -9,12 +9,17 @@ import logging
 import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp import DMPPanel
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidResponseError,
+    DMPUnsupportedFirmwareError,
+)
 from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
@@ -178,6 +183,26 @@ def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Rea
         del fake
         scan = await getattr(panel, method)()
         assert ([record.number for record in scan.records], scan.skipped) == (list(numbers), skipped)
+
+    return read
+
+
+_NEW_PROGRAMMING_READS: Final[tuple[tuple[str, dict[str, int]], ...]] = (
+    ("get_output_groups", {}),
+    ("get_key_fobs", {}),
+    ("get_holidays", {}),
+    ("get_output_options", {}),
+)
+
+
+def _refused(*calls: tuple[str, dict[str, int]]) -> Read:
+    """Reads that refuse the panel's firmware level before sending (the case's ``sent`` checks nothing went)."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        for method, kwargs in calls:
+            with pytest.raises(DMPUnsupportedFirmwareError):
+                await getattr(panel, method)(**kwargs)
 
     return read
 
@@ -616,6 +641,14 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 sent={"?ZH": ("?ZH1",)},
                 scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
             ),
+        ),
+        _scan(
+            "holidays-below-100-refused (no ?ZH table below level 100; nothing is sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_holidays", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "programming-6xx-refused (?ZG, ?ZK, ?ZH, ?ZQ refuse levels 600 and up; nothing is sent)",
+            ScanCase(Scenario(firmware=613), read=_refused(*_NEW_PROGRAMMING_READS), sent={"?Z": ()}),
         ),
         _scan(
             "output-options-programming (?ZQ: one record)",

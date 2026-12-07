@@ -595,6 +595,13 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
             id="zg-tail-raises",
         ),
         pytest.param(
+            "decode_output_group_page",
+            Data("ZG", _row(_GROUP_001, "LIGHTS") + "---X"),
+            213,
+            DMPInvalidResponseError,
+            id="zg-tail-last-byte-raises (neither - nor an output selector's first character)",
+        ),
+        pytest.param(
             "decode_key_fob_page",
             Data("ZK", _FOB_401 + "---"),
             213,

@@ -130,12 +130,16 @@ async def _restore_as_poll_ends(h: Harness) -> None:
 
     async def refresh_then_restore() -> PanelSnapshot:
         snapshot = await refresh()  # its older scan (zone 1 normal) is in the registry now
+        # The Zx applied before this refresh ends, however slow its Serial 3 delivery was (not the ?WB delay).
+        await h.broker.wait_for(f"{BASE}/zone/1", count=2)
         # Newer than the Zx; a reset (Zy), as only it takes a zone out of bypassed (?WB letter precedence).
         h.bridge._inbox.put(parse_s3_message(message_from_body("    1", _ZY_FRONT)))
         return snapshot
 
     h.bridge._panel.refresh = refresh_then_restore  # type: ignore[method-assign]
     await _bypass_during_poll(h)
+    # The event task takes the Zy only after the poll has ended: wait for its publish, not for the next poll.
+    await h.broker.wait_for(f"{BASE}/zone/1", count=3)  # normal at connect, the Zx's bypassed, the Zy's
 
 
 async def _alarm_event(h: Harness) -> None:

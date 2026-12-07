@@ -36,13 +36,20 @@ class PanelTarget:
 
 
 def select_bench_target(
-    *, bench: bool, marked: bool, environ: Mapping[str, str], hazardous: bool = False
+    *,
+    bench: bool,
+    marked: bool,
+    environ: Mapping[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    hazardous: bool = False,
 ) -> PanelTarget | None:
     """Return the real bench target, or ``None`` when the test must use the fake.
 
     A ``hazardous`` test (``@pytest.mark.bench(hazardous=True)``: it writes to the panel) also needs
     ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``; without it the test is skipped before any panel is built. The marker is
-    only the early skip: :func:`guard_hazardous_panels` also skips any test that builds a hazardous panel.
+    only the early skip: whenever the bench target is returned, a guard is installed on ``monkeypatch`` that also
+    skips the test as soon as it builds a hazardous panel or session (unless consented), so no caller can pick
+    the bench panel without it.
 
     Raises:
         pytest.fail.Exception: ``--bench`` and the requesting test is not marked ``bench``.
@@ -58,6 +65,7 @@ def select_bench_target(
         raise pytest.UsageError(f"--bench needs {', '.join(missing)} (run under op run)")
     if hazardous and environ.get(_ALLOW_HAZARDOUS) != "1":
         pytest.skip(_HAZARDOUS_SKIP)
+    _guard_hazardous_panels(monkeypatch, environ)
     return PanelTarget(
         environ["PYDMP_BENCH_HOST"],
         int(environ.get("PYDMP_BENCH_PORT", "2011")),
@@ -66,12 +74,12 @@ def select_bench_target(
     )
 
 
-def guard_hazardous_panels(monkeypatch: pytest.MonkeyPatch, environ: Mapping[str, str]) -> None:
+def _guard_hazardous_panels(monkeypatch: pytest.MonkeyPatch, environ: Mapping[str, str]) -> None:
     """Skip the test as soon as it builds an ``allow_hazardous`` panel or session, unless consented.
 
-    Installed by ``panel_target`` for the bench panel: the guard keys on what the test builds, not on how it is
-    marked, so a test that forgets ``bench(hazardous=True)`` still cannot write to the bench panel without
-    ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``.
+    Installed by :func:`select_bench_target` whenever it picks the bench panel: the guard keys on what the test
+    builds, not on how it is marked, so a test that forgets ``bench(hazardous=True)`` still cannot write to the
+    bench panel without ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``.
     """
     if environ.get(_ALLOW_HAZARDOUS) == "1":
         return

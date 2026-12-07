@@ -511,7 +511,7 @@ _UNREADABLE_PAGE = "*P=" + _TEST_USER_ROW[:4] + "G" + _TEST_USER_ROW[5:] + "\x1e
         pytest.param(
             replace(TEST_USER, number=_TEST_USER_NUMBER, code="482913", pin="", name="PYDMP TEST"),
             _UNREADABLE_PAGE,
-            (DMPInvalidResponseError, r"^write_user: a user row could not be read"),
+            (DMPInvalidResponseError, r"^write_user: 1 row\(s\) could not be read"),
             id="unreadable-user-row",
         ),
     ],

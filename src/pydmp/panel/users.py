@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable
 from typing import Final
 
-from ..exceptions import DMPConnectionError
+from ..exceptions import DMPConnectionError, DMPInvalidResponseError
 from ..model.snapshot import FirmwareLevel
 from ..model.users import UserCode, UserProfile
 from ..safety import sensitive
@@ -28,14 +28,26 @@ _LAST_PROFILE: Final = 100
 
 
 async def _scan[T](
-    session: Session, spec: CommandSpec, limit: int, decode: Callable[[Data], NumberedPage[T]]
+    session: Session,
+    spec: CommandSpec,
+    limit: int,
+    decode: Callable[[Data], NumberedPage[T]],
+    *,
+    refuse_skips: str | None = None,
 ) -> list[T]:
-    """Every record of a numbered query from 0; one count-only WARNING when rows were skipped."""
+    """Every record of a numbered query from 0; one count-only WARNING when rows were skipped.
+
+    Raises:
+        DMPInvalidResponseError: If rows were skipped and ``refuse_skips`` names the caller that cannot use a
+            partial list.
+    """
     records: list[T] = []
     skipped = 0
     async for page in iter_numbered_rows(session, spec, 0, limit=limit, decode=decode):
         records.extend(page.records)
         skipped += page.skipped
+    if skipped and refuse_skips is not None:
+        raise DMPInvalidResponseError(f"{refuse_skips}: {skipped} row(s) could not be read; refusing a partial list")
     if skipped:
         _LOGGER.warning("%s scan skipped %d malformed rows", "*" + min(spec.reply_codes), skipped)
     return records
@@ -72,10 +84,14 @@ class UsersMixin(_PanelCore):
             DMPInvalidResponseError: If a reply is not a ``*P=`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
+        return await self._user_codes()
+
+    async def _user_codes(self, *, refuse_skips: str | None = None) -> list[UserCode]:
+        """:meth:`get_user_codes`; with ``refuse_skips``, an unreadable row raises instead of being skipped."""
         session = self._require_session()
         level, account, term = self._row_seed_inputs()
         decode = functools.partial(decode_user_page, level=level, account=account, key_term=term)
-        return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
+        return await _scan(session, registry.USER_CODES, _LAST_USER, decode, refuse_skips=refuse_skips)
 
     def _row_seed_inputs(self) -> tuple[FirmwareLevel, int, int]:
         """The firmware level, account number and key term a ``?P=``/``!P=`` row is coded with."""

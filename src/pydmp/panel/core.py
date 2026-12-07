@@ -135,21 +135,23 @@ class _PanelCore:
         """Disconnect from panel.
 
         Always releases the active-connection registration and clears state, even when the connection has
-        already dropped, so a later ``connect()`` can succeed.
+        already dropped, so a later ``connect()`` can succeed. State and registration are released before
+        the first await, so a ``connect()`` that lands while the old session logs out keeps its own.
         """
         if self._session is None and self._active_key is None:
             return
         _LOGGER.info("Disconnecting from panel")
-        await self.stop_keepalive()
+        task, self._keepalive_task = self._keepalive_task, None
         session, self._session, self._crypto = self._session, None, None
+        if self._active_key is not None:
+            _ACTIVE_CONNECTIONS.discard(self._active_key)
+            self._active_key = None
+        await _cancel(task)
         if session is not None and session.is_connected:
             try:
                 await session.logout()
             except DMPError as e:
                 _LOGGER.debug("Panel disconnect send failed: %s", e)
-        if self._active_key is not None:
-            _ACTIVE_CONNECTIONS.discard(self._active_key)
-            self._active_key = None
         if session is not None:
             await session.close()
 
@@ -188,7 +190,8 @@ class _PanelCore:
                     # Detach first so disconnect() does not cancel this task.
                     self._keepalive_task = None
                     await self.disconnect()
-                    await _notify(on_disconnect, e)
+                    if self._session is None:  # a newer connect() owns the panel: nothing to report
+                        await _notify(on_disconnect, e)
                     return
                 await asyncio.sleep(self._keepalive_interval)
         finally:
@@ -196,14 +199,8 @@ class _PanelCore:
 
     async def stop_keepalive(self) -> None:
         """Stop periodic keep-alive if running."""
-        task = self._keepalive_task
-        self._keepalive_task = None
-        if task and not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                _LOGGER.debug("Keep-alive task cancelled")
+        task, self._keepalive_task = self._keepalive_task, None
+        await _cancel(task)
 
     async def __aenter__(self) -> Self:
         """Async context manager entry (the panel is not connected by it)."""
@@ -240,6 +237,16 @@ def _credentials(account: str, remote_key: str) -> DMPCrypto:
         return DMPCrypto(int(account), remote_key)
     except ValueError:
         raise DMPInvalidParameterError("account must be 1-99999") from None
+
+
+async def _cancel(task: asyncio.Task[None] | None) -> None:
+    """Cancel a keep-alive ``task`` and wait for it to end."""
+    if task and not task.done():
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            _LOGGER.debug("Keep-alive task cancelled")
 
 
 async def _send_keep_alive(session: Session, request: Request) -> None:

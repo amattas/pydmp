@@ -1,7 +1,21 @@
-"""MQTT topic names of the bridge, under one base topic."""
+"""MQTT topic names of the bridge under one base topic, and the payload of each.
 
-from typing import Final
+Every JSON payload is ``json.dumps(sort_keys=True, separators=(",", ":"))``, so equal states give equal bytes
+(the publisher diffs on bytes). States are published as lower-case member names: ``armed``/``disarmed``
+(docs/protocol.md "Areas ``?WA<aa>``"), the ``ZoneState`` name (``bypassed`` when the ``?WB`` letter is
+``X``, which wins over every other status, "Zones ``?WB``"), the ``OutputState`` name ("Outputs ``?WQ<sss>``")
+and ``normal``/``trouble``/``null`` per ``?WS`` item ("System status ``?WS``").
+"""
 
+import json
+from dataclasses import dataclass, fields
+from enum import Enum
+from typing import Final, Protocol, final
+
+from .. import AreaState, OutputInfo, PanelIdentity, SystemStatus, ZoneState
+
+ONLINE: Final = b"online"
+OFFLINE: Final = b"offline"
 _FORBIDDEN: Final = frozenset("+#\x00")
 
 
@@ -25,3 +39,149 @@ def validate_topic_prefix(prefix: str) -> str:
     if prefix.startswith("/") or prefix.endswith("/"):
         raise ValueError("must not start or end with '/'")
     return prefix
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Topics:
+    """Every topic of one bridge, under ``base`` (checked by :func:`validate_topic_prefix`).
+
+    Attributes:
+        base: The base topic, e.g. ``"pydmp/00001"``.
+    """
+
+    base: str
+
+    @property
+    def availability(self) -> str:
+        """``<base>/availability``: ``online``/``offline``, retained, and the last will."""
+        return f"{self.base}/availability"
+
+    @property
+    def identity(self) -> str:
+        """``<base>/identity``: the panel's identity, retained."""
+        return f"{self.base}/identity"
+
+    @property
+    def system(self) -> str:
+        """``<base>/system``: the ``?WS`` items, retained."""
+        return f"{self.base}/system"
+
+    @property
+    def event(self) -> str:
+        """``<base>/event``: every Serial 3 event, never retained."""
+        return f"{self.base}/event"
+
+    def area(self, number: int) -> str:
+        """``<base>/area/<number>``, retained."""
+        return f"{self.base}/area/{number}"
+
+    def zone(self, number: int) -> str:
+        """``<base>/zone/<number>``, retained."""
+        return f"{self.base}/zone/{number}"
+
+    def output(self, selector: str) -> str:
+        """``<base>/output/<selector>`` (``001``, ``D01``), retained."""
+        return f"{self.base}/output/{selector}"
+
+
+class AreaView(Protocol):
+    """An area as a ``?WA`` row (``AreaInfo``) or a live handle (``Area``) reports it."""
+
+    @property
+    def number(self) -> int:
+        """Area number."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Area name."""
+        ...
+
+    @property
+    def state(self) -> AreaState | None:
+        """Armed or disarmed; ``None`` until read."""
+        ...
+
+    @property
+    def in_alarm(self) -> bool:
+        """``?WA`` alarm flag."""
+        ...
+
+    @property
+    def in_schedule(self) -> bool:
+        """``?WA`` schedule flag."""
+        ...
+
+    @property
+    def late(self) -> bool:
+        """``?WA`` late flag."""
+        ...
+
+
+class ZoneView(Protocol):
+    """A zone as a ``?WB`` record (``ZoneInfo``) or a live handle (``Zone``) reports it."""
+
+    @property
+    def number(self) -> int:
+        """Zone number."""
+        ...
+
+    @property
+    def name(self) -> str:
+        """Zone name."""
+        ...
+
+    @property
+    def state(self) -> ZoneState | None:
+        """Zone status; ``None`` until read."""
+        ...
+
+
+def _json(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
+
+
+def _name(member: Enum | None) -> str | None:
+    return None if member is None else member.name.lower()
+
+
+def encode_identity(identity: PanelIdentity) -> bytes:
+    """``<base>/identity`` payload: ``PanelIdentity.to_dict()``."""
+    return _json(identity.to_dict())
+
+
+def encode_system(status: SystemStatus) -> bytes:
+    """``<base>/system`` payload: each item ``normal``, ``trouble`` or ``null`` (not used)."""
+    return _json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
+
+
+def encode_area(area: AreaView) -> bytes:
+    """``<base>/area/<n>`` payload: ``{number, name, state, alarm, late, schedule}``."""
+    return _json(
+        {
+            "number": area.number,
+            "name": area.name,
+            "state": _name(area.state),
+            "alarm": area.in_alarm,
+            "late": area.late,
+            "schedule": area.in_schedule,
+        }
+    )
+
+
+def encode_zone(zone: ZoneView) -> bytes:
+    """``<base>/zone/<n>`` payload: ``{number, name, state, bypassed}``."""
+    return _json(
+        {
+            "number": zone.number,
+            "name": zone.name,
+            "state": _name(zone.state),
+            "bypassed": zone.state is ZoneState.BYPASSED,
+        }
+    )
+
+
+def encode_output(output: OutputInfo) -> bytes:
+    """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
+    return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})

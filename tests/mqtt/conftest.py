@@ -43,8 +43,8 @@ class Harness:
     async def until(self, predicate: Callable[[], object], within: float = 2.0) -> None:
         """Yield to the loop until ``predicate()`` holds; fail after ``within`` seconds."""
         async with asyncio.timeout(within):
-            while not predicate():
-                await asyncio.sleep(0.005)  # noqa: ASYNC110 -- polls fakes that signal nothing
+            while not predicate():  # noqa: ASYNC110 -- polls fakes that signal nothing
+                await asyncio.sleep(0.005)
 
     async def waiting(self, polls: int) -> None:
         """Wait until the panel task has started waiting for its ``polls``-th poll interval."""

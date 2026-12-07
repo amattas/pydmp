@@ -1,0 +1,101 @@
+"""``StatePublisher``: the bridge's only path to the broker, with the last payload of every retained topic.
+
+Every retained topic is cached, connected or not: :meth:`StatePublisher.update` publishes only when the bytes
+changed (or when forced), and :meth:`StatePublisher.serve` republishes the whole cache after every broker
+(re)connect, state first and ``availability`` last. A failed publish never raises to the caller: it marks the
+connection lost, so only the broker loop sees a broker outage.
+"""
+
+import asyncio
+import logging
+from typing import final
+
+from .client import BrokerClient, BrokerConnectionError
+from .topics import OFFLINE, Topics
+
+_LOG = logging.getLogger(__name__)
+
+
+@final
+class StatePublisher:
+    """Publish retained state on change and the event stream, through whichever broker connection is up."""
+
+    def __init__(self, topics: Topics, *, qos: int, retain: bool) -> None:
+        """Create a publisher with ``availability`` cached as ``offline`` and no connection.
+
+        Args:
+            topics: The bridge's topics.
+            qos: QoS of every publish.
+            retain: Whether state and availability are retained (events never are).
+        """
+        self._topics, self._qos, self._retain = topics, qos, retain
+        self._cache: dict[str, bytes] = {topics.availability: OFFLINE}
+        self._client: BrokerClient | None = None
+        self._lost = asyncio.Event()
+
+    def cached(self, topic: str) -> bytes | None:
+        """The last payload of a retained topic, published or not (``None`` when never set).
+
+        Args:
+            topic: The topic.
+
+        Returns:
+            The payload, or ``None``.
+        """
+        return self._cache.get(topic)
+
+    async def update(self, topic: str, payload: bytes, *, force: bool = False) -> bool:
+        """Cache a retained topic's payload and publish it if it changed (or ``force``) and a broker is up.
+
+        Args:
+            topic: The topic.
+            payload: Its new payload.
+            force: Publish even when the payload is unchanged.
+
+        Returns:
+            Whether it was published.
+        """
+        if not force and self._cache.get(topic) == payload:
+            return False
+        self._cache[topic] = payload
+        return await self._send(topic, payload, retain=self._retain)
+
+    async def serve(self, client: BrokerClient) -> None:
+        """Publish through ``client`` until its connection is lost: republish the cache first.
+
+        Args:
+            client: A connected broker client.
+        """
+        self._client, self._lost = client, asyncio.Event()
+        try:
+            await self.republish_all()
+            closed = asyncio.ensure_future(client.wait_closed())
+            lost = asyncio.ensure_future(self._lost.wait())
+            try:
+                await asyncio.wait({closed, lost}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                closed.cancel()
+                lost.cancel()
+        finally:
+            self._client = None
+
+    async def republish_all(self) -> None:
+        """Publish every cached topic: state first, ``availability`` last; stop at the first failure."""
+        availability = self._topics.availability
+        topics = [topic for topic in self._cache if topic != availability]
+        for topic in [*topics, availability]:
+            if not await self._send(topic, self._cache[topic], retain=self._retain):
+                return
+
+    async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
+        client = self._client
+        if client is None or self._lost.is_set():
+            return False
+        try:
+            await client.publish(topic, payload, qos=self._qos, retain=retain)
+        except BrokerConnectionError as exc:
+            _LOG.debug("publish topic=%s failed: %s", topic, exc)
+            self._lost.set()
+            return False
+        _LOG.debug("publish topic=%s bytes=%d", topic, len(payload))
+        return True

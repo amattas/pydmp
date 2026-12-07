@@ -66,6 +66,7 @@ async def _start_slow_disconnect(
         "reconnect-during-logout",
         "reconnect-during-close",
         "logout-cancelled",
+        "logout-paced-cancelled",
     ],
 )
 async def test_disconnect_releases_guard_after_socket_drop(
@@ -79,11 +80,16 @@ async def test_disconnect_releases_guard_after_socket_drop(
     # lands while a disconnect still awaits (a slow !V0, or the keep-alive's own disconnect closing the
     # socket) keeps its guard entry, and the keep-alive does not report the newer session as disconnected.
     # "logout-cancelled": a disconnect cancelled while !V0 waits for its reply (a sync close() bound)
-    # still releases the registration and closes the socket.
+    # still releases the registration and closes the socket. "logout-paced-cancelled": cancelled while
+    # !V0 still waits on the pacer (never sent), the old session's socket is closed all the same.
     import pydmp.panel.core as panel_mod
+    import pydmp.session.transport as transport_mod
 
     p = DMPPanel(port=fake_panel.port)
+    if path == "logout-paced-cancelled":
+        monkeypatch.setattr(transport_mod, "RATE_LIMIT_SECONDS", 1.0)  # read when the session opens
     await p.connect(fake_panel.host, "1", "ABCD1234")
+    monkeypatch.setattr(transport_mod, "RATE_LIMIT_SECONDS", 0)  # the reconnect is not paced
     key = (fake_panel.host, fake_panel.port, "1")
     assert key in panel_mod._ACTIVE_CONNECTIONS
 
@@ -96,14 +102,24 @@ async def test_disconnect_releases_guard_after_socket_drop(
         await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
         _delay(monkeypatch, "open", 0.5)
     pending = None
-    if path == "logout-cancelled":
-        fake_panel.script("!V0")  # no answer
+    if path.startswith("logout-"):
+        old = p._session
         task = asyncio.create_task(p.disconnect())
-        await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
+        if path == "logout-cancelled":
+            fake_panel.script("!V0")  # no answer
+            await asyncio.to_thread(wait_until, lambda: b"@    1!V0\r" in fake_panel.requests)
+        else:
+            await asyncio.sleep(0.05)  # !V0 waits on the pacer
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        assert key not in panel_mod._ACTIVE_CONNECTIONS
+        sent = b"@    1!V0\r" in fake_panel.requests
+        assert old is not None
+        assert (key in panel_mod._ACTIVE_CONNECTIONS, old.is_connected, sent) == (
+            False,
+            False,
+            path == "logout-cancelled",
+        )
     elif path.startswith("reconnect-during-"):
         pending = await _start_slow_disconnect(
             p, fake_panel, monkeypatch, step=path.removeprefix("reconnect-during-"), seen=seen

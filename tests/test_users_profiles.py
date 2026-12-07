@@ -533,6 +533,10 @@ async def test_hazardous_write_round_trip(
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
         await _HAZARDOUS_ROUND_TRIPS[row](panel, record_property)
+    except pytest.skip.Exception as skipped:
+        if panel_target.fake is not None:  # the fake holds exactly the scenario: a skip there hides a broken row
+            pytest.fail(f"{row} skipped against the fake panel: {skipped.msg}")
+        raise
     finally:
         await panel.disconnect()
 

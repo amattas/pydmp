@@ -59,12 +59,8 @@ def _broker_sleeps(h: Harness) -> list[float]:
 async def _panel_drop(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
     h.fake.drop()
-    await h.broker.wait_for(
-        _AVAILABILITY, b"offline", count=2
-    )  # the first went out at connect
-    await h.until(
-        lambda: Backoff().initial in h.clock.sleeps
-    )  # the supervisor's first reconnect delay
+    await h.broker.wait_for(_AVAILABILITY, b"offline", count=2)  # the first went out at connect
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)  # the supervisor's first reconnect delay
     since = len(h.broker.publishes)
     h.clock.advance(Backoff().initial)
     await h.broker.wait_for(_AVAILABILITY, b"online", count=2)
@@ -84,15 +80,10 @@ async def _session_expired(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
     since = len(h.broker.publishes)
     h.fake.expire_session()
-    await h.broker.wait_for(
-        f"{BASE}/output/D01", count=2
-    )  # the resync republishes everything at once
+    await h.broker.wait_for(f"{BASE}/output/D01", count=2)  # the resync republishes everything at once
     assert {message.topic for message in h.broker.publishes[since:]} >= _STATE_TOPICS
     assert _logins(h) == 2
-    assert (
-        Published(_AVAILABILITY, b"offline", 1, retain=True)
-        not in h.broker.publishes[since:]
-    )
+    assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[since:]
 
 
 async def _broker_drop(h: Harness) -> None:
@@ -119,10 +110,7 @@ async def _broker_drop(h: Harness) -> None:
         1,
         False,
     )  # the panel session stayed up
-    assert (
-        Published(_AVAILABILITY, b"offline", 1, retain=True)
-        not in h.broker.publishes[first_online:]
-    )
+    assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[first_online:]
 
 
 async def _broker_drop_unretained(h: Harness) -> None:
@@ -139,41 +127,25 @@ async def _broker_outage_change(h: Harness) -> None:
     h.broker.fail_connects(1)
     h.broker.drop()
     await h.until(lambda: _broker_sleeps(h) == [first])
-    zones = tuple(
-        dataclasses.replace(zone, status="O") if zone.number == 2 else zone
-        for zone in h.fake.scenario.zones
-    )
+    zones = tuple(dataclasses.replace(zone, status="O") if zone.number == 2 else zone for zone in h.fake.scenario.zones)
     h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=zones)
-    h.clock.advance(
-        POLL
-    )  # the poll reads the change while the broker is down; the reconnect is refused
-    await h.until(
-        lambda: h.bridge._publisher.cached(f"{BASE}/zone/2") == _BACK_DOOR_OPEN
-    )
+    h.clock.advance(POLL)  # the poll reads the change while the broker is down; the reconnect is refused
+    await h.until(lambda: h.bridge._publisher.cached(f"{BASE}/zone/2") == _BACK_DOOR_OPEN)
     assert h.broker.payloads(f"{BASE}/zone/2")[-1] != _BACK_DOOR_OPEN
     await h.until(lambda: len(_broker_sleeps(h)) == 2)
     h.clock.advance(_broker_sleeps(h)[-1])
     await h.broker.wait_for(f"{BASE}/zone/2", _BACK_DOOR_OPEN)
-    await h.broker.wait_for(
-        _AVAILABILITY, b"online", count=2
-    )  # the republish ends with availability
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=2)  # the republish ends with availability
 
 
 async def _publish_failure(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
     h.broker.fail_publishes(1)
-    zones = tuple(
-        dataclasses.replace(zone, status="O") if zone.number == 2 else zone
-        for zone in h.fake.scenario.zones
-    )
+    zones = tuple(dataclasses.replace(zone, status="O") if zone.number == 2 else zone for zone in h.fake.scenario.zones)
     h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=zones)
-    await h.next_poll(
-        1
-    )  # the poll's publish of the change fails, the connection staying up
+    await h.next_poll(1)  # the poll's publish of the change fails, the connection staying up
     await h.until(lambda: _broker_sleeps(h) == [Backoff().initial])
-    assert (
-        h.broker.retained[_AVAILABILITY] == b"offline"
-    )  # a clean disconnect fires no last will
+    assert h.broker.retained[_AVAILABILITY] == b"offline"  # a clean disconnect fires no last will
     h.clock.advance(Backoff().initial)
     await h.broker.wait_for(_AVAILABILITY, b"online", count=2)
     assert h.broker.retained[f"{BASE}/zone/2"] == _BACK_DOOR_OPEN
@@ -189,32 +161,19 @@ def _stop_mid_connect(*, reconnect: bool) -> Callable[[Harness], Awaitable[None]
         if reconnect:
             h.clock.advance(Backoff().initial)
         identities = 1 + reconnect
-        await h.until(
-            lambda: sum(
-                request.startswith(b"@    1?ZX1") for request in h.fake.requests
-            )
-            == identities
-        )
+        await h.until(lambda: sum(request.startswith(b"@    1?ZX1") for request in h.fake.requests) == identities)
         await h.bridge.stop()
-        assert (
-            h.fake.requests[-1] == _LOGOUT
-        )  # the connect finished first, so the logout still went out
+        assert h.fake.requests[-1] == _LOGOUT  # the connect finished first, so the logout still went out
 
     return drive
 
 
-def _terminal(
-    error: type[DMPError], logins: int
-) -> Callable[[Harness], Awaitable[None]]:
+def _terminal(error: type[DMPError], logins: int) -> Callable[[Harness], Awaitable[None]]:
     async def drive(h: Harness) -> None:
         with pytest.raises(error):
-            await asyncio.wait_for(
-                h.run, 2.0
-            )  # bounded: a bridge that keeps retrying would never end
+            await asyncio.wait_for(h.run, 2.0)  # bounded: a bridge that keeps retrying would never end
         assert b"online" not in h.broker.payloads(_AVAILABILITY)
-        assert h.broker.publishes[-1] == Published(
-            _AVAILABILITY, b"offline", 1, retain=True
-        )
+        assert h.broker.publishes[-1] == Published(_AVAILABILITY, b"offline", 1, retain=True)
         assert _logins(h) == logins
 
     return drive
@@ -222,9 +181,7 @@ def _terminal(
 
 async def _auth_failed_on_reconnect(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
-    h.fake.scenario = dataclasses.replace(
-        h.fake.scenario, key="NEWKEY12"
-    )  # the key was changed at the panel
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, key="NEWKEY12")  # the key was changed at the panel
     h.fake.drop()
     await h.until(lambda: Backoff().initial in h.clock.sleeps)
     h.clock.advance(Backoff().initial)
@@ -264,13 +221,9 @@ class Row:
         # A publish that fails on a live connection publishes offline itself before the clean disconnect.
         pytest.param(Row(_publish_failure, b"online"), id="broker-publish-failure"),
         # stop() while the first connect waits for the panel: the connect ends, then the logout goes out.
-        pytest.param(
-            Row(_stop_mid_connect(reconnect=False), b"offline"), id="stop-mid-connect"
-        ),
+        pytest.param(Row(_stop_mid_connect(reconnect=False), b"offline"), id="stop-mid-connect"),
         # ...also while the supervisor's reconnect waits for it.
-        pytest.param(
-            Row(_stop_mid_connect(reconnect=True), b"offline"), id="stop-mid-reconnect"
-        ),
+        pytest.param(Row(_stop_mid_connect(reconnect=True), b"offline"), id="stop-mid-reconnect"),
         # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
         pytest.param(
             Row(_terminal(DMPAuthenticationError, 1), b"offline", key="WRONGKEY"),
@@ -282,9 +235,7 @@ class Row:
             id="invalid-key-terminal",
         ),
         # ...also on a re-login after a working session.
-        pytest.param(
-            Row(_auth_failed_on_reconnect, b"offline"), id="auth-failed-on-reconnect"
-        ),
+        pytest.param(Row(_auth_failed_on_reconnect, b"offline"), id="auth-failed-on-reconnect"),
     ],
 )
 async def test_resilience(bridge_harness: BridgeHarness, row: Row) -> None:
@@ -305,9 +256,7 @@ class _Connection:
     async def __aexit__(self, *exc: object) -> None:
         del exc
 
-    async def publish(
-        self, topic: str, payload: bytes, *, qos: int, retain: bool
-    ) -> None:
+    async def publish(self, topic: str, payload: bytes, *, qos: int, retain: bool) -> None:
         del payload, qos, retain
         if topic == self.hold:
             await self.release.wait()
@@ -334,16 +283,12 @@ async def test_late_publish_failure_spares_the_next_connection() -> None:
     old.release.set()
     assert await late is False
     await asyncio.sleep(0.01)
-    assert (
-        not serve_new.done()
-    )  # still serving: the old connection's failure is not the new one's
+    assert not serve_new.done()  # still serving: the old connection's failure is not the new one's
     new.closed.set()
     await serve_new
 
 
-def test_ctrl_c_without_signal_handlers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_ctrl_c_without_signal_handlers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Where the event loop has no signal handlers (Windows), Ctrl-C still ends pydmp-mqtt with status 130."""
     config = tmp_path / "bridge.yaml"
     config.write_text(
@@ -353,18 +298,12 @@ def test_ctrl_c_without_signal_handlers(
     probe = asyncio.new_event_loop()
     probe.close()
 
-    def no_signal_handlers(
-        loop: asyncio.AbstractEventLoop, signum: int, *_: object
-    ) -> None:
+    def no_signal_handlers(loop: asyncio.AbstractEventLoop, signum: int, *_: object) -> None:
         if signum == signal.SIGINT:
-            loop.call_later(
-                0.2, signal.raise_signal, signal.SIGINT
-            )  # Ctrl-C once the bridge runs
+            loop.call_later(0.2, signal.raise_signal, signal.SIGINT)  # Ctrl-C once the bridge runs
         raise NotImplementedError
 
     monkeypatch.setattr(type(probe), "add_signal_handler", no_signal_handlers)
-    with pytest.raises(
-        (SystemExit, KeyboardInterrupt)
-    ) as raised:  # a KeyboardInterrupt must not end pytest
+    with pytest.raises((SystemExit, KeyboardInterrupt)) as raised:  # a KeyboardInterrupt must not end pytest
         main(["--config", str(config)])
     assert (raised.type, getattr(raised.value, "code", None)) == (SystemExit, 130)

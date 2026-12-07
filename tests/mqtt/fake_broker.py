@@ -66,9 +66,7 @@ class FakeBroker:
     async def __aexit__(self, *exc: object) -> None:
         self._connected = False
 
-    async def publish(
-        self, topic: str, payload: bytes, *, qos: int, retain: bool
-    ) -> None:
+    async def publish(self, topic: str, payload: bytes, *, qos: int, retain: bool) -> None:
         await asyncio.sleep(0)
         if not self._connected:
             raise BrokerConnectionError("not connected")

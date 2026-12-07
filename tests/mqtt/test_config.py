@@ -113,9 +113,7 @@ def test_config(
     ref_file.write_text("s3cr3t-3\n")
     monkeypatch.setenv("PYDMP_TEST_MQTT_PASSWORD", "s3cr3t-2")
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(
-        _PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt
-    )
+    config_file.write_text(_PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt)
     caplog.set_level(logging.DEBUG)
 
     if isinstance(expected, str):
@@ -125,17 +123,9 @@ def test_config(
         assert expected in shown
     else:
         config = load_bridge_config(config_file)
-        assert {
-            path: operator.attrgetter(path)(config) for path in expected
-        } == expected
+        assert {path: operator.attrgetter(path)(config) for path in expected} == expected
         shown = repr(config)
         # No row sets mqtt.tls, so a broker password always travels in clear text: one warning says so.
-        cleartext = [
-            r
-            for r in caplog.records
-            if r.levelno == logging.WARNING and "without TLS" in r.getMessage()
-        ]
+        cleartext = [r for r in caplog.records if r.levelno == logging.WARNING and "without TLS" in r.getMessage()]
         assert len(cleartext) == (config.broker.password is not None)
-    assert not [
-        secret for secret in _SENTINELS if secret in shown or secret in caplog.text
-    ]
+    assert not [secret for secret in _SENTINELS if secret in shown or secret in caplog.text]

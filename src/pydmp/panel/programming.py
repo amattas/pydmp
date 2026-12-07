@@ -18,11 +18,12 @@ from ..model.programming import (
     ProgrammingScan,
     ZoneProgramming,
 )
-from ..session.paging import ResendWalk, iter_numbered_rows, iter_resend_last
+from ..model.snapshot import FirmwareLevel
+from ..session.paging import iter_numbered_rows
+from ..session.session import Session
 from ..wire import registry
 from ..wire.layouts import NumberedPage
 from ..wire.pages.programming import decode_area_page, decode_device_page, decode_output_page, decode_zone_page
-from ..wire.pages.scans import ScanPage
 from ..wire.spec import CommandSpec
 from .core import _PanelCore
 
@@ -34,7 +35,7 @@ _LAST_DEVICE: Final = 96
 _OUTPUT_PAGES: Final = 200
 
 
-async def _collect[T](spec: CommandSpec, pages: AsyncIterator[NumberedPage[T] | ScanPage[T]]) -> ProgrammingScan[T]:
+async def _collect[T](spec: CommandSpec, pages: AsyncIterator[NumberedPage[T]]) -> ProgrammingScan[T]:
     """Every page's records and skipped count; one count-only WARNING when rows were skipped."""
     records: list[T] = []
     skipped = 0
@@ -46,9 +47,22 @@ async def _collect[T](spec: CommandSpec, pages: AsyncIterator[NumberedPage[T] | 
     return ProgrammingScan(records=tuple(records), skipped=skipped)
 
 
-def _resend_output(number: int) -> int | None:
-    """``?Zi`` is re-sent with the last output number itself (its row repeats and is dropped)."""
-    return number
+async def _output_pages(session: Session, level: FirmwareLevel) -> AsyncIterator[NumberedPage[OutputProgramming]]:
+    """Walk ``?Zi``: ``?Zi001``, then ``?Zi<the page's last row number>`` until the number stops rising.
+
+    The re-sent row comes back first and the decoder drops it, so each row is returned or counted once.
+
+    Raises:
+        DMPInvalidResponseError: If the walk does not end within 200 pages or a page cannot be decoded.
+    """
+    spec, number, repeat = registry.OUTPUT_PROGRAMMING, 1, None
+    for _ in range(_OUTPUT_PAGES):
+        page = decode_output_page(await session.expect_data(spec.build(start=number)), level=level, repeat=repeat)
+        yield page
+        if page.last_number is None or page.last_number <= number:
+            return
+        number = repeat = page.last_number
+    raise DMPInvalidResponseError(f"?Zi scan did not end within {_OUTPUT_PAGES} pages")
 
 
 class ProgrammingMixin(_PanelCore):
@@ -125,14 +139,8 @@ class ProgrammingMixin(_PanelCore):
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
-        walk = ResendWalk(
-            key=lambda output: output.number,
-            step=_resend_output,
-            decode=functools.partial(decode_output_page, level=self.identity.firmware_level),
-            max_pages=_OUTPUT_PAGES,
-        )
-        spec = registry.OUTPUT_PROGRAMMING
-        return await _collect(spec, iter_resend_last(session, spec, 1, walk))
+        pages = _output_pages(session, self.identity.firmware_level)
+        return await _collect(registry.OUTPUT_PROGRAMMING, pages)
 
     async def get_device_programming(self) -> ProgrammingScan[DeviceProgramming]:
         """Read every programmed device (``?ZF01``, then ``?ZF<last+1>`` up to device 96).

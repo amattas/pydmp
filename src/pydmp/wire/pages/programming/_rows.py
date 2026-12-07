@@ -81,8 +81,11 @@ def decode_page[T](
     level: FirmwareLevel,
     layouts: LayoutTable[dict[str, str]],
     build: Callable[[Mapping[str, str]], T],
+    final_row: bool = False,
 ) -> NumberedPage[T]:
     """Decode one programming page: rows keyed by their leading number, then a ``-`` fill of any length.
+
+    ``final_row`` is :func:`~pydmp.wire.layouts.decode_numbered_page`'s (the ``?Zi`` walk).
 
     Raises:
         DMPUnsupportedFirmwareError: If no layout covers ``level``.
@@ -95,4 +98,5 @@ def decode_page[T](
         number_width=layout.fields[0].width,
         fill=None,
         decode=lambda row: build(decode_fixed_row(row, layout)),
+        final_row=final_row,
     )

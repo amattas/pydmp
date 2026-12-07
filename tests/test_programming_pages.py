@@ -14,7 +14,6 @@ from pydmp.model.programming import (
 from pydmp.model.snapshot import FirmwareLevel
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages import programming
-from pydmp.wire.pages.scans import ScanPage
 from pydmp.wire.replies import Data
 
 # Expected tables typed from docs/protocol.md "Programming pages ``?Z…``": (first level, stop, fixed width)
@@ -367,23 +366,23 @@ def _numbered(pairs: Pairs, number: str) -> Pairs:
         ),
         pytest.param(
             "decode_output_page",
-            _row(_OUTPUT_001, "SIREN") + _row(_OUTPUT_002, "STROBE") + "----",
+            Data("Zi", _row(_OUTPUT_001, "SIREN") + _row(_OUTPUT_002, "STROBE") + "----"),
             213,
-            ScanPage(
-                (
+            NumberedPage(
+                records=(
                     OutputProgramming(number=1, name="SIREN", serial="01234567", fields=_fields(_OUTPUT_001)),
                     OutputProgramming(number=2, name="STROBE", serial="--------", fields=_fields(_OUTPUT_002)),
                 ),
-                end=False,
+                last_number=2,
             ),
             id="zi",
         ),
         pytest.param(
             "decode_output_page",
-            _row(_numbered(_OUTPUT_001, "000"), "ZERO") + "----",
+            Data("Zi", _row(_numbered(_OUTPUT_001, "000"), "ZERO") + _row(_numbered(_OUTPUT_001, "D01"), "DOOR") + "-"),
             213,
-            ScanPage((), end=False, skipped=1),
-            id="zi-number-000-skipped (outputs 001-999)",
+            NumberedPage(records=(), last_number=None, skipped=2),
+            id="zi-unnumbered-rows-skipped (outputs 001-999; a Dnn key ends the walk, open item 7)",
         ),
         pytest.param(
             "decode_device_page",

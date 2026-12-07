@@ -193,7 +193,13 @@ class NumberedPage[T]:
 
 
 def decode_numbered_page[T](
-    data: Data, root: str, *, number_width: int, decode: Callable[[str], T], fill: str | None = _FILL
+    data: Data,
+    root: str,
+    *,
+    number_width: int,
+    decode: Callable[[str], T],
+    fill: str | None = _FILL,
+    final_row: bool = False,
 ) -> NumberedPage[T]:
     """Split a numbered page (``*P=``, ``*U``, ``*Z…``) into rows and decode each.
 
@@ -209,13 +215,16 @@ def decode_numbered_page[T](
         decode: Decodes one row (without its ``0x1E``); raises ``DMPInvalidResponseError`` when malformed.
         fill: The exact fill after the last row (``----`` by default); ``None`` accepts any run of ``-``,
             including none.
+        final_row: For a walk that re-sends the last row's own number (``?Zi``): ``last_number`` is the page's
+            final row's number, ``None`` when that row has none (the walk cannot step past it), and a page
+            whose rows have no number is not an error.
 
     Returns:
         The page.
 
     Raises:
-        DMPInvalidResponseError: If the root differs, the page does not end in its fill, or it has rows and
-            none starts with a number.
+        DMPInvalidResponseError: If the root differs, the page does not end in its fill, or (unless
+            ``final_row``) it has rows and none starts with a number.
         DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
     """
     if data.root != root:
@@ -226,10 +235,12 @@ def decode_numbered_page[T](
     records: list[T] = []
     last: int | None = None
     for row in rows:
-        if (number := row[:number_width]).isascii() and number.isdigit() and len(number) == number_width:
-            last = int(number)
+        number = row[:number_width]
+        key = int(number) if number.isascii() and number.isdigit() and len(number) == number_width else None
+        if key is not None or final_row:
+            last = key
         with contextlib.suppress(DMPInvalidResponseError):
             records.append(decode(row))
-    if rows and last is None:
+    if rows and last is None and not final_row:
         raise DMPInvalidResponseError(f"*{root} page: no row starts with a number")
     return NumberedPage(records=tuple(records), last_number=last, skipped=len(rows) - len(records))

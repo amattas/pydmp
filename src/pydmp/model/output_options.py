@@ -3,8 +3,7 @@
 Frozen values; the decoder is :func:`pydmp.wire.pages.programming.decode_output_options`.
 """
 
-import dataclasses
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import final
 
 
@@ -79,7 +78,7 @@ class OutputAssignments:
             Each role's selector (or ``None``) by role name.
         """
         del include_secrets
-        return dataclasses.asdict(self)
+        return asdict(self)
 
 
 @final

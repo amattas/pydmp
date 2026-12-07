@@ -114,10 +114,8 @@ async def output_options(panel: DMPPanel, out: Reporter) -> None:
     """Show the output options: cutoff outputs, saver temperatures and each assigned output (?ZQ)."""
     options = await panel.get_output_options()
     values = options.to_dict()
-    assigned = {role: selector for role, selector in options.assignments.to_dict().items() if selector is not None}
-    text = {name: str(value) for name, value in values.items() if name != "assignments"} | {
-        role: str(selector) for role, selector in assigned.items()
-    }
+    text = {name: str(value) for name, value in values.items() if name != "assignments"}
+    text |= {role: str(selector) for role, selector in options.assignments.to_dict().items() if selector is not None}
     out.details("Output options", "output_options", values, text=text)
 
 

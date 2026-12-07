@@ -30,6 +30,7 @@ from ..const.events import DMPEventType
 from .client import AiomqttClient, BrokerClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .dispatch import CommandDispatcher
+from .ha_publisher import HaDiscoveryPublisher
 from .state import StatePublisher
 from .topics import OFFLINE, ONLINE, Topics, encode_area, encode_event, encode_zone, snapshot_payloads
 
@@ -59,7 +60,7 @@ class MqttBridge:
         self._config = config
         self._factory = broker_factory
         self._clock: Clock = clock or MonotonicClock()
-        self._topics = Topics(config.base_topic)
+        self._topics = Topics(config.base_topic, config.ha_discovery.prefix)
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
         panel, commands = config.panel, config.commands
         # Defence in depth: with no hazardous command named, the panel's own @hazardous gate refuses too.
@@ -75,6 +76,15 @@ class MqttBridge:
                 topics=self._topics,
                 config=commands,
                 is_available=lambda: self._supervisor.availability is Availability.AVAILABLE,
+            )
+        self._ha: HaDiscoveryPublisher | None = None
+        if config.ha_discovery.enabled:
+            self._ha = HaDiscoveryPublisher(
+                publisher=self._publisher,
+                topics=self._topics,
+                cfg=config.ha_discovery,
+                qos=config.qos,
+                dispatcher=self._dispatcher,
             )
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
@@ -171,13 +181,17 @@ class MqttBridge:
             await self._clock.sleep(delay)
 
     async def _serve(self, client: BrokerClient) -> None:
-        """Publish through ``client`` until it is lost; with commands on, subscribe first and read them meanwhile."""
-        dispatcher = self._dispatcher
-        if dispatcher is None:
+        """Publish through ``client`` until it is lost; subscribe first and read the subscriptions meanwhile."""
+        dispatcher, ha = self._dispatcher, self._ha
+        if dispatcher is None and ha is None:
             await self._publisher.serve(client)
             return
-        await client.subscribe(self._topics.command_filter(), qos=self._config.qos)  # clean session: every connect
-        reader = asyncio.create_task(_read(client, dispatcher))
+        # A clean session: subscribe again on every connect.
+        if dispatcher is not None:
+            await client.subscribe(self._topics.command_filter(), qos=self._config.qos)
+        if ha is not None:
+            await ha.start(client)
+        reader = asyncio.create_task(_read(client, dispatcher, ha))
         try:
             await self._publisher.serve(client)
         finally:
@@ -281,9 +295,12 @@ class MqttBridge:
                 await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))
 
 
-async def _read(client: BrokerClient, dispatcher: CommandDispatcher) -> None:
+async def _read(client: BrokerClient, dispatcher: CommandDispatcher | None, ha: HaDiscoveryPublisher | None) -> None:
     async for message in client.messages():
-        dispatcher.submit(message)
+        if ha is not None and ha.handle(message):
+            continue
+        if dispatcher is not None:
+            dispatcher.submit(message)
 
 
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:

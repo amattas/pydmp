@@ -13,17 +13,19 @@ from dataclasses import fields
 from itertools import chain
 from typing import Final, Literal
 
-from .. import AreaInfo, AreaState, OutputState, PanelIdentity, PanelSnapshot, SystemStatus, ZoneState, __version__
+from .. import AreaState, OutputState, PanelIdentity, PanelSnapshot, SystemStatus, ZoneState, __version__
 from ..model.state import SystemItemState
 from .commands import CommandName
 from .ha_config import ARM_STATES, AlarmPanelConfig, HaArmState, HaDiscoveryConfig
-from .topics import OFFLINE, ONLINE, Topics, encode_json
+from .topics import OFFLINE, ONLINE, AreaView, Topics, encode_json
 
 type HaAlarmState = HaArmState | Literal["disarmed", "triggered"]
 """A state published for an HA alarm panel (never ``arming`` or ``pending``: the panel reports neither)."""
 type JsonValue = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 type JsonObject = dict[str, JsonValue]
 type _Components = Iterator[tuple[str, JsonObject]]
+type HaCommand = tuple[CommandName, Mapping[str, object]]
+"""A command name and its payload fields (without ``id``), for :meth:`CommandDispatcher.submit`."""
 
 SUPPORT_URL: Final = "https://amattas.github.io/pydmp/"
 
@@ -59,35 +61,92 @@ _SYSTEM_NAMES: Final[Mapping[str, str]] = {
 }
 _BUTTONS: Final = ((CommandName.SENSOR_RESET, "Sensor reset"), (CommandName.SILENCE_ALARM, "Silence alarm"))
 """The only HA buttons, both normal tier ("Sensor reset ``!E001``"; "Outputs ``!Q``" alarm silence)."""
+_DISARM: Final = b"DISARM"
+_ARM_PAYLOADS: Final[Mapping[bytes, HaArmState]] = {
+    f"ARM_{mode.removeprefix('armed_').upper()}".encode(): mode for mode in ARM_STATES
+}
+"""HA's default alarm-panel payloads (``ARM_HOME`` ... ``ARM_CUSTOM_BYPASS``) by the mode each arms."""
+_SWITCH: Final[Mapping[bytes, CommandName]] = {b"ON": CommandName.ZONE_BYPASS, b"OFF": CommandName.ZONE_RESTORE}
 
 
 def node_id(identity: PanelIdentity) -> str:
-    """The HA device id and ``unique_id`` stem: ``pydmp_<mac>`` (``?ZX1``, 12 lowercase hex digits)."""
+    """The HA device id and ``unique_id`` stem: ``pydmp_<mac>`` (``?ZX1``, 12 lowercase hex digits).
+
+    Args:
+        identity: The panel's identity.
+
+    Returns:
+        The node id.
+    """
     return f"pydmp_{identity.mac}"
 
 
-def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaInfo]) -> HaAlarmState | None:
+def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaView]) -> HaAlarmState | None:
     """The HA state of a configured alarm panel.
 
     Args:
         panel: The alarm panel.
-        areas: The latest ``?WA`` rows by area number.
+        areas: The latest areas by number (``?WA`` rows, or the panel's live handles after an event).
 
     Returns:
-        ``None`` when a covered area is missing (nothing is published); ``triggered`` when a covered area has
-        the alarm flag; ``disarmed`` when no covered area is armed; the mode whose set equals the armed covered
-        areas exactly; otherwise the panel's ``fallback_state``.
+        ``None`` when a covered area is missing or unread (nothing is published); ``triggered`` when a covered
+        area has the alarm flag; ``disarmed`` when no covered area is armed; the mode whose set equals the armed
+        covered areas exactly; otherwise the panel's ``fallback_state``.
     """
     covered = [areas.get(number) for number in panel.areas]
-    if any(area is None for area in covered):
+    known = [area for area in covered if area is not None and area.state is not None]
+    if len(known) != len(covered):
         return None
-    if any(area.in_alarm for area in covered if area is not None):
+    if any(area.in_alarm for area in known):
         return "triggered"
-    armed = frozenset(area.number for area in covered if area is not None and area.state is AreaState.ARMED)
+    armed = frozenset(area.number for area in known if area.state is AreaState.ARMED)
     if not armed:
         return "disarmed"
     matches = [mode for mode, mode_areas in panel.modes.items() if mode_areas == armed]
     return matches[0] if len(matches) == 1 else panel.fallback_state
+
+
+def alarm_command(panel: AlarmPanelConfig, payload: bytes) -> HaCommand | None:
+    """The command an HA alarm-panel payload asks for: a PR 21 command name and its payload fields.
+
+    The raw bytes are compared with HA's default payloads (no decoding, so an oversize or non-ASCII payload
+    simply matches nothing).
+
+    Args:
+        panel: The alarm panel the command topic belongs to.
+        payload: The message payload.
+
+    Returns:
+        ``arm`` with the configured mode's areas and the panel's flags ("Arm ``!C``"), ``disarm`` with every
+        covered area ("Disarm ``!O``"), or ``None`` for an unconfigured mode, ``TRIGGER`` or anything else.
+    """
+    if payload == _DISARM:
+        return CommandName.DISARM, {"areas": sorted(panel.areas)}
+    mode = _ARM_PAYLOADS.get(payload)
+    areas = None if mode is None else panel.modes.get(mode)
+    if areas is None:
+        return None
+    flags = panel.arm_flags
+    return CommandName.ARM, {
+        "areas": sorted(areas),
+        "bypass": flags.bypass,
+        "force": flags.force,
+        "instant": flags.instant,
+    }
+
+
+def bypass_command(zone: int, payload: bytes) -> HaCommand | None:
+    """The command an HA bypass switch's payload asks for ("Zone bypass / reset ``!X`` ``!Y``").
+
+    Args:
+        zone: The zone of the switch's topic.
+        payload: The message payload.
+
+    Returns:
+        ``zone_bypass`` for ``ON``, ``zone_restore`` for ``OFF``, ``None`` for anything else.
+    """
+    name = _SWITCH.get(payload)
+    return None if name is None else (name, {"zone": zone})
 
 
 def build_device_config(
@@ -112,6 +171,30 @@ def build_device_config(
     Returns:
         The payload, to be JSON-encoded to ``topics.ha_device_config(node_id(identity))``.
     """
+    components = device_components(identity, snapshot, cfg, topics, commands_enabled=commands_enabled)
+    return device_payload(identity, cfg, topics, qos=qos, components=components)
+
+
+def device_components(
+    identity: PanelIdentity,
+    snapshot: PanelSnapshot,
+    cfg: HaDiscoveryConfig,
+    topics: Topics,
+    *,
+    commands_enabled: bool,
+) -> dict[str, JsonObject]:
+    """Every component of the device payload by component id, each with its ``unique_id``.
+
+    Args:
+        identity: The panel's identity.
+        snapshot: The latest refresh.
+        cfg: The ``mqtt.ha_discovery`` settings.
+        topics: The bridge's topics.
+        commands_enabled: ``mqtt.commands.enabled``.
+
+    Returns:
+        The components (each has ``p``, its platform).
+    """
     node = node_id(identity)
     families = chain(
         _areas(snapshot, topics),
@@ -121,7 +204,29 @@ def build_device_config(
         _buttons(topics) if commands_enabled else (),
         _alarm_panels(cfg, topics) if commands_enabled else (),
     )
-    components: JsonObject = {cid: {**component, "unique_id": f"{node}_{cid}"} for cid, component in families}
+    return {cid: {**component, "unique_id": f"{node}_{cid}"} for cid, component in families}
+
+
+def device_payload(
+    identity: PanelIdentity,
+    cfg: HaDiscoveryConfig,
+    topics: Topics,
+    *,
+    qos: int,
+    components: Mapping[str, JsonObject],
+) -> JsonObject:
+    """The device payload around ``components``.
+
+    Args:
+        identity: The panel's identity.
+        cfg: The ``mqtt.ha_discovery`` settings.
+        topics: The bridge's topics.
+        qos: QoS of every entity's subscriptions.
+        components: The components by id (a removed one is ``{"p": <platform>}``).
+
+    Returns:
+        The payload.
+    """
     available: JsonObject = {
         "topic": topics.availability,
         "payload_available": ONLINE.decode(),
@@ -132,7 +237,7 @@ def build_device_config(
         "o": {"name": "pydmp", "sw_version": __version__, "support_url": SUPPORT_URL},
         "availability": [available],
         "qos": qos,
-        "cmps": components,
+        "cmps": dict(components),
     }
 
 

@@ -30,9 +30,7 @@ MAX_AREA: Final = 32
 MAX_JITTER: Final = 60.0
 DEFAULT_JITTER: Final = 5.0
 _PATH: Final = "mqtt.ha_discovery"
-_KEYS: Final = frozenset(
-    {"enabled", "prefix", "retain", "jitter", "device_name", "zone_device_classes", "alarm_panels"}
-)
+_KEYS: Final = frozenset({"enabled", "prefix", "jitter", "device_name", "zone_device_classes", "alarm_panels"})
 _PANEL_KEYS: Final = frozenset({"id", "name", "areas", "modes", "fallback_state", "arm_flags"})
 _FLAGS: Final = ("bypass", "force", "instant")
 _SLUG: Final = re.compile(r"[a-z0-9_]{1,32}")
@@ -86,7 +84,6 @@ class HaDiscoveryConfig:
     Attributes:
         enabled: Publish the discovery payload.
         prefix: HA's discovery prefix; HA's birth topic is ``<prefix>/status``.
-        retain: Retain the discovery payload.
         jitter: Most seconds of random delay before a republish on HA's birth message.
         device_name: The HA device name; ``None`` for ``DMP <model>``.
         zone_device_classes: HA ``binary_sensor`` device class by zone number.
@@ -95,7 +92,6 @@ class HaDiscoveryConfig:
 
     enabled: bool = False
     prefix: str = HA_PREFIX
-    retain: bool = True
     jitter: float = DEFAULT_JITTER
     device_name: str | None = None
     zone_device_classes: Mapping[int, str] = field(default_factory=dict)
@@ -124,7 +120,6 @@ def parse_ha_discovery(section: Mapping[object, object], *, commands_enabled: bo
     return HaDiscoveryConfig(
         enabled=boolean(section.get("enabled", False), f"{_PATH}.enabled"),
         prefix=_prefix(section.get("prefix", HA_PREFIX)),
-        retain=boolean(section.get("retain", True), f"{_PATH}.retain"),
         jitter=_jitter(section.get("jitter", DEFAULT_JITTER)),
         device_name=None if name is None else text(name, f"{_PATH}.device_name"),
         zone_device_classes=_device_classes(

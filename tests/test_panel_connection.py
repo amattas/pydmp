@@ -34,6 +34,27 @@ def _delay(monkeypatch: pytest.MonkeyPatch, method: str, seconds: float) -> None
     monkeypatch.setattr(Session, method, late)
 
 
+async def _start_slow_disconnect(
+    p: DMPPanel, fake_panel: FakePanel, monkeypatch: pytest.MonkeyPatch, *, step: str, seen: list[Exception]
+) -> asyncio.Task[None] | None:
+    """Start a disconnect that stays pending in ``step`` and return once it has swapped the session out.
+
+    ``"logout"``: an explicit ``disconnect()`` awaits a slow ``!V0`` (its task is returned). ``"close"``: the
+    keep-alive fails and its own disconnect awaits a slow socket close.
+    """
+    _delay(monkeypatch, step, 0.2)
+    pending = None
+    if step == "logout":
+        pending = asyncio.create_task(p.disconnect())
+    else:
+        fake_panel.script("!H", "+V")
+        await p.start_keepalive(1.0, on_disconnect=seen.append)
+    async with asyncio.timeout(2):
+        while p._session is not None:  # noqa: ASYNC110 - waits until the disconnect swaps the session out
+            await asyncio.sleep(0.01)
+    return pending
+
+
 @pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
     "path",
@@ -71,13 +92,10 @@ async def test_disconnect_releases_guard_after_socket_drop(
         await asyncio.sleep(0.05)  # the *H is read; the loop sleeps
         _delay(monkeypatch, "open", 0.5)
     pending = None
-    if path == "reconnect-during-logout":
-        _delay(monkeypatch, "logout", 0.2)
-        pending = asyncio.create_task(p.disconnect())
-    elif path == "reconnect-during-close":
-        _delay(monkeypatch, "close", 0.2)
-        fake_panel.script("!H", "+V")  # the keep-alive fails and its disconnect closes the session
-        await p.start_keepalive(1.0, on_disconnect=seen.append)
+    if path.startswith("reconnect-during-"):
+        pending = await _start_slow_disconnect(
+            p, fake_panel, monkeypatch, step=path.removeprefix("reconnect-during-"), seen=seen
+        )
     else:
         fake_panel.drop()
     if path == "disconnect-first":
@@ -86,10 +104,6 @@ async def test_disconnect_releases_guard_after_socket_drop(
     elif path in ("reconnect-direct", "reconnect-keepalive"):
         with pytest.raises(DMPConnectionError):
             await p.sensor_reset()
-    else:
-        async with asyncio.timeout(2):
-            while p._session is not None:  # noqa: ASYNC110 - waits until the disconnect swaps the session out
-                await asyncio.sleep(0.01)
     assert not p.is_connected
 
     await p.connect(fake_panel.host, "1", "ABCD1234")

@@ -198,6 +198,8 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
         pytest.param(_encode_user(profiles=(1, 2, 3, 4, 5)), DMPInvalidParameterError, None, id="profile-slot-5"),
         pytest.param(lambda: encode_areas_mask([1, 33]), DMPInvalidParameterError, "33", id="mask-area-33"),
         pytest.param(_encode_user(name="AB\x1e0002"), DMPInvalidParameterError, "AB\x1e0002", id="name-with-1e"),
+        # "Writes": a name is read up to 32 bytes, so a 33rd would make the panel take 0x1E as the next row's start.
+        pytest.param(_encode_user(name="A" * 33), DMPInvalidParameterError, None, id="name-33"),
         # "?U" private doors: !U stores 1-16 as bus devices and sends any other value through a wireless mapping whose
         # inverse is not established (open item 9 [bench]), so only 001-016 are written.
         pytest.param(_encode_profile(private_doors=(17,)), DMPInvalidParameterError, None, id="door-17"),

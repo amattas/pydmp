@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import logging
 from functools import partial
@@ -269,6 +270,39 @@ async def _after_keep_alive_timeout(
         await fed.close()
 
 
+async def _second_keep_alive_while_owed(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    # Keep-alive !H: the late-reply debt counts each timed-out !H. A second !H sent while the first one's
+    # reply is owed must not take that late *H as its own; its own late reply (here --) is owed too, and the
+    # next command waits for it instead of being answered by it. The session stays open throughout.
+    del session, fake, caplog
+    connect, feed, writer = _fed_connection()
+    fed = Session(account="1", pacer=IntervalPacer(0), connection_factory=connect)
+    await fed.open("panel", 2011, timeout=0.2)
+    try:
+        with pytest.raises(DMPTimeoutError):
+            await fed.request(registry.KEEP_ALIVE.build())
+        second = asyncio.ensure_future(fed.request(registry.KEEP_ALIVE.build()))
+        await _written(writer, b"!H", 2)
+        feed("*H")  # the first !H's late reply
+        with contextlib.suppress(DMPTimeoutError):
+            await second
+        command = asyncio.ensure_future(fed.request(registry.BYPASS_ZONE.build(zone=1)))
+        await asyncio.sleep(0.05)
+        feed("--")  # the second !H's late reply: the first frame after !X goes on the wire, or before it
+        await _written(writer, b"!X001", 1)
+        feed("+X")
+        assert await command == Ack(AckCode.X)
+        assert fed.is_connected
+    finally:
+        await fed.close()
+
+
+async def _written(writer: FakeWriter, request: bytes, count: int) -> None:
+    async with asyncio.timeout(2):
+        while bytes(writer.buffer).count(request) < count:  # noqa: ASYNC110 - polls the recorded writes
+            await asyncio.sleep(0.005)
+
+
 async def _command_answered_plus_v(session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
     del caplog
     fake.script("!E001", "+V")
@@ -284,6 +318,7 @@ _SCRIPTED: dict[str, tuple[_Action, type[DMPConnectionError] | None]] = {
     "late-reject-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, "--"), None),
     "late-+V-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, "+V"), None),
     "no-late-reply-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, None), None),
+    "stale-reply-of-second-keep-alive": (_second_keep_alive_while_owed, None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
     "drop-while-sending": (_drop_while_sending, DMPConnectionError),
 }

@@ -1,7 +1,8 @@
 """The session's single reader: one task reads every frame and routes it (docs/protocol.md "Framing", "Session").
 
 A frame answers the pending request if it can (``*H`` only a keep-alive); a ``+V`` nothing pending expects ends
-the session (``EXPIRED``); other unsolicited frames are dropped and logged by kind and length only.
+the session (``EXPIRED``); other unsolicited frames are dropped and logged by kind and length only. Each timed-out
+keep-alive leaves one late reply owed: the next frames pay that debt, oldest first, before any request can take one.
 """
 
 import asyncio
@@ -38,6 +39,8 @@ class Pump:
         self._pending: tuple[CommandSpec, asyncio.Future[Reply]] | None = None
         self._ended: asyncio.Future[DMPConnectionError] = loop.create_future()
         self._dropped = 0
+        self._debt = 0
+        self._paid: asyncio.Future[None] | None = None
         self._task = loop.create_task(self._run(), name="pydmp-session-reader")
         self._task.add_done_callback(self._reader_done)
 
@@ -47,10 +50,21 @@ class Pump:
         self._pending = (spec, future)
         return future
 
+    def owe(self) -> None:
+        """Close the pending slot of a timed-out keep-alive and count the late reply it still owes."""
+        self._pending = None
+        self._debt += 1
+
     @property
     def owed(self) -> bool:
-        """Whether a slot is open between requests: a timed-out keep-alive's, waiting for its late reply."""
-        return self._pending is not None
+        """Whether timed-out keep-alives still owe late replies (the next frames pay them first)."""
+        return self._debt > 0
+
+    def paid(self) -> asyncio.Future[None]:
+        """A future done once every owed late reply has come, or the session ends (call while ``owed``)."""
+        if self._paid is None or self._paid.done():
+            self._paid = asyncio.get_running_loop().create_future()
+        return self._paid
 
     def mark(self, state: SessionState) -> None:
         """Record a login (``LOGGED_IN``) or logout (``OPEN``); an ended session stays ended."""
@@ -88,6 +102,8 @@ class Pump:
         if isinstance(reply, SessionClosed) and (pending is None or SessionClosed not in pending[0].expects):
             log_frame("<<<", frame, sensitive=False, nul=self._transport.last_nul)
             self._end(SessionState.EXPIRED, DMPSessionExpiredError("the panel ended the session (+V)"))
+        elif self._debt:
+            self._pay(frame)
         elif pending is None or (isinstance(reply, KeepAlive) and KeepAlive not in pending[0].expects):
             self._drop("undecodable" if isinstance(reply, DMPError) else type(reply).__name__, frame)
         else:
@@ -95,6 +111,14 @@ class Pump:
             log_frame("<<<", frame, sensitive=spec.sensitive, nul=self._transport.last_nul)
             if not future.done():
                 future.set_exception(reply) if isinstance(reply, DMPError) else future.set_result(reply)
+
+    def _pay(self, frame: bytes) -> None:
+        """Take ``frame`` as the oldest owed late keep-alive reply (any kind: a miss is the keep-alive's to count)."""
+        self._debt -= 1
+        _LOGGER.debug("Late keep-alive reply taken (%d bytes, %d still owed)", len(frame), self._debt)
+        log_frame("<<< late", frame, sensitive=True, nul=self._transport.last_nul)
+        if not self._debt and self._paid is not None and not self._paid.done():
+            self._paid.set_result(None)
 
     def _drop(self, kind: str, frame: bytes) -> None:
         # Kind and length only (a late *P= must not leak); the peer sets the count: WARNING on drop 1, 2, 4, 8...
@@ -113,6 +137,8 @@ class Pump:
         pending, self._pending = self._pending, None
         if pending is not None and not pending[1].done():
             pending[1].set_exception(cause or error)
+        if self._paid is not None and not self._paid.done():
+            self._paid.set_result(None)  # whoever waits for the debt sees the end next
 
     def _reader_done(self, task: asyncio.Task[None]) -> None:
         if not task.cancelled() and (exc := task.exception()) is not None:

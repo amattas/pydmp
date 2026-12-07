@@ -32,7 +32,8 @@ _LOGGER = logging.getLogger(__name__)
 _LAST_ZONE: Final = 999
 _LAST_AREA: Final = 32
 _LAST_DEVICE: Final = 96
-_OUTPUT_PAGES: Final = 200
+_OUTPUT_PAGES: Final = 999
+"""The ``?Zi`` walk's bound: each page's 3-digit last number must rise, so 999 pages cover outputs 001-999."""
 
 
 async def _collect[T](spec: CommandSpec, pages: AsyncIterator[NumberedPage[T]]) -> ProgrammingScan[T]:
@@ -47,13 +48,26 @@ async def _collect[T](spec: CommandSpec, pages: AsyncIterator[NumberedPage[T]]) 
     return ProgrammingScan(records=tuple(records), skipped=skipped)
 
 
+async def _one_zone(session: Session, zone: int, level: FirmwareLevel) -> AsyncIterator[NumberedPage[ZoneProgramming]]:
+    """``?ZL<NNN>``: one page that must hold exactly zone ``NNN``'s row, well-formed or counted as skipped.
+
+    Raises:
+        DMPInvalidParameterError: If ``zone`` is outside 1-999 (nothing is sent).
+        DMPInvalidResponseError: If the reply holds no row, more than one, or another zone's row.
+    """
+    page = decode_zone_page(await session.expect_data(registry.ZONE_PROGRAMMING.build(zone=zone)), level=level)
+    if page.last_number != zone or len(page.records) + page.skipped != 1:
+        raise DMPInvalidResponseError(f"?ZL{zone:03d}: not zone {zone:03d}'s row")
+    yield page
+
+
 async def _output_pages(session: Session, level: FirmwareLevel) -> AsyncIterator[NumberedPage[OutputProgramming]]:
     """Walk ``?Zi``: ``?Zi001``, then ``?Zi<the page's last row number>`` until the number stops rising.
 
     The re-sent row comes back first and the decoder drops it, so each row is returned or counted once.
 
     Raises:
-        DMPInvalidResponseError: If the walk does not end within 200 pages or a page cannot be decoded.
+        DMPInvalidResponseError: If the walk does not end within 999 pages or a page cannot be decoded.
     """
     spec, number, repeat = registry.OUTPUT_PROGRAMMING, 1, None
     for _ in range(_OUTPUT_PAGES):
@@ -93,16 +107,14 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a zone page, the pager does not advance, or ``?ZL``
-                answers with another zone's row (no handle is updated).
+                answers with no row or another zone's row (no handle is updated).
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         if zone is None:
-            spec, start, limit = registry.ZONE_PROGRAMMING_LIST, 1, _LAST_ZONE
+            scan = await self._numbered(registry.ZONE_PROGRAMMING_LIST, 1, _LAST_ZONE, decode_zone_page)
         else:
-            spec, start, limit = registry.ZONE_PROGRAMMING, zone, zone
-        scan = await self._numbered(spec, start, limit, decode_zone_page)
-        if zone is not None and any(record.number != zone for record in scan.records):
-            raise DMPInvalidResponseError(f"?ZL{zone:03d}: a row for another zone")
+            pages = _one_zone(self._require_session(), zone, self.identity.firmware_level)
+            scan = await _collect(registry.ZONE_PROGRAMMING, pages)
         for record in scan.records:
             self._registry.zone(record.number).update_from_programming(record)
         return scan
@@ -135,7 +147,7 @@ class ProgrammingMixin(_PanelCore):
             DMPConnectionError: If not connected or the connection fails.
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
-            DMPInvalidResponseError: If a reply is not a ``*Zi`` page or the walk does not end within 200 pages.
+            DMPInvalidResponseError: If a reply is not a ``*Zi`` page or the walk does not end within 999 pages.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()

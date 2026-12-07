@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from pydmp import Area, DMPPanel, Zone
+from pydmp.crypto import key_term
 from pydmp.exceptions import (
     DMPAreaError,
     DMPArmRefusedError,
@@ -27,13 +28,19 @@ from pydmp.exceptions import (
 from pydmp.model.history import HistoryWindow
 from pydmp.model.programming import ZoneType
 from pydmp.model.results import ArmResult, FaultedZone
+from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.state import OutputState
+from pydmp.model.users import UserCode, UserProfile
+from pydmp.testing.obfuscation import render_user_row
+from pydmp.wire import registry
 from pydmp.wire.codes import NakCode
+from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
 from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pydmp.wire.spec import Request
     from tests.bench import PanelTarget
 
 type Action = Callable[[DMPPanel], Awaitable[object]]
@@ -157,6 +164,52 @@ def _set_clock_saturday(panel: DMPPanel) -> Awaitable[object]:
 
 def _event_history(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_event_history(HistoryWindow(older_minutes=60))
+
+
+# Writes (hazardous): a new user 9990 with profile 99, and profile 99 with no rights (the B3 bench values).
+_NEW_USER = UserCode(
+    number=9990,
+    code="482913",
+    pin="",
+    profiles=(99,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="PYDMP TEST",
+)
+_NEW_PROFILE = UserProfile(
+    number=99,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(),
+    name="PYDMP TEST",
+)
+# The rows as the fake's own oracle renders them (default scenario: account 1, key ABCD1234, v213), never the
+# encoder under test; "?U": number, two masks, group, menu, schedules, re-arm, audit days, doors, name.
+_NEW_USER_ROW = render_user_row(_NEW_USER, level=213, account=1, key="ABCD1234") + "\x1e"
+_NEW_PROFILE_ROW = "099" + "00000000" * 2 + "000" + "00000000" + "-" * 16 + "000" + "000" + "0" * 12 + "PYDMP TEST\x1e"
+_V213 = FirmwareLevel(213)
+
+
+def _hazardous(request: Request) -> Action:
+    async def send(panel: DMPPanel) -> None:
+        await panel._require_session().expect_ack(request)
+
+    return send
+
+
+_WRITE_USER = _hazardous(
+    registry.WRITE_USER.build(row=encode_user_row(_NEW_USER, level=_V213, account=1, key_term=key_term("ABCD1234")))
+)
+_WRITE_PROFILE = _hazardous(registry.WRITE_PROFILE.build(row=encode_profile_row(_NEW_PROFILE, level=_V213)))
+_FORGIVE_USER = _hazardous(registry.FORGIVE_USER.build(user=1))
 
 
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
@@ -296,6 +349,22 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             {},
             ("!D810000120526705",),
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
+        ),
+        # Writes (hazardous), answered by the fake: !P= -> +P, !U -> +U; Do not send > !E009: +E forgiven, -E refused.
+        pytest.param(
+            _WRITE_USER, None, None, {}, ("!P=" + _NEW_USER_ROW + "----",), id="write-user-P (Writes: !P= -> +P)"
+        ),
+        pytest.param(
+            _WRITE_PROFILE, None, None, {}, ("!U" + _NEW_PROFILE_ROW + "---",), id="write-profile-U (Writes: !U -> +U)"
+        ),
+        pytest.param(_FORGIVE_USER, None, None, {}, ("!E00910001",), id="forgive-user-E (!E009<p><uuuu> -> +E)"),
+        pytest.param(
+            _FORGIVE_USER,
+            ("!E00910001", "-E"),
+            DMPCommandNAKError,
+            {"code": NakCode.E, "command": "forgive_user"},
+            None,
+            id="forgive-user-refused (!E009 -> -E)",
         ),
         # Get time / event history: a refused window raises; no ?EI is sent.
         pytest.param(

@@ -114,6 +114,13 @@ async def _broker_outage_change(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online", count=2)  # the republish ends with availability
 
 
+async def _stop_mid_connect(h: Harness) -> None:
+    h.fake.delay("?ZX1", 0.3)  # the identity query after the first login
+    await h.until(lambda: any(request.startswith(b"@    1?ZX1") for request in h.fake.requests))
+    await h.bridge.stop()
+    assert h.fake.requests[-1] == _LOGOUT  # the connect finished first, so the logout still went out
+
+
 async def _auth_failed(h: Harness) -> None:
     with pytest.raises(DMPAuthenticationError):
         await asyncio.wait_for(h.run, 2.0)  # bounded: a bridge that keeps retrying would never end
@@ -145,6 +152,8 @@ class Row:
         pytest.param(Row(_broker_drop_unretained, None, retain=False), id="broker-drop-unretained"),
         # State read while the broker is down is published on reconnect.
         pytest.param(Row(_broker_outage_change, b"online"), id="broker-outage-change"),
+        # stop() while the first connect waits for the panel: the connect ends, then the logout goes out.
+        pytest.param(Row(_stop_mid_connect, b"offline"), id="stop-mid-connect"),
         # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
         pytest.param(Row(_auth_failed, b"offline", key="WRONGKEY"), id="auth-failed-terminal"),
     ],

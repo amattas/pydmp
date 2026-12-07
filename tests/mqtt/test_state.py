@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from pydmp import Backoff
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
 from pydmp.mqtt.bridge import EVENT_QUEUE
@@ -60,6 +61,17 @@ async def _shutdown_mid_refresh(h: Harness) -> None:
     await h.next_poll(1)
     await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
     await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
+
+
+async def _shutdown_mid_resync(h: Harness) -> None:
+    h.fake.drop()
+    await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)  # the first went out at connect
+    h.fake.delay("?WS", 0.3)  # ?WS ends a refresh: after a reconnect only the supervisor's resync sends it
+    status_queries = sum(request.startswith(b"@    1?WS") for request in h.fake.requests)
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
+    await _shutdown(h)
 
 
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
@@ -169,6 +181,8 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
     # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
+    # ...and while the supervisor's resync after a reconnect waits for one.
+    pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
     pytest.param(
         Row(

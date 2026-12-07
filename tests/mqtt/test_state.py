@@ -7,7 +7,7 @@ retained payload, or for ``event`` the (never retained) publish.
 import dataclasses
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -62,6 +62,15 @@ async def _shutdown_mid_refresh(h: Harness) -> None:
     await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
 
 
+async def _shutdown_mid_command(h: Harness) -> None:
+    h.fake.delay("?EM", 0.3)
+    assert h.broker.inject(f"{BASE}/command/set_clock", b'{"time":"2026-12-06T00:05:09"}')
+    await h.until(lambda: any(request.startswith(b"@    1?EM") for request in h.fake.requests))
+    await _shutdown(h)  # set_clock (?EM, then !D) ends before the logout: it may not take the lock between them
+    assert list(h.fake.requests[-3:-1]) == [b"@    1?EMS0000000001\r", b"@    1!D120509120626105\r"]
+
+
+_SET_CLOCK: Mapping[str, object] = {"enabled": True, "hazardous": ["set_clock"]}
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
@@ -104,6 +113,7 @@ class Row:
     payload: bytes
     drive: Drive = _idle
     listener: bool = False
+    commands: Mapping[str, object] | None = None
 
 
 _ROWS = [
@@ -169,6 +179,11 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
     # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
+    # ...and while an MQTT command waits for a reply: the whole command ends before the logout.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _shutdown_mid_command, commands=_SET_CLOCK),
+        id="shutdown-mid-command",
+    ),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
     pytest.param(
         Row(
@@ -193,7 +208,7 @@ _ROWS = [
 
 @pytest.mark.parametrize("row", _ROWS)
 async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
-    async with bridge_harness(row.scenario, listener=row.listener) as h:
+    async with bridge_harness(row.scenario, listener=row.listener, commands=row.commands) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         await row.drive(h)
         topic = f"{BASE}/{row.topic}"

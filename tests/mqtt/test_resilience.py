@@ -5,13 +5,16 @@ Every wait runs on the harness's gated ``ManualClock``: a reconnect happens only
 
 import asyncio
 import dataclasses
+import signal
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Self
 
 import pytest
 
 from pydmp import Backoff, DMPAuthenticationError
+from pydmp.mqtt.__main__ import main
 from pydmp.mqtt.client import BrokerConnectionError, Will
 from pydmp.mqtt.state import StatePublisher
 from pydmp.mqtt.topics import Topics
@@ -202,3 +205,24 @@ async def test_late_publish_failure_spares_the_next_connection() -> None:
     assert not serve_new.done()  # still serving: the old connection's failure is not the new one's
     new.closed.set()
     await serve_new
+
+
+def test_ctrl_c_without_signal_handlers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the event loop has no signal handlers (Windows), Ctrl-C still ends pydmp-mqtt with status 130."""
+    config = tmp_path / "bridge.yaml"
+    config.write_text(
+        "panel:\n  host: 127.0.0.1\n  port: 1\n  account: '1'\n  remote_key: K\n"
+        "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n"
+    )
+    probe = asyncio.new_event_loop()
+    probe.close()
+
+    def no_signal_handlers(loop: asyncio.AbstractEventLoop, signum: int, *_: object) -> None:
+        if signum == signal.SIGINT:
+            loop.call_later(0.2, signal.raise_signal, signal.SIGINT)  # Ctrl-C once the bridge runs
+        raise NotImplementedError
+
+    monkeypatch.setattr(type(probe), "add_signal_handler", no_signal_handlers)
+    with pytest.raises((SystemExit, KeyboardInterrupt)) as raised:  # a KeyboardInterrupt must not end pytest
+        main(["--config", str(config)])
+    assert (raised.type, getattr(raised.value, "code", None)) == (SystemExit, 130)

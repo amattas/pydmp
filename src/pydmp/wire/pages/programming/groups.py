@@ -10,9 +10,10 @@ from ....model.programming import OutputGroup
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout, template_fields
 from ...replies import Data
-from ._rows import convert, decode_page, output, positive
+from ._rows import bounded, convert, decode_page, output
 
 _STOP: Final = 600
+_LAST: Final = 20
 _SLOTS: Final = tuple(f"out_num{slot}" for slot in range(1, 9))
 _TEMPLATE: Final = "aaacccdddeeefffggghhhiiijjj"
 """Remote Link's ``aaacccdddeeefffggghhhiiijjjb`` without ``b`` (``NAME``, the ``0x1E``-terminated tail)."""
@@ -39,7 +40,7 @@ OUTPUT_GROUP_LAYOUTS: Final = LayoutTable(
 def _group(fields: Mapping[str, str]) -> OutputGroup:
     slots = (convert(fields, "ZG", slot, output) for slot in _SLOTS)
     return OutputGroup(
-        number=convert(fields, "ZG", "number", positive),
+        number=convert(fields, "ZG", "number", bounded(_LAST)),
         outputs=tuple(selector for selector in slots if selector is not None),
         name=fields["name"],
     )
@@ -53,7 +54,7 @@ def decode_output_group_page(data: Data, *, level: FirmwareLevel) -> NumberedPag
         level: The panel's firmware level, which selects the layout.
 
     Returns:
-        The page (no row when the body is only ``-``); a malformed row (short, non-digit or zero number, bad
+        The page (no row when the body is only ``-``); a malformed row (short, non-digit or out-of-range number, bad
         output selector) is counted in ``skipped`` and its number still sets ``last_number``.
 
     Raises:

@@ -35,7 +35,7 @@ def test_one_input(data: bytes) -> None:
         elif root == "Za":
             decode_area_page(Data(root, payload), level=level)
         elif root == "Zi":
-            decode_output_page(payload, level=level)
+            decode_output_page(Data(root, payload), level=level, repeat=data[0] or None)
         elif root == "ZF":
             decode_device_page(Data(root, payload), level=level)
 

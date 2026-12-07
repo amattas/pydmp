@@ -67,6 +67,7 @@ class ZoneProgramming:
         zone_type: The zone type.
         area: The zone's area (``AR`` zones always read 1).
         armed_areas: The areas an arming zone arms, ascending; empty for other zones (the cell reads ``-``).
+            Mask bit ``a-1`` is read as area ``a`` (**[bench]**, open item 5).
         wireless: The wireless flag (written for zones above 137 only; ``False`` when unwritten).
         wireless_serial: The wireless serial number as sent.
         fields: Every field of the row as its raw text.
@@ -189,7 +190,8 @@ class DeviceProgramming:
         number: The device number, 1-96.
         name: The device name, trimmed.
         access_areas: The access areas, ascending.
-        egress_areas: The egress areas, ascending.
+        egress_areas: The egress areas, ascending. Both read mask bit ``a-1`` as area ``a`` (**[bench]**,
+            open item 5).
         serial: The serial number as sent.
         fields: Every field of the row as its raw text.
     """
@@ -342,11 +344,12 @@ class ProgrammingScan[T]:
     """The result of one programming read.
 
     A row missing from ``records`` is not proof that it is unprogrammed: it may have been malformed and
-    skipped. Treat a zone as stale only when it reads :attr:`ZoneType.UNUSED` in a scan with ``skipped == 0``.
+    skipped. Treat a zone as stale only when it reads :attr:`ZoneType.UNUSED` in a scan with ``skipped == 0``;
+    a read that returns no row proves nothing.
 
     Attributes:
         records: The decoded rows, in panel order.
-        skipped: How many malformed rows were dropped.
+        skipped: How many malformed rows were dropped; when not 0, ``records`` may be incomplete.
     """
 
     records: tuple[T, ...]

@@ -10,9 +10,10 @@ from ....model.programming import DeviceProgramming
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout
 from ...replies import Data
-from ._rows import areas, convert, decode_page, number, raw
+from ._rows import areas, bounded, convert, decode_page, raw
 
 _STOP: Final = 600
+_DEVICE_NUMBER: Final = bounded(96)
 _BASE: Final = (
     ("number", 2),
     ("type", 1),
@@ -50,7 +51,7 @@ DEVICE_LAYOUTS: Final = LayoutTable(
 
 def _device(fields: Mapping[str, str]) -> DeviceProgramming:
     return DeviceProgramming(
-        number=convert(fields, "ZF", "number", number),
+        number=convert(fields, "ZF", "number", _DEVICE_NUMBER),
         name=fields["name"],
         access_areas=convert(fields, "ZF", "acc_areas", areas),
         egress_areas=convert(fields, "ZF", "egr_areas", areas),
@@ -67,7 +68,7 @@ def decode_device_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[Devi
         level: The panel's firmware level, which selects the layout (once per page).
 
     Returns:
-        The page; a malformed row (short, non-digit number, bad area mask) is counted in ``skipped`` and its
+        The page; a malformed row (short, number not 1-96, bad area mask) is counted in ``skipped`` and its
         number still sets ``last_number``.
 
     Raises:

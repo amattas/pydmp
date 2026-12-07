@@ -10,10 +10,11 @@ from ....model.programming import FobButton, KeyFob, KeyFobButton
 from ....model.snapshot import FirmwareLevel
 from ...layouts import LayoutTable, NumberedPage, fixed_layout, template_fields
 from ...replies import Data
-from ._rows import areas, convert, decode_record_page, number, output, positive
+from ._rows import areas, bounded, convert, decode_record_page, number, output
 
 _STOP: Final = 600
 _PAGE: Final = "ZK"
+_LAST: Final = 999
 _NO_USER: Final = 32000
 _NO_SERIAL: Final = "00000000"
 _ACTIONS: Final = frozenset("OPSMFT")
@@ -82,7 +83,7 @@ def _key_fob(fields: Mapping[str, str]) -> KeyFob:
     user = convert(fields, _PAGE, "user_num", number)
     serial = convert(fields, _PAGE, "kf_serial", _digits)
     return KeyFob(
-        number=convert(fields, _PAGE, "number", positive),
+        number=convert(fields, _PAGE, "number", bounded(_LAST)),
         user_number=None if user == _NO_USER else user,
         serial=None if serial == _NO_SERIAL else serial,
         supervision=convert(fields, _PAGE, "sup_time", _digits),
@@ -99,7 +100,7 @@ def decode_key_fob_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[Key
         level: The panel's firmware level, which selects the layout.
 
     Returns:
-        The page (no record when the body is only ``-``); a malformed record (short, non-digit or zero number,
+        The page (no record when the body is only ``-``); a malformed record (short, non-digit or out-of-range number,
         bad area mask, output selector or output action) is counted in ``skipped`` and its number still sets
         ``last_number``.
 

@@ -508,6 +508,31 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "outputs-programming-malformed-last-row (?Zi: re-send the page's last row number, malformed or not)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), _zi_row(2), "003SHORT", _zi_row(4), _zi_row(5))}),
+                read=_programming("get_output_programming", (1, 2, 4, 5), skipped=1),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+                warning="*Zi scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "outputs-programming-two-malformed-rows (?Zi: each malformed row counted once)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), "002SHORT", "003SHORT", _zi_row(4), _zi_row(5))}),
+                read=_programming("get_output_programming", (1, 4, 5), skipped=2),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+            ),
+        ),
+        _scan(
+            "outputs-programming-unnumbered-last-row (?Zi: a Dnn row cannot be re-sent, open item 7; the walk ends)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), _zi_row(2), "D01" + _zi_row(1)[3:], _zi_row(4))}),
+                read=_programming("get_output_programming", (1, 2), skipped=1),
+                sent={"?Zi": ("?Zi001",)},
+            ),
+        ),
+        _scan(
             "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>)",
             ScanCase(
                 Scenario(programming={"ZF": tuple(_zf_row(n) for n in range(1, 6))}),

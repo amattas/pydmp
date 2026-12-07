@@ -77,12 +77,14 @@ def test_code_size(measure: Callable[[], dict[str, int]]) -> None:
 
 
 def _normalise(pattern: str) -> str:
-    # Ruff resolves patterns as paths, so a trailing ``/``, ``.``/``..`` segments and an absolute path
-    # under the project root all name the same files as their plain relative form (``.`` is the root).
+    # Ruff resolves patterns against the project root, so a trailing ``/``, ``.``/``..`` segments (also one
+    # that leaves the root and re-enters through its own name) and an absolute path under the root all
+    # name the same files as their plain relative form (``.`` is the root).
     root = ROOT.as_posix()
-    if pattern == root or pattern.startswith(f"{root}/"):
-        pattern = pattern[len(root) :].lstrip("/") or "."
-    return posixpath.normpath(pattern.rstrip("/") or "/")
+    resolved = posixpath.normpath(posixpath.join(root, pattern))
+    if resolved == root:
+        return "."
+    return resolved.removeprefix(f"{root}/")
 
 
 def _applies_to_src(pattern: str) -> bool:

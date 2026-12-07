@@ -146,8 +146,9 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
     glob, basename, `!` negation, `{a,b}` braces, `extend-per-file-ignores`, under `[lint]` or the
     deprecated top level) outside `POLICY_SRC_IGNORES`, an `exclude`/`extend-exclude` entry matching `src/`,
     `extend = …`, a root `.ruff.toml` and any ruff config file under `src/`; a policy ignore adds its entry
-    (with reason) in the same commit as its `ruff.toml` line. Keys and exclude entries are normalised first
-    (trailing `/`, `.`/`..` segments, absolute paths under the repo root). The guard does not inspect the
+    (with reason) in the same commit as its `ruff.toml` line. Keys and exclude entries are resolved against the
+    repo root first, as ruff does (trailing `/`, `.`/`..` segments, including `../<root name>/src`,
+    absolute paths under the repo root). The guard does not inspect the
     global `ignore`/`extend-ignore` lists, the mccabe/pylint limits (`max-complexity`, `max-args`, …) or a
     file-level `# ruff: noqa` comment in `src/`; review those by hand.
   - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;

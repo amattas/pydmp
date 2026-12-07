@@ -1,6 +1,6 @@
 """User code and profile commands of the PyDMP CLI: listings, check-code and the hazardous writes."""
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from typing import Final
 
@@ -116,26 +116,40 @@ def _secret(label: str) -> str:
     return value
 
 
-@panel_command("write-user")
+def _write_user_secrets(params: Mapping[str, object]) -> Mapping[str, object]:
+    """The new code, and the new PIN with ``--pin`` (``None`` keeps the user's)."""
+    return {"code": _secret("User code"), "pin": _secret("PIN") if params["change_pin"] else None}
+
+
+@panel_command("write-user", secrets=_write_user_secrets)
 @click.argument("number", type=int)
 @click.option("--name", type=str, default=None, help="New name (default: keep)")
 @click.option("--profile", "profiles", type=int, multiple=True, help="Profile number, repeatable (default: keep)")
 @click.option("--pin", "change_pin", is_flag=True, help="Also prompt for a new PIN (hidden, confirmed)")
-async def write_user(
-    panel: DMPPanel, out: Reporter, *, number: int, name: str | None, profiles: tuple[int, ...], change_pin: bool
+async def write_user(  # noqa: PLR0913 - one keyword per click option, plus the prompted code and PIN
+    panel: DMPPanel,
+    out: Reporter,
+    *,
+    number: int,
+    name: str | None,
+    profiles: tuple[int, ...],
+    change_pin: bool,
+    code: str = "",
+    pin: str | None = None,
 ) -> None:
     """Change an existing user's code (prompted, hidden and confirmed; hazardous: !P=).
 
-    Every other field is kept unless given; the code and PIN are never taken from the command line.
+    Every other field is kept unless given; the code and PIN are never taken from the command line. Both are
+    typed before the panel is contacted.
     """
+    del change_pin  # read by the prompt
     if not panel.allow_hazardous:
-        raise DMPHazardousDisabledError("write_user")  # before any prompt
+        raise DMPHazardousDisabledError("write_user")  # before any read
     current = next((user for user in await panel.get_user_codes() if user.number == number), None)
     if current is None:
         raise DMPInvalidParameterError("write-user: no such user (only existing users can be changed)")
-    code = _secret("User code")
-    pin = _secret("PIN") if change_pin else current.pin
     name = current.name if name is None else name
+    pin = current.pin if pin is None else pin
     await panel.write_user(replace(current, code=code, pin=pin, name=name, profiles=profiles or current.profiles))
     out.done(f"User {number} written", {"action": "write-user", "user": number})
 
@@ -176,6 +190,8 @@ async def write_profile(  # noqa: PLR0913 - one keyword per click option
 ) -> None:
     """Change an existing profile's name, areas or output group (hazardous: !U)."""
     arm, access = _areas(arm_areas), _areas(access_areas)
+    if not panel.allow_hazardous:
+        raise DMPHazardousDisabledError("write_profile")  # before any read
     current = next((profile for profile in await panel.get_user_profiles() if profile.number == number), None)
     if current is None:
         raise DMPInvalidParameterError("write-profile: no such profile (only existing profiles can be changed)")

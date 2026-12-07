@@ -44,7 +44,12 @@ class CliState:
     show_secrets: bool = False
 
 
-def panel_command(name: str, *, progress: str | None = None) -> Callable[[CommandBody], click.Command]:
+type SecretPrompt = Callable[[Mapping[str, object]], Mapping[str, object]]
+
+
+def panel_command(
+    name: str, *, progress: str | None = None, secrets: SecretPrompt | None = None
+) -> Callable[[CommandBody], click.Command]:
     """Turn ``async def body(panel, out, *, <params>)`` into the click command ``name`` with ``--json/-j``.
 
     Write the ``@click.argument``/``@click.option`` decorators below ``@panel_command(...)``: they collect on
@@ -55,6 +60,9 @@ def panel_command(name: str, *, progress: str | None = None) -> Callable[[Comman
     Args:
         name: The command name.
         progress: A progress line shown (text mode only) before connecting to the panel.
+        secrets: For a hazardous verb: reads codes or PINs at hidden prompts, given the verb's parameters, and
+            returns extra keywords for the body. It runs before connecting (no prompt can outlast the panel's
+            idle timeout) and only under ``--allow-hazardous`` (a refused verb prompts for nothing).
 
     Returns:
         A decorator building the command from the body.
@@ -66,6 +74,8 @@ def panel_command(name: str, *, progress: str | None = None) -> Callable[[Comman
             state = click.get_current_context().find_object(CliState)
             if state is None:
                 raise click.UsageError("pydmp commands must run under the pydmp group")
+            if secrets is not None and state.allow_hazardous:
+                params = {**params, **secrets(params)}
             out = Reporter(as_json=as_json, show_secrets=state.show_secrets)
             asyncio.run(_execute(name, body, state=state, out=out, params=params, progress=progress))
 

@@ -44,8 +44,9 @@ class ParsedEvent:
     r"""A Serial 3 event with typed codes; fields that do not apply to its category are ``None``.
 
     The ``str`` fields keep the panel's text (``area`` ``"001"``); the typed siblings are ``int`` only when that
-    text is all digits. Names have their 16-character padding removed and are decoded (``/`` → ``\``,
-    ``'`` → ``"``).
+    text is all digits. Names have their 16-character padding removed and are otherwise kept as
+    received: the panel sends a ``\`` in a name as ``/`` and a ``"`` as ``'``, which cannot be told apart from a
+    real ``/`` or ``'``.
 
     Attributes:
         account: As :attr:`S3Message.account`.
@@ -66,7 +67,8 @@ class ParsedEvent:
         zone_number: ``zone`` as an ``int``.
         user: User number (``u`` sub-message) as an ``int``.
         user_name: User name.
-        qualifiers: The text of each ``e`` sub-message after the ``e``, separator and quote removed (``"AC"``).
+        qualifiers: The text of each ``e`` sub-message after the ``e``, separator and quote removed (``"AC"``);
+            the layout after the ``e`` is not given by the reference **[bench]**.
         minutes_ago: Minutes since the event occurred.
         is_replay: ``minutes_ago > 0``: the panel re-sent an older event (it retries for up to 45 days).
     """
@@ -109,7 +111,8 @@ def account_matches(event_account: str, panel_account: str) -> bool:
     """Whether an event came from the panel with ``panel_account`` (the foreign-account rule).
 
     Accounts compare as numbers after surrounding spaces are removed, so ``"    1"``, ``"1"`` and ``"00001"``
-    match ("Framing": a space reads as ``0``). An account that is not all digits matches nothing. Serial 3
+    match ("Framing": a space reads as ``0``; the listener accepts only right-justified account fields, so the
+    spaces it passes on are leading). An account that is not all digits matches nothing. Serial 3
     frames are not authenticated and one listener may serve several panels, so a direct subscriber that
     updates one panel's state must check this first.
 

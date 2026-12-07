@@ -21,15 +21,15 @@ consumer.
 ## 3. Quick start
 
 ```python
-from pydmp import DMPPanel
+from pydmp import AreaState, DMPPanel
 
 panel = DMPPanel(port=2011)
 await panel.connect(host, "1", "ABCD1234")
-await panel.update_status()
+snapshot = await panel.refresh()
 areas = await panel.get_areas()
 await panel.arm_areas([1], instant=False)
 await panel.disarm_areas([1])
-if areas[0].state == "A":
+if areas[0].state is AreaState.ARMED:
     ...
 await panel.disconnect()
 ```
@@ -46,19 +46,19 @@ Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_a
 | `_config.py` | Front-end config shared by `pydmp` and `pydmp-mqtt` (no click, no MQTT client): `PanelSettings`, `ConfigError`, `load_settings`, `EXIT_CODES`/`exit_code_for` |
 | `_compat.py` | `deprecated(replacement)` (the one deprecation mechanism, functions, coroutines and classes) and `iter_deprecated()` |
 | `wire/` | Pure wire format: `spec` (`CommandSpec`, `Request`, `Tier`, `CursorGroup`), `registry` (the allow-list: every `CommandSpec` pydmp may send, `ALL_SPECS`), `fields` (exact-width validators), `codes` (`AckCode`, `NakCode`, `AuthFailure`), `replies` (closed `Reply` union, `decode_reply`), `framing` (`encode_request`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`, `NumberedPage`/`decode_numbered_page`), `pages/scans` (`*WB`, `*WA`, `*WQ`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX`, the `+EM` clock header), `pages/users` and `pages/profiles` (`?P=`/`?U` rows by firmware level), `pages/programming` (`?ZL`/`?Zl`, `?Za`, `?Zi`, `?ZF`, `?ZG` (`groups`), `?ZK` (`fobs`), `?ZH` (`holidays`), `?ZQ` (`output_options`) layout tables and page decoders; `fixed_layout` and `template_fields` in `layouts`) |
-| `session/` | `transport` (`Transport`: one request on the wire under the wire lock, read to one frame, fail-closed; `Pacer`/`IntervalPacer`, `ConnectionFactory`, `log_frame`, `DEFAULT_PORT`), `_pump` (single reader, pending slot, unsolicited frames), `session` (`Session`: login, wire and cursor locks, tier gate, `request`/`expect_ack`/`expect_data`), `keepalive` (`KeepAlive`, `Clock`, `MonotonicClock`), `paging` (cursor, resend-last and numbered pagers), `supervisor` (`PanelSupervisor`, `Backoff`, `Availability`, `PanelCredentials`) |
-| `panel/` | `DMPPanel` = `_PanelCore` (`core`: connect/disconnect, identity, keep-alive, connection guard) + mixins `status` (`refresh`, getters, registry), `control` (arm/disarm, bypass/restore, outputs, alarm silence, sensor reset), `system` (`?WS`, `?WX`), `users` (`UsersMixin`: `get_user_codes`, `get_user_profiles`, `check_code`), `actions` (`door_access`, `keypad_message`, `get_clock`; `read_clock` under the history cursor), `hazardous` (`@hazardous` `set_clock`), `programming` (`ProgrammingMixin`: `get_zone_programming`, `get_area_programming`, `get_output_programming`, `get_device_programming`, `get_output_groups`, `get_key_fobs`, `get_holidays`, `get_output_options`; sets `Zone.zone_type`), `events` (`attach_status_server`, `apply_event`) |
+| `session/` | `transport` (`Transport`: one request on the wire under the wire lock, read to one frame, fail-closed; `Pacer`/`IntervalPacer`, `ConnectionFactory`, `log_frame`, `DEFAULT_PORT`), `_pump` (single reader, pending slot, unsolicited frames), `session` (`Session`: login, wire and cursor locks, tier gate, `request`/`expect_ack`/`expect_data`), `_cursor` (`?WA`/`?WB`/`?WX` cursor groups), `_expect` (`expect_ack`/`expect_data`), `_outcome` (reply-answers-spec check, refusal exception mapping), `keepalive` (`KeepAlive`, `Clock`, `MonotonicClock`), `paging` (cursor, resend-last and numbered pagers), `supervisor` (`PanelSupervisor`) with `_supervision` (`Backoff`, `Availability`, `PanelCredentials`, availability reporting) |
+| `panel/` | `DMPPanel` = `_PanelCore` (`core`: connect/disconnect, identity, keep-alive, connection guard) + mixins `status` (`refresh`, getters, registry), `control` (arm/disarm, bypass/restore, outputs, alarm silence, sensor reset), `system` (`?WS`, `?WX`), `users` (`UsersMixin`: `get_user_codes`, `get_user_profiles`, `check_code`), `actions` (`door_access`, `keypad_message`, `get_clock`; `read_clock` under the history cursor), `hazardous` (`@hazardous` `set_clock`), `programming` (`ProgrammingMixin`: `get_zone_programming`, `get_area_programming`, `get_output_programming`, `get_device_programming`, `get_output_groups`, `get_key_fobs`, `get_holidays`, `get_output_options`; sets `Zone.zone_type`) with `_walks` (the two-range `?Zl` zone-slot and `?ZF` device walks), `events` (`attach_status_server`, `apply_event`) |
 | `entities/` | `Area`, `Zone`, `Output` live handles over the `CommandSender` Protocol (`sender`) and `EntityRegistry` (`registry`) |
 | `model/` | Frozen values: `state` (`AreaState`, `ZoneState`, `OutputState`, `SystemItemState`), `snapshot` (`PanelSnapshot`, `AreaInfo`, `ZoneInfo`, `OutputInfo`, `PanelIdentity`, `SystemStatus`, `Inventory`, `FirmwareLevel`, `PanelClock`), `results` (`ArmResult`, `FaultedZone`), `users` (`UserCode` with code/PIN out of `repr`, `redacted()`, `to_dict(include_secrets=)`; `UserProfile`), `programming` (`ZoneType`, `BadZones`, `DualAuthority`, `ZoneProgramming`, `AreaProgramming` with the account out of `to_dict()` by default, `OutputProgramming`, `DeviceProgramming`, `OutputGroup`, `KeyFob`/`KeyFobButton`/`FobButton`, `Holiday`, `ProgrammingScan`), `output_options` (`OutputOptions`, `OutputAssignments`), `types` (`Unsubscribe`) |
 | `crypto.py` | `?P=` row obfuscation, pure: `key_term`, `row_seed`, `keystream`, `xor_secret_block` |
 | `sync/` | `DMPPanelSync` and `discover_sync` (`panel`), `DMPTransportSync` (`session`), `DMPStatusServerSync` (`events`) over a private `LoopThread` (`_runner`, `_adapter`); deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`, removed in 3.0) |
 | `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPSessionExpiredError`, `DMPTimeoutError`), `DMPCommandError` (→ `DMPCommandRejectedError`, `DMPCommandNAKError` → `DMPAreaError` (→ `DMPArmRefusedError`), `DMPZoneError`, `DMPOutputError`), `DMPProtocolError` (→ `DMPInvalidResponseError`, `DMPUnsupportedFirmwareError`), `DMPInvalidParameterError`, `DMPHazardousDisabledError`, `DMPDiscoveryError` |
 | `events/` | Serial 3 (PC Log): `frame` (`parse_frame`, CRC-16/ARC, ACK/NAK bytes, `message_from_body`), `model` (`S3Message`, `ParsedEvent`, `account_matches`), `parser` (`parse_s3_message`), `server` (`DMPStatusServer`: ACK/NAK before a bounded dispatch, `subscribe`), `apply` (`apply_event`); `sync/events.py` is `DMPStatusServerSync`, `testing/s3.py` the frame oracle and `S3Client` |
-| `discovery/` | SDDP panel discovery: `sddp` (pure: `parse_sddp`, `panel_from_message`, `build_search`, `DiscoveredPanel`, `PanelTable`, `ChangeKind`/`DiscoveryChange`, bounds), `scanner` (UDP: `discover()`, `SddpListener`); `sync/panel.py` has `discover_sync`, `testing/sddp.py` the `FakeSddpPanel` oracle |
+| `discovery/` | SDDP panel discovery: `sddp` (pure: `parse_sddp`, `panel_from_message`, `build_search`, `DiscoveredPanel`, `PanelTable`, `ChangeKind`/`DiscoveryChange`, bounds), `_udp` (shared socket setup and the strict IPv4 check; `SDDP_GROUP`, `SDDP_PORT` and `ALL_INTERFACES` live in `const/sddp.py`), `scanner` (active: `discover()`), `listener` (passive: `SddpListener`); `sync/panel.py` has `discover_sync`, `testing/sddp.py` the `FakeSddpPanel` oracle |
 | `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_render`, verb groups `status`, `control`, `actions` (`door-access`, `keypad-message`, `get-clock`, `set-clock`), `users`, `events`, `system`, `program` (`zones`, `areas`, `outputs`, `devices`), `discover` (no config, no session), `mqtt` (lazy call of `pydmp.mqtt.__main__.main`) |
-| `mqtt/` | MQTT bridge (`pydmp[mqtt]`, `pydmp-mqtt`; the only aiomqtt/paho importer is `client`): `__init__` (install-hint guard), `config` (`load_bridge_config`, `MqttConfig`: the `mqtt:` section, env/file credential refs, `CommandsConfig`), `client` (`BrokerClient` Protocol incl. `subscribe`/`messages`, `InboundMessage`, `AiomqttClient`, `BrokerSettings`, `Will`, `BrokerConnectionError`), `topics` (`Topics`, JSON encoders, command/result topics, `encode_result`), `commands` (pure: `CommandName`, `parse_command`, `BINDINGS`, `NOT_EXPOSED`), `_payload` (pure payload shape: `MAX_PAYLOAD`, `CommandPayloadError`, JSON decode, `id` and key type checks), `dispatch` (`CommandDispatcher`: retained/unknown drop, bounded queue, single worker, per-command hazardous gate, `ResultError`), `state` (`StatePublisher`: retained cache, publish on change, availability last), `bridge` (`MqttBridge`: `PanelSupervisor` + poll + Serial 3 events + broker backoff), `__main__` (`main`: signals, exit codes) |
-| `const/` | `events` (`DMPEventType` and the S3 type-code enums) and `strings` (display strings) |
-| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ`/`?P=`/`?U` and programming-page pagers (`_pages`), own `frames`, `crc` and `?P=` obfuscation oracle with hand-derived `KAT_ROWS` (`obfuscation`), `FakeSddpPanel` (`sddp`, loopback UDP); imports no pydmp framing |
+| `mqtt/` | MQTT bridge (`pydmp[mqtt]`, `pydmp-mqtt`; the only aiomqtt/paho importer is `client`): `__init__` (install-hint guard), `config` (`load_bridge_config`, `MqttConfig`: the `mqtt:` section, env/file credential refs, `CommandsConfig`), `client` (`BrokerClient` Protocol incl. `subscribe`/`messages`, `InboundMessage`, `AiomqttClient`, `BrokerSettings`, `Will`, `BrokerConnectionError`), `topics` (`Topics` incl. the command and result topics, `validate_topic_prefix`), `payloads` (sorted compact JSON encoders incl. `encode_result`, `ONLINE`/`OFFLINE`), `commands` (pure: `CommandName`, `parse_command`, `BINDINGS`, `NOT_EXPOSED`), `_payload` (pure payload shape: `MAX_PAYLOAD`, `CommandPayloadError`, JSON decode, `id` and key type checks), `dispatch` (`CommandDispatcher`: retained/unknown drop, bounded queue, single worker, per-command hazardous gate, `ResultError`), `state` (`StatePublisher`: retained cache, publish on change, availability last), `connection` (`broker_settings` with the last will, `stay_connected`: broker backoff and reconnect, each connection served by the bridge), `inbox` (`EventInbox`: own-account Serial 3 events, bounded, starts the listener; `RefreshOverlay`: the last event per entity applied during each refresh), `bridge` (`MqttBridge`: `PanelSupervisor` + poll + Serial 3 events + command subscription), `__main__` (`main`: signals, exit codes) |
+| `const/` | `events`, `strings` (`AREA_STATUS`/`ZONE_STATUS`/`OUTPUT_STATUS` keyed by `AreaState`/`ZoneState`/`OutputState`), `sddp` (`SDDP_GROUP`, `SDDP_PORT`, `ALL_INTERFACES`) constants |
+| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`, value checks in `_checks`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ`/`?P=`/`?U` and programming-page pagers and `? `/`?ZX1`/`?WX` replies (`_pages`), `FakePanel.delay()`, own `frames`, `crc` and `?P=` obfuscation oracle with hand-derived `KAT_ROWS` (`obfuscation`), `FakeSddpPanel` (`sddp`, loopback UDP); imports no pydmp framing |
 
 A PR that adds, moves or deletes a module updates this table.
 
@@ -105,10 +105,14 @@ that tag here, with its open-item number.
 | `?EM…` / `?EI<NNNNN>` | `+EM…` / `+EI…`; full paging and row-split arithmetic **[bench]** (open item 6) | Get time / event history `?EM` `?EI` |
 | `?P=<NNNN>` | `*P=` + 0..2 rows + `----`; LFSR obfuscation seeded by the user **number** (seed with short, lowercase or non-hex keys **[bench]**, open item 5) | `?P=<NNNN>` user codes |
 | `?U<NNN>` (000–100 only) | `*U` + 0..2 rows + `----` | `?U<NNN>` profiles |
-| `?ZL<NNN>` / `?Zl<NNN>` (zones 001–999) | `*ZL` one zone (unprogrammed reads type `UN`) / `*Zl` + 0..2 rows + `---`; loop `?Zl<last+1>`; fixed width by firmware level (98 on v213); field meanings **[bench]** (open item 7) | Programming pages `?ZL<NNN>` |
+| `?ZL<NNN>` / `?Zl<NNN>` (zones 001–999) | `*ZL` one zone (unprogrammed reads type `UN`) / `*Zl` + 0..2 rows + `---`; loop from the next number with a zone slot (`011` after `010`, `(k+1)1` after `k4`, `500` after an empty page below 500), a number with no slot returns no row; fixed width by firmware level (98 on v213); field meanings **[bench]** (open item 7) | Programming pages `?ZL<NNN>` |
 | `?Za<NN>` (areas 01–32) | `*Za` + 0..6 rows + `--`; loop `?Za<last+1>`; no layout below level 100; field meanings **[bench]** (open item 7) | Programming pages `?Za<NN>` |
 | `?Zi<NNN>` (3-digit output only) | `*Zi` rows cut at a 150-byte budget + `-` fill; re-send `?Zi<last>` and drop the repeat, inferred (medium); walk termination and `Dnn`/`Fnn` selector **[bench]** (open item 7) | Programming pages `?Zi<NNN>` |
-| `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>`; field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
+| `?ZF<NN>` (devices 01–96) | `*ZF` + 0..4 rows + `--`; loop `?ZF<last+1>` over the dense devices 1..device count, then from `?ZF17` for 17-96 (the short reply past the dense range: `*ZF--` or `--` **[bench]**, open item 7); field meanings **[bench]** (open item 7) | Programming pages `?ZF<NN>` |
+| `?ZG<NNN>` (groups 001–020) | `*ZG` rows cut at a 150-byte budget + a 4-byte tail (`---` + `-` or an output character); loop `?ZG<last+1>` until no row or last ≥ 20; the exact tail and field meanings **[bench]** (open item 7) | Programming pages `?ZG<NNN>` |
+| `?ZK<NNN>` | `*ZK` + 0..2 78-char records (no name, no `0x1E`) + `---`; loop `?ZK<last+1>`; fob numbers are zone numbers (L: 400–449) **[bench]** (open item 7); field meanings **[bench]** (open item 7), area-mask bit order **[bench]** (open item 5) | Programming pages `?ZK<NNN>` |
+| `?ZH1` / `?ZH2` | `*ZH1`/`*ZH2` (the request's half echoed) + 20 cells of class + day + month, `A0000` empty, no fill; no layout below level 100; **[bench]** (open item 7) | Programming pages `?ZH1`/`?ZH2` |
+| `?ZQ` | `*ZQ` + one fixed record, 59/74/77/80/83 by level, no fill; the length at levels 114–170 **[bench]** (open item 7); the mode-dependent block **[bench]** (open item 7) | Programming pages `?ZQ` |
 
 **Three tiers** (maintainer decisions D3, D3a):
 1. Normal API: everything in the table above except `!D`.
@@ -145,15 +149,21 @@ not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` r
   a maintainer-approved candidate list and its own commit.
 - Quality bar: PEP 8; Google-style docstrings with `Raises:` on public items; no `Any` in public
   signatures; modules <= 400 lines, functions <= 50 lines, complexity <= 10.
-- Structural gates (each exemption list may only shrink; the tests assert exact equality):
-  - `tests/test_code_size.py`: `MODULE_EXEMPT` / `FUNCTION_EXEMPT`, each item mapped to `(PR that removes
-    it, line ceiling)`; an exempt item may not grow past its ceiling, and a ceiling may be lowered, never raised.
+- Structural gates (`LEGACY_MODULES` and the `tests/` ruff baseline may only shrink; the tests assert exact
+  equality):
+  - `tests/test_code_size.py`: no exemptions; any module > 400 or function > 50 lines fails.
+    `test_src_ruff_baseline_is_empty` rejects a `ruff.toml` per-file-ignore that reaches `src/` (path,
+    glob, basename, `!` negation, `{a,b}` braces, `extend-per-file-ignores`, under `[lint]` or the
+    deprecated top level) outside `POLICY_SRC_IGNORES`, an `exclude`/`extend-exclude` entry matching `src/`,
+    `extend = …`, a root `.ruff.toml` and any ruff config file under `src/`; a policy ignore adds its entry
+    (with reason) in the same commit as its `ruff.toml` line.
   - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;
     `front` and `testing` see public names only); not-yet-layered modules sit in `LEGACY_MODULES`.
   - `tests/test_public_api.py`: hass-dmp's and the 1.x sync script's import paths and call shapes. A row
     changes only together with a `docs/guide/migration.md` entry.
-- Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`). New files
-  get no entry; the PR that rewrites or deletes a file deletes its entry.
+- Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`), for `tests/`
+  only; the `src/` baseline is empty. New files get no entry; the PR that rewrites or deletes a file deletes
+  its entry.
 - Pytest runs with `--strict-markers`; the `bench` marker is registered for tests that need the bench
   panel. `panel_target` points a `bench` test at the XR150 only under `pytest --bench -m bench` with
   `PYDMP_BENCH_HOST`/`_ACCOUNT`/`_KEY` set (key via `op run`); otherwise at `pydmp.testing.FakePanel`.

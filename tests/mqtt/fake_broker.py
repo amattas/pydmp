@@ -34,6 +34,7 @@ class FakeBroker:
         self._filters: list[str] = []
         self._inbox: asyncio.Queue[InboundMessage | None] = asyncio.Queue()
         self._refusals = 0
+        self._failing_publishes = 0
         self._connected = False
         self._lost = asyncio.Event()
         self._published = asyncio.Event()
@@ -46,6 +47,10 @@ class FakeBroker:
     def fail_connects(self, count: int) -> None:
         """Refuse the next ``count`` connection attempts."""
         self._refusals = count
+
+    def fail_publishes(self, count: int) -> None:
+        """Fail the next ``count`` publishes, the connection staying up (an ack timeout or a full queue)."""
+        self._failing_publishes = count
 
     def drop(self) -> None:
         """Lose the connection: fire the last will, end ``wait_closed`` and refuse every publish until reconnected."""
@@ -92,6 +97,9 @@ class FakeBroker:
         await asyncio.sleep(0)
         if not self._connected:
             raise BrokerConnectionError("not connected")
+        if self._failing_publishes:
+            self._failing_publishes -= 1
+            raise BrokerConnectionError("publish timed out")
         self.publishes.append(Published(topic, payload, qos, retain))
         if retain:
             self.retained[topic] = payload

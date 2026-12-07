@@ -4,6 +4,7 @@ This is the only module that imports the MQTT client library (ruff ``TID251`` ba
 """
 
 import asyncio
+import contextlib
 import logging
 import ssl
 from collections.abc import AsyncIterator, Callable
@@ -42,7 +43,7 @@ class Will:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BrokerSettings:
-    """One broker connection's settings; the password never appears in ``repr``.
+    """One broker connection's settings; neither the username nor the password appears in ``repr``.
 
     Attributes:
         host: Broker host.
@@ -58,7 +59,7 @@ class BrokerSettings:
     host: str
     port: int
     client_id: str
-    username: str | None
+    username: str | None = field(repr=False)
     password: str | None = field(repr=False)
     tls: ssl.SSLContext | None
     will: Will
@@ -168,10 +169,16 @@ class AiomqttClient(BrokerClient):
             tls_context=s.tls,
             keepalive=s.keepalive,
         )
+        connect = asyncio.ensure_future(client.__aenter__())
         try:
-            await client.__aenter__()
+            await asyncio.shield(connect)  # a cancelled aiomqtt connect leaves its socket open and the lock held
         except aiomqtt.MqttError as exc:
             raise BrokerConnectionError(f"cannot connect to the MQTT broker at {s.host}:{s.port}") from exc
+        except asyncio.CancelledError:
+            with contextlib.suppress(aiomqtt.MqttError):  # bounded by aiomqtt's own connect timeouts
+                await connect
+                await client.__aexit__(None, None, None)  # else its session and last will outlive the bridge
+            raise
         self._client, self._inbox = client, asyncio.Queue()
         return self
 

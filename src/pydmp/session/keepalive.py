@@ -1,9 +1,8 @@
 """``KeepAlive``: ``!H`` every interval, with its ``*H`` checked (docs/protocol.md "Keep-alive ``!H``").
 
-Only ``*H`` counts as an answer (``+H``/``-H`` are never emitted in v213, "Status tokens"). A reply that is
-not ``*H``, an undecodable one, or none at all (a ``!H`` timeout leaves the session open) is a miss; a
-``*H`` resets the count. ``max_misses`` consecutive misses, the panel's ``+V`` or the end of the
-connection report the loss once through ``on_lost`` and end the loop.
+Only ``*H`` answers (``+H``/``-H`` are never emitted in v213, "Status tokens"); any other reply, or none (a
+``!H`` timeout leaves the session open), is a miss and ``*H`` resets the count. ``max_misses`` misses in a
+row, the panel's ``+V`` or the end of the connection report the loss once through ``on_lost``.
 """
 
 import asyncio
@@ -45,29 +44,16 @@ class MonotonicClock:
     """The real clock: ``time.monotonic`` and ``asyncio.sleep``."""
 
     def monotonic(self) -> float:
-        """Return ``time.monotonic()``.
-
-        Returns:
-            Seconds on the monotonic clock.
-        """
+        """Return ``time.monotonic()`` in seconds."""
         return time.monotonic()
 
     async def sleep(self, seconds: float) -> None:
-        """Sleep with ``asyncio.sleep``.
-
-        Args:
-            seconds: How long to sleep.
-        """
+        """Sleep ``seconds`` with ``asyncio.sleep``."""
         await asyncio.sleep(seconds)
 
 
 async def call_maybe_async[*Ts](callback: Callable[[*Ts], Awaitable[None] | None], *args: *Ts) -> None:
-    """Call a sync or async user callback and await its result if it returned one.
-
-    Args:
-        callback: The callback.
-        *args: Its arguments.
-    """
+    """Call a sync or async user ``callback`` with ``args`` and await its result if it returned one."""
     result = callback(*args)
     if inspect.isawaitable(result):
         await result
@@ -118,17 +104,18 @@ class KeepAlive:
             self._stopping = False
             self._task = asyncio.create_task(self._run(), name="pydmp-keep-alive")
 
-    async def stop(self) -> None:
+    async def stop(self, *, abort: bool = False) -> None:
         """Stop the loop and wait for it (idempotent); from inside ``on_lost`` it only returns.
 
-        A ``!H`` already on the wire is allowed to finish (cancelling it would close the session, since its
-        late reply could not be told apart); only the sleep between keep-alives is cancelled.
+        Args:
+            abort: Also cancel a ``!H`` already on the wire, which closes the session (its late reply could not
+                be told apart). By default that ``!H`` may finish (up to the reply timeout).
         """
         task, self._task = self._task, None
         if task is None or task is asyncio.current_task():
             return
         self._stopping = True
-        if self._sleeping:
+        if self._sleeping or abort:
             task.cancel()
         await asyncio.wait([task])
 

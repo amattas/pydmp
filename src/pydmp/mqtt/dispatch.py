@@ -38,8 +38,9 @@ from .commands import (
     request_id_of,
 )
 from .config import CommandsConfig
+from .payloads import encode_result
 from .state import StatePublisher
-from .topics import Topics, encode_result
+from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
 _NAMES: Final = frozenset(CommandName)

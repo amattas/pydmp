@@ -26,8 +26,9 @@ panel:
 #   broker:
 #     host: mqtt.example.lan
 #     port: 1883                          # default 1883, or 8883 with tls
-#     username: pydmp                     # optional
+#     username: pydmp                     # optional; required with a password
 #     password: {env: PYDMP_MQTT_PASSWORD}  # {env: NAME} or {file: /path}; a literal password is refused
+#                                         # without tls: the password crosses the network in clear text
 #   tls:                                  # optional; omit for plain TCP
 #     ca_file: /etc/ssl/certs/mqtt-ca.pem
 #     cert_file: /etc/pydmp/client.pem    # optional client certificate

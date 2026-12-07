@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import gc
 import logging
+import time
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -22,7 +23,7 @@ from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode, AuthFailure
-from pydmp.wire.replies import Ack, KeepAlive, LoginAccepted, LoginRefused
+from pydmp.wire.replies import Ack, KeepAlive, LoginAccepted, LoginRefused, Reply
 from pydmp.wire.spec import CommandSpec
 
 from .fakes import FakeWriter, as_stream_writer
@@ -300,6 +301,47 @@ async def _second_keep_alive_while_owed(session: Session, fake: FakePanel, caplo
         await fed.close()
 
 
+async def _keep_alive_debt(case: str, session: Session, fake: FakePanel, caplog: pytest.LogCaptureFixture) -> None:
+    # Keep-alive !H: each timed-out !H owes exactly one late reply, and the next command waits for all of them.
+    # "reply-at-keep-alive-deadline": the *H is read in the same loop turn its timeout fires, so the timed-out
+    # slot took it: nothing is owed and the next command is sent and answered. "two-late-replies": two !H
+    # time out, so the command waits for both late -- (it is not sent after the first) and gets its own +X.
+    del session, fake, caplog
+    connect, feed, writer = _fed_connection()
+    fed = Session(account="1", pacer=IntervalPacer(0), connection_factory=connect)
+    await fed.open("panel", 2011, timeout=0.2)
+    loop = asyncio.get_running_loop()
+    command: asyncio.Task[Reply] | None = None
+    try:
+        if case == "reply-at-keep-alive-deadline":
+
+            def busy_past_deadline() -> None:
+                time.sleep(0.3)  # the loop is busy as the 0.2 s timeout passes; the *H is then buffered
+                feed("*H")
+
+            loop.call_later(0.1, busy_past_deadline)
+        with pytest.raises(DMPTimeoutError):
+            await fed.request(registry.KEEP_ALIVE.build())
+        if case == "two-late-replies":
+            with pytest.raises(DMPTimeoutError):
+                await fed.request(registry.KEEP_ALIVE.build())
+        command = asyncio.ensure_future(fed.request(registry.BYPASS_ZONE.build(zone=1)))
+        if case == "two-late-replies":
+            await asyncio.sleep(0.02)
+            feed("--")
+            await asyncio.sleep(0.05)
+            assert b"!X001" not in writer.buffer
+            feed("--")
+        await _written(writer, b"!X001", 1)
+        feed("+X")
+        assert await command == Ack(AckCode.X)
+        assert fed.is_connected
+    finally:
+        await fed.close()
+        if command is not None and command.done() and not command.cancelled():
+            command.exception()  # retrieved: the assertion that failed already reports the outcome
+
+
 async def _written(writer: FakeWriter, request: bytes, count: int) -> None:
     async with asyncio.timeout(2):
         while bytes(writer.buffer).count(request) < count:  # noqa: ASYNC110 - polls the recorded writes
@@ -322,6 +364,8 @@ _SCRIPTED: dict[str, tuple[_Action, type[DMPConnectionError] | None]] = {
     "late-+V-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, "+V"), None),
     "no-late-reply-after-keep-alive-timeout": (partial(_after_keep_alive_timeout, None), None),
     "stale-reply-of-second-keep-alive": (_second_keep_alive_while_owed, None),
+    "reply-at-keep-alive-deadline": (partial(_keep_alive_debt, "reply-at-keep-alive-deadline"), None),
+    "two-late-replies": (partial(_keep_alive_debt, "two-late-replies"), None),
     "command-answered-+V": (_command_answered_plus_v, DMPSessionExpiredError),
     "drop-while-sending": (_drop_while_sending, DMPConnectionError),
 }

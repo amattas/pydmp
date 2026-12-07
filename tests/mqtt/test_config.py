@@ -43,9 +43,17 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
             id="password-env",
         ),
         pytest.param(
-            "{file: REF_FILE}", "mqtt:\n  broker:\n    host: b\n", {"panel.remote_key": "s3cr3t-3"}, id="panel-key-file"
+            "{file: REF_FILE}",
+            "mqtt:\n  broker:\n    host: b\n",
+            {"panel.remote_key": "s3cr3t-3"},
+            id="panel-key-file",
         ),
-        pytest.param("s3cr3t-4", "mqtt:\n  broker:\n    port: 1883\n", "mqtt.broker.host", id="missing-broker-host"),
+        pytest.param(
+            "s3cr3t-4",
+            "mqtt:\n  broker:\n    port: 1883\n",
+            "mqtt.broker.host",
+            id="missing-broker-host",
+        ),
         pytest.param(
             "K",
             "mqtt:\n  broker:\n    host: b\n    password: s3cr3t-5\n",
@@ -58,7 +66,12 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
             "mqtt.base_topic",
             id="wildcard-base-topic",
         ),
-        pytest.param("s3cr3t-7", "mqtt:\n  broker:\n    host: b\n  retian: false\n", "mqtt.retian", id="unknown-key"),
+        pytest.param(
+            "s3cr3t-7",
+            "mqtt:\n  broker:\n    host: b\n  retian: false\n",
+            "mqtt.retian",
+            id="unknown-key",
+        ),
         pytest.param(
             "s3cr3t-8",
             "mqtt:\n  broker:\n    host: b\n  tls:\n    ca_file: /nonexistent/ca.pem\n",
@@ -79,6 +92,12 @@ _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
             "'mqtt.broker.password' needs 'mqtt.broker.username'",
             id="password-without-username",
         ),
+        pytest.param(
+            "K",
+            "mqtt:\n  broker:\n    host: b\n    username: u\n    password: {env: ''}\n",
+            "'mqtt.broker.password' env reference must not be empty",
+            id="empty-env-reference",
+        ),
     ],
 )
 def test_config(
@@ -94,7 +113,9 @@ def test_config(
     ref_file.write_text("s3cr3t-3\n")
     monkeypatch.setenv("PYDMP_TEST_MQTT_PASSWORD", "s3cr3t-2")
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(_PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt)
+    config_file.write_text(
+        _PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt
+    )
     caplog.set_level(logging.DEBUG)
 
     if isinstance(expected, str):
@@ -104,9 +125,17 @@ def test_config(
         assert expected in shown
     else:
         config = load_bridge_config(config_file)
-        assert {path: operator.attrgetter(path)(config) for path in expected} == expected
+        assert {
+            path: operator.attrgetter(path)(config) for path in expected
+        } == expected
         shown = repr(config)
         # No row sets mqtt.tls, so a broker password always travels in clear text: one warning says so.
-        cleartext = [r for r in caplog.records if r.levelno == logging.WARNING and "without TLS" in r.getMessage()]
+        cleartext = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING and "without TLS" in r.getMessage()
+        ]
         assert len(cleartext) == (config.broker.password is not None)
-    assert not [secret for secret in _SENTINELS if secret in shown or secret in caplog.text]
+    assert not [
+        secret for secret in _SENTINELS if secret in shown or secret in caplog.text
+    ]

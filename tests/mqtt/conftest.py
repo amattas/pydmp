@@ -103,7 +103,7 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
         try:
             yield Harness(bridge, broker, fake, clock, Topics(config.base_topic), run)
         finally:
-            await bridge.stop()
+            await asyncio.wait_for(bridge.stop(), 5.0)  # bounded: a stop that never returns fails
             await asyncio.wait([run])
             if not run.cancelled():
                 run.exception()  # retrieved: a test that expects run() to raise checks it itself

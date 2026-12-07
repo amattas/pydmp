@@ -4,6 +4,7 @@ Each row runs the bridge until the panel is ``online``, drives it, then checks o
 retained payload, or for ``event`` the (never retained) publish.
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
@@ -55,12 +56,27 @@ async def _shutdown(h: Harness) -> None:
     assert h.fake.requests[-1] == b"@    1!V0\r"
 
 
-async def _shutdown_mid_refresh(h: Harness) -> None:
+async def _mid_refresh(h: Harness) -> None:
     h.fake.delay("?WS", 0.3)
     status_queries = sum(request.startswith(b"@    1?WS") for request in h.fake.requests)
     await h.next_poll(1)
     await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
+
+
+async def _shutdown_mid_refresh(h: Harness) -> None:
+    await _mid_refresh(h)
     await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
+
+
+async def _cancelled_twice_mid_refresh(h: Harness) -> None:
+    await _mid_refresh(h)
+    h.run.cancel()
+    await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)  # the shutdown now waits for the refresh
+    h.run.cancel()  # e.g. a host's wait_for timeout: the shutdown still ends, logout included
+    await asyncio.wait([h.run], timeout=2.0)
+    assert h.run.cancelled()
+    await asyncio.wait_for(h.bridge.stop(), 1.0)
+    assert h.fake.requests[-1] == b"@    1!V0\r"
 
 
 async def _shutdown_mid_resync(h: Harness) -> None:
@@ -76,6 +92,7 @@ async def _shutdown_mid_resync(h: Harness) -> None:
 
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZQ_PERIMETER = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER')
+_ZQ_PERIMETER_OPEN = s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
     b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
@@ -195,6 +212,10 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
     # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
+    # ...and when the shutdown itself is cancelled again while it waits for that refresh.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _cancelled_twice_mid_refresh), id="shutdown-cancelled-twice"
+    ),
     # ...and while the supervisor's resync after a reconnect waits for one.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll...
@@ -270,3 +291,4 @@ async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytes
             h.bridge._inbox.put(event)
         assert h.bridge._inbox.qsize() == EVENT_QUEUE
     assert sum("event queue full" in record.getMessage() for record in caplog.records) == 4
+

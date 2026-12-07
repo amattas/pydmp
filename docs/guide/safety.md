@@ -55,11 +55,11 @@ The table below is generated from the code: a test fails if it drifts.
 
 | Method | Command | Wire | CLI verb |
 |---|---|---|---|
-| `delete_user()` | `write_user` | `!P=` | none |
-| `forgive_user()` | `forgive_user` | `!E0091` | none |
+| `delete_user()` | `write_user` | `!P=` | `delete-user` |
+| `forgive_user()` | `forgive_user` | `!E0091` | `forgive-user` |
 | `set_clock()` | `set_clock` | `!D` | `set-clock` |
-| `write_profile()` | `write_profile` | `!U` | none |
-| `write_user()` | `write_user` | `!P=` | none |
+| `write_profile()` | `write_profile` | `!U` | `write-profile` |
+| `write_user()` | `write_user` | `!P=` | `write-user` |
 
 **Sensitive** (frames logged by root and length only; secrets masked in `repr` and the CLI):
 

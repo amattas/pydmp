@@ -1,11 +1,13 @@
-"""User code and profile commands of the PyDMP CLI."""
+"""User code and profile commands of the PyDMP CLI: listings, check-code and the hazardous writes."""
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import Final
 
 import click
 
 from .. import DMPPanel
+from ..exceptions import DMPHazardousDisabledError, DMPInvalidParameterError
 from ._render import Reporter, listing
 from ._runner import panel_command
 
@@ -108,4 +110,91 @@ async def check_code(panel: DMPPanel, out: Reporter, *, code: str, include_pin: 
         out.done(f"Match: number={user.number} name={user.name}", payload)
 
 
-COMMANDS: Final[tuple[click.Command, ...]] = (get_users, get_profiles, check_code)
+def _secret(label: str) -> str:
+    """Read a code or PIN at a hidden, confirmed prompt (on stderr, so ``--json`` output stays clean)."""
+    value: str = click.prompt(label, hide_input=True, confirmation_prompt=True, err=True)
+    return value
+
+
+@panel_command("write-user")
+@click.argument("number", type=int)
+@click.option("--name", type=str, default=None, help="New name (default: keep)")
+@click.option("--profile", "profiles", type=int, multiple=True, help="Profile number, repeatable (default: keep)")
+@click.option("--pin", "change_pin", is_flag=True, help="Also prompt for a new PIN (hidden, confirmed)")
+async def write_user(
+    panel: DMPPanel, out: Reporter, *, number: int, name: str | None, profiles: tuple[int, ...], change_pin: bool
+) -> None:
+    """Change an existing user's code (prompted, hidden and confirmed; hazardous: !P=).
+
+    Every other field is kept unless given; the code and PIN are never taken from the command line.
+    """
+    if not panel.allow_hazardous:
+        raise DMPHazardousDisabledError("write_user")  # before any prompt
+    current = next((user for user in await panel.get_user_codes() if user.number == number), None)
+    if current is None:
+        raise DMPInvalidParameterError("write-user: no such user (only existing users can be changed)")
+    code = _secret("User code")
+    pin = _secret("PIN") if change_pin else current.pin
+    user = replace(current, code=code, pin=pin, name=current.name if name is None else name)
+    await panel.write_user(replace(user, profiles=profiles or current.profiles))
+    out.done(f"User {number} written", {"action": "write-user", "user": number})
+
+
+@panel_command("delete-user")
+@click.argument("number", type=int)
+async def delete_user(panel: DMPPanel, out: Reporter, *, number: int) -> None:
+    """Delete a user: clear its code, PIN, profiles and name (hazardous: !P=)."""
+    await panel.delete_user(number)
+    out.done(f"User {number} deleted", {"action": "delete-user", "user": number})
+
+
+def _areas(text: str | None) -> tuple[int, ...] | None:
+    """``1,2,5`` as area numbers; ``""`` for none, ``None`` to keep the current areas."""
+    if text is None:
+        return None
+    try:
+        return tuple(int(area) for area in text.split(",") if area.strip())
+    except ValueError:
+        raise click.BadParameter("areas are comma-separated numbers, e.g. 1,2,5") from None
+
+
+@panel_command("write-profile")
+@click.argument("number", type=int)
+@click.option("--name", type=str, default=None, help="New name (default: keep)")
+@click.option("--arm-areas", type=str, default=None, help='Arm/disarm areas, e.g. 1,2 ("" for none; default: keep)')
+@click.option("--access-areas", type=str, default=None, help='Access areas, e.g. 1,2 ("" for none; default: keep)')
+@click.option("--output-group", type=int, default=None, help="Output group 0-20 (default: keep)")
+async def write_profile(  # noqa: PLR0913 - one keyword per click option
+    panel: DMPPanel,
+    out: Reporter,
+    *,
+    number: int,
+    name: str | None,
+    arm_areas: str | None,
+    access_areas: str | None,
+    output_group: int | None,
+) -> None:
+    """Change an existing profile's name, areas or output group (hazardous: !U)."""
+    arm, access = _areas(arm_areas), _areas(access_areas)
+    current = next((profile for profile in await panel.get_user_profiles() if profile.number == number), None)
+    if current is None:
+        raise DMPInvalidParameterError("write-profile: no such profile (only existing profiles can be changed)")
+    profile = replace(
+        current,
+        name=current.name if name is None else name,
+        arm_disarm_areas=current.arm_disarm_areas if arm is None else arm,
+        access_areas=current.access_areas if access is None else access,
+        output_group=current.output_group if output_group is None else output_group,
+    )
+    await panel.write_profile(profile)
+    out.done(f"Profile {number} written", {"action": "write-profile", "profile": number})
+
+
+COMMANDS: Final[tuple[click.Command, ...]] = (
+    get_users,
+    get_profiles,
+    check_code,
+    write_user,
+    delete_user,
+    write_profile,
+)

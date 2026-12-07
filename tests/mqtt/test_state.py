@@ -50,6 +50,14 @@ async def _shutdown(h: Harness) -> None:
     assert h.fake.requests[-1] == b"@    1!V0\r"
 
 
+async def _shutdown_mid_refresh(h: Harness) -> None:
+    h.fake.delay("?WS", 0.3)
+    status_queries = sum(request.startswith(b"@    1?WS") for request in h.fake.requests)
+    await h.next_poll(1)
+    await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
+    await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
+
+
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
@@ -155,6 +163,8 @@ _ROWS = [
     ),
     # stop() publishes offline itself (a clean disconnect fires no last will), then logs out (!V0).
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
+    # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
+    pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
     pytest.param(
         Row(

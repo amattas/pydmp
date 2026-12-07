@@ -6,6 +6,9 @@ CRC-16/ARC (poly ``0xA001`` reflected, init 0) over the rest of the line after t
 ``acct5`` is right-justified and space-padded. ``&<min5>`` (or ``/<min5>``) is the minutes since the event
 occurred. ``LLL`` is the length from ``Z`` through CR; it is read, not enforced (**[bench]**). Each frame is
 answered ACK ``STX <acct5> 0x06 CR`` or, on a bad CRC, NAK ``STX <acct5> 0x15 CR``.
+
+An event-history row ("Get time / event history ``?EM`` ``?EI``") is the same header without STX, CRC and the
+two spaces: ``<acct5> SP /<min5> Z<e>\<LLL>\…`` with the CR stripped (:func:`parse_history_row`).
 """
 
 from dataclasses import dataclass
@@ -14,7 +17,7 @@ from typing import Final, final
 from ..exceptions import DMPInvalidResponseError
 from .model import S3Message
 
-__all__ = ["S3Frame", "ack_bytes", "message_from_body", "nak_bytes", "parse_frame"]
+__all__ = ["S3Frame", "ack_bytes", "message_from_body", "nak_bytes", "parse_frame", "parse_history_row"]
 
 _STX: Final = 0x02
 _CR: Final = b"\r"
@@ -31,6 +34,7 @@ _MINUTES: Final = slice(2, 7)  # after the SP and the sign
 _MINUTES_WIDTH: Final = 5
 _LENGTH_DIGITS: Final = 3
 _TYPE: Final = "t "
+_ROW_ACCOUNT: Final = slice(0, 5)
 
 
 @final
@@ -40,7 +44,8 @@ class S3Frame:
 
     Attributes:
         account_field: The 5 account bytes, exactly as received (echoed in the reply).
-        crc_valid: Whether the CRC field matches the CRC-16/ARC of the rest of the line.
+        crc_valid: Whether the CRC field matches the CRC-16/ARC of the rest of the line; ``True`` for a history
+            row, which carries no CRC.
         minutes_ago: Minutes since the event occurred, or ``None`` when the header has no ``&``/``/`` and 5
             digits (not an event frame).
         length: The ``LLL`` field of an event body, or ``None`` when absent; not checked against the body.
@@ -72,6 +77,20 @@ def _length(body: str) -> int | None:
     return int(digits)
 
 
+def _account_valid(account: bytes) -> bool:
+    """A 5-character account of digits and spaces, not all spaces."""
+    return len(account) == _ROW_ACCOUNT.stop and set(account) <= _ACCOUNT_CHARS and bool(account.strip())
+
+
+def _split_header(account: bytes, rest: bytes, *, crc_valid: bool) -> S3Frame:
+    """Read ``SP [&/]<min5>`` after the account and split off the body (no minutes field: not an event)."""
+    minutes = rest[_MINUTES]
+    if rest[:1] == b" " and rest[1:2] in _MINUTES_SIGNS and len(minutes) == _MINUTES_WIDTH and minutes.isdigit():
+        body = rest[_MINUTES.stop :].decode("latin-1")
+        return S3Frame(account, crc_valid, int(minutes), _length(body), body)
+    return S3Frame(account, crc_valid, None, None, rest.decode("latin-1"))
+
+
 def parse_frame(line: bytes) -> S3Frame:
     """Check one line's header and CRC and split off its body.
 
@@ -91,17 +110,37 @@ def parse_frame(line: bytes) -> S3Frame:
         or line[0] != _STX
         or not set(line[1:_CRC_END]) <= _HEX
         or line[_CRC_END : _ACCOUNT.start] != b"  "
-        or not set(account) <= _ACCOUNT_CHARS
-        or not account.strip()
+        or not _account_valid(account)
     ):
         raise DMPInvalidResponseError(f"not a Serial 3 frame ({len(line)} bytes)")
     crc_valid = int(line[1:_CRC_END], 16) == _crc16_arc(line[_CRC_END:])
-    rest = line[_HEADER:]
-    minutes = rest[_MINUTES]
-    if rest[:1] == b" " and rest[1:2] in _MINUTES_SIGNS and len(minutes) == _MINUTES_WIDTH and minutes.isdigit():
-        body = rest[_MINUTES.stop :].decode("latin-1")
-        return S3Frame(account, crc_valid, int(minutes), _length(body), body)
-    return S3Frame(account, crc_valid, None, None, rest.decode("latin-1"))
+    return _split_header(account, line[_HEADER:], crc_valid=crc_valid)
+
+
+def parse_history_row(row: str) -> S3Frame:
+    r"""Read one ``?EI`` history row: the Serial 3 header without STX or CRC, then the event body.
+
+    Args:
+        row: One row as split from a ``+EI`` page: ``<acct5> /<min5>Z<e>\<LLL>\…`` (CR stripped).
+
+    Returns:
+        The header fields and body; ``crc_valid`` is ``True`` (history rows carry no CRC) and ``minutes_ago`` is
+        the row's age.
+
+    Raises:
+        DMPInvalidResponseError: If the row does not start with a 5-character account of digits and spaces,
+            `` /``, 5 digits and a ``Z`` event body, or holds a character outside Latin-1. The message gives
+            only the length.
+    """
+    try:
+        raw = row.encode("latin-1")
+    except UnicodeEncodeError:
+        raise DMPInvalidResponseError(f"not a history row ({len(row)} characters)") from None
+    account = raw[_ROW_ACCOUNT]
+    frame = _split_header(account, raw[_ROW_ACCOUNT.stop :], crc_valid=True)
+    if not _account_valid(account) or raw[6:7] != b"/" or frame.minutes_ago is None or frame.body[:1] != "Z":
+        raise DMPInvalidResponseError(f"not a history row ({len(row)} characters)")
+    return frame
 
 
 def message_from_body(account: str, body: str, *, minutes_ago: int = 0) -> S3Message:

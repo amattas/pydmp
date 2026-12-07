@@ -1,20 +1,24 @@
 """Home Assistant MQTT discovery: the alarm-panel state rule, payloads, command routing and lifecycle."""
 
+import dataclasses
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
 from pydmp import AreaInfo, AreaState, DMPPanel, __version__
+from pydmp.mqtt import ha_publisher
 from pydmp.mqtt.config import MqttConfig, load_bridge_config
 from pydmp.mqtt.ha_config import AlarmPanelConfig
 from pydmp.mqtt.ha_discovery import HaAlarmState, alarm_panel_state, build_device_config
 from pydmp.mqtt.topics import Topics
 from pydmp.testing import FakeArea, FakeOutput, FakePanel, FakeZone, Scenario
+from pydmp.testing.s3 import s3_body, s3_frame
 from pydmp.testing.scenario import DEFAULT_AREAS
-from tests.mqtt.conftest import BASE, BridgeHarness
+from tests.mqtt.conftest import BASE, BridgeHarness, Harness
+from tests.mqtt.fake_broker import Published
 
 # The HSA example of the MQTT guide: Home arms 01, Sleep 0102, Away 010203 (docs/protocol.md "Arm !C").
 _HOUSE = AlarmPanelConfig(
@@ -273,3 +277,114 @@ async def test_alarm_panel_commands(bridge_harness: BridgeHarness, row: CommandR
             published = h.broker.payloads(f"{BASE}/command/{command}/result")
             assert [json.loads(payload) for payload in published] == [{"command": command, **fields}]
         assert [request[6:-1] for request in h.fake.requests[before:]] == list(row.requests)
+
+
+_DEVICE = "homeassistant/device/pydmp_000b9402c5a9/config"
+_JITTER = 2.5  # the patched jitter: half of the default 5 s maximum
+
+
+def _cmps(payload: bytes) -> dict[str, object]:
+    return json.loads(payload)["cmps"]
+
+
+async def _birth(h: Harness, *payloads: bytes) -> None:
+    """HA publishes on its birth topic; then the scheduled jitter delay passes once."""
+    await h.broker.wait_for(_DEVICE)
+    for payload in payloads:
+        assert h.broker.inject("homeassistant/status", payload)
+    await h.until(lambda: h.clock.sleeps.count(_JITTER) == payloads.count(b"online"))
+    h.clock.advance(_JITTER)
+    await h.broker.wait_for(_DEVICE, count=2)
+
+
+async def _offline_then_online(h: Harness) -> None:
+    await _birth(h, b"offline", b"online")
+
+
+async def _debounced(h: Harness) -> None:
+    await _birth(h, b"online", b"online")  # the second cancels the first's pending republish
+
+
+async def _vanished_zone(h: Harness) -> None:
+    await h.broker.wait_for(_DEVICE)
+    assert {"zone_3_fault", "zone_3_bypass"} <= _cmps(h.broker.payloads(_DEVICE)[0]).keys()
+    h.fake.scenario = dataclasses.replace(h.fake.scenario, zones=h.fake.scenario.zones[:2])
+    await h.next_poll(1)
+    await h.broker.wait_for(_DEVICE, count=2)
+    removed = _cmps(h.broker.payloads(_DEVICE)[1])
+    assert (removed["zone_3_fault"], removed["zone_3_bypass"]) == (
+        {"p": "binary_sensor"},
+        {"p": "switch"},
+    )
+    await h.next_poll(2)
+    await h.broker.wait_for(_DEVICE, count=3)
+    assert not {"zone_3_fault", "zone_3_bypass"} & _cmps(h.broker.payloads(_DEVICE)[2]).keys()
+
+
+async def _purge(h: Harness) -> None:
+    await h.broker.wait_for(_DEVICE)
+    assert h.bridge._ha is not None
+    await h.bridge._ha.purge(h.bridge._panel.identity)
+    assert h.broker.publishes[-1] == Published(_DEVICE, b"", 1, retain=True)
+
+
+async def _disabled(h: Harness) -> None:
+    await h.next_poll(1)
+    await h.waiting(2)  # a second refresh has published everything it was going to
+    assert h.broker.subscriptions == []
+    assert not [m.topic for m in h.broker.publishes if not m.topic.startswith(f"{BASE}/")]
+
+
+async def _alarm_state(h: Harness) -> None:
+    await h.broker.wait_for(f"{BASE}/ha/alarm/house/state", b"disarmed")
+    await h.send_s3(
+        s3_frame(s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER'))
+    )  # "Realtime events": area 1 armed
+    await h.broker.wait_for(f"{BASE}/ha/alarm/house/state", b"armed_home")
+
+
+@dataclass(frozen=True)
+class LifecycleRow:
+    """What the test does once the bridge is online, and its HA and command settings."""
+
+    drive: Callable[[Harness], Awaitable[None]]
+    ha_discovery: Mapping[str, object] = field(default_factory=lambda: {"enabled": True})
+    commands: Mapping[str, object] | None = None
+    listener: bool = False
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        # HA's birth topic: only "online" schedules a republish, after the jitter delay.
+        pytest.param(LifecycleRow(_offline_then_online), id="birth-offline-then-online"),
+        pytest.param(LifecycleRow(_debounced), id="birth-debounced"),
+        # Off (the default): no subscription and nothing outside the bridge's own topics.
+        pytest.param(LifecycleRow(_disabled, {"enabled": False}), id="disabled"),
+        # A zone gone from the refresh: removed once as {"p": <platform>}, then omitted.
+        pytest.param(LifecycleRow(_vanished_zone, commands=_ON), id="vanished-zone-removed-once"),
+        # The empty retained payload deletes the whole device.
+        pytest.param(LifecycleRow(_purge), id="purge"),
+        # The derived alarm-panel state is published after a refresh and after a Serial 3 arming event.
+        pytest.param(
+            LifecycleRow(_alarm_state, _ha(), _ON, listener=True),
+            id="alarm-state-on-event",
+        ),
+    ],
+)
+async def test_discovery_lifecycle(
+    bridge_harness: BridgeHarness, monkeypatch: pytest.MonkeyPatch, row: LifecycleRow
+) -> None:
+    monkeypatch.setattr(ha_publisher, "_uniform", lambda high: high / 2)
+    scenario = _THREE_AREAS if row.listener else Scenario()
+    async with bridge_harness(
+        scenario,
+        listener=row.listener,
+        commands=row.commands,
+        ha_discovery=row.ha_discovery,
+    ) as h:
+        await h.broker.wait_for(f"{BASE}/availability", b"online")
+        await row.drive(h)
+    if row.drive in (_offline_then_online, _debounced):
+        assert h.broker.payloads(_DEVICE)[1] == h.broker.payloads(_DEVICE)[0]
+        assert len(h.broker.payloads(_DEVICE)) == 2  # exactly one republish

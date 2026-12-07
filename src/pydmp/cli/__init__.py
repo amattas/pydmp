@@ -65,15 +65,20 @@ def cli(
     level = logging.DEBUG if debug else logging.WARNING if quiet else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _LOG.debug("CLI initialized (debug=%s, quiet=%s)", debug, quiet)
-    settings = None  # a missing file is fine here: 'listen' needs none, panel verbs report it
+    # A missing or invalid file is fine here: 'listen' and 'discover' need none; panel verbs report it.
+    settings, error = None, None
     try:
         settings = load_settings(config)
     except ConfigNotFoundError:
         pass
     except ConfigError as exc:
-        raise click.ClickException(str(exc)) from exc
+        error = exc
     ctx.obj = CliState(
-        config_path=config, settings=settings, allow_hazardous=allow_hazardous, show_secrets=show_secrets
+        config_path=config,
+        settings=settings,
+        settings_error=error,
+        allow_hazardous=allow_hazardous,
+        show_secrets=show_secrets,
     )
 
 

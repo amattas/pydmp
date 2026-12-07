@@ -12,7 +12,7 @@ import click
 
 from .. import DMPPanel
 from .. import exceptions as exc_
-from .._config import PanelSettings, config_not_found, exit_code_for
+from .._config import ConfigError, PanelSettings, config_not_found, exit_code_for
 from ._render import Reporter
 
 _LOG = logging.getLogger(__name__)
@@ -36,10 +36,15 @@ def failure_text(error: BaseException) -> str:
 
 @dataclass(frozen=True, slots=True)
 class CliState:
-    """Group-level state on ``ctx.obj``: the config path, its settings (``None`` when absent) and the global flags."""
+    """Group-level state on ``ctx.obj``: the config path, its settings or why they could not be read, the flags.
+
+    ``settings`` is ``None`` when the file is absent or invalid; ``settings_error`` holds the invalid file's error,
+    which only a panel verb reports (``listen`` and ``discover`` read no config).
+    """
 
     config_path: Path
     settings: PanelSettings | None
+    settings_error: ConfigError | None = None
     allow_hazardous: bool = False
     show_secrets: bool = False
 
@@ -66,6 +71,8 @@ def panel_command(name: str, *, progress: str | None = None) -> Callable[[Comman
             state = click.get_current_context().find_object(CliState)
             if state is None:
                 raise click.UsageError("pydmp commands must run under the pydmp group")
+            if state.settings_error is not None:
+                raise click.ClickException(str(state.settings_error))
             out = Reporter(as_json=as_json, show_secrets=state.show_secrets)
             asyncio.run(_execute(name, body, state=state, out=out, params=params, progress=progress))
 

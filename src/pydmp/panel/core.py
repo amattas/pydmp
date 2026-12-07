@@ -111,6 +111,7 @@ class _PanelCore:
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
         self._user_cache_loaded = False  # set by UsersMixin once a user-code cache refresh completes
+        self._user_cache_generation = 0  # bumped by every invalidation; a refresh that spans one is discarded
 
     async def _refresh_user_cache(self) -> None:
         """Refresh the user-code cache (``UsersMixin`` implements it; ``EventsMixin`` calls it on ``Zu``)."""

@@ -83,7 +83,7 @@ class HazardousMixin(UsersMixin):
         try:
             await self._require_session().expect_ack(request)
         finally:
-            await self._drop_user_cache()
+            self._drop_user_cache()
 
     @hazardous(registry.WRITE_USER)
     @sensitive

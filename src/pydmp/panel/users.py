@@ -127,16 +127,21 @@ class UsersMixin(_PanelCore):
     async def _refresh_user_cache(self) -> None:
         """Refresh internal user code cache from panel.
 
+        A read that a write invalidated while it ran (:meth:`_drop_user_cache`) is discarded, leaving the cache
+        unloaded, so the next :meth:`check_code` reads the users again.
+
         Raises:
             DMPConnectionError: If the connection the users were read on is no longer the panel's (a
                 ``disconnect()`` or reconnect ran during the read); the cache stays
                 as that call left it.
         """
         async with self._user_cache_lock:
-            session = self._session
+            session, generation = self._session, self._user_cache_generation
             users = await self.get_user_codes()
             if self._session is not session:
                 raise DMPConnectionError("Not connected to panel")
+            if self._user_cache_generation != generation:
+                return
             # Build the replacement maps fully, then swap the references atomically so a concurrent
             # check_code() never observes a partially-populated (or emptied) cache.
             self._user_cache_by_code, self._user_cache_by_pin = (
@@ -145,15 +150,14 @@ class UsersMixin(_PanelCore):
             )
             self._user_cache_loaded = True
 
-    async def _drop_user_cache(self) -> None:
+    def _drop_user_cache(self) -> None:
         """Forget the cached users after a write; the next :meth:`check_code` reads them again.
 
-        They are forgotten at once (even if this task is cancelled while it waits for the lock), then again under
-        the lock, after any refresh that read the panel before the write.
+        Synchronous, so a cancelled writer cannot skip it; a refresh already reading the users when it runs
+        discards what it read instead of installing it.
         """
+        self._user_cache_generation += 1
         self._forget_users()
-        async with self._user_cache_lock:
-            self._forget_users()
 
     def _forget_users(self) -> None:
         self._user_cache_by_code, self._user_cache_by_pin = {}, {}

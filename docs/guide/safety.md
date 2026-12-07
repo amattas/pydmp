@@ -107,12 +107,15 @@ All four are hazardous and need `allow_hazardous=True` (CLI: `--allow-hazardous`
   a full `get_user_codes()` read made just before the write. The read, the check and the write run under one
   lock, so two writes from the same `DMPPanel` never both pass the check; writes from other clients (a keypad,
   Remote Link) cannot be excluded. A user row that cannot be read stops the write, since its code could be the
-  duplicate. The PIN is empty or 4-6 digits, but the panel does not always store it: with its feature 6 on it
+  duplicate; so does one that did not decode (a code or PIN digit `A`-`E`, or a profile 101-254, which the panel
+  never stores), as a row seed mismatch gives (short, lowercase and non-hex keys are open item 5, **[bench]**).
+  The PIN is empty or 4-6 digits, but the panel does not always store it: with its feature 6 on it
   derives the PIN from the code, otherwise it keeps the PIN only if one of the user's profiles allows one (menu
   byte 4 bit 2) and clears it if not; read the user back to see the result (**[bench]**, open item 9). Errors
   name the field and the rule, never a code, a PIN or the other user.
 - **`delete_user(number)`** reads the user's row first, then writes it back with the code and PIN all `F`, no
-  profiles and a blank name. Whether the panel still lists a deleted user is not yet checked against a real
+  profiles and a blank name; a row that did not decode stops it, since the fill would then store other values.
+  Whether the panel still lists a deleted user is not yet checked against a real
   panel (**[bench]**, protocol reference open item 9).
 - **`write_profile(profile)`** adds or replaces one profile 1-100 with an `!U` row. Profiles above 100 are
   refused (the panel would desynchronise), and so is profile 0: the panel makes it on read as an all-zero row, so

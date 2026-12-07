@@ -287,15 +287,15 @@ class Text:
             DMPInvalidParameterError: If the value is not a ``str``, holds a character outside 0x20-0x7E or in
                 ``forbidden``, or is longer than ``width``.
         """
-        if not isinstance(value, str):
+        if (text := _plain_str(value)) is None:
             raise _reject(self.name, "must be a str")
-        if not _printable(value):
+        if not _printable(text):
             raise _reject(self.name, "must be printable ASCII")
-        if set(value) & set(self.forbidden):
+        if set(text) & set(self.forbidden):
             raise _reject(self.name, f"must not contain {' '.join(sorted(set(self.forbidden)))}")
-        if len(value) > self.width:
+        if len(text) > self.width:
             raise _reject(self.name, f"must be at most {self.width} characters")
-        return (value.upper() if self.upper else value).ljust(self.width)
+        return (text.upper() if self.upper else text).ljust(self.width)
 
 
 def _row_text(text: str) -> bool:

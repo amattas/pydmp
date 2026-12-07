@@ -396,9 +396,14 @@ class _Recorder[T]:
         return self.decode(payload)
 
 
-async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
+async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *, bench: bool) -> None:
     """Panel-agnostic facts of "Outputs ?WQ<sss>" (open item 4 **[bench]**: the re-send restart row), re-walking
-    ``?WQ`` raw."""
+    ``?WQ`` raw.
+
+    With ``bench`` the last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact:
+    the panel must list more than 11 outputs (or a re-send page must carry a new record), so the walk crosses a
+    page and the row can close open item 4. A single-page walk never re-sends and would pass vacuously.
+    """
     session = panel._session
     assert session is not None
     wq, resent = _Recorder(decode_wq_page), []
@@ -426,9 +431,13 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
     assert len(selectors) == len(set(selectors))  # no selector repeats
     assert selectors == [output.selector for output in walked]
     assert all(isinstance(output.state, OutputState) for output in snapshot.outputs)
+    # Bench setup: open item 4 closes only if the walk crossed a page, i.e. a re-send page carried a new row.
+    assert not bench or len(selectors) > 11 or any(len(page.records) > 1 for page in pages[1:]), (
+        "bench setup: list more than 11 outputs so a ?WQ re-send page carries a new record"
+    )
 
 
-async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
+async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot, *, bench: bool) -> None:
     """Facts of "Zones ?WB" and "Areas ?WA<aa>", re-reading both scans raw.
 
     The last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact: the panel must
@@ -449,7 +458,7 @@ async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> N
     assert len(numbers) == len(set(numbers))  # no zone number repeats
     assert headers <= listed  # every ?WB header area is a ?WA area
     assert listed - headers  # bench setup: the zoneless area is in ?WA, never a ?WB header
-    await _assert_output_invariants(panel, snapshot)
+    await _assert_output_invariants(panel, snapshot, bench=bench)
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
@@ -523,7 +532,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
     if case.as_dict is not None:
         assert snapshot.to_dict() == case.as_dict
     if case.invariants:
-        await _assert_scan_invariants(panel, snapshot)
+        await _assert_scan_invariants(panel, snapshot, bench=fake is None)
 
 
 @pytest.mark.parametrize(
@@ -727,7 +736,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         ),
         _scan(
             "bench-invariants (Zones ?WB: *WB- end page; Areas ?WA<aa>: zoneless area listed; Outputs ?WQ<sss>: "
-            "re-send restart row, open item 4; needs one zoneless area)",
+            "re-send restart row, open item 4; bench needs one zoneless area and more than 11 outputs)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),
@@ -911,6 +920,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-two-pages (?EM window, then ?EI<last+1> until the index reaches the count)",
             ScanCase(
                 Scenario(history_rows=_HISTORY),
@@ -935,6 +945,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-early-end (?EI: ----- = no rows ends the walk before the count)",
             ScanCase(
                 Scenario(history_rows=_HISTORY[:3]),
@@ -944,6 +955,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
             " rows short of the count page on until the index reaches the count)",
             ScanCase(
@@ -963,6 +975,7 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
             "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
             ScanCase(
                 Scenario(history_rows=(rows.AGE_ZERO,)),

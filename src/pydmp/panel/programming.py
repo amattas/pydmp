@@ -1,8 +1,9 @@
 """Programming pages (``?ZL``/``?Zl``, ``?Za``, ``?Zi``, ``?ZF``, ``?ZG``, ``?ZK``, ``?ZH``, ``?ZQ``): read-only setup.
 
-docs/protocol.md "Programming pages ``?Z…``". Each read decodes with the layout for the panel's cached firmware
-level and returns a :class:`~pydmp.model.programming.ProgrammingScan` (``?ZQ``: one record); malformed rows are
-counted, never returned, and one count-only WARNING reports them.
+docs/protocol.md "Programming pages ``?Z…``". Each read checks that a layout covers the panel's cached firmware
+level before it sends anything, decodes with that layout and returns a
+:class:`~pydmp.model.programming.ProgrammingScan` (``?ZQ``: one record); malformed rows are counted, never
+returned, and one count-only WARNING reports them.
 """
 
 import functools
@@ -26,8 +27,16 @@ from ..model.snapshot import FirmwareLevel
 from ..session.paging import iter_numbered_rows
 from ..session.session import Session
 from ..wire import registry
-from ..wire.layouts import NumberedPage
+from ..wire.layouts import LayoutTable, NumberedPage
 from ..wire.pages.programming import (
+    AREA_LAYOUTS,
+    DEVICE_LAYOUTS,
+    HOLIDAY_LAYOUTS,
+    KEY_FOB_LAYOUTS,
+    OUTPUT_GROUP_LAYOUTS,
+    OUTPUT_LAYOUTS,
+    OUTPUT_OPTIONS_LAYOUTS,
+    ZONE_LAYOUTS,
     decode_area_page,
     decode_device_page,
     decode_holiday_half,
@@ -109,12 +118,28 @@ async def _holiday_halves(session: Session, level: FirmwareLevel) -> AsyncIterat
 class ProgrammingMixin(_PanelCore):
     """Zone, area, output, device, output-group, key-fob, holiday and output-option programming reads."""
 
+    def _layout_level(self, layouts: LayoutTable[dict[str, str]]) -> FirmwareLevel:
+        """The cached firmware level, once ``layouts`` is known to cover it (nothing is sent).
+
+        Raises:
+            DMPConnectionError: If not connected.
+            DMPUnsupportedFirmwareError: If no layout of ``layouts`` covers the level.
+        """
+        self._require_session()
+        level = self.identity.firmware_level
+        layouts.select(level)
+        return level
+
     async def _numbered[T](
-        self, spec: CommandSpec, start: int, limit: int, decode: Callable[..., NumberedPage[T]]
+        self,
+        spec: CommandSpec,
+        layouts: LayoutTable[dict[str, str]],
+        limit: int,
+        decode: Callable[..., NumberedPage[T]],
     ) -> ProgrammingScan[T]:
+        bound = functools.partial(decode, level=self._layout_level(layouts))
         session = self._require_session()
-        bound = functools.partial(decode, level=self.identity.firmware_level)
-        return await _collect(spec, iter_numbered_rows(session, spec, start, limit=limit, decode=bound))
+        return await _collect(spec, iter_numbered_rows(session, spec, 1, limit=limit, decode=bound))
 
     async def get_zone_programming(self, *, zone: int | None = None) -> ProgrammingScan[ZoneProgramming]:
         """Read zone programming: every programmed zone (``?Zl001``, then ``?Zl<last+1>``), or one zone (``?ZL``).
@@ -136,12 +161,13 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a zone page, the pager does not advance, or ``?ZL``
                 answers with no row or another zone's row (no handle is updated).
-            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
         if zone is None:
-            scan = await self._numbered(registry.ZONE_PROGRAMMING_LIST, 1, _LAST_ZONE, decode_zone_page)
+            scan = await self._numbered(registry.ZONE_PROGRAMMING_LIST, ZONE_LAYOUTS, _LAST_ZONE, decode_zone_page)
         else:
-            pages = _one_zone(self._require_session(), zone, self.identity.firmware_level)
+            pages = _one_zone(self._require_session(), zone, self._layout_level(ZONE_LAYOUTS))
             scan = await _collect(registry.ZONE_PROGRAMMING, pages)
         for record in scan.records:
             self._registry.zone(record.number).update_from_programming(record)
@@ -160,9 +186,10 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*Za`` page or the pager does not advance.
-            DMPUnsupportedFirmwareError: If the panel's firmware level is below 100 or 600 and up (no ``?Za`` layout).
+            DMPUnsupportedFirmwareError: If the panel's firmware level is below 100 or 600 and up (no ``?Za``
+                layout); nothing is sent.
         """
-        return await self._numbered(registry.AREA_PROGRAMMING, 1, _LAST_AREA, decode_area_page)
+        return await self._numbered(registry.AREA_PROGRAMMING, AREA_LAYOUTS, _LAST_AREA, decode_area_page)
 
     async def get_output_programming(self) -> ProgrammingScan[OutputProgramming]:
         """Read output programming (``?Zi001``, then ``?Zi<last output>`` until a page brings no new output).
@@ -179,10 +206,11 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*Zi`` page or the walk does not end within 999 pages.
-            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
-        session = self._require_session()
-        pages = _output_pages(session, self.identity.firmware_level)
+        level = self._layout_level(OUTPUT_LAYOUTS)
+        pages = _output_pages(self._require_session(), level)
         return await _collect(registry.OUTPUT_PROGRAMMING, pages)
 
     async def get_device_programming(self) -> ProgrammingScan[DeviceProgramming]:
@@ -198,9 +226,10 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*ZF`` page or the pager does not advance.
-            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
-        return await self._numbered(registry.DEVICE_PROGRAMMING, 1, _LAST_DEVICE, decode_device_page)
+        return await self._numbered(registry.DEVICE_PROGRAMMING, DEVICE_LAYOUTS, _LAST_DEVICE, decode_device_page)
 
     async def get_output_groups(self) -> ProgrammingScan[OutputGroup]:
         """Read every output group with an output (``?ZG001``, then ``?ZG<last+1>`` up to group 20).
@@ -213,9 +242,12 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*ZG`` page or the pager does not advance.
-            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
-        return await self._numbered(registry.OUTPUT_GROUP_PROGRAMMING, 1, _LAST_GROUP, decode_output_group_page)
+        return await self._numbered(
+            registry.OUTPUT_GROUP_PROGRAMMING, OUTPUT_GROUP_LAYOUTS, _LAST_GROUP, decode_output_group_page
+        )
 
     async def get_key_fobs(self) -> ProgrammingScan[KeyFob]:
         """Read every programmed key fob (``?ZK001``, then ``?ZK<last+1>``).
@@ -228,9 +260,10 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a page ``--``.
             DMPCommandNAKError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply is not a ``*ZK`` page or the pager does not advance.
-            DMPUnsupportedFirmwareError: If no record layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no record layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
-        return await self._numbered(registry.KEY_FOB_PROGRAMMING, 1, _LAST_FOB, decode_key_fob_page)
+        return await self._numbered(registry.KEY_FOB_PROGRAMMING, KEY_FOB_LAYOUTS, _LAST_FOB, decode_key_fob_page)
 
     async def get_holidays(self) -> ProgrammingScan[Holiday]:
         """Read the programmed holiday slots (``?ZH1`` slots 1-20, then ``?ZH2`` slots 21-40).
@@ -244,9 +277,11 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers a half ``--``.
             DMPCommandNAKError: If the panel refuses a half.
             DMPInvalidResponseError: If a reply is not the requested 20-cell ``*ZH1``/``*ZH2`` half.
-            DMPUnsupportedFirmwareError: If the panel's firmware level is below 100 or 600 and up (no ``?ZH`` layout).
+            DMPUnsupportedFirmwareError: If the panel's firmware level is below 100 or 600 and up (no ``?ZH``
+                layout); nothing is sent.
         """
-        pages = _holiday_halves(self._require_session(), self.identity.firmware_level)
+        level = self._layout_level(HOLIDAY_LAYOUTS)
+        pages = _holiday_halves(self._require_session(), level)
         return await _collect(registry.HOLIDAY_PROGRAMMING, pages)
 
     async def get_output_options(self) -> OutputOptions:
@@ -260,7 +295,9 @@ class ProgrammingMixin(_PanelCore):
             DMPCommandRejectedError: If the panel answers ``--``.
             DMPCommandNAKError: If the panel refuses the request.
             DMPInvalidResponseError: If the reply is not a ``*ZQ`` record of the level's length or a field is malformed.
-            DMPUnsupportedFirmwareError: If no record layout covers the panel's firmware level (none for 600 and up).
+            DMPUnsupportedFirmwareError: If no record layout covers the panel's firmware level (none for 600 and up);
+                nothing is sent.
         """
+        level = self._layout_level(OUTPUT_OPTIONS_LAYOUTS)
         data = await self._require_session().expect_data(registry.OUTPUT_OPTIONS_PROGRAMMING.build())
-        return decode_output_options(data, level=self.identity.firmware_level)
+        return decode_output_options(data, level=level)

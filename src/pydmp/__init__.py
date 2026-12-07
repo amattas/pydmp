@@ -6,19 +6,16 @@ alarm panels via TCP/IP.
 Example (Async):
     >>> import asyncio
     >>> from pydmp import DMPPanel
-    >>>
     >>> async def main():
     ...     panel = DMPPanel()
     ...     await panel.connect("192.168.1.100", "00001", "YOUR_KEY")
     ...     snapshot = await panel.refresh()
     ...     await panel.arm_areas([1])
     ...     await panel.disconnect()
-    >>>
     >>> asyncio.run(main())
 
 Example (Sync):
     >>> from pydmp import DMPPanelSync
-    >>>
     >>> panel = DMPPanelSync()
     >>> panel.connect("192.168.1.100", "00001", "YOUR_KEY")
     >>> panel.arm_areas([1])

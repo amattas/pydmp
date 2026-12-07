@@ -11,10 +11,6 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final, final
 
-SDDP_GROUP: Final = "239.255.255.250"
-"""The SDDP multicast group."""
-SDDP_PORT: Final = 1902
-"""The SDDP UDP port."""
 MAX_DATAGRAM: Final = 512
 """Longest datagram read; longer ones are dropped, as the panel drops them."""
 DEFAULT_MAX_AGE: Final = 90
@@ -51,7 +47,10 @@ class SddpMessage:
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DiscoveredPanel:
-    """A DMP panel found over SDDP; hashable, and equal when every field but ``last_seen`` is.
+    """A DMP panel found over SDDP; hashable, and equal when ``host``, ``mac``, ``model`` and ``sddp_type`` are.
+
+    ``max_age`` and ``last_seen`` are left out of equality and hashing, as the listener leaves them out of
+    ``CHANGED``: a re-announcement with a new ``Max-Age`` is the same panel, refreshed.
 
     Attributes:
         host: The IP address the datagram came from.
@@ -66,7 +65,7 @@ class DiscoveredPanel:
     mac: str
     model: str
     sddp_type: str
-    max_age: int
+    max_age: int = field(compare=False)
     last_seen: float = field(compare=False)
 
     def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
@@ -145,8 +144,9 @@ class PanelTable:
             panel: The announced panel.
 
         Returns:
-            ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's fields differ, else ``None`` (a refresh:
-            only ``last_seen`` moves, or a new MAC ignored while the table holds :data:`MAX_PANELS`).
+            ``JOINED`` for a new MAC, ``CHANGED`` when a known MAC's host, model or type differs, else ``None``
+            (a refresh: the stored ``last_seen`` and ``max_age`` move, or a new MAC ignored while the table holds
+            :data:`MAX_PANELS`).
         """
         known = self._panels.get(panel.mac)
         if known is None and len(self._panels) >= MAX_PANELS:
@@ -155,7 +155,8 @@ class PanelTable:
         self._panels[panel.mac] = panel
         if known is None:
             return DiscoveryChange(ChangeKind.JOINED, panel)
-        return None if known == panel else DiscoveryChange(ChangeKind.CHANGED, panel)
+        same = (known.host, known.model, known.sddp_type) == (panel.host, panel.model, panel.sddp_type)
+        return None if same else DiscoveryChange(ChangeKind.CHANGED, panel)
 
     def expire(self, now: float) -> list[DiscoveryChange]:
         """Remove every panel whose deadline is at or before ``now``.
@@ -228,8 +229,8 @@ def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> Disc
         seen_at: When it arrived (monotonic seconds).
 
     Returns:
-        The panel, or ``None`` when the message is not a DMP security panel's, its ``Host`` is malformed,
-        or its ``From`` disagrees with ``source``.
+        The panel, or ``None`` when the message is not a DMP security panel's, its ``Type`` holds a control
+        character, its ``Host`` is malformed, or its ``From`` disagrees with ``source``.
     """
     headers = msg.headers
     sddp_type = headers.get("type", "")
@@ -237,6 +238,8 @@ def panel_from_message(msg: SddpMessage, *, source: str, seen_at: float) -> Disc
     if headers.get("manufacturer", "").upper() != "DMP" or not (
         kind == _TYPE_PREFIX or kind.startswith(_TYPE_PREFIX + ":")
     ):
+        return None
+    if not sddp_type.isprintable():  # shown to users verbatim: no escape or other control byte
         return None
     host = _split_host(headers.get("host", ""))
     if host is None or not _from_matches(headers.get("from"), source):

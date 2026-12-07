@@ -69,7 +69,7 @@ def _em_header(data: Data) -> tuple[int, dict[str, object]]:
                 firmware_level=FirmwareLevel(213),
                 build_date=date(2021, 12, 17),
             ),
-            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC lowercased as SDDP)",
+            id="identity (Version ? v213 + Identity ?ZX1 C4 sample; MAC normalised to lowercase)",
         ),
         pytest.param(
             "*WS---N-NN-NN-N-N",
@@ -137,6 +137,7 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         pytest.param("*WS---N-NN-NN-N-", decode_system_status, id="ws-13-chars"),
         pytest.param("*WS---N-NX-NN-N-N", decode_system_status, id="ws-unknown-letter-at-battery"),
         pytest.param("*ZX1000B9402C5AZ00035FE1", _identity_of, id="zx1-non-hex-mac"),
+        pytest.param("*ZX1000b9402c5a900035FE1", _identity_of, id="zx1-lowercase-mac (?ZX1 sends uppercase hex)"),
         pytest.param("* 213 X15013/45/21213 ", _identity, id="version-bad-date"),
         pytest.param("* 213 X15012-17-21213 ", _identity, id="version-date-not-mm-dd-yy"),
         pytest.param("*WX102012002500400000X", decode_inventory, id="wx-non-digit-count"),
@@ -144,6 +145,7 @@ def test_decode_query_reply(body: str, decode: Callable[[Data], object], expecte
         pytest.param("+EM0000014300512042660", _em_header, id="em-truncated-zz (Get time: 19-character payload)"),
         pytest.param("+EM00000143005130426605", _em_header, id="em-month-13 (Get time: MMDDYY)"),
         pytest.param("+EM00000143005120426805", _em_header, id="em-weekday-8 (Get time: w is 1-7)"),
+        pytest.param("+EM00000143005120426605-", _em_header, id="em-trailing-fill (Get time: 21-character payload)"),
     ],
 )
 def test_malformed_query_reply_raises(body: str, decode: Callable[[Data], object]) -> None:

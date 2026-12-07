@@ -9,13 +9,14 @@ send or read failure closes the socket before it is raised.
 import asyncio
 import contextlib
 import logging
+import re
 from collections import deque
 from collections.abc import Awaitable
 from typing import Final, Protocol, Self, final
 
 from ..exceptions import DMPConnectionError, DMPInvalidResponseError, DMPTimeoutError
 from ..wire.framing import FrameReader
-from ..wire.redact import REDACTED, redact
+from ..wire.redact import redact
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -25,8 +26,12 @@ RATE_LIMIT_SECONDS: Final = 0.3
 """Default send-to-send spacing (``IntervalPacer``)."""
 
 _READ_SIZE: Final = 4096
-_ROOT_CHARS: Final = 3
-_HEADER_CHARS: Final = " 0123456789"  # the account field (and the reply's space) after "@"
+# An optional "@ AAAAA" (reply) or "@AAAAA" (request) header, then a class character and up to two root
+# characters: a letter, then a letter or "=" (no digit, which would be the argument's first digit, as in
+# ?U005); "V2" is the one root ending in a digit. Matched on the redacted text, so a secret marker keeps its
+# root and loses its payload.
+_ROOT: Final = re.compile(r"(?:@ ?[ 0-9]{5})?([!?*+=-](?:V2|[A-Za-z][A-Za-z=]?)?)")
+_NO_ROOT: Final = "<no root>"
 
 __all__ = [
     "DEFAULT_PORT",
@@ -40,22 +45,24 @@ __all__ = [
 
 
 def _root(frame: bytes) -> str:
-    """The command root of a whole frame: up to 3 characters after ``@`` and the account, cut at a redaction."""
-    body = redact(frame[1:]).lstrip(_HEADER_CHARS)
-    return body.partition(REDACTED)[0][:_ROOT_CHARS].rstrip("\r")
+    """The command root of a whole frame (e.g. ``*P=``), or ``<no root>``; no other frame text is shown."""
+    match = _ROOT.match(redact(frame))
+    return match.group(1) if match else _NO_ROOT
 
 
 def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
     """Log one whole frame at DEBUG: the only frame logger in pydmp.
 
     Args:
-        direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
+        direction: ``">>>"`` (request), ``"<<<"`` (reply or unsolicited ``+V``) or ``"<<< dropped"`` (a
+            frame no request owns).
         frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
-        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call (or no request owns
-            it): only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``. Otherwise the
-            frame is logged through :func:`~pydmp.wire.redact.redact`.
-        nul: Whether a NUL preceded the reply (bench evidence for the optional trailing NUL); ``None`` for
-            requests.
+        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call, or is a
+            dropped frame: only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``
+            (``<no root>`` when the frame does not start with one). Otherwise the frame is logged
+            through :func:`~pydmp.wire.redact.redact`.
+        nul: Whether a NUL (the optional trailing NUL after CR, open item 1 **[bench]**) was skipped in
+            the read that completed this reply; ``None`` for requests.
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return
@@ -181,8 +188,12 @@ class Transport:
             await writer.wait_closed()
         _LOGGER.info("Transport disconnected")
 
+    async def pace(self) -> None:
+        """Wait for the pacer's next send turn (call once before each :meth:`send`)."""
+        await self._pacer.wait_turn()
+
     async def send(self, frame: bytes) -> None:
-        """Wait for the pacer, then write one request frame.
+        """Write one request frame (the caller waited for :meth:`pace` first).
 
         The caller serialises requests: the next frame goes on the wire only after the reply to the
         previous one was read (docs/protocol.md "Framing": never pipeline).
@@ -196,7 +207,6 @@ class Transport:
         writer = self._writer
         if writer is None:
             raise DMPConnectionError("Not connected to panel")
-        await self._pacer.wait_turn()
         try:
             writer.write(frame)
             await writer.drain()

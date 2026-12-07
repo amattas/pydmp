@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import functools
+import hmac
 import logging
 import os
 import secrets
@@ -479,8 +480,11 @@ async def _user_written_read_and_deleted(panel: DMPPanel, record: _Record) -> No
         await panel.write_user(user)
         (read,) = [u for u in await panel.get_user_codes() if u.number == user.number]
         # Open item 9 [bench]: the panel may derive the PIN from the code (feature 6) or clear it ("Writes" [F]), so
-        # the PIN is not compared; its length (never its value) is recorded as the B3 evidence.
-        assert replace(read, pin=user.pin) == user
+        # the PIN is not compared; its length (never its value) is recorded as the B3 evidence. The code is compared
+        # outside any rewritten assert, whose failure report would print both values.
+        assert replace(read, code="", pin="") == replace(user, code="", pin="")
+        code_matches = hmac.compare_digest(read.code, user.code)
+        assert code_matches, "the written code did not read back (value withheld)"
         record("pin_digits_read_back", len(read.pin))
     finally:
         with contextlib.suppress(DMPInvalidParameterError):  # the write never landed: no such user

@@ -432,13 +432,19 @@ def _test_user(level: FirmwareLevel, dates: UserCode) -> UserCode:
     )
 
 
-async def _ensure_test_profile(panel: DMPPanel) -> UserProfile:
-    """The zero-rights test profile, written when absent; skip if the number holds another profile."""
+async def _free_test_profile(panel: DMPPanel) -> tuple[UserProfile, bool]:
+    """The zero-rights test profile and whether the panel holds it; skip if the number holds another profile."""
     profile = _zero_rights_profile(panel.identity.firmware_level)
     current = [p for p in await panel.get_user_profiles() if p.number == profile.number]
     if current and current != [profile]:
         pytest.skip(f"profile {profile.number} is in use")
-    if not current:
+    return profile, bool(current)
+
+
+async def _ensure_test_profile(panel: DMPPanel) -> UserProfile:
+    """The zero-rights test profile, written when absent; skip if the number holds another profile."""
+    profile, present = await _free_test_profile(panel)
+    if not present:
         await panel.write_profile(profile)
     return profile
 
@@ -448,9 +454,7 @@ type _Record = Callable[[str, object], None]
 
 async def _profile_written_and_read(panel: DMPPanel, record: _Record) -> None:
     del record
-    profile = _zero_rights_profile(panel.identity.firmware_level)
-    if any(p.number == profile.number for p in await panel.get_user_profiles()):
-        pytest.skip(f"profile {profile.number} is in use")
+    profile, _ = await _free_test_profile(panel)  # a zero-rights row left by an earlier run is not in use
     try:
         await panel.write_profile(profile)
         assert [p for p in await panel.get_user_profiles() if p.number == profile.number] == [profile]
@@ -489,12 +493,22 @@ _HAZARDOUS_ROUND_TRIPS: dict[str, Callable[[DMPPanel, _Record], Awaitable[None]]
     "user": _user_written_read_and_deleted,
     "profile": _profile_written_and_read,
 }
+_LEFT_OVER_PROFILE = Scenario(profiles=(*DEFAULT_PROFILES, _zero_rights_profile(FirmwareLevel(213))))
 
 
 # Writes (hazardous), B3: the fake reads every row with its own oracle; the bench panel needs
 # PYDMP_BENCH_ALLOW_HAZARDOUS=1 on top of --bench (guard-unset proves the tests/conftest.py guard).
 @pytest.mark.bench(hazardous=True)
-@pytest.mark.parametrize("row", [*_HAZARDOUS_ROUND_TRIPS, "guard-unset"])
+@pytest.mark.parametrize(
+    ("row", "panel_target"),
+    [
+        *(pytest.param(row, None, id=row) for row in _HAZARDOUS_ROUND_TRIPS),
+        # A second B3 run, or one after the user row: the zero-rights test profile left on the panel is not in use.
+        pytest.param("profile", _LEFT_OVER_PROFILE, id="profile-left-over"),
+        pytest.param("guard-unset", None, id="guard-unset"),
+    ],
+    indirect=["panel_target"],
+)
 async def test_hazardous_write_round_trip(
     panel_target: PanelTarget, row: str, record_property: Callable[[str, object], None]
 ) -> None:

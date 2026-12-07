@@ -4,8 +4,10 @@ The panel side is a :class:`pydmp.PanelSupervisor`: its ``resync`` hook only ref
 its availability callback only queues the change. One panel task publishes from that queue and polls
 ``refresh()`` every ``poll.refresh`` seconds while the panel is available. The broker side is one broker task.
 Every publish goes through the :class:`~pydmp.mqtt.state.StatePublisher`, so a broker error never reaches the
-panel side, and the bridge sends no wire request of its own: only ``refresh()`` (docs/protocol.md "Session":
-``?WA``/``?WB``/``?WX`` share one cursor).
+panel side. Wire requests come only from ``refresh()`` and, with ``mqtt.commands.enabled``, from the
+:class:`~pydmp.mqtt.dispatch.CommandDispatcher`'s single worker through public ``DMPPanel`` methods. Those share
+the session's wire lock, one request at a time, and may run between ``?WB`` pages (docs/protocol.md "Session":
+``?WA``/``?WB``/``?WX`` share one cursor; it is silent on control commands and that cursor).
 """
 
 import asyncio

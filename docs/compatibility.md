@@ -42,7 +42,7 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 | Profiles | `get_user_profiles()` | [F]; the area-mask bit order [bench] (5) |
 | Zone, area and device programming | `get_zone_programming()`, `get_area_programming()`, `get_device_programming()` | [F+L] widths and offsets; field meanings [bench] (7); the area-mask bit order [bench] (5) |
 | Output programming | `get_output_programming()` | [F+L] layout; the walk inferred (medium) from firmware; its termination and a `Dnn`/`Fnn` selector [bench] (7) |
-| Output groups, key fobs, holidays, output options | `get_output_groups()`, `get_key_fobs()`, `get_holidays()`, `get_output_options()` | [F+L] layouts; paging, field meanings and the `?ZQ` mode-dependent block [bench] (7); the key-fob area-mask bit order [bench] (5) |
+| Output groups, key fobs, holidays, output options | `get_output_groups()`, `get_key_fobs()`, `get_holidays()`, `get_output_options()` | [F+L] layouts, [F] paging; field meanings, the `?ZG` page tail and the `?ZQ` mode-dependent block [bench] (7); the key-fob area-mask bit order [bench] (5) |
 | Realtime events (Serial 3) | `DMPStatusServer` | [F+L] (CRC-16/ARC), [L] (ACK/NAK reply) |
 | Discovery (SDDP) | `discover()`, `SddpListener` | [F]; the advertised `Type`, re-send interval, unicast `SEARCH` and MAC case [bench] |
 

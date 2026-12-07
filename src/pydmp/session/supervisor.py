@@ -7,8 +7,10 @@ A loss of the new connection while the reconnect still runs (``resync``, a callb
 ``-VC``/``-VU`` are terminal (``AUTH_FAILED``); every other error retries. :meth:`PanelSupervisor.stop` ends
 reconnecting, even from a callback or ``resync``. A reconnect's login and ``resync`` already running are given
 up to :data:`ATTEMPT_WAIT_SECONDS` to finish first, so a login the panel accepted is logged out with ``!V0``
-instead of held until its idle expiry; one still running then (a ``resync`` that never returns) is cancelled,
-which closes its socket without ``!V0``. :meth:`PanelSupervisor.start` waits the same way.
+instead of held until its idle expiry; one still running then (a ``resync`` that never returns) is cancelled.
+A cancel that lands while a request is on the wire closes that socket without ``!V0``; one that lands in
+consumer code leaves the session open, and ``stop()`` logs it out with ``!V0``. :meth:`PanelSupervisor.start`
+waits the same way.
 """
 
 import asyncio
@@ -47,7 +49,8 @@ ATTEMPT_WAIT_SECONDS: Final = 3 * 10.0
 """How long ``stop()``/``start()`` wait for a running reconnect attempt before cancelling it.
 
 Three waits at the default 10 s connection and reply timeout of ``DMPPanel``: the connect, the ``!V2`` login and
-one ``resync`` request; a ``resync`` that takes longer is cancelled (its socket closed, no ``!V0``).
+one ``resync`` request. A ``resync`` that takes longer is cancelled: if a request is on the wire then, its
+socket is closed without ``!V0``; otherwise the session stays open for ``stop()`` to log out with ``!V0``.
 """
 
 
@@ -141,7 +144,9 @@ class PanelSupervisor:
 
         A reconnect that is logging in or resyncing is given up to :data:`ATTEMPT_WAIT_SECONDS` to finish
         first: cancelling it would close the socket after a login the panel accepted, with no ``!V0``, and the
-        panel would hold that login until its idle expiry. One still running after that is cancelled.
+        panel would hold that login until its idle expiry. One still running after that is cancelled; if the
+        cancel lands while a request is on the wire, that socket closes without ``!V0``, otherwise the
+        session stays open and is logged out with ``!V0`` here.
         """
         self._stopping = True
         await self._cancel_reconnect()

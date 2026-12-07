@@ -19,7 +19,8 @@ from pydmp.model.users import UserCode, UserProfile
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
 from pydmp.testing.scenario import TEST_USER
-from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.layouts import NumberedPage
 from pydmp.wire.pages.profiles import PROFILE_ROWS, decode_profile_page, decode_profile_row
 from pydmp.wire.pages.users import USER_ROWS, decode_user_page, decode_user_row

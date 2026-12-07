@@ -46,7 +46,8 @@ from pydmp.testing.frames import page
 from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
-from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
 from tests.fakes import CONNECT_FRAMES

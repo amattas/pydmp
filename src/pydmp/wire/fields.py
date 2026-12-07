@@ -303,7 +303,7 @@ def _row_text(text: str) -> bool:
 @final
 @dataclass(frozen=True, slots=True)
 class EncodedRow:
-    """One ``!P=`` or ``!U`` write row, made only by :mod:`pydmp.wire.encoders.users` (docs/protocol.md "Writes").
+    """One ``!P=`` or ``!U`` write row, made only by :mod:`pydmp.wire.encoders` (docs/protocol.md "Writes").
 
     Attributes:
         kind: ``"user"`` or ``"profile"``.

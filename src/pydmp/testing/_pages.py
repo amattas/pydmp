@@ -1,4 +1,6 @@
-"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+"""Pagers of the fake panel: ``?WB``, ``?WA``, ``?WQ`` (docs/protocol.md "Status queries"), ``?P=`` and ``?U``.
+
+The ``?U`` row reader the fake's ``!U`` handler uses is here too, as the inverse of the ``?U`` renderer.
 
 Interpretations where the reference is approximate or unconfirmed:
 
@@ -228,6 +230,51 @@ def populated(profile: UserProfile) -> bool:
     menu = profile.menu_options
     rights = profile.arm_disarm_areas or profile.access_areas or menu[0] or menu[1]
     return profile.number == 0 or bool(rights or menu[2] & ~0x40 or menu[3] & ~0x40 or profile.inactive_audit_days)
+
+
+def _mask_areas(mask: str) -> tuple[int, ...]:
+    """The areas of an 8-digit mask: least-significant nibble first, each nibble's bits reversed."""
+    nibbles = [int(f"{int(char, 16):04b}"[::-1], 2) for char in mask]
+    return tuple(4 * digit + bit + 1 for digit, nibble in enumerate(nibbles) for bit in range(4) if nibble >> bit & 1)
+
+
+def _numbers(text: str, width: int) -> tuple[int, ...]:
+    """The cells' numbers; a cell starting ``-`` or of value 0 is none (``!U`` stores it as ``0xFF``)."""
+    cells = (text[at : at + width] for at in range(0, len(text), width))
+    return tuple(int(cell) for cell in cells if not cell.startswith("-") and int(cell))
+
+
+def read_profile_row(row: str, level: int) -> UserProfile:
+    """Read one ``!U`` row (without its ``0x1E``): the inverse of the fake's ``?U`` renderer.
+
+    Args:
+        row: The row as the client sent it.
+        level: The panel's firmware level.
+
+    Returns:
+        The profile.
+
+    Raises:
+        ValueError: If a field does not fit the layout.
+    """
+    audit = level > _AUDIT_ABOVE
+    doors = level > _DOORS_ABOVE
+    name_at = 64 if doors else 52 if audit else 49
+    if len(row) < name_at:
+        raise ValueError("row shorter than its layout")
+    menu = row[22:30]
+    return UserProfile(
+        number=int(row[:3]),
+        arm_disarm_areas=_mask_areas(row[3:11]),
+        access_areas=_mask_areas(row[11:19]),
+        output_group=int(row[19:22]),
+        menu_options=(int(menu[0:2], 16), int(menu[2:4], 16), int(menu[4:6], 16), int(menu[6:8], 16)),
+        schedules=_numbers(row[30:46], 2),
+        rearm_delay=int(row[46:49]),
+        inactive_audit_days=int(row[49:52]) if audit else None,
+        private_doors=_numbers(row[52:64], 3) if doors else None,
+        name=row[name_at:],
+    )
 
 
 def _mask(areas: tuple[int, ...]) -> str:

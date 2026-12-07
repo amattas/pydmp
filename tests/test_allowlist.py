@@ -18,7 +18,8 @@ from pydmp.model.users import UserProfile
 from pydmp.testing import FakePanel
 from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import fields, registry
-from pydmp.wire.encoders.users import encode_areas_mask, encode_profile_row, encode_user_row, validate_user_write
+from pydmp.wire.encoders.profiles import encode_areas_mask, encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row, validate_user_write
 from pydmp.wire.fields import Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 from tests.fakes import CONNECT_FRAMES

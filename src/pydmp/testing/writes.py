@@ -11,7 +11,7 @@ from dataclasses import replace
 from typing import Final
 
 from ..model.users import UserCode, UserProfile
-from ._pages import populated
+from ._pages import populated, read_profile_row
 from .obfuscation import read_user_row
 from .scenario import Scenario, fixed_digits
 
@@ -22,8 +22,6 @@ WRITE_ROOTS: Final = ("!P=", "!U", "!E009")
 _RECORD_END: Final = "\x1e"
 _MAX_ROWS: Final = 6
 _LAST_PROFILE: Final = 100
-_AUDIT_ABOVE: Final = 171
-_DOORS_ABOVE: Final = 201
 
 
 def _rows(body: str, root: str, tail: str, violate: Violate) -> list[str]:
@@ -34,51 +32,6 @@ def _rows(body: str, root: str, tail: str, violate: Violate) -> list[str]:
     if len(rows) > _MAX_ROWS:
         violate(f"{root} with {len(rows)} rows (the panel reads 6)")
     return rows[:_MAX_ROWS]
-
-
-def _areas(mask: str) -> tuple[int, ...]:
-    """The areas of an 8-digit mask: least-significant nibble first, each nibble's bits reversed."""
-    nibbles = [int(f"{int(char, 16):04b}"[::-1], 2) for char in mask]
-    return tuple(4 * digit + bit + 1 for digit, nibble in enumerate(nibbles) for bit in range(4) if nibble >> bit & 1)
-
-
-def _numbers(text: str, width: int) -> tuple[int, ...]:
-    """The cells' numbers; a cell starting ``-`` or of value 0 is none (``!U`` stores it as ``0xFF``)."""
-    cells = (text[at : at + width] for at in range(0, len(text), width))
-    return tuple(int(cell) for cell in cells if not cell.startswith("-") and int(cell))
-
-
-def read_profile_row(row: str, level: int) -> UserProfile:
-    """Read one ``!U`` row (without its ``0x1E``): the inverse of the fake's ``?U`` renderer.
-
-    Args:
-        row: The row as the client sent it.
-        level: The panel's firmware level.
-
-    Returns:
-        The profile.
-
-    Raises:
-        ValueError: If a field does not fit the layout.
-    """
-    audit = level > _AUDIT_ABOVE
-    doors = level > _DOORS_ABOVE
-    name_at = 64 if doors else 52 if audit else 49
-    if len(row) < name_at:
-        raise ValueError("row shorter than its layout")
-    menu = row[22:30]
-    return UserProfile(
-        number=int(row[:3]),
-        arm_disarm_areas=_areas(row[3:11]),
-        access_areas=_areas(row[11:19]),
-        output_group=int(row[19:22]),
-        menu_options=(int(menu[0:2], 16), int(menu[2:4], 16), int(menu[4:6], 16), int(menu[6:8], 16)),
-        schedules=_numbers(row[30:46], 2),
-        rearm_delay=int(row[46:49]),
-        inactive_audit_days=int(row[49:52]) if audit else None,
-        private_doors=_numbers(row[52:64], 3) if doors else None,
-        name=row[name_at:],
-    )
 
 
 def _write_users(scenario: Scenario, body: str, violate: Violate) -> tuple[list[str], Scenario]:

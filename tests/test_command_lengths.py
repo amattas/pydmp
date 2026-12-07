@@ -13,7 +13,8 @@ from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.state import OutputState
 from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import registry
-from pydmp.wire.encoders.users import encode_profile_row, encode_user_row
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.framing import encode_request
 from pydmp.wire.pages.profiles import decode_profile_row
 

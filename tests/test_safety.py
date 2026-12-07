@@ -361,8 +361,8 @@ def test_hazardous_gate(fake_panel: FakePanel, member: str, surface: str | None,
 
 _LOG_USER: Final = UserCode(
     number=5,
-    code="1A2B3C",
-    pin="9E8D",
+    code="918273",  # BCD, as the panel stores it: a non-decimal digit means a row that did not decode
+    pin="6450",
     profiles=(1,),
     expiration_date="000000",
     start_date="000000",

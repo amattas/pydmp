@@ -134,7 +134,8 @@ A successful `arm` adds `ack`: `+C`, `+CB` (zones bypassed) or `+CF` (zones forc
   every HA entity is read-only.
 - Serial 3 events update area, zone and alarm-panel state between polls, and the Serial 3 port has no
   authentication: anyone who reaches it can forge that state until the next poll. Do not drive unlock or
-  disable automations from these states unless the port is firewalled to the panel.
+  disable automations from these states unless the port is firewalled to the panel (for Docker, in the
+  `DOCKER-USER` chain; see [Docker Compose](#docker-compose)).
 - Disarm needs the panel's Remote Disarm option; without it the panel answers `-OO`, published as a `nak`
   result ("Panel prerequisites and limits").
 
@@ -251,7 +252,15 @@ beyond a trusted LAN.
 The panel must reach the host on port 5001 for Serial 3 events (configure its PC Log reports to this host).
 Serial 3 has no authentication: the bridge drops frames of another account, but anyone who reaches the port can
 forge area and zone state. Compose publishes it only on `PANEL_FACING_IP` and refuses to start without it; also
-firewall it to the panel's IP address.
+firewall it to the panel's IP address. Docker routes a published port around the host's INPUT rules, so ufw and
+firewalld zones do not filter it: add the rule to Docker's `DOCKER-USER` chain and persist it with your host's
+iptables tooling, for example:
+
+```bash
+sudo iptables -I DOCKER-USER -p tcp --dport 5001 ! -s 192.168.1.20 -j DROP   # 192.168.1.20: the panel
+```
+
+Restrict port 1883 the same way when `MQTT_BIND_IP` is a LAN address.
 
 ## Limits
 

@@ -15,7 +15,7 @@ services:
       - mosquitto-data:/mosquitto/data
     ports:
       # Plaintext MQTT, on this host only by default. For Home Assistant on another host set MQTT_BIND_IP to
-      # this host's LAN address, and add TLS beyond a trusted LAN.
+      # this host's LAN address, add TLS beyond a trusted LAN, and restrict 1883 in the DOCKER-USER chain (below).
       - "${MQTT_BIND_IP:-127.0.0.1}:1883:1883"
     restart: unless-stopped
 
@@ -29,8 +29,10 @@ services:
     ports:
       # Serial 3 (the panel's realtime events) has no authentication: the bridge drops frames of another
       # account, but anyone who reaches this port can forge area and zone state. It is published only on
-      # PANEL_FACING_IP (Compose refuses to start without it); also firewall it to the panel's IP. The panel
-      # must reach this host on it.
+      # PANEL_FACING_IP (Compose refuses to start without it); also firewall it to the panel's IP. Docker routes
+      # published ports around ufw/firewalld INPUT rules: filter in the DOCKER-USER chain instead, e.g.
+      #   iptables -I DOCKER-USER -p tcp --dport 5001 ! -s <panel-ip> -j DROP   (persist it with your tooling)
+      # The panel must reach this host on it.
       - "${PANEL_FACING_IP:?set PANEL_FACING_IP to this host's address on the panel's LAN}:5001:5001"
     depends_on:
       - mosquitto

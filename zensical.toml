@@ -19,7 +19,7 @@ extra_css = ["stylesheets/extra.css"]
 # frontmatter, which Zensical does not read.
 nav = [
     { "Overview" = "index.md" },
-    { "Guide" = [{ "Getting started" = "guide/getting-started.md" }, { "CLI" = "guide/cli.md" }, { "Realtime status (S3)" = "guide/realtime-status.md" }, { "Discovery" = "guide/discovery.md" }, { "Safety tiers" = "guide/safety.md" }, { "Encryption & user data" = "guide/encryption.md" }, { "MQTT bridge" = "guide/mqtt.md" }, { "Upgrading to 2.0" = "guide/migration.md" }] },
+    { "Guide" = [{ "Getting started" = "guide/getting-started.md" }, { "CLI" = "guide/cli.md" }, { "Realtime status (S3)" = "guide/realtime-status.md" }, { "Event history" = "guide/event-history.md" }, { "Discovery" = "guide/discovery.md" }, { "Safety tiers" = "guide/safety.md" }, { "Encryption & user data" = "guide/encryption.md" }, { "MQTT bridge" = "guide/mqtt.md" }, { "Upgrading to 2.0" = "guide/migration.md" }] },
     { "Reference" = [{ "Panel compatibility" = "compatibility.md" }, { "Wire protocol" = "protocol.md" }, { "API reference" = "api/reference.md" }] },
 ]
 

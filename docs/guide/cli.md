@@ -164,6 +164,16 @@ true, "panels": []}`) and exits 0. `--bind` picks the local address (and multica
 several interfaces. `--target` sends the search to one address instead of the multicast group; whether a panel
 answers a unicast search is **[bench]** (unconfirmed). A socket that cannot be set up exits 19.
 
+### Event History
+```bash
+pydmp event-history --older <MINUTES> [--newer <MINUTES>] [--door] [--json|-j]
+```
+Reads the panel's past events from `--older` to `--newer` minutes ago (`?EM`, then `?EI` pages; `--door` reads
+the door-access buffer) and prints one line per event, then `<read> of <count> events`. Every event is a
+replay. With `--json` it prints `{"ok": true, "count": N, "events": [...]}`, each event as `listen --json`
+prints it. The row split and paging are **[bench]** (protocol reference open item 6). See
+[Event history](event-history.md).
+
 ### Realtime Status Listener
 ```bash
 pydmp listen [--host|-H 127.0.0.1] [--port|-p 5001] [--duration|-t 0] [--json|-j]

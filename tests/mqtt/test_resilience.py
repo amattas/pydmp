@@ -86,6 +86,14 @@ async def _broker_drop(h: Harness) -> None:
     assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[first_online:]
 
 
+async def _broker_drop_unretained(h: Harness) -> None:
+    await h.broker.wait_for(_AVAILABILITY, b"online")
+    h.broker.drop()
+    await h.until(lambda: _broker_sleeps(h) == [Backoff().initial])
+    h.clock.advance(Backoff().initial)
+    await h.broker.wait_for(_AVAILABILITY, b"online", count=2)
+
+
 async def _broker_outage_change(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online")
     first = Backoff().initial
@@ -113,11 +121,12 @@ async def _auth_failed(h: Harness) -> None:
 
 @dataclass(frozen=True)
 class Row:
-    """One outage: how the test drives it, the configured key, and the availability it ends with."""
+    """One outage: how the test drives it, the configured key and retain, and the retained availability after."""
 
     drive: Callable[[Harness], Awaitable[None]]
-    availability: bytes
+    availability: bytes | None
     key: str | None = None
+    retain: bool = True
 
 
 @pytest.mark.parametrize(
@@ -129,6 +138,8 @@ class Row:
         pytest.param(Row(_session_expired, b"online"), id="session-expired"),
         # Backoff().delays() between attempts, fresh after each connect; the last will on every attempt.
         pytest.param(Row(_broker_drop, b"online"), id="broker-drop"),
+        # retain: false covers the last will too: no retained offline outlives the reconnect's unretained online.
+        pytest.param(Row(_broker_drop_unretained, None, retain=False), id="broker-drop-unretained"),
         # State read while the broker is down is published on reconnect.
         pytest.param(Row(_broker_outage_change, b"online"), id="broker-outage-change"),
         # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
@@ -136,6 +147,6 @@ class Row:
     ],
 )
 async def test_resilience(bridge_harness: BridgeHarness, row: Row) -> None:
-    async with bridge_harness(key=row.key) as h:
+    async with bridge_harness(key=row.key, retain=row.retain) as h:
         await row.drive(h)
-        assert h.broker.retained[_AVAILABILITY] == row.availability
+        assert h.broker.retained.get(_AVAILABILITY) == row.availability

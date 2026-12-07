@@ -73,7 +73,7 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
     """Start a bridge on a fake panel and a fake broker: ``async with bridge_harness(scenario) as h``.
 
     ``listener=True`` adds a Serial 3 listener on a free loopback port; ``key`` overrides the configured remote
-    key; ``commands`` is written to the ``mqtt.commands`` section (absent by default). The bridge is stopped on
+    key; ``retain`` is ``mqtt.retain``; ``commands`` is written to the ``mqtt.commands`` section (absent by default). The bridge is stopped on
     exit; a ``run()`` that already ended is left for the test to await.
     """
     del rate_limit_off
@@ -84,11 +84,12 @@ def bridge_harness(make_fake_panel: Callable[..., FakePanel], rate_limit_off: No
         *,
         listener: bool = False,
         key: str | None = None,
+        retain: bool = True,
         commands: Mapping[str, object] | None = None,
     ) -> AsyncIterator[Harness]:
         fake = make_fake_panel(scenario)
         panel = {"host": fake.host, "port": fake.port, "account": fake.scenario.account, "timeout": 2.0}
-        mqtt: dict[str, object] = {"broker": {"host": "broker.test"}}
+        mqtt: dict[str, object] = {"broker": {"host": "broker.test"}, "retain": retain}
         if commands is not None:
             mqtt["commands"] = dict(commands)
         path = tmp_path / "bridge.yaml"

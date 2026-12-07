@@ -19,16 +19,20 @@ shows the 1.x code, the 2.0 code, and the exception or value that changed.
 - Replace `update_status()` + `get_zones()` + `get_areas()` with `snapshot = await panel.refresh()` (or keep
   the getters after `refresh()`); `update_status()` warns in every 2.x release and is removed in 3.0.
 - Build area lists from `get_areas()` (`?WA`) instead of `[1, 2, 3]`.
+- `arm_areas()` now returns `ArmResult` (1.x: `None`): wrap it where a callback is typed `Awaitable[None]`
+  (`async def _arm() -> None: await panel.arm_areas(...)`) or widen `_async_command` to `Awaitable[object]`
+  (`alarm_control_panel.py`).
 - Fix the `S` area-state fixture in `tests/test_init_dmp_listener.py:470`.
 - In tests, build `DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)`: `reason` is now required, so
-  `DMPAuthenticationError("rejected")` raises `TypeError` (the module-level `CONNECTION_ERRORS` list makes all of
-  `tests/test_config_flow.py` fail at collection; also `tests/test_connection_loss.py` and
-  `tests/test_init_async_setup_and_unload.py`).
+  `DMPAuthenticationError("rejected")` raises `TypeError` (the module-level parametrize lists, from
+  `tests/test_config_flow.py:117` and `CONNECTION_ERRORS` at `:183`, make all of that module fail at collection;
+  also `tests/test_connection_loss.py` and `tests/test_init_async_setup_and_unload.py`).
 - Rewrite `test_bypass_zone_not_cached` in `tests/test_init_dmp_panel.py`: `Zone.bypass()` awaits
   `panel.bypass_zone()` and wraps nothing, so a bare `Mock` panel gives `TypeError`. `DMPZoneError` comes only
   from a panel refusal, e.g. `fake.script("!X001", "-XU")` on `pydmp.testing.FakePanel`.
-- `Area.state`/`Zone.state` are `None` until the first `refresh()` (1.x: `"unknown"`); handle `None` where states
-  are formatted into attributes.
+- `Area.state`/`Zone.state` are `None` until the first `refresh()` (1.x: `"unknown"`); handle `None` wherever a
+  state is looked up or formatted: attributes, and the `sensor.py` native value, where
+  `ZONE_STATE_TO_STATUS.get(None, "ready")` would report an unread zone as ready.
 - `connect()` also reads `? ` and `?ZX1`; a refused, malformed or timed-out reply fails it with
   `DMPConnectionError` whose `__cause__` is the typed error (`DMPCommandRejectedError`, `DMPInvalidResponseError`
   or `DMPTimeoutError`), so the existing `except DMPConnectionError` in setup and the config flow keeps working.

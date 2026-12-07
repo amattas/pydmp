@@ -399,6 +399,16 @@ class _SpoofedSelector(str):
             None,
             id="set-time-weekday-mismatch",
         ),
+        # "Set time !D" is fixed-width: a field rendering one character too many would shift every field after it, so
+        # the spec refuses any body that is not exactly 17 characters (2026-12-06 is a Sunday, w 1).
+        pytest.param(
+            lambda: dataclasses.replace(
+                registry.SET_CLOCK, fields=(Digits("hh", 3, 0, 23), *registry.SET_CLOCK.fields[1:])
+            ).build(**{**_SET_TIME, "month": 12, "day": 6, "w": 1}, zz=5),
+            DMPInvalidParameterError,
+            None,
+            id="set-time-over-length (Set time !D: fixed width)",
+        ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(
             _on_panel(lambda panel: panel.set_clock(datetime(2026, 12, 6, 0, 5, 9, tzinfo=UTC))),

@@ -43,10 +43,18 @@ class _Door(str, Enum):  # noqa: UP042
 
 
 class _ForgedInt(int):
-    """An int whose own formatting would render a value the field never checked."""
+    """An int whose own formatting and arithmetic would render a value the field never checked."""
 
     def __format__(self, spec: str) -> str:
         return "999"
+
+    def __mod__(self, other: int) -> "_ForgedInt":
+        del other
+        return self
+
+    def __add__(self, other: int) -> "_ForgedInt":
+        del other
+        return self
 
 
 class _ForgedKey(str):
@@ -231,6 +239,9 @@ class _ForgedKey(str):
             id="text-str-subclass",
         ),
         pytest.param("DISARM", {"areas": [_ForgedInt(1)]}, b"@    1!O01\r", id="digits-int-subclass"),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": _ForgedInt(17)}, b"@    1!D850509120626105\r", id="hour12-int-subclass"
+        ),
         pytest.param("SET_OUTPUT", {"output": 1, "mode": _Mode.STEADY}, b"@    1!Q001S\r", id="choice-str-enum"),
         pytest.param("OUTPUT_STATUS", {"output": _Door.D01}, b"@    1?WQD01\r", id="selector-str-enum"),
     ],

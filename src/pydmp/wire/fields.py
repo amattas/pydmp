@@ -378,10 +378,11 @@ class Hour12:
         """
         if not isinstance(value, int) or isinstance(value, bool):
             raise _reject(self.name, "must be an int")
-        if not 0 <= value < _HOURS:
+        hour = int.__index__(value)
+        if not 0 <= hour < _HOURS:
             raise _reject(self.name, f"must be 0-{_HOURS - 1}")
-        twelve = value % _NOON or _NOON
-        return f"{twelve + (_PM_FLAG if value >= _NOON else 0):02d}"
+        twelve = hour % _NOON or _NOON
+        return f"{twelve + (_PM_FLAG if hour >= _NOON else 0):02d}"
 
 
 def calendar_date(rendered: Mapping[str, str]) -> None:

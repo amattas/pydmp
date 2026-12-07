@@ -121,6 +121,16 @@ async def _flood(h: Harness, row: "Row") -> None:
     await _inject(h, row)
 
 
+async def _reconnected(h: Harness, row: "Row") -> None:
+    """Lose the broker; after the reconnect the command subscription is back (a clean session drops it)."""
+    h.broker.drop()
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    await h.until(lambda: len(h.broker.subscriptions) == 2)
+    h.fake.script(row.requests[0].decode(), "+E")
+    await _inject(h, row)
+
+
 async def _unsubscribed(h: Harness, row: "Row") -> None:
     assert h.broker.subscriptions == []
     assert not h.broker.inject(_topic(row), row.body)  # no subscription matches: the broker delivers nothing
@@ -266,6 +276,8 @@ _ROWS = [
         ),
         id="queue-full",
     ),
+    # The command subscription is renewed after each broker reconnect.
+    pytest.param(Row("sensor_reset", b"", _OK, (b"!E001",), drive=_reconnected), id="broker-reconnect"),
     # Read-only by default: no subscription, so nothing can run.
     pytest.param(Row("disarm", {"areas": [1]}, None, commands=None, drive=_unsubscribed), id="commands-disabled"),
     # Shape errors: the payload must be a JSON object of the command's keys with exact types (bool is not int).

@@ -5,7 +5,8 @@ reports lost is reconnected on the supervisor's own task: at once after a ``+V``
 the first backoff delay (idle expiry; availability stays ``AVAILABLE``), else after each :class:`Backoff` delay.
 A loss of the new connection while the reconnect still runs (``resync``, a callback) starts the next round.
 ``-VC``/``-VU`` are terminal (``AUTH_FAILED``); every other error retries. :meth:`PanelSupervisor.stop` ends
-reconnecting, even from a callback or ``resync``.
+reconnecting, even from a callback or ``resync``; a reconnect's login and ``resync`` already running finish
+first, so a login the panel accepted is logged out with ``!V0`` instead of held until its idle expiry.
 """
 
 import asyncio
@@ -71,6 +72,7 @@ class PanelSupervisor:
         self._clock: Clock = clock or MonotonicClock()
         self._reporter = AvailabilityReporter()
         self._task: asyncio.Task[None] | None = None
+        self._attempting: asyncio.Future[None] | None = None  # a reconnect's login and resync, run to the end
         self._stopping = self._restarting = False
         self._lost_again: Exception | None = None
         self._connected_at = 0.0
@@ -99,8 +101,8 @@ class PanelSupervisor:
     async def start(self) -> None:
         """Connect once and start the keep-alive; a failure is raised, never retried.
 
-        A reconnect still running is cancelled first; a failed start, or a :meth:`stop` while connecting,
-        leaves the panel disconnected.
+        A reconnect still running is cancelled first (its login and ``resync``, if running, finish); a failed
+        start, or a :meth:`stop` while connecting, leaves the panel disconnected.
 
         Raises:
             DMPAuthenticationError: If the panel refuses the login (availability ``AUTH_FAILED`` for a wrong
@@ -125,7 +127,11 @@ class PanelSupervisor:
         await self._set(Availability.AVAILABLE, None)
 
     async def stop(self) -> None:
-        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent; safe from a callback)."""
+        """Cancel any reconnect, disconnect and report ``STOPPED`` (idempotent; safe from a callback).
+
+        A reconnect that is logging in or resyncing finishes first: cancelling it would close the socket after
+        a login the panel accepted, with no ``!V0``, and the panel would hold that login until its idle expiry.
+        """
         self._stopping = True
         await self._cancel_reconnect()
         await self._panel.disconnect()
@@ -161,6 +167,9 @@ class PanelSupervisor:
         if task is not None and task is not asyncio.current_task():
             task.cancel()
             await asyncio.wait([task])
+        attempt = self._attempting
+        if attempt is not None and attempt is not asyncio.current_task():
+            await asyncio.gather(attempt, return_exceptions=True)  # its outcome is superseded by the cancel
 
     async def _connect(self) -> None:
         creds = self._credentials
@@ -201,9 +210,9 @@ class PanelSupervisor:
     async def _attempt(self) -> Availability | None:
         """One reconnect attempt; the final availability, or ``None`` to try again."""
         self._lost_again = None
+        self._attempting = asyncio.ensure_future(self._login_and_resync())
         try:
-            await self._connect()
-            await self._resync_checked()
+            await asyncio.shield(self._attempting)  # a stop() or start() waits for it instead of cancelling it
         except DMPError as exc:
             await self._panel.disconnect()
             state = failed_availability(exc)
@@ -212,6 +221,10 @@ class PanelSupervisor:
         _LOGGER.info("Panel reconnected")
         await self._set(Availability.AVAILABLE, None)
         return Availability.AVAILABLE
+
+    async def _login_and_resync(self) -> None:
+        await self._connect()
+        await self._resync_checked()
 
     async def _resync_checked(self) -> None:
         """Run ``resync``; fail the attempt on its error or on a loss of the new connection meanwhile.

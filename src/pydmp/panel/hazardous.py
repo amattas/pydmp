@@ -5,19 +5,19 @@ from dataclasses import replace
 from datetime import datetime
 from typing import Final
 
-from ..exceptions import DMPConnectionError, DMPInvalidParameterError
-from ..model.snapshot import FirmwareLevel
+from ..exceptions import DMPInvalidParameterError
 from ..model.users import UserCode, UserProfile
 from ..safety import hazardous, sensitive
 from ..wire import registry
 from ..wire.encoders.users import encode_profile_row, encode_user_row, validate_user_write
-from ..wire.fields import EncodedRow
+from ..wire.fields import Digits, EncodedRow
 from ..wire.pages.users import decode_user_page
 from .actions import read_clock
 from .users import UsersMixin
 
 _LOGGER = logging.getLogger(__name__)
 _YEARS: Final = range(2000, 2100)  # !D sends YY; the panel reads it as 2000 + YY
+_USER_NUMBER: Final = Digits("delete_user.number", 4, 1, 9999)  # users 0001-9999 ("Panel prerequisites")
 
 
 class HazardousMixin(UsersMixin):
@@ -68,12 +68,6 @@ class HazardousMixin(UsersMixin):
         )
         _LOGGER.info("Setting the panel clock to %s (offset code %d)", when.isoformat(timespec="seconds"), offset_code)
         await session.expect_ack(request)
-
-    def _row_seed_inputs(self) -> tuple[FirmwareLevel, int, int]:
-        """The firmware level, account number and key term a ``?P=``/``!P=`` row is coded with."""
-        if self._key_term is None:
-            raise DMPConnectionError("Not connected to panel")
-        return self.identity.firmware_level, self._account_number, self._key_term
 
     def _user_row(self, user: UserCode) -> EncodedRow:
         """Encode ``user`` as a ``!P=`` row for this panel's firmware, account and key."""
@@ -135,8 +129,7 @@ class HazardousMixin(UsersMixin):
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
-        if not isinstance(number, int) or isinstance(number, bool) or not 1 <= number <= 9999:  # noqa: PLR2004
-            raise DMPInvalidParameterError("delete_user.number: must be 1-9999")
+        _USER_NUMBER.render(number)
         async with self._write_lock:
             level, account, term = self._row_seed_inputs()
             data = await session.expect_data(registry.USER_CODES.build(user=number))

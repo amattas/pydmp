@@ -112,7 +112,7 @@ class _Sample:
 _GATE_USER: Final = dataclasses.replace(TEST_USER, code="482913", pin="7531", name="PYDMP TEST")
 _GATE_DELETE: Final = dataclasses.replace(TEST_USER, code="", pin="", profiles=(), name="")
 _GATE_PROFILE: Final = dataclasses.replace(DEFAULT_PROFILES[0], arm_disarm_areas=(1,), name="PYDMP TEST")
-_GATE_PROFILE_ROW: Final = (profile_page(Scenario(profiles=(_GATE_PROFILE,)), "000") or "").removeprefix("*U")
+_GATE_PROFILE_ROW: Final = (profile_page(Scenario(profiles=(_GATE_PROFILE,)), "000") or "")[2:].split("\x1e")[0]
 _V213: Final = FirmwareLevel(213)
 
 
@@ -158,7 +158,7 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
         kwargs={},
         cli_argv=("write-profile", "1", "--name", "PYDMP TEST", "--arm-areas", "1"),
         spec_values={"row": encode_profile_row(_GATE_PROFILE, level=_V213)},
-        wire=f"!U{_GATE_PROFILE_ROW.split(chr(0x1E))[0]}\x1e---\r".encode(),
+        wire=f"!U{_GATE_PROFILE_ROW}\x1e---\r".encode(),
     ),
     "forgive_user": _Sample(
         args=(9990,), kwargs={}, cli_argv=("forgive-user", "9990"), spec_values={"user": 9990}, wire=b"!E00919990\r"

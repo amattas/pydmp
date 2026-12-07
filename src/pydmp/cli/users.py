@@ -135,8 +135,8 @@ async def write_user(
         raise DMPInvalidParameterError("write-user: no such user (only existing users can be changed)")
     code = _secret("User code")
     pin = _secret("PIN") if change_pin else current.pin
-    user = replace(current, code=code, pin=pin, name=current.name if name is None else name)
-    await panel.write_user(replace(user, profiles=profiles or current.profiles))
+    name = current.name if name is None else name
+    await panel.write_user(replace(current, code=code, pin=pin, name=name, profiles=profiles or current.profiles))
     out.done(f"User {number} written", {"action": "write-user", "user": number})
 
 

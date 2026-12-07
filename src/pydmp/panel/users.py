@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Final
 
 from ..exceptions import DMPConnectionError
+from ..model.snapshot import FirmwareLevel
 from ..model.users import UserCode, UserProfile
 from ..safety import sensitive
 from ..session.paging import iter_numbered_rows
@@ -72,15 +73,15 @@ class UsersMixin(_PanelCore):
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
         session = self._require_session()
+        level, account, term = self._row_seed_inputs()
+        decode = functools.partial(decode_user_page, level=level, account=account, key_term=term)
+        return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
+
+    def _row_seed_inputs(self) -> tuple[FirmwareLevel, int, int]:
+        """The firmware level, account number and key term a ``?P=``/``!P=`` row is coded with."""
         if self._key_term is None:
             raise DMPConnectionError("Not connected to panel")
-        decode = functools.partial(
-            decode_user_page,
-            level=self.identity.firmware_level,
-            account=self._account_number,
-            key_term=self._key_term,
-        )
-        return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
+        return self.identity.firmware_level, self._account_number, self._key_term
 
     @sensitive
     async def get_user_profiles(self) -> list[UserProfile]:

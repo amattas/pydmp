@@ -216,7 +216,8 @@ def _qos(value: object) -> QoS:
 def _poll(mapping: Mapping[object, object]) -> PollConfig:
     _check_keys(mapping, frozenset({"refresh"}), "mqtt.poll")
     refresh = mapping.get("refresh", DEFAULT_POLL)
-    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or not math.isfinite(refresh) or refresh < MIN_POLL:
+    # The chained bound is False for NaN (every comparison is) and for infinity, so both are refused.
+    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or not MIN_POLL <= refresh < math.inf:
         raise ConfigError(f"Invalid config: 'mqtt.poll.refresh' must be a number of seconds, at least {MIN_POLL:g}")
     return PollConfig(refresh=float(refresh))
 

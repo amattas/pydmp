@@ -31,6 +31,7 @@ _NIBBLE: Final = 4
 _TRIPLET: Final = 3
 _DATE_DIGITS: Final = 6
 _DOOR_SLOTS: Final = 4
+_BUS_DOORS: Final = 16
 _CODE_LENGTHS: Final = range(4, 7)  # project rule: a user code or PIN is 4-6 digits
 _FORBIDDEN_CODES: Final = frozenset({0, 984, 6653, 2313, 8144})  # "Writes": the panel's own forbidden values
 _FLAGS: Final = ("active", "send_code_to_locks", "temporary")
@@ -190,7 +191,7 @@ def encode_profile_row(profile: UserProfile, *, level: FirmwareLevel) -> Encoded
     Raises:
         DMPInvalidParameterError: If a field is out of range: profile 0-100 ("never send above 100"), areas 1-32,
             output group 0-20, menu masks 0-255, at most 8 schedules 1-99 (``00`` is stored as none), re-arm delay
-            and audit days 0-999, at most 4 private doors 1-96, a name of at most 32 printable characters, the
+            and audit days 0-999, at most 4 private doors 1-16, a name of at most 32 printable characters, the
             level's fields set and no others.
         DMPUnsupportedFirmwareError: If no layout covers ``level``.
         DMPProtocolError: If the layout table and the encoder disagree.
@@ -215,7 +216,7 @@ def encode_profile_row(profile: UserProfile, *, level: FirmwareLevel) -> Encoded
         audit = Digits("profile.inactive_audit_days", 3, 0, 999)
         rendered["inactive_audit_days"] = _render(audit.render, profile.inactive_audit_days)
     if "private_doors" in present:
-        door = Digits("profile.private_doors", 3, 1, 96)
+        door = Digits("profile.private_doors", 3, 1, _BUS_DOORS)  # "?U": 001-016; wireless 5xx unestablished
         rendered["private_doors"] = _slots(
             "profile.private_doors", profile.private_doors or (), slots=_DOOR_SLOTS, number=door, empty="000"
         )

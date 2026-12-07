@@ -440,7 +440,7 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none, `001`–`016` a bus device, a wireless device as `501`, `505`, …, `961` **[F]** (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
@@ -473,6 +473,9 @@ Profile 000 is always listed, as an all-zero row. **[F]**
   none can occur on a `!V2` session (Session). **[F]**
 - `!U` stores a schedule cell of `00` as "none" (`0xFF`), so a read-modify-write of a `00`
   cell is not idempotent. **[F]**
+- `!U` private doors: `000` is none and `001`–`016` a bus device; any other value goes through
+  a wireless mapping whose inverse is not established, so a door above 16 may store another
+  device **[F]**. pydmp writes only `000`–`016`; writing a wireless door is **[bench]** (open item 9).
 - Not established: the blank (unset) encoding of the expiration and start dates, and whether a
   deleted user still lists on `?P=` **[bench]** (open item 9).
 

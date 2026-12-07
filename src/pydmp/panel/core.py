@@ -29,7 +29,7 @@ async def _load_identity(session: Session) -> PanelIdentity:
     """Read Version ``? `` and Identity ``?ZX1`` (one round trip each) into the panel's identity.
 
     Logs one WARNING when the firmware is newer than :data:`~pydmp.wire.layouts.NEWEST_VERIFIED_LEVEL` (pages
-    then use their newest row layouts).
+    then use their newest row layouts, except the programming pages, which refuse levels 600 and up).
 
     Raises:
         DMPConnectionError: If either query is refused, its reply is malformed or it times out; the typed reply
@@ -43,7 +43,8 @@ async def _load_identity(session: Session) -> PanelIdentity:
         raise DMPConnectionError("panel identity read failed") from exc
     if identity.firmware_level > NEWEST_VERIFIED_LEVEL:
         _LOGGER.warning(
-            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts",
+            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts"
+            " (programming pages refuse levels 600 and up)",
             identity.firmware_level,
             NEWEST_VERIFIED_LEVEL,
         )

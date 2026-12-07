@@ -18,7 +18,8 @@ MAX_PAYLOAD: Final = 1024
 PAYLOAD_FIELD: Final = "payload"
 """The ``field`` of an error about the payload as a whole (size, encoding, JSON, not an object)."""
 _ID: Final = re.compile(r"[A-Za-z0-9._:-]{1,64}")
-_KEY: Final = re.compile(r"[A-Za-z0-9_]{1,32}")
+_KEY: Final = re.compile(r"[a-z][a-z_]{0,31}")
+"""An unknown key echoed in ``field``: no digit, so a code a client put in key position is never echoed."""
 
 type Fields = Mapping[str, object]
 

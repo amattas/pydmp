@@ -6,11 +6,15 @@ retained payload, or for ``event`` the (never retained) publish.
 
 import dataclasses
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 import pytest
 
+from pydmp.events.frame import message_from_body
+from pydmp.events.parser import parse_s3_message
+from pydmp.mqtt.bridge import EVENT_QUEUE
 from pydmp.mqtt.client import Will
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
@@ -198,3 +202,14 @@ async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
             assert topic not in h.broker.retained
         else:
             assert h.broker.retained[topic] == row.payload
+
+
+async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture) -> None:
+    """A full event queue drops its oldest event; a flood of drops logs a warning at 1, 2, 4, 8, ... only."""
+    event = parse_s3_message(message_from_body("    1", _ZA_HALL))
+    caplog.set_level(logging.WARNING, logger="pydmp.mqtt")
+    async with bridge_harness() as h:  # no listener, so nothing drains the queue
+        for _ in range(EVENT_QUEUE + 8):
+            h.bridge._on_event(event)
+        assert h.bridge._events.qsize() == EVENT_QUEUE
+    assert sum("event queue full" in record.getMessage() for record in caplog.records) == 4

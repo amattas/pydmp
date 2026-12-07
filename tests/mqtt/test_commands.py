@@ -15,6 +15,7 @@ from typing import cast
 
 import pytest
 
+import pydmp.mqtt.dispatch
 from pydmp import Backoff, DMPPanel
 from pydmp.mqtt.commands import BINDINGS, Binding, CommandName
 from pydmp.safety import hazardous
@@ -50,7 +51,7 @@ class Row:
     requests: tuple[bytes, ...] = ()
     commands: Mapping[str, object] | None = field(default_factory=lambda: _ON)
     retain: bool = False
-    absent: bytes | None = None  # text of the payload that must reach no result and no log record
+    absent: tuple[bytes, ...] = ()  # attacker text (or a log line) that must reach no result and no log record
     drive: Drive = _inject
     patch: Callable[[pytest.MonkeyPatch], None] | None = None  # applied before the bridge is built
 
@@ -94,12 +95,39 @@ async def _offline(h: Harness, row: "Row") -> None:
     await _inject(h, row)
 
 
+async def _lost(h: Harness, row: "Row") -> None:
+    """Lose the panel session while the row's command waits for its reply (scripted: none comes)."""
+    h.fake.script(row.requests[0].decode())
+    await _inject(h, row)
+    await h.until(lambda: any(request.endswith(row.requests[0] + b"\r") for request in h.fake.requests))
+    h.fake.drop()
+
+
+_FORGED = "x\n2026-12-06 INFO pydmp.mqtt.dispatch mqtt command disarm id=ha-1 -> ok" + "A" * 100
+
+
+async def _retained(h: Harness, row: "Row") -> None:
+    """The row's retained command, then a retained one whose topic level forges a log line."""
+    await _inject(h, row)
+    assert h.broker.inject(f"{BASE}/command/{_FORGED}", b"", retain=True)
+
+
 async def _flood(h: Harness, row: "Row") -> None:
     """With ``queue_size: 1``: one command runs (held 0.5 s), one waits, the row's own message finds it full."""
     h.fake.delay("!E001", 0.5)
     assert h.broker.inject(_topic(row), b'{"id":"a"}')
     await h.until(lambda: any(request.endswith(b"!E001\r") for request in h.fake.requests))
     assert h.broker.inject(_topic(row), b'{"id":"b"}')
+    await _inject(h, row)
+
+
+async def _reconnected(h: Harness, row: "Row") -> None:
+    """Lose the broker; after the reconnect the command subscription is back (a clean session drops it)."""
+    h.broker.drop()
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    await h.until(lambda: len(h.broker.subscriptions) == 2)
+    h.fake.script(row.requests[0].decode(), "+E")
     await _inject(h, row)
 
 
@@ -126,6 +154,11 @@ def _bind_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     reset = BINDINGS[CommandName.SENSOR_RESET]
     probe = dataclasses.replace(reset, method="probe")
     monkeypatch.setitem(cast("dict[CommandName, Binding]", BINDINGS), CommandName.SENSOR_RESET, probe)
+
+
+def _dispatcher_gate_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Take the dispatcher's per-command gate away, leaving the panel's own ``@hazardous`` gate."""
+    monkeypatch.setattr(pydmp.mqtt.dispatch, "tier_of", lambda _member: Tier.NORMAL)
 
 
 _CLOCK = {"time": "2026-12-06T00:05:09"}
@@ -201,6 +234,9 @@ _ROWS = [
     ),
     # Not named in mqtt.commands.hazardous: refused before any byte, the clock read ?EM included.
     pytest.param(Row("set_clock", _CLOCK, _HAZARDOUS_DISABLED), id="hazardous-blocked"),
+    # Defence in depth: with no hazardous command named, the panel is built with allow_hazardous off, so its
+    # own gate refuses even when the dispatcher's gate is gone.
+    pytest.param(Row("set_clock", _CLOCK, _HAZARDOUS_DISABLED, patch=_dispatcher_gate_off), id="hazardous-panel-gate"),
     # set_clock is named, so the panel itself allows hazardous commands: only the dispatcher's per-command gate
     # stops another hazardous member (the probe's ?WS never reaches the panel).
     pytest.param(
@@ -209,11 +245,24 @@ _ROWS = [
     ),
     # The time is converted while parsing, before the gate; the bad value reaches no result and no log.
     pytest.param(
-        Row("set_clock", {"time": "not-a-time"}, _invalid("time"), absent=b"not-a-time"), id="set-clock-bad-time"
+        Row("set_clock", {"time": "not-a-time"}, _invalid("time"), absent=(b"not-a-time",)), id="set-clock-bad-time"
     ),
-    # The supervisor has lost the panel: answered at once, nothing sent.
+    # The supervisor has lost the panel: answered at once by the availability check, nothing sent (so no
+    # panel method failed: its warning is absent).
     pytest.param(
-        Row("zone_bypass", {"zone": 1}, {"ok": False, "error": "unavailable"}, drive=_offline), id="unavailable"
+        Row(
+            "zone_bypass",
+            {"zone": 1},
+            {"ok": False, "error": "unavailable"},
+            drive=_offline,
+            absent=(b"MQTT command not carried out",),
+        ),
+        id="unavailable",
+    ),
+    # The session is lost while the command waits for its reply: the method's connection error is unavailable.
+    pytest.param(
+        Row("zone_bypass", {"zone": 1}, {"ok": False, "error": "unavailable"}, (b"!X001",), drive=_lost),
+        id="connection-lost",
     ),
     # Back-pressure: a full queue answers busy (with the payload's id) and runs nothing more.
     pytest.param(
@@ -227,19 +276,27 @@ _ROWS = [
         ),
         id="queue-full",
     ),
+    # The command subscription is renewed after each broker reconnect.
+    pytest.param(Row("sensor_reset", b"", _OK, (b"!E001",), drive=_reconnected), id="broker-reconnect"),
     # Read-only by default: no subscription, so nothing can run.
     pytest.param(Row("disarm", {"areas": [1]}, None, commands=None, drive=_unsubscribed), id="commands-disabled"),
     # Shape errors: the payload must be a JSON object of the command's keys with exact types (bool is not int).
     pytest.param(Row("zone_bypass", b"{", _invalid("payload")), id="not-json"),
     pytest.param(Row("zone_bypass", {"zone": True}, _invalid("zone")), id="bool-as-int"),
     # An unknown key is named, its value never echoed.
-    pytest.param(Row("zone_bypass", {"zone": 1, "code": "1234"}, _invalid("code"), absent=b"1234"), id="unknown-field"),
+    pytest.param(
+        Row("zone_bypass", {"zone": 1, "code": "1234"}, _invalid("code"), absent=(b"1234",)), id="unknown-field"
+    ),
     # At most 1024 bytes, checked before decoding.
     pytest.param(Row("zone_bypass", b'{"zone":1}' + b" " * 1015, _invalid("payload")), id="oversize"),
     # A topic level that names no command is dropped: no result topic is built from attacker text.
     pytest.param(Row("initialize", b"", None), id="unknown-command"),
-    # A retained command would run again on every reconnect: dropped, no result.
-    pytest.param(Row("sensor_reset", b"", None, retain=True), id="retained"),
+    # A retained command would run again on every reconnect: dropped, no result. Its topic level is logged
+    # escaped and cut to 32 characters, so a level holding a newline forges no log line.
+    pytest.param(
+        Row("sensor_reset", b"", None, retain=True, drive=_retained, absent=(_FORGED[1:42].encode(), b"A" * 100)),
+        id="retained",
+    ),
 ]
 
 
@@ -267,9 +324,9 @@ async def test_command_topics(
             assert json.loads(published) == expected
             assert Published(result_topic, published, 1, retain=False) in h.broker.publishes
         assert [request[6:-1] for request in h.fake.requests[before:]] == list(row.requests)
-    if row.absent is not None:
-        assert row.absent not in b"".join(m.payload for m in h.broker.publishes)
-        assert row.absent.decode() not in caplog.text
+    for absent in row.absent:
+        assert absent not in b"".join(m.payload for m in h.broker.publishes)
+        assert absent.decode() not in caplog.text
 
 
 _KEY = "S3CRETK1"
@@ -280,10 +337,11 @@ async def test_never_publishes_sensitive(bridge_harness: BridgeHarness, caplog: 
     """Neither the remote key (config, ``!V2``) nor a code a client adds to a payload reaches a topic or a log."""
     caplog.set_level("DEBUG", logger="pydmp")
     rows = [row for param in _ROWS if (row := cast("Row", param.values[0])).result is not None and row.patch is None]
-    messages = [(_topic(row), row.body) for row in rows if row.drive not in (_offline, _flood)]
+    messages = [(_topic(row), row.body) for row in rows if row.drive not in (_offline, _lost, _flood)]
     messages += [
         (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"}}'.encode()),  # what an HA template may add
         (f"{BASE}/command/zone_bypass", f'{{"zone":1,"code":"{_CODE}"'.encode()),  # a parse error over it
+        (f"{BASE}/command/zone_bypass", f'{{"zone":1,"{_CODE}":true}}'.encode()),  # a code as an unknown key
         (f"{BASE}/command/arm", b'{"areas":[1]}'),  # scripted -CS below: a NAK
     ]
     commands = {"enabled": True, "hazardous": ["set_clock"], "queue_size": len(messages)}

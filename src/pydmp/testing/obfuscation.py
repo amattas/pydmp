@@ -18,7 +18,10 @@ _NO_DATE: Final = "000000"
 
 
 def _index(char: str) -> int:
-    """``n()``: the position in uppercase ``0123456789ABCDEF``; any other byte reads as ``0xFF``."""
+    """``n()``: the position in uppercase ``0123456789ABCDEF``; any other byte reads as ``0xFF``.
+
+    Short, lowercase and non-hex keys are unconfirmed: docs/protocol.md open item 5 **[bench]**.
+    """
     for position, candidate in enumerate(_TABLE):
         if char == candidate:
             return position
@@ -178,6 +181,15 @@ class KnownAnswer:
 #   ks: 4E, 27, 13, 09, 04, 82, 41, A0, 50, A8, D4, 6A, B5.
 #   code 86 42 FF FF FF FF ^ 4E 27 13 09 04 82 = C8 65 EC F6 FB 7D; PIN FF FF FF ^ 41 A0 50 = BE 5F AF;
 #   profiles 3, 255, 255, 255 ^ A8 D4 6A B5 = 171 043 149 074. v213 tail: 000000 ---- N N N 000000 TEST.
+# Rows 3 and 4: account 1, user 0009, key ABCD1234. Seed = 10 ^ 0x9F = 0x95.
+#   ks: CA, E5, 72, B9, DC, EE, 77, BB, DD, 6E, 37, 9B, CD.
+#   Row 3 (v190: 12-digit code, flags at 44-45 only, no start date): code 24 68 FF FF FF FF ^ CA E5 72 B9 DC EE =
+#   EE 8D 8D 46 23 11; PIN FF FF FF ^ 77 BB DD = 88 44 22; profiles 7, 255, 255, 255 ^ 6E 37 9B CD =
+#   105 200 100 050. Tail: 010203 ---- Y Y V190. Offset 40 is the v213 emitter's ---- pad; whether v182-190 sends
+#   an expire time there is unconfirmed, open item 5 **[bench]** (the decoder never reads it).
+#   Row 4 (v102: 10-digit code, so 5 + 3 secret bytes and profiles on ks[8..11]; no flags): code 12 34 56 78 90 ^
+#   CA E5 72 B9 DC = D8 D1 24 C1 4C; PIN FF FF FF ^ EE 77 BB = 11 88 44; profiles 7, 255, 255, 255 ^ DD 6E 37 9B =
+#   218 145 200 100; expiration at 32, name at 42. Tail: 010203 ---- V102.
 KAT_ROWS: Final = (
     KnownAnswer(
         user=UserCode(
@@ -215,5 +227,42 @@ KAT_ROWS: Final = (
         key="ABCD1234",
         row="0001C865ECF6FB7DBE5FAF171043149074000000----NNN000000TEST",
     ),
+    KnownAnswer(
+        user=UserCode(
+            number=9,
+            code="2468",
+            pin="",
+            profiles=(7,),
+            expiration_date="010203",
+            start_date=None,
+            active=True,
+            send_code_to_locks=True,
+            temporary=None,
+            name="V190",
+        ),
+        level=190,
+        account=1,
+        key="ABCD1234",
+        row="0009EE8D8D462311884422105200100050010203----YYV190",
+    ),
+    KnownAnswer(
+        user=UserCode(
+            number=9,
+            code="1234567890",
+            pin="",
+            profiles=(7,),
+            expiration_date="010203",
+            start_date=None,
+            active=None,
+            send_code_to_locks=None,
+            temporary=None,
+            name="V102",
+        ),
+        level=102,
+        account=1,
+        key="ABCD1234",
+        row="0009D8D124C14C118844218145200100010203----V102",
+    ),
 )
-"""Hand-derived rows: seed 0 (the zero rule) with a blank key, and the ``ABCD1234`` key."""
+"""Hand-derived rows: seed 0 (the zero rule) with a blank key, the ``ABCD1234`` key, and two older layouts (v190
+flags, v102 10-digit code)."""

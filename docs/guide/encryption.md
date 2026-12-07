@@ -13,8 +13,8 @@ user = await panel.check_code("1234")  # UserCode | None, from a cache read with
 
 ## The obfuscation
 
-It is not encryption: anyone with the account number and the remote key can undo it, and a user row is only
-ever sent on a session that logged in with that key.
+It is not encryption: anyone with the account number and the remote key can undo it. pydmp reads user rows
+only after its `!V2` login and seeds them from that key.
 
 - Each row is reseeded from its clear user **number** (not the user code):
   `seed = ((account & 0xFF) + user_number) ^ h(K[0],K[1]) ^ h(K[6],K[7])`, modulo 256.
@@ -26,7 +26,7 @@ ever sent on a session that logged in with that key.
   Firmware below 103 sends a 10-digit code, so 12 bytes.
 
 How the seed behaves with short, lowercase and non-hex keys is taken from the panel firmware and is not yet
-checked against a real panel (protocol reference, open item 5).
+checked against a real panel **[bench]** (protocol reference, open item 5).
 
 The hazardous `write_user()` and `delete_user()` ([Safety](safety.md#user-and-profile-writes)) write the same
 row shape with the same seed and keystream, so the panel reads back what was written. Unused code and PIN digits
@@ -56,7 +56,9 @@ pydmp reads `?U000`, then `?U<last + 1>`, up to profile 100. Each `UserProfile` 
 `arm_disarm_areas` and `access_areas` (area numbers decoded from the panel's bit masks), `output_group`,
 `menu_options` (four masks), `schedules`, `rearm_delay`, `inactive_audit_days` (above firmware 171, else `None`),
 `private_doors` (above 201, else `None`) and `name`. The name starts at a different offset on each of those
-firmware ranges; pydmp picks the layout from the panel's level.
+firmware ranges; pydmp picks the layout from the panel's level. Which area each mask bit stands for (bit `a-1` =
+area `a`) is taken from the panel firmware and not yet checked against a real panel **[bench]** (protocol
+reference, open item 5).
 
 ## Errors and secrets
 

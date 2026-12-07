@@ -7,6 +7,7 @@ message.
 """
 
 import logging
+import math
 import ssl
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -44,11 +45,11 @@ _TLS_KEYS: Final = frozenset({"ca_file", "cert_file", "key_file"})
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BrokerConfig:
-    """Where the broker is and how to log in; the password never appears in ``repr``."""
+    """Where the broker is and how to log in; neither the username nor the password appears in ``repr``."""
 
     host: str
     port: int
-    username: str | None = None
+    username: str | None = field(default=None, repr=False)
     password: str | None = field(default=None, repr=False)
 
 
@@ -129,8 +130,7 @@ def load_bridge_config(path: Path) -> MqttConfig:
     tls = None if "tls" not in section else _tls(mapping(section["tls"], "mqtt.tls"))
     digits = panel.account.strip().zfill(5)
     broker = _broker(mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
-    secured = tls is not None or broker.username is not None
-    commands = _commands(mapping(section.get("commands"), "mqtt.commands"), secured=secured)
+    commands = _commands(mapping(section.get("commands"), "mqtt.commands"), tls=tls is not None, broker=broker)
     ha_section = mapping(section.get("ha_discovery"), "mqtt.ha_discovery")
     return MqttConfig(
         panel=panel,
@@ -155,6 +155,10 @@ def _broker(section: Mapping[object, object], *, tls: bool) -> BrokerConfig:
     if password is not None and not isinstance(password, Mapping):
         raise ConfigError("Invalid config: 'mqtt.broker.password' must be {env: NAME} or {file: PATH}, not a literal")
     username = section.get("username")
+    if password is not None and username is None:
+        raise ConfigError("Invalid config: 'mqtt.broker.password' needs 'mqtt.broker.username'")
+    if password is not None and not tls:
+        _LOG.warning("Config: the MQTT broker password is sent without TLS; add an 'mqtt.tls' section")
     return BrokerConfig(
         host=text(section["host"], "mqtt.broker.host"),
         port=integer(section.get("port", MQTTS_PORT if tls else MQTT_PORT), "mqtt.broker.port", 1, _MAX_PORT),
@@ -211,20 +215,24 @@ def _qos(value: object) -> QoS:
 def _poll(section: Mapping[object, object]) -> PollConfig:
     check_keys(section, frozenset({"refresh"}), "mqtt.poll")
     refresh = section.get("refresh", DEFAULT_POLL)
-    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or refresh < MIN_POLL:
+    # The chained bound is False for NaN (every comparison is) and for infinity, so both are refused.
+    if isinstance(refresh, bool) or not isinstance(refresh, int | float) or not MIN_POLL <= refresh < math.inf:
         raise ConfigError(f"Invalid config: 'mqtt.poll.refresh' must be a number of seconds, at least {MIN_POLL:g}")
     return PollConfig(refresh=float(refresh))
 
 
-def _commands(section: Mapping[object, object], *, secured: bool) -> CommandsConfig:
+def _commands(section: Mapping[object, object], *, tls: bool, broker: BrokerConfig) -> CommandsConfig:
     check_keys(section, frozenset({"enabled", "hazardous", "queue_size"}), "mqtt.commands")
     commands = CommandsConfig(
         enabled=boolean(section.get("enabled", False), "mqtt.commands.enabled"),
         hazardous=_hazardous(section.get("hazardous", [])),
         queue_size=integer(section.get("queue_size", DEFAULT_QUEUE), "mqtt.commands.queue_size", 1, MAX_QUEUE),
     )
-    if commands.enabled and not secured:
-        _LOG.warning("MQTT commands are enabled on a broker with neither TLS nor credentials: use both, and ACLs")
+    if commands.enabled and not tls:
+        if broker.username is None:
+            _LOG.warning("MQTT commands are enabled on a broker with neither TLS nor credentials: use both, and ACLs")
+        else:
+            _LOG.warning("MQTT commands are enabled without TLS: the broker password and commands cross in cleartext")
     if commands.enabled and commands.hazardous:
         _LOG.info("MQTT hazardous commands enabled: %s", ", ".join(sorted(commands.hazardous)))
     return commands

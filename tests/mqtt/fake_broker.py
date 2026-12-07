@@ -5,12 +5,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Self
 
-from pydmp.mqtt.client import (
-    BrokerClient,
-    BrokerConnectionError,
-    BrokerSettings,
-    InboundMessage,
-)
+from pydmp.mqtt.client import BrokerClient, BrokerConnectionError, BrokerSettings, InboundMessage
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +34,7 @@ class FakeBroker:
         self._filters: list[str] = []
         self._inbox: asyncio.Queue[InboundMessage | None] = asyncio.Queue()
         self._refusals = 0
+        self._failing_publishes = 0
         self._connected = False
         self._lost = asyncio.Event()
         self._published = asyncio.Event()
@@ -51,6 +47,10 @@ class FakeBroker:
     def fail_connects(self, count: int) -> None:
         """Refuse the next ``count`` connection attempts."""
         self._refusals = count
+
+    def fail_publishes(self, count: int) -> None:
+        """Fail the next ``count`` publishes, the connection staying up (an ack timeout or a full queue)."""
+        self._failing_publishes = count
 
     def drop(self) -> None:
         """Lose the connection: fire the last will, end ``wait_closed`` and refuse every publish until reconnected."""
@@ -74,10 +74,7 @@ class FakeBroker:
             self._refusals -= 1
             raise BrokerConnectionError("connection refused")
         self._connected, self._lost = True, asyncio.Event()
-        self._filters, self._inbox = (
-            [],
-            asyncio.Queue(),
-        )  # a clean session: no subscription survives a reconnect
+        self._filters, self._inbox = [], asyncio.Queue()  # a clean session: no subscription survives a reconnect
         return self
 
     async def __aexit__(self, *exc: object) -> None:
@@ -100,6 +97,9 @@ class FakeBroker:
         await asyncio.sleep(0)
         if not self._connected:
             raise BrokerConnectionError("not connected")
+        if self._failing_publishes:
+            self._failing_publishes -= 1
+            raise BrokerConnectionError("publish timed out")
         self.publishes.append(Published(topic, payload, qos, retain))
         if retain:
             self.retained[topic] = payload
@@ -113,14 +113,7 @@ class FakeBroker:
         """Every payload published to ``topic``, oldest first."""
         return [message.payload for message in self.publishes if message.topic == topic]
 
-    async def wait_for(
-        self,
-        topic: str,
-        payload: bytes | None = None,
-        *,
-        count: int = 1,
-        within: float = 2.0,
-    ) -> None:
+    async def wait_for(self, topic: str, payload: bytes | None = None, *, count: int = 1, within: float = 2.0) -> None:
         """Wait until ``topic`` was published ``count`` times (with ``payload``, when given).
 
         Raises:

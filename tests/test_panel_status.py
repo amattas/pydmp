@@ -9,29 +9,39 @@ import logging
 import os
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp import DMPPanel
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidResponseError,
+    DMPUnsupportedFirmwareError,
+)
 from pydmp.model.history import HistoryBuffer, HistoryWindow
 from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
+from pydmp.panel.status import _AREA_WALK, _ZONE_PAGES
+from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
 from pydmp.sync._adapter import _sync
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
+from pydmp.wire import registry
+from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page, decode_wq_page
 from tests import history_rows as rows
 from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable
 
     from pydmp.model.snapshot import PanelSnapshot
     from pydmp.model.users import UserCode, UserProfile
+    from pydmp.session.session import Session
     from pydmp.testing import FakePanel
     from pydmp.wire.pages.scans import ScanPage
     from tests.bench import PanelTarget
@@ -56,6 +66,9 @@ _UNUSED_ZONES = (
     FakeZone(501, "SMOKE", zone_type="FI"),
 )
 _PAGE = "*WBL001NFRONT\x1e-"
+# Zones ?WB: pages hold at most 11 records and about 144 bytes, so the worst case is one record per page: one
+# page per zone (1-999) and per area header (1-32), the 24-hour phase start and the *WB- end page.
+_WB_BOUND = 999 + 32 + 2
 # Areas ?WA<aa>: 10 rows per page, then ?WA<last+1>; area 12 has no zones, so only ?WA lists it.
 _PAGED_AREAS = (
     FakeArea(1, "MAIN"),
@@ -69,7 +82,8 @@ _PAGED_ZONES = (FakeZone(1, "FRONT", area=1), FakeZone(2, "BACK", area=11))
 _TOP_AREAS = tuple(FakeArea(n, f"AREA {n}") for n in range(22, 33))
 # Outputs ?WQ<sss>: 14 outputs in walk order (1-6, 450-474, 480-499, 500+, then doors), listed out of order
 # so the order comes from the panel; 11 rows a page, so ?WQ001, ?WQ501 (its first row repeats 501) and
-# ?WQD18 (only the repeated row: nothing new) end the walk.
+# ?WQD18 (only the repeated row: nothing new) end the walk (re-send-last paging is docs/protocol.md open
+# item 4 **[bench]**; the fake encodes the same assumption, so this row does not close it).
 _MANY_OUTPUTS = (
     FakeOutput("D17", "GATE", "S"),
     FakeOutput("001", "SIREN", "S"),
@@ -86,6 +100,11 @@ _MANY_OUTPUTS = (
     FakeOutput("D01", "FRONT DOOR"),
     FakeOutput("D18", "DOCK"),
 )
+# Outputs ?WQ<sss> sets no minimum rows a page ("0..11 rows"): 211 pages of the repeated row plus one new
+# output each must still end the walk (re-send-last paging is docs/protocol.md open item 4 **[bench]**).
+_SHORT_WQ_PAGES = tuple(
+    (f"?WQ{n:03}", f"*WQ{n:03}O\x1e" + (f"{n + 1:03}O\x1e" if n < 211 else "") + "---") for n in range(1, 212)
+)
 _WALK_ORDER = ("001", "002", "003", "004", "005", "006", "450", "451", "480", "500", "501", "D01", "D17", "D18")
 
 
@@ -98,6 +117,19 @@ def _users(*numbers: int) -> tuple[UserCode, ...]:
 
 def _profiles(*numbers: int) -> tuple[UserProfile, ...]:
     return tuple(replace(DEFAULT_PROFILES[0], number=number, name=f"PROFILE {number}") for number in numbers)
+
+
+# Profile 000 is always listed, as the all-zero record: "00" schedules, and each zero door byte is device 001 [F].
+_PROFILE_ZERO = replace(
+    DEFAULT_PROFILES[0],
+    number=0,
+    name="",
+    arm_disarm_areas=(),
+    access_areas=(),
+    menu_options=(0, 0, 0, 0),
+    schedules=(0,) * 8,
+    private_doors=(1, 1, 1, 1),
+)
 
 
 def _reads(method: str, expected: tuple[object, ...]) -> Read:
@@ -139,6 +171,10 @@ def _za_row(number: int) -> str:
 
 def _zi_row(number: int) -> str:
     return f"{number:03d}" + "--------" + "-NN" + f"OUT {number}"
+
+
+# Zones of a 2-device panel across its slot gaps: 010 then 011, 014 then 021, 024 then (031: no slot) 500.
+_GAPPED_ZONES: Final = (1, 10, 11, 14, 21, 24, 501)
 
 
 def _zf_row(number: int) -> str:
@@ -184,6 +220,31 @@ def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Rea
     return read
 
 
+_EVERY_PROGRAMMING_READ: Final[tuple[tuple[str, dict[str, int]], ...]] = (
+    ("get_zone_programming", {}),
+    ("get_zone_programming", {"zone": 5}),
+    ("get_area_programming", {}),
+    ("get_output_programming", {}),
+    ("get_device_programming", {}),
+    ("get_output_groups", {}),
+    ("get_key_fobs", {}),
+    ("get_holidays", {}),
+    ("get_output_options", {}),
+)
+
+
+def _refused(*calls: tuple[str, dict[str, int]]) -> Read:
+    """Reads that refuse the panel's firmware level before sending (the case's ``sent`` checks nothing went)."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        for method, kwargs in calls:
+            with pytest.raises(DMPUnsupportedFirmwareError):
+                await getattr(panel, method)(**kwargs)
+
+    return read
+
+
 async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
     """Zone 6's row has an unknown type code: skipped, absent, and its handle keeps no type."""
     await _programming("get_zone_programming", (1, 2, 3, 4), skipped=1)(panel, fake)
@@ -193,6 +254,7 @@ async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
 # Get time / event history: five rows inside a 60-minute window (four fill the first ?EI page), one outside it.
 _HISTORY = (rows.ALARM, rows.ARMED, rows.AGE_ZERO, rows.ESCAPED, rows.DOOR, rows.OLD)
 _LAST_HOUR = HistoryWindow(older_minutes=60)
+_BLANK_ACCOUNT = " " * 5 + rows.AGE_ZERO[5:]  # splits by its LLL, but an all-space account does not parse
 
 
 def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Read:
@@ -210,6 +272,55 @@ def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Re
         )
 
     return read
+
+
+async def _holidays_other_half(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError, match="other half"):
+        await panel.get_holidays()
+
+
+async def _users_raise_invalid(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError):
+        await panel.get_user_codes()
+
+
+def _user_page(number: int) -> str:
+    """A scripted ``*P=`` page holding only user ``number`` (the test user's fields)."""
+    return "*P=" + render_user_row(replace(TEST_USER, number=number), level=213, account=1, key="ABCD1234") + "\x1e----"
+
+
+def _as_dict(
+    areas: tuple[FakeArea, ...], zones: tuple[FakeZone, ...], outputs: tuple[FakeOutput, ...]
+) -> dict[str, object]:
+    """``PanelSnapshot.to_dict()`` of the fake's areas, zones and outputs and its default ``?WS`` (all normal)."""
+    return {
+        "areas": [
+            {
+                "number": area.number,
+                "name": area.name,
+                "state": "A" if area.armed else "D",
+                "in_alarm": area.alarm,
+                "in_schedule": area.schedule,
+                "late": area.late,
+            }
+            for area in areas
+        ],
+        "zones": [{"number": zone.number, "name": zone.name, "state": zone.status} for zone in zones],
+        "outputs": [
+            {
+                "selector": output.selector,
+                "number": int(output.selector) if output.selector.isdigit() else None,
+                "name": output.name,
+                "state": output.state,
+            }
+            for output in outputs
+        ],
+        "system": dict.fromkeys(
+            ("telephone_line_1", "ac_power", "battery", "tamper", "printer", "wireless", "telephone_line_2"), "N"
+        ),
+    }
 
 
 def _zones(*zones: FakeZone) -> tuple[ZoneInfo, ...]:
@@ -253,7 +364,8 @@ class ScanCase:
     areas: tuple[AreaInfo, ...] | None = None
     outputs: tuple[OutputInfo, ...] | None = None
     error: type[Exception] | None = None
-    match: str | None = None  # the error message pattern
+    match: str = ""  # the error message
+    as_dict: dict[str, object] | None = None  # snapshot.to_dict()
     sent: dict[str, tuple[str, ...]] = field(default_factory=dict)  # request root -> every body with it
     scripts: tuple[tuple[str, str], ...] = ()
     invariants: bool = False
@@ -264,6 +376,7 @@ class ScanCase:
     timeout: float = 2.0  # the panel's (session default) reply timeout
     read: Read | None = None  # instead of refresh(): reads and asserts its own result
     warning: str | None = None  # the one WARNING the run must log
+    outputs_first: bool = False  # get_outputs() instead of refresh()
 
 
 def _scan(row_id: str, case: ScanCase, *marks: pytest.MarkDecorator) -> object:
@@ -284,11 +397,8 @@ class _Recorder[T]:
 
 
 async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
-    """Panel-agnostic facts of "Outputs ?WQ<sss>" (bench item 4), re-walking ``?WQ`` raw."""
-    from pydmp.session.paging import ResendWalk, iter_resend_last
-    from pydmp.wire import registry
-    from pydmp.wire.pages.scans import decode_wq_page
-
+    """Panel-agnostic facts of "Outputs ?WQ<sss>" (open item 4 **[bench]**: the re-send restart row), re-walking
+    ``?WQ`` raw."""
     session = panel._session
     assert session is not None
     wq, resent = _Recorder(decode_wq_page), []
@@ -297,7 +407,9 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
         resent.append(last)
         return last
 
-    walk = ResendWalk(key=lambda output: output.selector, step=step, decode=wq, max_pages=200)
+    # Every page that continues the walk adds one of the 999 + 96 selectors decode_wq_page accepts; + the end page.
+    bound = 999 + 96 + 1
+    walk = ResendWalk(key=lambda output: output.selector, step=step, decode=wq, max_pages=bound)
     walked = [
         output async for page in iter_resend_last(session, registry.OUTPUT_STATUS, 1, walk) for output in page.records
     ]
@@ -305,43 +417,47 @@ async def _assert_output_invariants(panel: DMPPanel, snapshot: PanelSnapshot) ->
     selectors = [output.selector for output in snapshot.outputs]
     # ?WQ001 first, then each request re-sends the last selector of the page before it.
     assert resent == [page.records[-1].selector for page in pages[: len(resent)]]
-    assert len(pages) == len(resent) + 1 < 200  # the walk ended within the bound
+    # ?WQ<last selector> restarts at that row (the duplicate first row): an empty or shifted page fails here
+    # instead of silently cutting both walks short.
+    for sent_selector, page in zip(resent, pages[1:], strict=True):
+        assert page.records[:1], f"?WQ{sent_selector} answered an empty page"
+        assert page.records[0].selector == sent_selector, f"?WQ{sent_selector} did not restart at {sent_selector}"
+    assert len(pages) == len(resent) + 1 <= bound  # the walk ended within the bound
     assert len(selectors) == len(set(selectors))  # no selector repeats
     assert selectors == [output.selector for output in walked]
     assert all(isinstance(output.state, OutputState) for output in snapshot.outputs)
 
 
 async def _assert_scan_invariants(panel: DMPPanel, snapshot: PanelSnapshot) -> None:
-    """Panel-agnostic facts of "Zones ?WB" and "Areas ?WA<aa>" (bench item 4), re-reading both scans raw."""
-    from pydmp.session.paging import ResendWalk, iter_cursor_pages, iter_resend_last
-    from pydmp.wire import registry
-    from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page
+    """Facts of "Zones ?WB" and "Areas ?WA<aa>", re-reading both scans raw.
 
+    The last assertion is a precondition on the bench panel's setup, not a panel-agnostic fact: the panel must
+    have one area without zones (or with 24-hour zones only).
+    """
     session = panel._session
     assert session is not None
     wa, wb = _Recorder(decode_wa_page), _Recorder(decode_wb_page)
-    walk = ResendWalk(
-        key=lambda area: area.number, step=lambda last: last + 1 if last < 32 else None, decode=wa, max_pages=4
-    )
-    [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, walk)]
+    [_ async for _ in iter_resend_last(session, registry.AREA_STATUS, 1, replace(_AREA_WALK, decode=wa))]
     seed, cont = registry.ZONE_SCAN_START.build(start=1), registry.ZONE_SCAN_NEXT.build()
-    [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=200, decode=wb)]
+    [_ async for _ in iter_cursor_pages(session, seed, cont, max_pages=_ZONE_PAGES, decode=wb)]
     records = [record for payload in wb.payloads for record in payload.split("\x1e")[:-1]]
     headers = {int(record[1:4]) for record in records if record[:1] == "A"}
     numbers = [zone.number for zone in snapshot.zones]
     listed = {area.number for area in snapshot.areas}
-    assert (wa.payloads[-1], wb.payloads[-1]) == ("--", "-")  # *WA-- ends ?WA, *WB- ends ?WB
+    assert wb.payloads[-1] == "-"  # *WB- ends ?WB
+    assert wa.payloads[-1] == "--" or max(listed) == 32  # *WA-- ends ?WA; area 32 ends it without ?WA33
     assert len(numbers) == len(set(numbers))  # no zone number repeats
     assert headers <= listed  # every ?WB header area is a ?WA area
-    assert listed - headers  # the zoneless area: in ?WA, never a ?WB header
+    assert listed - headers  # bench setup: the zoneless area is in ?WA, never a ?WB header
     await _assert_output_invariants(panel, snapshot)
 
 
 async def _check_get_zones(panel: DMPPanel, fake: FakePanel, case: ScanCase, number: int) -> None:
-    """``get_zones()`` after ``zone(number)`` scans once, lists only the scanned zones and then answers from cache."""
+    """``get_zones()`` and ``get_areas()`` at once after ``zone(number)`` scan once, list only the scanned zones
+    and then answer from cache."""
     assert case.zones is not None
     created = panel.zone(number)
-    zones = await panel.get_zones()
+    zones, _ = await asyncio.gather(panel.get_zones(), panel.get_areas())
     assert [(zone.number, zone.name, zone.state) for zone in zones] == [
         (zone.number, zone.name, zone.state) for zone in case.zones
     ]
@@ -360,14 +476,31 @@ async def _refreshed(panel: DMPPanel, case: ScanCase) -> PanelSnapshot:
     return snapshot
 
 
-async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
-    """Run ``refresh()`` once (or the case's ``get_zones()`` path) and check what the case names."""
+async def _check_get_outputs(panel: DMPPanel, case: ScanCase) -> None:
+    """``get_outputs()`` returns the live handles of exactly the outputs the walk listed, in walk order."""
+    assert case.outputs is not None
+    got = await panel.get_outputs()
+    assert [(o.selector, o.name, o.state) for o in got] == [(i.selector, i.name, i.state) for i in case.outputs]
+    assert all(panel.output(o.selector) is o for o in got)
+
+
+async def _check_other_path(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> bool:
+    """Run the case's own ``read``, ``get_zones()`` or ``get_outputs()`` path, if it names one."""
     if case.read is not None:
         await case.read(panel, fake)
-        return
-    if case.zone_first is not None:
+    elif case.zone_first is not None:
         assert fake is not None
         await _check_get_zones(panel, fake, case, case.zone_first)
+    elif case.outputs_first:
+        await _check_get_outputs(panel, case)
+    else:
+        return False
+    return True
+
+
+async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase) -> None:
+    """Run ``refresh()`` once (or the case's own read path) and check what the case names."""
+    if await _check_other_path(panel, fake, case):
         return
     if case.error is not None:
         with pytest.raises(case.error, match=case.match):
@@ -387,6 +520,8 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         # The live handles, keyed by selector, carry the read-back names and states.
         handles = {selector: (output.name, output.state) for selector, output in panel.outputs.items()}
         assert handles == {info.selector: (info.name, info.state) for info in case.outputs}
+    if case.as_dict is not None:
+        assert snapshot.to_dict() == case.as_dict
     if case.invariants:
         await _assert_scan_invariants(panel, snapshot)
 
@@ -411,13 +546,13 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "zones-bound (200 ?WB pages without *WB- raise; nothing is kept)",
+            "zones-bound (1033 ?WB pages without *WB- raise; nothing is kept)",
             ScanCase(
                 Scenario(),
                 error=DMPInvalidResponseError,
-                match="did not end within 200 pages",
-                sent={"?WB": ("?WB**Y001", *("?WB",) * 199)},
-                scripts=(("?WB", _PAGE),) * 201,
+                match=f"did not end within {_WB_BOUND} pages",
+                sent={"?WB": ("?WB**Y001", *("?WB",) * (_WB_BOUND - 1))},
+                scripts=(("?WB", _PAGE),) * (_WB_BOUND + 1),
             ),
         ),
         _scan(
@@ -426,7 +561,78 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
                 areas=_areas(*_PAGED_AREAS),
                 zones=_zones(*_PAGED_ZONES),
+                as_dict=_as_dict(_PAGED_AREAS, _PAGED_ZONES, Scenario().outputs),
                 sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+            ),
+        ),
+        _scan(
+            "areas-malformed-page (Areas ?WA<aa>: a page of bad rows is not *WA--; ?WA<last aa+1> goes on)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=_areas(*_PAGED_AREAS[10:]),
+                sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+                scripts=(("?WA01", "*WA" + "".join(f"{n:02d}Q---BAD\x1e" for n in range(1, 11)) + "--"),),
+            ),
+        ),
+        _scan(
+            "areas-unreadable-page (Areas ?WA<aa>: no row gives an aa to resume from, so the walk raises)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="no readable row",
+                sent={"?WA": ("?WA01",)},
+                scripts=(("?WA01", "*WA0xN---BAD\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-repeated-row (a row repeated on one page is listed once)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=(*_areas(FakeArea(5, "A")), *_areas(*_PAGED_AREAS[5:])),
+                sent={"?WA": ("?WA01", "?WA06", "?WA13")},
+                scripts=(("?WA01", "*WA05N---A\x1e05N---A\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-trailing-bad-row (Areas ?WA<aa>: ?WA<last+1> steps past a page's last readable aa, read once)",
+            ScanCase(
+                Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES),
+                areas=_areas(*_PAGED_AREAS[:11]),
+                sent={"?WA": ("?WA01", "?WA11", "?WA13")},
+                scripts=(("?WA11", "*WA11N--YYARD\x1e12Q---BAD\x1e--"),),
+            ),
+        ),
+        _scan(
+            "areas-duplicate-page (Areas ?WA<aa>: only *WA-- ends the walk; a page of already-listed rows raises)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="repeated already-listed records",
+                sent={"?WA": ("?WA01", "?WA02")},
+                scripts=(("?WA01", "*WA01N---A\x1e--"), ("?WA02", "*WA01N---A\x1e--")),
+            ),
+        ),
+        _scan(
+            "areas-no-advance (Areas ?WA<aa> is stateless: a step back to the request just sent raises at once)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="did not advance past 2",
+                sent={"?WA": ("?WA01", "?WA02")},
+                scripts=(("?WA01", "*WA01N---A\x1e--"), ("?WA02", "*WA01Q---BAD\x1e--")),
+            ),
+        ),
+        _scan(
+            "areas-bound (33 ?WA pages without *WA-- raise; nothing is kept)",
+            ScanCase(
+                Scenario(),
+                error=DMPInvalidResponseError,
+                match="did not end within 33 pages",
+                sent={"?WA": ("?WA01", *("?WA06", "?WA04") * 16)},
+                scripts=(
+                    ("?WA", "*WA05N---A\x1e--"),
+                    *(("?WA", "*WA03Q---BAD\x1e--"), ("?WA", "*WA05Q---BAD\x1e--")) * 16,
+                ),
             ),
         ),
         _scan(
@@ -439,11 +645,12 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "get-zones-after-zone-n (hass-dmp cache: zone(n) first, then one scan; get_zones() lists the scan's zones)",
+            "get-zones-after-zone-n (hass-dmp cache: zone(n), then get_zones() and get_areas() at once share one "
+            "?WA + ?WB scan, no ?WQ (1.x scope))",
             ScanCase(
                 Scenario(),
                 zones=_zones(*Scenario().zones),
-                sent={"?WA": ("?WA01", "?WA03"), "?WB": ("?WB**Y001", "?WB", "?WB")},
+                sent={"?WA": ("?WA01", "?WA03"), "?WB": ("?WB**Y001", "?WB", "?WB"), "?WQ": ()},
                 zone_first=5,
             ),
         ),
@@ -456,14 +663,39 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "outputs_short_pages (Outputs ?WQ<sss>: one new row a page still ends within the bound)",
+            ScanCase(
+                Scenario(),
+                outputs=tuple(
+                    OutputInfo(selector=f"{n:03}", number=n, name="", state=OutputState.OFF) for n in range(1, 212)
+                ),
+                sent={"?WQ": tuple(body for body, _ in _SHORT_WQ_PAGES)},
+                scripts=_SHORT_WQ_PAGES,
+            ),
+        ),
+        _scan(
             "outputs_none (Outputs ?WQ<sss>: no outputs, one empty page)",
             ScanCase(Scenario(outputs=()), outputs=(), sent={"?WQ": ("?WQ001",)}),
+        ),
+        _scan(
+            "get_outputs-walk-order (Outputs ?WQ<sss>: get_outputs() returns the listed outputs in walk order)",
+            ScanCase(
+                Scenario(outputs=_MANY_OUTPUTS),
+                outputs=_outputs(*_WALK_ORDER),
+                sent={"?WQ": ("?WQ001", "?WQ501", "?WQD18")},
+                outputs_first=True,
+            ),
+        ),
+        _scan(
+            "get_outputs-none (Outputs ?WQ<sss>: no outputs listed, get_outputs() is [], no 1-4 defaults)",
+            ScanCase(Scenario(outputs=()), outputs=(), sent={"?WQ": ("?WQ001",)}, outputs_first=True),
         ),
         _scan(
             "outputs_refused (a refused ?WQ fails refresh(); nothing is kept)",
             ScanCase(
                 Scenario(),
                 error=DMPCommandRejectedError,
+                match=r"output_status rejected by panel \(--\)",
                 sent={"?WQ": ("?WQ001",)},
                 scripts=(("?WQ001", "--"),),
             ),
@@ -485,15 +717,17 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
         _scan(
             "inventory (Inventory ?WX: slow; its 60 s spec timeout beats the 0.1 s session default; status cursor)",
             ScanCase(
-                Scenario(inventory=(2, 3, 25, 4, 7)),
-                inventory=Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7)),
+                # The areas and zones counts are the scenario's programmed areas and zones ("not capacity").
+                Scenario(areas=_MANY_AREAS, zones=(), inventory=(25, 4, 7)),
+                inventory=Inventory(areas=13, zones=0, users=25, unlabelled=(4, 7)),
                 delay=("?WX", 0.2),
                 timeout=0.1,
                 sent={"?WX": ("?WX",), "?WS": ("?WS",)},
             ),
         ),
         _scan(
-            "bench-invariants (bench item 4: *WB- end page, zoneless area in ?WA, ?WQ re-send walk)",
+            "bench-invariants (Zones ?WB: *WB- end page; Areas ?WA<aa>: zoneless area listed; Outputs ?WQ<sss>: "
+            "re-send restart row, open item 4; needs one zoneless area)",
             ScanCase(Scenario(areas=_PAGED_AREAS, zones=_PAGED_ZONES), invariants=True),
             pytest.mark.bench,
         ),
@@ -514,11 +748,11 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "profiles-bound-100 (?U<NNN>: profile 100 is read; last >= 100 ends the loop)",
+            "profiles-bound-100 (?U<NNN>: profile 000 always listed; profile 100 read; last >= 100 ends the loop)",
             ScanCase(
                 Scenario(profiles=_profiles(1, 99, 100)),
-                read=_reads("get_user_profiles", _profiles(1, 99, 100)),
-                sent={"?U": ("?U000", "?U100")},
+                read=_reads("get_user_profiles", (_PROFILE_ZERO, *_profiles(1, 99, 100))),
+                sent={"?U": ("?U000", "?U002")},
             ),
         ),
         _scan(
@@ -540,9 +774,25 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                     }
                 ),
                 read=_zone_types,
-                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007")},
+                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007", "?Zl500")},
                 warning="*Zl scan skipped 1 malformed rows",
             ),
+        ),
+        _scan(
+            "zones-programming-gaps (?Zl: the next number with a zone slot, 011 after 010, x1 after x4, then 500)",
+            ScanCase(
+                Scenario(device_count=2, programming={"ZL": tuple(_zl_row(n, "NT") for n in _GAPPED_ZONES)}),
+                read=_programming("get_zone_programming", _GAPPED_ZONES),
+                sent={"?Zl": ("?Zl001", "?Zl011", "?Zl021", "?Zl031", "?Zl500", "?Zl502")},
+            ),
+        ),
+        _scan(
+            "programming-firmware-90 (?Za: no layout below 100; refused with nothing sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_area_programming", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "programming-firmware-613 (the 6xx line has its own layouts: every programming read refused, nothing sent)",
+            ScanCase(Scenario(firmware=613), read=_refused(*_EVERY_PROGRAMMING_READ), sent={"?Z": ()}),
         ),
         _scan(
             "areas-programming (?Za<NN>: 6 rows a page, ?Za<last+1>)",
@@ -594,11 +844,28 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>)",
+            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>; past the 8 dense devices, ?ZF17 for 17-96)",
             ScanCase(
-                Scenario(programming={"ZF": tuple(_zf_row(n) for n in range(1, 6))}),
-                read=_programming("get_device_programming", tuple(range(1, 6))),
-                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF06")},
+                Scenario(programming={"ZF": tuple(_zf_row(n) for n in (*range(1, 9), 17))}),
+                read=_programming("get_device_programming", (*range(1, 9), 17)),
+                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF09", "?ZF17", "?ZF18")},
+            ),
+        ),
+        _scan(
+            "devices-programming-17-96-only (?ZF: an empty dense range still reads devices 17-96; 96 ends it)",
+            ScanCase(
+                Scenario(programming={"ZF": (_zf_row(17), _zf_row(18), _zf_row(96))}),
+                read=_programming("get_device_programming", (17, 18, 96)),
+                sent={"?ZF": ("?ZF01", "?ZF17")},
+            ),
+        ),
+        _scan(
+            "users-pager-backwards (?P=<NNNN>: a page whose last row is before its start raises, never loops)",
+            ScanCase(
+                Scenario(),
+                read=_users_raise_invalid,
+                sent={"?P=": ("?P=0000", "?P=0006")},
+                scripts=(("?P=0000", _user_page(5)), ("?P=0006", _user_page(1))),
             ),
         ),
         _scan(
@@ -625,6 +892,19 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
                 sent={"?ZH": ("?ZH1", "?ZH2")},
                 warning="*ZH1 scan skipped 1 malformed rows",
             ),
+        ),
+        _scan(
+            "holidays-other-half-raises (?ZH1 answered *ZH2: the reply echoes the request's half)",
+            ScanCase(
+                Scenario(),
+                read=_holidays_other_half,
+                sent={"?ZH": ("?ZH1",)},
+                scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
+            ),
+        ),
+        _scan(
+            "holidays-below-100-refused (no ?ZH table below level 100; nothing is sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_holidays", {})), sent={"?Z": ()}),
         ),
         _scan(
             "output-options-programming (?ZQ: one record)",
@@ -664,20 +944,30 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
-            "history-bad-row-skipped (an unsplittable row is skipped with one count-only WARNING)",
+            "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
+            " rows short of the count page on until the index reaches the count)",
             ScanCase(
-                Scenario(history_rows=(rows.ALARM, rows.AGE_ZERO, rows.with_lll(rows.ARMED, "0x9"))),
-                read=_history(_LAST_HOUR, 3, (rows.ALARM, rows.AGE_ZERO)),
+                Scenario(history_rows=(rows.ALARM, _BLANK_ACCOUNT, rows.with_lll(rows.ARMED, "0x9"))),
+                read=_history(_LAST_HOUR, 3, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000", "?EI00003")},
+                warning="Event history read 1 of 3 events: unreadable rows skipped",
+            ),
+        ),
+        _scan(
+            "history-capped-at-count (a page with more rows than the ?EM count: only count rows are kept)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM,)),
+                read=_history(_LAST_HOUR, 1, (rows.ALARM,)),
                 sent={"?EI": ("?EI00000",)},
-                warning="Event history read 2 of 3 events: unreadable rows skipped",
+                scripts=(("?EI00000", "+EI00000" + rows.ALARM + rows.ARMED + rows.AGE_ZERO),),
             ),
         ),
         _scan(
             "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
             ScanCase(
                 Scenario(history_rows=(rows.AGE_ZERO,)),
-                read=_history(HistoryWindow(older_minutes=0), 1, (rows.AGE_ZERO,)),
-                sent={"?EM": ("?EMS0000000000",), "?EI": ("?EI00000",)},
+                read=_history(HistoryWindow(older_minutes=5), 1, (rows.AGE_ZERO,)),
+                sent={"?EM": ("?EMS0000500000",), "?EI": ("?EI00000",)},
             ),
         ),
         _scan(
@@ -710,6 +1000,44 @@ async def test_panel_scan(caplog: pytest.LogCaptureFixture, panel_target: PanelT
         warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
         assert warnings == [case.warning]
         assert "ZZZZ" not in caplog.text  # no row text reaches the log
+
+
+def _mixed_cursor_scan(session: Session) -> AsyncIterator[object]:
+    seed, cont = registry.OUTPUT_STATUS.build(output=1), registry.ZONE_SCAN_NEXT.build()
+    return iter_cursor_pages(session, seed, cont, max_pages=2, decode=decode_wb_page)
+
+
+def _fieldless_walk(session: Session) -> AsyncIterator[object]:
+    return iter_resend_last(session, registry.ZONE_SCAN_NEXT, 1, _AREA_WALK)
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        pytest.param(_mixed_cursor_scan, id="cursor-scan-needs-one-cursor-group"),
+        pytest.param(_fieldless_walk, id="resend-walk-needs-one-field"),
+    ],
+)
+async def test_paging_rejects_misbuilt_scan(
+    fake_panel: FakePanel, connected_panel: DMPPanel, scan: Callable[[Session], AsyncIterator[object]]
+) -> None:
+    sent = fake_panel.requests
+    assert connected_panel._session is not None
+    with pytest.raises(ValueError, match="needs"):
+        [_ async for _ in scan(connected_panel._session)]
+    assert fake_panel.requests == sent
+
+
+async def test_resend_last_walk_repeats_after_a_new_row(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
+    """A re-send-last walk (``?WQ<last selector>``) may repeat a request after a new row: the repeat's page
+    holds only that row, so it ends the walk; only a repeat from a page without a new row raises."""
+    walk = replace(_AREA_WALK, step=lambda last: last, end_on_repeat=True)
+    fake_panel.script("?WA01", "*WA01N---A\x1e--")
+    fake_panel.script("?WA01", "*WA01N---A\x1e--")
+    assert connected_panel._session is not None
+    pages = [page async for page in iter_resend_last(connected_panel._session, registry.AREA_STATUS, 1, walk)]
+    assert [len(page.records) for page in pages] == [1, 0]
+    assert [body.decode() for body in _bodies(fake_panel)] == ["?WA01", "?WA01"]
 
 
 async def _identity(panel: DMPPanel) -> None:
@@ -776,9 +1104,9 @@ async def test_deprecated_aliases(
         _sync(getattr(DMPPanel, alias))
     assert await getattr(connected_panel, alias)() is None
     after_alias = _entities(connected_panel)
-    assert [body for body in _bodies(fake_panel) if body[:3] in {b"?WQ", b"?WS"}] == []
-    assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
     if refused is not None:
+        assert [body for body in _bodies(fake_panel) if body[:3] in {b"?WQ", b"?WS"}] == []
+        assert ({area[0] for area in after_alias[0]}, {zone[0] for zone in after_alias[1]}) == ({1, 2}, {1, 2, 3})
         return
     snapshot = await connected_panel.refresh()
     expected = (
@@ -786,6 +1114,26 @@ async def test_deprecated_aliases(
         {(zone.number, zone.name, zone.state) for zone in snapshot.zones},
     )
     assert after_alias == expected == _entities(connected_panel)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        pytest.param("L1x1NBAD", id="non-digit zone"),
+        pytest.param("L\xb2\xb2\xb2NBAD", id="non-ASCII zone"),
+        pytest.param("L000NBAD", id="zone 000"),
+        pytest.param("A000DBAD", id="area 000"),
+        pytest.param("A 33DBAD", id="area 33"),
+    ],
+)
+async def test_update_status_skips_malformed_numbers(
+    fake_panel: FakePanel, connected_panel: DMPPanel, row: str
+) -> None:
+    # A *WB number that is not ASCII digits in range is a bad panel row: it is skipped, never raised
+    # as a bare ValueError or as the caller's DMPInvalidParameterError.
+    fake_panel.script("?WB**Y001", f"*WBA001DHOUSE\x1eL001NFRONT\x1e{row}\x1e-")
+    await connected_panel.refresh()
+    assert set(connected_panel.zones) == {1}  # areas come from ?WA
 
 
 async def test_sensor_reset_wire_bytes(fake_panel: FakePanel, connected_panel: DMPPanel) -> None:
@@ -851,6 +1199,7 @@ def _io_coroutines() -> list[str]:
     return sorted(public - _LOCAL_METHODS)
 
 
+@pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
 @pytest.mark.parametrize("method", _io_coroutines())
 @pytest.mark.usefixtures("rate_limit_off")
 async def test_requires_connection(fake_panel: FakePanel, method: str) -> None:

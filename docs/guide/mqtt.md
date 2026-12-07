@@ -127,11 +127,16 @@ A successful `arm` adds `ack`: `+C`, `+CB` (zones bypassed) or `+CF` (zones forc
   never logged and never echoed in a result.
 - Anyone who can publish to `<base>/command/#` or `<base>/ha/#` can arm and disarm the panel. Use broker
   credentials and TLS, and a broker ACL that lets only trusted clients publish there. The bridge warns at start
-  when commands are on over a broker with neither TLS nor credentials.
+  when commands are on without TLS, and when a broker password is configured without TLS.
 - Hazardous commands (see [Safety tiers](safety.md)) run only when named in `commands.hazardous`, and Home
   Assistant discovery never advertises one.
 - Home Assistant controls (switches, buttons, alarm panels) exist only with `mqtt.commands.enabled`; otherwise
   every HA entity is read-only.
+- Serial 3 events update area, zone and alarm-panel state between polls (with HA discovery on, an alarm event
+  starts a poll at once), and the Serial 3 port has no authentication: anyone who reaches it can forge that
+  state until the next poll. Do not drive unlock or
+  disable automations from these states unless the port is firewalled to the panel (for Docker, in the
+  `DOCKER-USER` chain; see [Docker Compose](#docker-compose)).
 - Disarm needs the panel's Remote Disarm option; without it the panel answers `-OO`, published as a `nak`
   result ("Panel prerequisites and limits").
 
@@ -155,9 +160,11 @@ Unnamed zones and outputs appear as `Zone <n>` and `Output <sss>`. Every HA cont
 message (with `id` `ha:<entity>`), so its result appears on `<base>/command/<name>/result` like any other.
 
 When HA (re)starts it publishes `online` on `<prefix>/status`; the bridge then republishes the device payload
-once, after a random delay of up to `jitter` seconds (several bridges do not answer at the same instant). A zone or output that
-disappears from the panel is removed from HA by the next payload. Do not run HA discovery and the hass-dmp
-integration for the same panel: you would get every entity twice.
+once, after a random delay of up to `jitter` seconds (several bridges do not answer at the same instant); with
+`retain: false` it also republishes every state topic and `availability`, since the broker kept none. A zone or
+output that disappears from the panel is removed from HA by the next payload that reaches the broker (a removal
+read while the broker is down waits for the reconnect). Do not run HA discovery and the hass-dmp integration
+for the same panel: you would get every entity twice.
 
 ### Alarm panels
 
@@ -175,7 +182,7 @@ mqtt:
       - id: house                    # 1-32 of a-z 0-9 _; names the topics
         name: House
         areas: [1, 2, 3]             # 1-32, unique; DISARM disarms them all
-        modes:                       # each a subset of areas
+        modes:                       # each a subset of areas, no two the same set
           armed_home: [1]
           armed_night: [1, 2]
           armed_away: [1, 2, 3]
@@ -185,11 +192,15 @@ mqtt:
 
 The state published to `<base>/ha/alarm/<id>/state`: `triggered` when a covered area has the alarm flag;
 `disarmed` when no covered area is armed; the mode whose areas equal the armed covered areas exactly; otherwise
-`fallback_state`. Nothing is published while a covered area is unknown. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`,
-`ARM_VACATION` and `ARM_CUSTOM_BYPASS` arm the configured mode's areas (an unconfigured mode is ignored with a
-warning); `DISARM` disarms every covered area; `TRIGGER` is ignored. The panel accepts `!C` for an area already
-armed, so arming a larger set from a smaller one is safe. HA asks for no code (`code_arm_required: false`): the
-control is your broker's ACL and TLS.
+`fallback_state`. Nothing is published while a covered area is unknown. The alarm flag comes only from the `?WA`
+poll (a Serial 3 event carries none), so a `Za` alarm event, or an arming event while a covered area is in
+alarm, starts a poll at once; so does every command the panel accepts, since HA shows only published state.
+Requests made before that poll starts share it. `ARM_HOME`, `ARM_AWAY`, `ARM_NIGHT`, `ARM_VACATION` and
+`ARM_CUSTOM_BYPASS` arm the configured mode's areas (an unconfigured mode is ignored with a warning); `DISARM`
+disarms every covered area; `TRIGGER` is ignored. The panel accepts `!C` for an area already armed, so arming a
+larger set from a smaller one is safe. Arming never disarms: switching to a mode with fewer areas (`ARM_HOME`
+while `armed_away`) succeeds and leaves the other areas armed, so the state stays `armed_away`; send `DISARM`
+first. HA asks for no code (`code_arm_required: false`): the control is your broker's ACL and TLS.
 
 ### Removing the device
 
@@ -210,26 +221,51 @@ and exits. The next bridge start publishes the device again.
 - `compose.yaml`: the `mosquitto` service (digest-pinned image, no anonymous access) and `pydmp-mqtt`, built
   from `Dockerfile` (`python:3.12-slim`, digest-pinned, `pydmp[mqtt]` pinned, unprivileged user).
 - `config.yaml`: the bridge's config, mounted read-only; HA discovery on, commands off.
-- `mosquitto/mosquitto.conf`: one listener, a password file, persistence.
+- `mosquitto/mosquitto.conf`: one listener, a password file, the ACL, persistence.
+- `mosquitto/acl`: the bridge may publish under `pydmp/` and `homeassistant/`; Home Assistant reads both and
+  publishes only `homeassistant/status` (a commented block lets it send commands once you enable them).
 - `private/`: the secret files Compose mounts, git-ignored.
+
+Create the secret files with no secret on a command line or in shell history: `read -s` does not echo, and
+`mosquitto_passwd` without `-b` prompts for the password. On Linux, Compose mounts each file with its host
+owner and mode, so give each to the one container user that reads it (`10001`, the bridge's user in the
+`Dockerfile`; `1883`, Mosquitto's) and make it readable by that user only.
 
 ```bash
 cd examples/mqtt
-printf '%s\n' 'YOURKEY1' > private/pydmp_remote_key
-printf '%s\n' 'a-long-broker-password' > private/mqtt_password
-docker run --rm -v "$PWD/private:/p" eclipse-mosquitto:2.0.23 \
-  mosquitto_passwd -b -c /p/mosquitto_passwd pydmp a-long-broker-password
+umask 077
+printf 'Panel remote key: '; read -rs KEY; echo
+printf '%s\n' "$KEY" > private/pydmp_remote_key; unset KEY
+printf 'Broker password of user pydmp: '; read -rs PASS; echo
+printf '%s\n' "$PASS" > private/mqtt_password; unset PASS
+docker run --rm -it -v "$PWD/private:/p" \
+  eclipse-mosquitto:2.0.23@sha256:6a332cc7a8dbe011cbc076180cbb76b37c6f0f55809682ea08e7980ef0112ad9 \
+  mosquitto_passwd -c /p/mosquitto_passwd pydmp     # prompts: enter the same broker password
+sudo chown 10001 private/pydmp_remote_key private/mqtt_password
+sudo chown 1883 private/mosquitto_passwd
+sudo chmod 400 private/pydmp_remote_key private/mqtt_password private/mosquitto_passwd
 # edit config.yaml: panel.host and panel.account
-docker compose up -d
+PANEL_FACING_IP=192.168.1.10 docker compose up -d     # this host's address on the panel's LAN
 ```
 
-Add a user for Home Assistant the same way (`mosquitto_passwd -b /p/mosquitto_passwd homeassistant ...`,
-without `-c`). The container user must be able to read the files in `private/`.
+Add a user for Home Assistant the same way (`mosquitto_passwd /p/mosquitto_passwd homeassistant`, without
+`-c`), then repeat the `chown 1883` and `chmod 400` of `private/mosquitto_passwd`. The broker listens on
+`127.0.0.1` only; for Home Assistant on another host set `MQTT_BIND_IP` to this host's LAN address, and add TLS
+beyond a trusted LAN. The bridge reaches the broker over the Compose network without TLS, so it logs the
+password-without-TLS warning at start.
 
 The panel must reach the host on port 5001 for Serial 3 events (configure its PC Log reports to this host).
-Serial 3 has no authentication: the bridge drops frames of another account, but the published port must be
-firewalled to the panel's IP address, or published only on the panel-facing interface
-(`"<panel-lan-ip>:5001:5001"` in `compose.yaml`).
+Serial 3 has no authentication: the bridge drops frames of another account, but anyone who reaches the port can
+forge area and zone state. Compose publishes it only on `PANEL_FACING_IP` and refuses to start without it; also
+firewall it to the panel's IP address. Docker routes a published port around the host's INPUT rules, so ufw and
+firewalld zones do not filter it: add the rule to Docker's `DOCKER-USER` chain and persist it with your host's
+iptables tooling, for example:
+
+```bash
+sudo iptables -I DOCKER-USER -p tcp --dport 5001 ! -s 192.168.1.20 -j DROP   # 192.168.1.20: the panel
+```
+
+Restrict port 1883 the same way when `MQTT_BIND_IP` is a LAN address.
 
 ## Limits
 

@@ -4,17 +4,19 @@ Each row runs the bridge until the panel is ``online``, drives it, then checks o
 retained payload, or for ``event`` the (never retained) publish.
 """
 
+import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 import pytest
 
+from pydmp import Backoff, PanelSnapshot
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
-from pydmp.mqtt.bridge import EVENT_QUEUE
+from pydmp.mqtt.inbox import EVENT_QUEUE, RefreshOverlay
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
 from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
@@ -48,20 +50,64 @@ async def _unchanged_poll_then_change(h: Harness) -> None:
 
 
 async def _shutdown(h: Harness) -> None:
+    with pytest.raises(RuntimeError, match="once"):  # bounded: a second run would never end on its own
+        await asyncio.wait_for(h.bridge.run(), 1.0)  # one run at a time: it would share the first one's queues
     await h.bridge.stop()
     assert h.broker.publishes[-1].topic == f"{BASE}/availability"
     assert h.fake.requests[-1] == b"@    1!V0\r"
+    with pytest.raises(RuntimeError, match="once"):
+        await asyncio.wait_for(h.bridge.run(), 1.0)  # ...and none after it: its stop() would not wait for it
 
 
-async def _shutdown_mid_refresh(h: Harness) -> None:
+async def _mid_refresh(h: Harness) -> None:
     h.fake.delay("?WS", 0.3)
     status_queries = sum(request.startswith(b"@    1?WS") for request in h.fake.requests)
     await h.next_poll(1)
     await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
+
+
+async def _shutdown_mid_refresh(h: Harness) -> None:
+    await _mid_refresh(h)
     await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
 
 
+async def _shutdown_mid_command(h: Harness) -> None:
+    h.fake.delay("?EM", 0.3)
+    assert h.broker.inject(f"{BASE}/command/set_clock", b'{"time":"2026-12-06T00:05:09"}')
+    await h.until(lambda: any(request.startswith(b"@    1?EM") for request in h.fake.requests))
+    await _shutdown(h)  # set_clock (?EM, then !D) ends before the logout: it may not take the lock between them
+    assert list(h.fake.requests[-3:-1]) == [b"@    1?EMS0000000001\r", b"@    1!D120509120626105\r"]
+
+
+_SET_CLOCK: Mapping[str, object] = {"enabled": True, "hazardous": ["set_clock"]}
+
+
+async def _cancelled_twice_mid_refresh(h: Harness) -> None:
+    await _mid_refresh(h)
+    h.run.cancel()
+    await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)  # the shutdown now waits for the refresh
+    h.run.cancel()  # e.g. a host's wait_for timeout: the shutdown still ends, logout included
+    await asyncio.wait([h.run], timeout=2.0)
+    assert h.run.cancelled()
+    await asyncio.wait_for(h.bridge.stop(), 1.0)
+    assert h.fake.requests[-1] == b"@    1!V0\r"
+
+
+async def _shutdown_mid_resync(h: Harness) -> None:
+    h.fake.drop()
+    await h.broker.wait_for(f"{BASE}/availability", b"offline", count=2)  # the first went out at connect
+    h.fake.delay("?WS", 0.3)  # ?WS ends a refresh: after a reconnect only the supervisor's resync sends it
+    status_queries = sum(request.startswith(b"@    1?WS") for request in h.fake.requests)
+    await h.until(lambda: Backoff().initial in h.clock.sleeps)
+    h.clock.advance(Backoff().initial)
+    await h.until(lambda: sum(request.startswith(b"@    1?WS") for request in h.fake.requests) > status_queries)
+    await _shutdown(h)
+
+
 _ZX_FRONT = s3_body("Zx", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
+_ZQ_PERIMETER = s3_body("Zq", 't "CL', 'u 00001"ADMIN', 'a 001"PERIMETER')
+_ZQ_PERIMETER_OPEN = s3_body("Zq", 't "OP', 'u 00001"ADMIN', 'a 001"PERIMETER')
+_ZY_FRONT = s3_body("Zy", 't "BU', 'z 001"FRONT DOOR', 'a 001"PERIMETER')
 _ZA_HALL = s3_body("Za", 't "BU', 'z 003"HALL MOTION', 'a 002"INTERIOR')
 _ZA_HALL_EVENT = (
     b'{"area":2,"area_name":"INTERIOR","category":"Za","is_replay":false,"minutes_ago":0,"qualifiers":[],'
@@ -70,10 +116,36 @@ _ZA_HALL_EVENT = (
 _FRONT_NORMAL = b'{"bypassed":false,"name":"FRONT DOOR","number":1,"state":"normal"}'
 
 
-async def _zone_bypassed_by_event(h: Harness) -> None:
-    await h.send_s3(s3_frame(_ZX_FRONT))
-    await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal, then the event's bypassed
-    assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
+def _applied_at_once(body: str, topic: str) -> Drive:
+    async def drive(h: Harness) -> None:
+        await h.send_s3(s3_frame(body))
+        await h.broker.wait_for(f"{BASE}/{topic}", count=2)  # the poll's state, then the event's
+        assert h.clock.sleeps.count(POLL) == 1  # still waiting for the first poll interval
+
+    return drive
+
+
+async def _bypass_during_poll(h: Harness) -> None:
+    h.fake.delay("?WB", 0.5)
+    zone_scans = sum(request.startswith(b"@    1?WB") for request in h.fake.requests)
+    await h.next_poll(1)
+    await h.until(lambda: sum(request.startswith(b"@    1?WB") for request in h.fake.requests) > zone_scans)
+    await h.send_s3(s3_frame(_ZX_FRONT))  # applied while the poll still reads the older zone status
+    await h.broker.wait_for(f"{BASE}/zone/1", count=2)  # the poll's normal at connect, then the event's bypassed
+    await h.waiting(2)  # that poll has ended and published what it was going to
+
+
+async def _restore_as_poll_ends(h: Harness) -> None:
+    refresh = h.bridge._panel.refresh
+
+    async def refresh_then_restore() -> PanelSnapshot:
+        snapshot = await refresh()  # its older scan (zone 1 normal) is in the registry now
+        # Newer than the Zx; a reset (Zy), as only it takes a zone out of bypassed (?WB letter precedence).
+        h.bridge._inbox.put(parse_s3_message(message_from_body("    1", _ZY_FRONT)))
+        return snapshot
+
+    h.bridge._panel.refresh = refresh_then_restore  # type: ignore[method-assign]
+    await _bypass_during_poll(h)
 
 
 async def _alarm_event(h: Harness) -> None:
@@ -103,6 +175,7 @@ class Row:
     payload: bytes
     drive: Drive = _idle
     listener: bool = False
+    commands: Mapping[str, object] | None = None
 
 
 _ROWS = [
@@ -168,16 +241,53 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
     # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
-    # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll.
+    # ...and while an MQTT command waits for a reply: the whole command ends before the logout.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _shutdown_mid_command, commands=_SET_CLOCK),
+        id="shutdown-mid-command",
+    ),
+    # ...and when the shutdown itself is cancelled again while it waits for that refresh.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _cancelled_twice_mid_refresh), id="shutdown-cancelled-twice"
+    ),
+    # ...and while the supervisor's resync after a reconnect waits for one.
+    pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
+    # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll...
     pytest.param(
         Row(
             Scenario(),
             "zone/1",
             b'{"bypassed":true,"name":"FRONT DOOR","number":1,"state":"bypassed"}',
-            _zone_bypassed_by_event,
+            _applied_at_once(_ZX_FRONT, "zone/1"),
             listener=True,
         ),
         id="s3-zone-immediate",
+    ),
+    # ...and Zq (closing, CL) arms the area at once.
+    pytest.param(
+        Row(
+            Scenario(),
+            "area/1",
+            b'{"alarm":false,"late":false,"name":"PERIMETER","number":1,"schedule":false,"state":"armed"}',
+            _applied_at_once(_ZQ_PERIMETER, "area/1"),
+            listener=True,
+        ),
+        id="s3-area-immediate",
+    ),
+    # ...also while a poll is scanning: its older scan never overwrites the event's newer state.
+    pytest.param(
+        Row(
+            Scenario(),
+            "zone/1",
+            b'{"bypassed":true,"name":"FRONT DOOR","number":1,"state":"bypassed"}',
+            _bypass_during_poll,
+            listener=True,
+        ),
+        id="s3-event-during-poll",
+    ),
+    # ...and an event taken as the poll ends, equal to its scan, wins over an older one applied during the scan.
+    pytest.param(
+        Row(Scenario(), "zone/1", _FRONT_NORMAL, _restore_as_poll_ends, listener=True), id="s3-event-as-poll-ends"
     ),
     # Every event from the panel's account is published, never retained, with its age.
     pytest.param(Row(Scenario(), "event", _ZA_HALL_EVENT, _alarm_event, listener=True), id="s3-event-json"),
@@ -192,7 +302,7 @@ _ROWS = [
 
 @pytest.mark.parametrize("row", _ROWS)
 async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
-    async with bridge_harness(row.scenario, listener=row.listener) as h:
+    async with bridge_harness(row.scenario, listener=row.listener, commands=row.commands) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         await row.drive(h)
         topic = f"{BASE}/{row.topic}"
@@ -204,11 +314,37 @@ async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
 
 
 async def test_event_queue_overflow(bridge_harness: BridgeHarness, caplog: pytest.LogCaptureFixture) -> None:
-    """A full event queue drops its oldest event; a flood of drops logs a warning at 1, 2, 4, 8, ... only."""
+    """Another account's frame takes no queue slot; a full queue drops its oldest event, logged at 1, 2, 4, ... drops.
+
+    Serial 3 is unauthenticated: a LAN peer's flood of foreign frames must not push the panel's own events out.
+    """
     event = parse_s3_message(message_from_body("    1", _ZA_HALL))
+    foreign = parse_s3_message(message_from_body("    2", _ZA_HALL))
     caplog.set_level(logging.WARNING, logger="pydmp.mqtt")
     async with bridge_harness() as h:  # no listener, so nothing drains the queue
+        for _ in range(EVENT_QUEUE + 1):
+            h.bridge._inbox.put(foreign)
+        assert h.bridge._inbox.qsize() == 0
         for _ in range(EVENT_QUEUE + 8):
-            h.bridge._on_event(event)
-        assert h.bridge._events.qsize() == EVENT_QUEUE
+            h.bridge._inbox.put(event)
+        assert h.bridge._inbox.qsize() == EVENT_QUEUE
     assert sum("event queue full" in record.getMessage() for record in caplog.records) == 4
+
+
+def test_refresh_overlay() -> None:
+    """Each refresh in flight keeps only the last event per area or zone, and ends without touching another's.
+
+    A peer's flood of alternating Zq frames stays one entry per area. Refreshes overlap (a poll and a resync), and
+    an inner one that ends first, holding equal events, must not take the outer one's record with it.
+    """
+    closing, opening, bypass = (
+        parse_s3_message(message_from_body("    1", body)) for body in (_ZQ_PERIMETER, _ZQ_PERIMETER_OPEN, _ZX_FRONT)
+    )
+    overlay = RefreshOverlay()
+    with overlay.during() as outer:
+        with overlay.during() as inner:
+            for event in (closing, opening, closing):
+                overlay.record(event)
+        overlay.record(opening)
+        overlay.record(bypass)
+    assert (list(inner), list(outer)) == ([closing], [opening, bypass])

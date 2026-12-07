@@ -32,15 +32,17 @@ class HazardousMixin(UsersMixin):
     async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
         """Set the panel clock: ``!D<hh><mm><ss><MM><DD><YY><w><zz>`` (docs/protocol.md "Set time ``!D``").
 
-        The panel answers ``+D`` to every ``!D``, valid or not, so every field is checked here and a ``None``
-        return proves nothing: read the clock back with :meth:`get_clock` to confirm it. The weekday is
-        computed from ``when`` (Sunday = 1). With no ``offset_code``, the panel's current one is read first
-        (one ``?EM`` round trip) and echoed, which leaves the hour offset unchanged.
+        The panel answers ``+D`` to every ``!D``, valid or not (open item 6 **[bench]**), so every field is
+        checked here and a ``None`` return proves nothing: read the clock back with :meth:`get_clock` to
+        confirm it. The weekday is computed from ``when`` (Sunday = 1). With no ``offset_code``, the panel's
+        current one is read first (one ``?EM`` round trip) and echoed, so ``when`` is written unchanged.
 
         Args:
             when: Panel-local wall time, naive (no ``tzinfo``), year 2000-2099; seconds are sent, microseconds
                 dropped.
-            offset_code: Hour-offset code ``zz`` 0-23, or ``None`` to keep the panel's.
+            offset_code: The ``zz`` sent, 0-23. The panel never stores it: it shifts the written hour by
+                f(``offset_code``) - f(its own ``?EM`` ``zz``), f(x) = x - 12 if x > 11 else x + 12, rolling the
+                date with it. ``None`` (default) echoes the panel's code, so ``when`` is written unchanged.
 
         Raises:
             DMPHazardousDisabledError: If the panel was built without ``allow_hazardous=True`` (raised first).

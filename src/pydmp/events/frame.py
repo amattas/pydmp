@@ -28,7 +28,6 @@ _CRC_END: Final = 5  # STX + 4 hex digits
 _ACCOUNT: Final = slice(7, 12)  # after STX, CRC4 and two spaces
 _HEADER: Final = _ACCOUNT.stop
 _HEX: Final = frozenset(b"0123456789abcdefABCDEF")
-_ACCOUNT_CHARS: Final = frozenset(b"0123456789 ")
 _MINUTES_SIGNS: Final = (b"&", b"/")
 _MINUTES: Final = slice(2, 7)  # after the SP and the sign
 _MINUTES_WIDTH: Final = 5
@@ -78,8 +77,8 @@ def _length(body: str) -> int | None:
 
 
 def _account_valid(account: bytes) -> bool:
-    """A 5-character account of digits and spaces, not all spaces."""
-    return len(account) == _ROW_ACCOUNT.stop and set(account) <= _ACCOUNT_CHARS and bool(account.strip())
+    """A 5-character right-justified account: digits after any leading spaces (empty is not a digit run)."""
+    return len(account) == _ROW_ACCOUNT.stop and account.lstrip(b" ").isdigit()
 
 
 def _split_header(account: bytes, rest: bytes, *, crc_valid: bool) -> S3Frame:
@@ -102,7 +101,8 @@ def parse_frame(line: bytes) -> S3Frame:
 
     Raises:
         DMPInvalidResponseError: If the line is not ``STX``, 4 hex digits, two spaces and a 5-character
-            account of digits and spaces; such a line gets no reply. The message gives only the length.
+            right-justified account (digits after any leading spaces); such a line gets no reply. The message
+            gives only the length.
     """
     account = line[_ACCOUNT]
     if (
@@ -128,9 +128,9 @@ def parse_history_row(row: str) -> S3Frame:
         the row's age.
 
     Raises:
-        DMPInvalidResponseError: If the row does not start with a 5-character account of digits and spaces,
-            `` /``, 5 digits and a ``Z`` event body, or holds a character outside Latin-1. The message gives
-            only the length.
+        DMPInvalidResponseError: If the row does not start with a 5-character right-justified account
+            (digits after any leading spaces), `` /``, 5 digits and a ``Z`` event body, or holds a character
+            outside Latin-1. The message gives only the length.
     """
     try:
         raw = row.encode("latin-1")

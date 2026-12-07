@@ -4,6 +4,7 @@ This is the only module that imports the MQTT client library (ruff ``TID251`` ba
 """
 
 import asyncio
+import contextlib
 import logging
 import ssl
 from collections.abc import AsyncIterator, Callable
@@ -11,11 +12,16 @@ from dataclasses import dataclass, field
 from typing import Final, Protocol, Self, final, override
 
 import aiomqtt
+from paho.mqtt.reasoncodes import ReasonCode
 
 _LOG = logging.getLogger(__name__)
 
 INBOX: Final = 64
-"""Inbound messages held until the bridge reads them; more are dropped (the bridge reads at once)."""
+"""Inbound messages held until the bridge reads them; more are dropped (the reader runs after each message)."""
+MAX_INBOUND: Final = 4096
+"""Longest inbound payload kept: the rest is cut at intake (still longer than any command payload accepted)."""
+_SUBACK_FAILURE: Final = 0x80
+"""The SUBACK return code that refuses a subscription (MQTT 3.1.1); MQTT 5 reason codes from it up refuse too."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,7 +43,7 @@ class Will:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class BrokerSettings:
-    """One broker connection's settings; the password never appears in ``repr``.
+    """One broker connection's settings; neither the username nor the password appears in ``repr``.
 
     Attributes:
         host: Broker host.
@@ -53,7 +59,7 @@ class BrokerSettings:
     host: str
     port: int
     client_id: str
-    username: str | None
+    username: str | None = field(repr=False)
     password: str | None = field(repr=False)
     tls: ssl.SSLContext | None
     will: Will
@@ -163,10 +169,16 @@ class AiomqttClient(BrokerClient):
             tls_context=s.tls,
             keepalive=s.keepalive,
         )
+        connect = asyncio.ensure_future(client.__aenter__())
         try:
-            await client.__aenter__()
+            await asyncio.shield(connect)  # a cancelled aiomqtt connect leaves its socket open and the lock held
         except aiomqtt.MqttError as exc:
             raise BrokerConnectionError(f"cannot connect to the MQTT broker at {s.host}:{s.port}") from exc
+        except asyncio.CancelledError:
+            with contextlib.suppress(aiomqtt.MqttError):  # bounded by aiomqtt's own connect timeouts
+                await connect
+                await client.__aexit__(None, None, None)  # else its session and last will outlive the bridge
+            raise
         self._client, self._inbox = client, asyncio.Queue()
         return self
 
@@ -198,12 +210,16 @@ class AiomqttClient(BrokerClient):
         """Subscribe and wait for the broker's acknowledgement.
 
         Raises:
-            BrokerConnectionError: If not connected, the connection is lost or the subscribe times out.
+            BrokerConnectionError: If not connected, the connection is lost, the subscribe times out or the
+                broker refuses it (a SUBACK failure code, e.g. an ACL that denies the filter).
         """
+        where = f"{self._settings.host}:{self._settings.port}"
         try:
-            await self._connected().subscribe(topic_filter, qos=qos)
+            granted = await self._connected().subscribe(topic_filter, qos=qos)
         except aiomqtt.MqttError as exc:
-            raise BrokerConnectionError(f"subscribe on {self._settings.host}:{self._settings.port} failed") from exc
+            raise BrokerConnectionError(f"subscribe on {where} failed") from exc
+        if any(_refused(code) for code in granted):
+            raise BrokerConnectionError(f"subscribe on {where} refused by the broker")
 
     @override
     async def messages(self) -> AsyncIterator[InboundMessage]:
@@ -214,7 +230,11 @@ class AiomqttClient(BrokerClient):
 
     @override
     async def wait_closed(self) -> None:
-        """Read the connection's messages into :meth:`messages` (at most ``INBOX`` waiting) until it is lost.
+        """Read the connection's messages into :meth:`messages` until it is lost.
+
+        aiomqtt hands over one socket read's messages without yielding, so this yields after each one: the
+        reader takes it at once and the dispatcher's bounded queue, not this inbox, answers a burst (``busy``).
+        At most ``INBOX`` messages wait and each payload is cut to ``MAX_INBOUND`` bytes.
 
         Raises:
             BrokerConnectionError: If not connected.
@@ -227,8 +247,9 @@ class AiomqttClient(BrokerClient):
                     _LOG.debug("MQTT inbox full: %d inbound messages dropped so far", self._dropped)
                     continue
                 payload = message.payload
-                data = bytes(payload) if isinstance(payload, bytes | bytearray) else b""
+                data = bytes(payload[:MAX_INBOUND]) if isinstance(payload, bytes | bytearray) else b""
                 inbox.put_nowait(InboundMessage(topic=message.topic.value, payload=data, retain=message.retain))
+                await asyncio.sleep(0)
         except aiomqtt.MqttError:
             _LOG.debug("MQTT connection to %s:%d lost", self._settings.host, self._settings.port)
         finally:
@@ -238,3 +259,8 @@ class AiomqttClient(BrokerClient):
         if self._client is None:
             raise BrokerConnectionError("not connected to the MQTT broker")
         return self._client
+
+
+def _refused(code: int | ReasonCode) -> bool:
+    """Whether one SUBACK code refuses its filter."""
+    return code.is_failure if isinstance(code, ReasonCode) else code >= _SUBACK_FAILURE

@@ -31,6 +31,8 @@ _DOOR_BAND: Final = range(17, _DOOR_LAST + 1)  # Door access !J<NN>: 17-96 answe
 
 Violate = Callable[[str], None]
 
+_LAST_PROFILE: Final = 100
+
 
 @dataclass(eq=False)
 class Connection:
@@ -142,20 +144,27 @@ def _outputs(scenario: Scenario, session: Connection, body: str, violate: Violat
     return [wq_page(scenario, body[3:]) or "--"]
 
 
-def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!Q<sss><m>``: ``+Q`` for a listed output or door and for ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+_FAVORITES: Final = 20
+"""Favorites ``F01``-``F20`` (Outputs ``!Q``)."""
 
-    The panel accepts any mode letter, so the fake does too; favorites and groups are not modelled.
+
+def _set_output(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``!Q<sss><m>``: ``+Q`` for a listed output or door, a favorite and ``!Q000O``, else ``-Q`` (Outputs ``!Q``).
+
+    ``!Q000O`` and ``!QDnn`` answering ``+Q`` is docs/protocol.md open item 6 **[bench]**. The panel accepts
+    any mode letter, so the fake does too; favorites ``F01``-``F20`` answer ``+Q`` and ``Gnn`` groups ``-Q``.
+    The rule is stateless: a mode never changes what the next ``?WQ`` reads back.
     """
     del session, violate
-    selector, mode = body[2:-1], body[-1:]
+    selector, mode = body[2:-1] if len(body) == len("!Q000O") else "", body[-1:]
     silence = selector == "000" and mode == "O"
-    listed = len(body) == len("!Q000O") and selector in {output.selector for output in scenario.outputs}
-    return ["+Q" if silence or listed else "-Q"]
+    listed = selector in {output.selector for output in scenario.outputs}
+    favorite = selector[:1] == "F" and selector[1:].isdigit() and 1 <= int(selector[1:]) <= _FAVORITES
+    return ["+Q" if silence or listed or favorite else "-Q"]
 
 
 def _door_access(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!J<NN>``: ``+J`` for doors 01..device count and 17-96, else ``-JA`` (Door access ``!J<NN>``).
+    """``!J<NN>``: ``+J`` for doors 01..device count and 17-96, else ``-JA`` (Door access; open item 6 **[bench]**).
 
     ``!J00`` is a violation: the panel writes outside its door table and still replies ``+J``.
     """
@@ -169,7 +178,7 @@ def _door_access(scenario: Scenario, session: Connection, body: str, violate: Vi
 
 
 def _keypad_message(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!M<NN><LL><text>``: ``-MC`` for printer ``00``, else ``+M`` (any keypad number; Keypad message)."""
+    """``!M<NN><LL><text>``: ``-MC`` for printer ``00``, else ``+M`` (any keypad; open item 6 **[bench]**)."""
     del scenario, session, violate
     return ["-MC" if body[2:4] == "00" else "+M"]
 
@@ -177,13 +186,16 @@ def _keypad_message(scenario: Scenario, session: Connection, body: str, violate:
 def _event_window(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
     """``?EM<m><UUUUU><LLLLL>``: ``+EM`` + count + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time / event history).
 
-    The window holds the buffer's rows aged ``L``..``U`` minutes (``?EMS0000000001`` holds none: a clock read)
-    and replaces the session's window. ``?EM`` while a ``?EI`` walk is open is a violation.
+    ``m`` = ``D`` selects the door-access buffer, any other letter the standard one. The window holds the
+    buffer's rows aged ``L``..``U`` minutes (``?EMS0000000001`` holds none: a clock read) and replaces the
+    session's window. ``?EM`` while a ``?EI`` walk is open is a violation; malformed bounds are answered ``--``
+    (fake-only strictness: the reference states no reply for them).
+    The clock read is the ``!D`` + ``?EM`` round trip's second half (open item 6 **[bench]**).
     """
     if session.history_open:
         violate("?EM sent inside a ?EI walk (before its last row)")
     older, newer = fixed_digits(body[4:9], 5), fixed_digits(body[9:], 5)
-    if older is None or newer is None or body[3:4] not in {"S", "D"}:
+    if older is None or newer is None:
         return ["--"]
     buffer = scenario.door_history_rows if body[3] == "D" else scenario.history_rows
     session.history = window_rows(buffer, older=older, newer=newer)
@@ -210,7 +222,7 @@ def _event_rows(scenario: Scenario, session: Connection, body: str, violate: Vio
 
 
 def _set_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``!D…``: always ``+D``, even for a malformed body, and the clock is not changed (Set time ``!D``)."""
+    """``!D…``: always ``+D``, even for a malformed body, and the clock is not changed (open item 6 **[bench]**)."""
     del scenario, session, body, violate
     return ["+D"]
 
@@ -231,7 +243,10 @@ def _users(scenario: Scenario, session: Connection, body: str, violate: Violate)
 
 
 def _profiles(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    del session, violate
+    del session
+    selector = fixed_digits(body[2:], 3)
+    if selector is not None and selector > _LAST_PROFILE:
+        violate(f"{body} above 100 (never send above 100)")
     return [profile_page(scenario, body[2:]) or "--"]
 
 

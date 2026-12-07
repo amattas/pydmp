@@ -2,11 +2,13 @@
 
 Every field rejects anything the reference does not allow with :class:`DMPInvalidParameterError`
 (``"<field>: <constraint>"``); the message never contains the offending value, so a key or code cannot
-leak through an error.
+leak through an error. A ``str`` or ``int`` subclass (an enum member included) is first copied to the
+exact builtin, so its own ``__eq__``/``__format__`` can neither pass a check nor change the rendered text.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, InitVar, dataclass, field
+from datetime import date
 from typing import Final, Literal, Protocol, final
 
 from ..exceptions import DMPInvalidParameterError
@@ -36,13 +38,7 @@ class Field(Protocol):
         ...
 
     def render(self, value: object) -> str:
-        """Validate ``value`` and return its exact wire text.
-
-        Args:
-            value: The caller's value.
-
-        Returns:
-            The text placed in the template.
+        """Validate ``value`` and return its exact wire text, the text placed in the template.
 
         Raises:
             DMPInvalidParameterError: If the value is not allowed.
@@ -57,6 +53,11 @@ def _reject(name: str, constraint: str) -> DMPInvalidParameterError:
 def _printable(text: str) -> bool:
     """Whether every character is printable ASCII (0x20-0x7E): no CR, LF, STX or NUL can end or restart a frame."""
     return all(" " <= char <= "~" for char in text)
+
+
+def _plain_str(value: object) -> str | None:
+    """Return ``value`` as an exact ``str``, or ``None`` if it is not a ``str``."""
+    return str.__str__(value) if isinstance(value, str) else None
 
 
 @final
@@ -76,6 +77,11 @@ class Digits:
     lo: int
     hi: int
 
+    def __post_init__(self) -> None:
+        """Raise ``ValueError`` (a spec definition error, at import) if ``lo..hi`` does not fit ``width``."""
+        if not (self.width >= 1 and 0 <= self.lo <= self.hi < 10**self.width):
+            raise ValueError(f"{self.name}: bounds do not fit {self.width} digits")
+
     def render(self, value: object) -> str:
         """Render an ``int`` in ``lo..hi`` (``bool`` excluded) as exactly ``width`` ASCII digits.
 
@@ -84,9 +90,10 @@ class Digits:
         """
         if not isinstance(value, int) or isinstance(value, bool):
             raise _reject(self.name, "must be an int")
-        if not self.lo <= value <= self.hi:
+        number = int.__index__(value)
+        if not self.lo <= number <= self.hi:
             raise _reject(self.name, f"must be {self.lo}-{self.hi}")
-        return f"{value:0{self.width}d}"
+        return f"{number:0{self.width}d}"
 
 
 @final
@@ -94,15 +101,21 @@ class Digits:
 class AreaList:
     """Concatenated 2-digit area numbers (docs/protocol.md "Arm ``!C``", "Disarm ``!O``").
 
-    ``00`` matches nothing and there is no all-areas form, so areas are 1 to ``max_area``.
-
     Attributes:
         name: Template placeholder.
-        max_area: Largest area number (XR550 capacity, "Panel prerequisites and limits").
+        max_area: Largest area number (XR550 capacity); ``00`` matches nothing and there is no
+            all-areas form, so areas are 1 to ``max_area``.
     """
 
     name: str = "areas"
     max_area: int = AREA_MAX
+
+    def __post_init__(self) -> None:
+        """Raise ``ValueError`` (a spec definition error, at import) if ``max_area`` is not 1-99."""
+        self._area()
+
+    def _area(self) -> Digits:
+        return Digits(self.name, 2, 1, self.max_area)
 
     def render(self, value: object) -> str:
         """Render a non-empty sequence of distinct ``int`` areas as ``"0102…"``, in the given order.
@@ -113,7 +126,7 @@ class AreaList:
         """
         if isinstance(value, str | bytes) or not isinstance(value, Sequence) or not value:
             raise _reject(self.name, "must be a non-empty sequence of ints")
-        area = Digits(self.name, 2, 1, self.max_area)
+        area = self._area()
         rendered = [area.render(number) for number in value]
         if len(set(rendered)) != len(rendered):
             raise _reject(self.name, "must not repeat an area")
@@ -123,11 +136,7 @@ class AreaList:
 @final
 @dataclass(frozen=True, slots=True)
 class Flag:
-    """A ``Y``/``N`` flag byte.
-
-    Attributes:
-        name: Template placeholder.
-    """
+    """A ``Y``/``N`` flag byte; ``name`` is the template placeholder."""
 
     name: str
 
@@ -145,25 +154,21 @@ class Flag:
 @final
 @dataclass(frozen=True, slots=True)
 class Choice:
-    """One literal out of a closed set.
-
-    Attributes:
-        name: Template placeholder.
-        options: The allowed literals.
-    """
+    """One literal out of the closed set ``options``; ``name`` is the template placeholder."""
 
     name: str
     options: frozenset[str]
 
     def render(self, value: object) -> str:
-        """Return ``value`` unchanged if it is one of ``options``.
+        """Return the value if it is one of ``options``.
 
         Raises:
             DMPInvalidParameterError: If the value is not one of ``options``.
         """
-        if not isinstance(value, str) or value not in self.options:
+        text = _plain_str(value)
+        if text is None or text not in self.options:
             raise _reject(self.name, f"must be one of {', '.join(sorted(self.options))}")
-        return value
+        return text
 
 
 @final
@@ -174,7 +179,8 @@ class OutputSelector:
     An ``int`` output 1-999 renders as 3 digits; a 3-digit string ``"001"``-``"999"``, a door
     ``"D01"``-``"D96"`` and, with ``favorites``, a favorite ``"F01"``-``"F20"`` are sent as given
     (``F50``-``F74``/``F80``-``F99`` alias wireless outputs, ``Gnn`` groups are refused by v213). ``000`` is
-    the alarm-silence selector: only the fixed ``!Q000O`` spec sends it.
+    the alarm-silence selector: only the fixed ``!Q000O`` spec sends it. Door control via ``!Q`` is
+    [bench] (docs/protocol.md open item 6).
 
     Attributes:
         name: Template placeholder.
@@ -210,29 +216,27 @@ class OutputSelector:
         if isinstance(value, int) and not isinstance(value, bool):
             return number.render(value)
         letters = "DF" if self.favorites else "D"
-        if not isinstance(value, str) or len(value) != _SELECTOR_WIDTH:
+        text = _plain_str(value)
+        if text is None or len(text) != _SELECTOR_WIDTH:
             raise _reject(self.name, "must be an int 1-999 or a 3-character selector")
-        if value.isascii() and value.isdigit():
-            return number.render(int(value))
-        letter, digits = value[0], value[1:]
+        if text.isascii() and text.isdigit():
+            return number.render(int(text))
+        letter, digits = text[0], text[1:]
         if letter not in letters:
             raise _reject(self.name, f"must be 3 digits or {' / '.join(letters)} + 2 digits")
         lo, hi = _SELECTOR_RANGES[letter]
         if not (digits.isascii() and digits.isdigit() and lo <= int(digits) <= hi):
             raise _reject(self.name, f"{letter}nn must be {letter}{lo:02d}-{letter}{hi:02d}")
-        return value
+        return text
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Key8:
-    """The remote key as exactly 8 bytes (docs/protocol.md "Login ``!V2``").
+    """The remote key as exactly 8 bytes (docs/protocol.md "Login ``!V2``"); ``name`` is the placeholder.
 
     Trailing spaces are stripped, then the key is right-padded with spaces: a blank key of any length
     becomes 8 spaces. No case conversion.
-
-    Attributes:
-        name: Template placeholder.
     """
 
     name: str = "key"
@@ -242,12 +246,11 @@ class Key8:
 
         Raises:
             DMPInvalidParameterError: If the value is not a ``str``, is longer than 8 characters after
-                stripping trailing spaces, or holds a character outside 0x20-0x7E (a trailing CR or tab
-                is rejected, not stripped).
+                stripping trailing spaces, or holds a character outside 0x20-0x7E (CR or tab included).
         """
-        if not isinstance(value, str):
+        if (text := _plain_str(value)) is None:
             raise _reject(self.name, "must be a str")
-        key = value.rstrip(" ")
+        key = text.rstrip(" ")
         if len(key) > _KEY_BYTES:
             raise _reject(self.name, f"must be at most {_KEY_BYTES} characters")
         if not _printable(key):
@@ -382,3 +385,19 @@ class Hour12:
             raise _reject(self.name, f"must be 0-{_HOURS - 1}")
         twelve = value % _NOON or _NOON
         return f"{twelve + (_PM_FLAG if value >= _NOON else 0):02d}"
+
+
+def calendar_date(rendered: Mapping[str, str]) -> None:
+    """Refuse a ``!D`` date that does not exist, or a ``w`` that is not its weekday (Sunday = 1).
+
+    The panel has no range checks and rolls day, month and weekday on (docs/protocol.md "Set time ``!D``").
+
+    Raises:
+        DMPInvalidParameterError: If the date does not exist or ``w`` is not its weekday.
+    """
+    try:
+        day = date(2000 + int(rendered["yy"]), int(rendered["month"]), int(rendered["day"]))
+    except ValueError:
+        raise DMPInvalidParameterError("day: must exist in the month") from None
+    if int(rendered["w"]) != day.isoweekday() % 7 + 1:
+        raise DMPInvalidParameterError("w: must be the weekday of the date (Sunday = 1)")

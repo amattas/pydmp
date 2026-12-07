@@ -37,8 +37,9 @@ A `HistoryWindow` is bounded in minutes ago:
 
 - `window`: the window that was read.
 - `count`: the number of records the panel reported for the window.
-- `events`: the events read, in panel order. `len(events) < count` when the panel ended the walk early or
-  rows could not be read; unreadable rows are skipped with one WARNING that carries only counts.
+- `events`: the events read, in panel order, never more than `count` (rows past it are dropped).
+  `len(events) < count` when the panel ended the walk early or rows could not be read; unreadable rows are
+  skipped with one WARNING that carries only counts.
 
 Every history event has `is_replay=True`, whatever its age: an event aged `0` minutes is still history,
 not live state. Never pass history events to `apply_event()`; keep them for display, logbooks or diagnostics.

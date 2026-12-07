@@ -25,7 +25,8 @@ from .. import (
 )
 from .commands import CommandName
 from .ha_config import ARM_STATES, AlarmPanelConfig, HaArmState, HaDiscoveryConfig
-from .topics import OFFLINE, ONLINE, AreaView, Topics, encode_json
+from .payloads import OFFLINE, ONLINE, AreaView, encode_json
+from .topics import Topics
 
 type HaAlarmState = HaArmState | Literal["disarmed", "triggered"]
 """A state published for an HA alarm panel (never ``arming`` or ``pending``: the panel reports neither)."""
@@ -96,7 +97,8 @@ def alarm_panel_state(panel: AlarmPanelConfig, areas: Mapping[int, AreaView]) ->
 
     Args:
         panel: The alarm panel.
-        areas: The latest areas by number (``?WA`` rows, or the panel's live handles after an event).
+        areas: The latest areas by number (``?WA`` rows; after an event, the live handles of the last
+            refresh's areas).
 
     Returns:
         ``None`` when a covered area is missing or unread (nothing is published); ``triggered`` when a covered

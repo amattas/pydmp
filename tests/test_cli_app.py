@@ -16,7 +16,7 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, PanelSnapshot, __version__, _config, exceptions
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, Output, PanelSnapshot, __version__, _config, exceptions
 from pydmp.cli import _render
 from pydmp.events.frame import message_from_body
 from pydmp.events.model import EventHistory
@@ -193,6 +193,8 @@ def test_cli_help_sections() -> None:
     assert r.exit_code == 0
     assert "Panel Control" in r.output
     assert "Status & Query" in r.output
+    # Every command sits in a named section, so none falls through to "Other Commands".
+    assert "Other Commands" not in r.output
 
 
 @pytest.mark.parametrize(
@@ -229,6 +231,14 @@ def test_cli_help_sections() -> None:
         ),
         # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
         pytest.param(_LOCKED, "Cannot read config file", _ARM, 1, id="permission-denied"),
+        # Only verbs that open a panel session read the key: 'listen' runs with an unresolvable key reference.
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: {env: PYDMP_TEST_UNSET_KEY}\n",
+            "Usage: cli listen",
+            ["listen", "--help"],
+            0,
+            id="listen-unset-key-ref",
+        ),
         # pydmp mqtt runs pydmp.mqtt.__main__.main: a bad mqtt: section is a config error (exit 1)...
         pytest.param(
             "panel:\n  host: h\n  account: '1'\n  remote_key: SECRET12\nmqtt:\n  broker:\n    port: 1883\n",
@@ -236,6 +246,15 @@ def test_cli_help_sections() -> None:
             _MQTT,
             1,
             id="mqtt-config-invalid",
+        ),
+        # A Serial 3 listener address that cannot be bound (not local here; or a port in use) is a config error.
+        pytest.param(
+            "panel:\n  host: 127.0.0.1\n  port: 1\n  account: '1'\n  remote_key: K\n"
+            "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n  listener:\n    host: 203.0.113.9\n",
+            "Error: Invalid config: cannot listen on 'mqtt.listener' 203.0.113.9:5001",
+            _MQTT,
+            1,
+            id="mqtt-listener-bind",
         ),
         # ...and a refused key ends the bridge with the DMPAuthenticationError exit code.
         pytest.param(
@@ -332,17 +351,6 @@ class _Zone:
         return {"number": self.number, "name": self.name, "state": self.state}
 
 
-class _Output:
-    def __init__(self, n: int) -> None:
-        self.number = n
-        self.selector = f"{n:03d}"
-        self.name = f"Out{n}"
-        self.state = OutputState.STEADY
-
-    def to_dict(self) -> dict[str, object]:
-        return {"number": self.number, "name": self.name, "state": self.state}
-
-
 _IDENTITY = PanelIdentity(
     mac="000b9402c5a9",
     serial="00035FE1",
@@ -353,8 +361,11 @@ _IDENTITY = PanelIdentity(
 _SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
 _INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
 _CLOCK = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
+# The type code is panel text holding a stray Rich closing tag: it must print literally, never as markup.
 _HISTORY_EVENT = replace(
-    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)), is_replay=True
+    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)),
+    is_replay=True,
+    type_code="[/x]",
 )
 _HISTORY = EventHistory(window=HistoryWindow(older_minutes=60), count=2, events=(_HISTORY_EVENT,))
 
@@ -383,8 +394,9 @@ class _StatusPanel(MinimalPanel):
     async def get_zones(self) -> list[_Zone]:
         return [_Zone(1, "Z1", "N", normal=True), _Zone(2, "Z2", "O", fault=True)]
 
-    async def get_outputs(self) -> list[_Output]:
-        return [_Output(1), _Output(2)]
+    async def get_outputs(self) -> list[Output]:
+        panel = cast("CommandSender", self)
+        return [Output(panel, n, name=f"Out{n}", state=OutputState.STEADY) for n in (1, 2)]
 
     async def sensor_reset(self) -> None:
         return None
@@ -412,8 +424,15 @@ class _StatusPanel(MinimalPanel):
         assert window == _HISTORY.window
         return _HISTORY
 
+    async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
+        del when, offset_code
 
-_OUTPUTS_JSON = [{"number": 1, "name": "Out1", "state": "S"}, {"number": 2, "name": "Out2", "state": "S"}]
+
+# get-outputs --json rows are Output.to_dict() (migration: outputs, entry 7).
+_OUTPUTS_JSON = [
+    {"selector": f"{n:03d}", "number": n, "name": f"Out{n}", "state": "S", "is_on": True, "is_off": False}
+    for n in (1, 2)
+]
 _AREA_FLAGS = ("in_alarm", "in_schedule", "late", "is_armed", "is_disarmed")
 _AREAS_JSON = [
     {
@@ -431,7 +450,7 @@ _AREAS_JSON = [
     [
         pytest.param(["arm", "1,2"], "Arming areas", id="arm-text"),
         pytest.param(["disarm", "1"], "Disarming area", id="disarm-text"),
-        pytest.param(["get-outputs"], "Outputs", id="get-outputs-text"),
+        pytest.param(["get-outputs"], ("Outputs", "001", "Steady"), id="get-outputs-text"),
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
         pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
@@ -453,12 +472,31 @@ _AREAS_JSON = [
         pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
         # Get time / event history: the panel's count and the events read, each a replay.
         pytest.param(
-            ["event-history", "--older", "60"], ("1 of 2 events", "replay, 12 min ago"), id="event-history-text"
+            ["event-history", "--older", "60"],
+            ("1 of 2 events", "[/x] a=", "replay, 12 min ago"),
+            id="event-history-text",
         ),
         pytest.param(
             ["event-history", "--older", "60", "--json"],
             {"ok": True, "count": 2, "events": [json.loads(json.dumps(asdict(_HISTORY_EVENT)))]},
             id="event-history-json",
+        ),
+        # Set time !D: the panel always answers +D and a zz other than its own shifts the time written, so the verb
+        # reports what it sent (time and offset code), never a claimed result.
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": 3},
+            id="set-clock-offset-json",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3"],
+            "Sent !D for 2026-12-06T00:05:09 with offset code 3",
+            id="set-clock-offset-text",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": None},
+            id="set-clock-echo-json",
         ),
     ],
 )

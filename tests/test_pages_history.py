@@ -38,11 +38,20 @@ from tests import history_rows as rows
             NumberedPage(records=(rows.ALARM,), last_number=1, skipped=1),
             id="truncated-last-row",
         ),
+        # Untrusted input: a foreign root, rows after "-----" or an index that is not 5 ASCII digits is a desync.
+        pytest.param(Data("WA", "-----"), DMPInvalidResponseError, id="foreign-root"),
+        pytest.param("-----" + rows.ALARM, DMPInvalidResponseError, id="rows-after-no-rows-index"),
+        pytest.param("0000x" + rows.ALARM, DMPInvalidResponseError, id="index-not-5-digits"),
     ],
 )
-def test_decode_history_page(payload: str, expected: NumberedPage[str]) -> None:
+def test_decode_history_page(payload: str | Data, expected: NumberedPage[str] | type[Exception]) -> None:
     history = importlib.import_module("pydmp.wire.pages.history")
-    assert history.decode_history_page(Data("EI", payload)) == expected
+    data = payload if isinstance(payload, Data) else Data("EI", payload)
+    if isinstance(expected, type):
+        with pytest.raises(expected):
+            history.decode_history_page(data)
+        return
+    assert history.decode_history_page(data) == expected
 
 
 @pytest.mark.parametrize(

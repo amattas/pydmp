@@ -612,13 +612,35 @@ async def test_write_user_rejects_conflicting_codes(
     assert roots[0] == b"?P="  # a fresh scan after the cache was loaded
 
 
+async def _write_queued_across_a_reconnect(panel: DMPPanel, other: FakePanel) -> None:
+    written = replace(TEST_USER, number=3, code="246810", pin="", name="QUEUED")
+    async with panel._write_lock:  # stands in for another write_user still running
+        queued = asyncio.create_task(panel.write_user(written))
+        await asyncio.sleep(0)  # the write now waits on the lock
+        await panel.disconnect()
+        panel.port = other.port
+        await panel.connect(other.host, other.scenario.account, other.scenario.key)
+    await queued
+    (read,) = [user for user in await panel.get_user_codes() if user.number == written.number]
+    assert hmac.compare_digest(read.code, written.code), "the queued write stored another code (value withheld)"
+
+
 # The scan, the duplicate check and the write run under one lock: two writes of one code from one panel never both
-# pass the check, whatever order the session interleaves them in.
+# pass the check, whatever order the session interleaves them in. A write queued on the lock while the panel
+# reconnects (another remote key, so another row seed) encodes its row on the connection it scanned.
 @pytest.mark.usefixtures("rate_limit_off")
-async def test_concurrent_writes_never_both_pass_the_duplicate_check(fake_panel: FakePanel) -> None:
+@pytest.mark.parametrize(
+    "other_key", [pytest.param(None, id="same-session"), pytest.param("WXYZ9876", id="reconnect-while-queued")]
+)
+async def test_concurrent_writes_never_both_pass_the_duplicate_check(
+    fake_panel: FakePanel, make_fake_panel: Callable[..., FakePanel], other_key: str | None
+) -> None:
     panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
     await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
     try:
+        if other_key is not None:
+            await _write_queued_across_a_reconnect(panel, make_fake_panel(Scenario(key=other_key)))
+            return
         results = await asyncio.gather(
             *(panel.write_user(replace(TEST_USER, number=n, code="777123", pin="")) for n in (2, 3)),
             return_exceptions=True,

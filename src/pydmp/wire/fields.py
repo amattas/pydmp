@@ -333,8 +333,8 @@ class EncodedRow:
 class Row:
     """A write row of one kind (``!P=``, ``!U``), accepted only as an encoder-made :class:`EncodedRow`.
 
-    There is no raw-string path: an :class:`EncodedRow` checks its bytes when it is made and is immutable, so
-    ``build`` still sends only validated bytes.
+    There is no raw-string path: an :class:`EncodedRow` checks its bytes when it is made, and :meth:`render`
+    checks them again, so ``build`` sends only validated bytes even from a row mutated past its frozen slots.
 
     Attributes:
         name: Template placeholder.
@@ -348,9 +348,10 @@ class Row:
         """Return the row's text.
 
         Raises:
-            DMPInvalidParameterError: If the value is not an :class:`EncodedRow` of ``kind``.
+            DMPInvalidParameterError: If the value is not an :class:`EncodedRow` of ``kind`` whose text is
+                printable ASCII ending in one ``0x1E``.
         """
-        if not isinstance(value, EncodedRow) or value.kind != self.kind:
+        if not isinstance(value, EncodedRow) or value.kind != self.kind or not _row_text(value.text):
             raise _reject(self.name, f"must be an encoded {self.kind} row")
         return value.text
 

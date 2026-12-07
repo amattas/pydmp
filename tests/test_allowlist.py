@@ -166,6 +166,12 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
     return lambda: encode_profile_row(dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213)
 
 
+def _forged_row(text: str) -> object:
+    row = encode_user_row(_WRITE_USER, level=_V213, account=1, key_term=0)
+    object.__setattr__(row, "text", text)  # the forgery under test: past the frozen dataclass
+    return row
+
+
 @pytest.mark.parametrize(
     ("attempt", "raises", "probe"),
     [
@@ -270,6 +276,13 @@ def _encode_profile(**changes: Any) -> Callable[[], object]:
             ValueError,
             None,
             id="row-replace-text",
+        ),
+        # ... and Row re-checks the bytes when it renders: a row mutated past its frozen slots never reaches the wire.
+        pytest.param(
+            lambda: registry.WRITE_USER.build(row=_forged_row("\x1e0002\x1e")),
+            DMPInvalidParameterError,
+            None,
+            id="row-mutated-text",
         ),
         # "Get time / event history": window bounds are 0-65535 minutes, buffer S or D; ?EI takes 5 digits.
         pytest.param(

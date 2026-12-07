@@ -15,6 +15,7 @@ import pytest
 
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
@@ -140,6 +141,34 @@ def _zi_row(number: int) -> str:
 
 def _zf_row(number: int) -> str:
     return f"{number:02d}" + "-" * 50 + f"DEVICE {number}"
+
+
+# ?ZG 27 + name, ?ZK 78 (no name, no 0x1E), ?ZH 5-character cells, ?ZQ v213 83 (docs/protocol.md "Programming pages").
+def _zg_row(number: int) -> str:
+    return f"{number:03d}" + "001" + "000" * 7 + f"GROUP {number}"
+
+
+def _zk_row(number: int) -> str:
+    return f"{number:03d}" + "00012" + "05012345" + "1" + "4" + ("01" + "80000000" + "0" + "001" + "S") * 4
+
+
+_ZH_CELLS = ("A2512", "A0000", "B0407", *("A0000",) * 17, "C0101", "A9999")  # slot 22: month 99, skipped
+_ZQ_RECORD = "C015" + "001" + "000" * 16 + "6800" + "------" + "004005---006000007"
+
+
+async def _output_options(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """The one ``?ZQ`` record: cutoff outputs 1 and 2, 15 minutes, heat saver 68, cool saver off."""
+    del fake
+    assignments = OutputAssignments(
+        comm_fail="001", home_perimeter="004", all_away="005", carbon_monoxide="006", zone_monitor="007"
+    )
+    assert await panel.get_output_options() == OutputOptions(
+        cutoff_outputs=(1, 2),
+        cutoff_minutes=15,
+        heat_saver_temperature=68,
+        cool_saver_temperature=None,
+        assignments=assignments,
+    )
 
 
 def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Read:
@@ -549,6 +578,35 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "output-groups-programming (?ZG<NNN>: ?ZG<last+1> until a page has no group)",
+            ScanCase(
+                Scenario(programming={"ZG": (_zg_row(1), _zg_row(2), _zg_row(5))}),
+                read=_programming("get_output_groups", (1, 2, 5)),
+                sent={"?ZG": ("?ZG001", "?ZG003", "?ZG006")},
+            ),
+        ),
+        _scan(
+            "key-fobs-programming (?ZK<NNN>: 2 fixed-width records a page, ?ZK<last+1>)",
+            ScanCase(
+                Scenario(programming={"ZK": (_zk_row(1), _zk_row(2), _zk_row(3))}),
+                read=_programming("get_key_fobs", (1, 2, 3)),
+                sent={"?ZK": ("?ZK001", "?ZK003", "?ZK004")},
+            ),
+        ),
+        _scan(
+            "holidays-programming (?ZH1 then ?ZH2: 40 slots; A0000 is empty, a bad date is counted)",
+            ScanCase(
+                Scenario(programming={"ZH": _ZH_CELLS}),
+                read=_programming("get_holidays", (1, 3, 21), skipped=1),
+                sent={"?ZH": ("?ZH1", "?ZH2")},
+                warning="*ZH1 scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "output-options-programming (?ZQ: one record)",
+            ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
+        ),
+        _scan(
             "users-bench-test-user (bench item 5: the dedicated test user decodes to its programmed code and PIN)",
             ScanCase(Scenario(), read=_has_test_user),
             pytest.mark.bench,
@@ -693,6 +751,10 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_area_programming": (),
     "get_output_programming": (),
     "get_device_programming": (),
+    "get_output_groups": (),
+    "get_key_fobs": (),
+    "get_holidays": (),
+    "get_output_options": (),
     "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
 }
 _LOCAL_METHODS = frozenset(

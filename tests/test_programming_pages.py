@@ -282,6 +282,7 @@ def _device_pairs(number: str, access: str) -> Pairs:
 _DEVICE_01 = (*_device_pairs("01", "80000000"), ("private_dr", "N"), ("freq1100t", "0"))  # name at 52
 _DEVICE_02 = _device_pairs("02", "--------")
 
+
 # ?ZG: number, then 8 output selectors (``000`` none; ``Dnn`` door, ``Gnn`` group, ``Fnn`` favorite); name at 27.
 def _group_pairs(number: str, *outputs: str) -> Pairs:
     return (("number", number), *((f"out_num{n}", text) for n, text in enumerate(outputs, 1)))

@@ -1,0 +1,63 @@
+"""``?ZG`` output group rows (docs/protocol.md "Programming pages ``?Z…``", ``?ZG<NNN>`` output groups).
+
+One 27-character fixed part on every firmware level, then the name: :data:`OUTPUT_GROUP_LAYOUTS`.
+"""
+
+from collections.abc import Mapping
+from typing import Final
+
+from ....model.programming import OutputGroup
+from ....model.snapshot import FirmwareLevel
+from ...layouts import LayoutTable, NumberedPage, fixed_layout, template_fields
+from ...replies import Data
+from ._rows import convert, decode_page, output, positive
+
+_STOP: Final = 600
+_SLOTS: Final = tuple(f"out_num{slot}" for slot in range(1, 9))
+_TEMPLATE: Final = "aaacccdddeeefffggghhhiiijjj"
+"""Remote Link's ``aaacccdddeeefffggghhhiiijjjb`` without ``b`` (``NAME``, the ``0x1E``-terminated tail)."""
+
+OUTPUT_GROUP_ITEMS: Final[Mapping[str, str]] = {
+    "a": "number",
+    **dict(zip("cdefghij", _SLOTS, strict=True)),
+}
+"""Field id (Remote Link's, lower case) by layout letter."""
+
+OUTPUT_GROUP_LAYOUTS: Final = LayoutTable(
+    name="output_groups",
+    entries=(
+        (
+            range(1, _STOP),
+            fixed_layout("output_groups_v1", *template_fields(_TEMPLATE, OUTPUT_GROUP_ITEMS)),
+        ),
+    ),
+    build=dict[str, str],
+)
+"""``?ZG`` row layout (levels 600 and above use it too)."""
+
+
+def _group(fields: Mapping[str, str]) -> OutputGroup:
+    slots = (convert(fields, "ZG", slot, output) for slot in _SLOTS)
+    return OutputGroup(
+        number=convert(fields, "ZG", "number", positive),
+        outputs=tuple(selector for selector in slots if selector is not None),
+        name=fields["name"],
+    )
+
+
+def decode_output_group_page(data: Data, *, level: FirmwareLevel) -> NumberedPage[OutputGroup]:
+    """Decode one ``*ZG`` reply: groups from the requested number up to a 150-byte budget, then ``----``.
+
+    Args:
+        data: The reply.
+        level: The panel's firmware level, which selects the layout.
+
+    Returns:
+        The page (no row when the body is only ``-``); a malformed row (short, non-digit or zero number, bad
+        output selector) is counted in ``skipped`` and its number still sets ``last_number``.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``*ZG`` page ending in a ``-`` fill.
+    """
+    return decode_page(data, "ZG", level=level, layouts=OUTPUT_GROUP_LAYOUTS, build=_group)

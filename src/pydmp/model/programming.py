@@ -223,6 +223,35 @@ class DeviceProgramming:
 
 @final
 @dataclass(frozen=True, slots=True, kw_only=True)
+class OutputGroup:
+    """One ``?ZG`` output group row.
+
+    Attributes:
+        number: The output group number, 1-20.
+        outputs: The group's output selectors as sent (``001``, ``Dnn``, ``Gnn``, ``Fnn``), in slot order;
+            empty (``000``) slots are left out.
+        name: The group name, trimmed.
+    """
+
+    number: int
+    outputs: tuple[str, ...]
+    name: str
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; an output group carries no secret.
+
+        Returns:
+            The attributes, the outputs as a list.
+        """
+        del include_secrets
+        return {"number": self.number, "outputs": list(self.outputs), "name": self.name}
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
 class ProgrammingScan[T]:
     """The result of one programming read.
 

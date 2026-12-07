@@ -16,6 +16,9 @@ from ..profiles import decode_areas_mask
 
 _UNWRITTEN: Final = "-"
 _YES: Final = "Y"
+_NO_OUTPUT: Final = frozenset({"000", "---"})
+_SELECTOR_WIDTH: Final = 3
+_SELECTOR_FIRST: Final = frozenset("0123456789DGF")
 
 
 def number(text: str) -> int:
@@ -47,6 +50,20 @@ def areas(text: str) -> tuple[int, ...]:
         ValueError: If ``text`` is neither unwritten nor 8 uppercase hex digits.
     """
     return () if text and set(text) == {_UNWRITTEN} else decode_areas_mask(text)
+
+
+def output(text: str) -> str | None:
+    """An output selector as sent (``001``, ``Dnn``, ``Gnn``, ``Fnn``); ``000`` (none) and unwritten are ``None``.
+
+    Raises:
+        ValueError: If ``text`` is not 3 digits, or a ``D``/``G``/``F`` and 2 digits.
+    """
+    if text in _NO_OUTPUT:
+        return None
+    if len(text) != _SELECTOR_WIDTH or text[0] not in _SELECTOR_FIRST:
+        raise ValueError("not an output selector")
+    number(text[1:])
+    return text
 
 
 def flag(text: str) -> bool:

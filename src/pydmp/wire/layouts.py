@@ -8,6 +8,7 @@ raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure
 """
 
 import contextlib
+import itertools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Final, final
@@ -21,6 +22,7 @@ NEWEST_VERIFIED_LEVEL: Final = 213
 
 _RECORD_END: Final = "\x1e"
 _FILL: Final = "----"
+_UNUSED: Final = "-"
 
 
 @final
@@ -78,6 +80,31 @@ def fixed_layout(name: str, *fields: tuple[str, int], named: bool = True) -> Row
             specs.append(FieldSpec(name=field_name, start=start, width=width))
         start += width
     return RowLayout(name=name, length=start, fields=tuple(specs), named=named)
+
+
+def template_fields(template: str, items: Mapping[str, str]) -> tuple[tuple[str, int], ...]:
+    """Run-length encode a Remote Link layout string into :func:`fixed_layout`'s ``(name, width)`` pairs.
+
+    Each run of one letter is a field named ``items[letter]``; each run of ``-`` (unused) is a spacer named
+    ``_<run index>``. Offsets are left to :func:`fixed_layout`.
+
+    Args:
+        template: The layout string as Remote Link lists it, e.g. ``"aaacccddd"``.
+        items: Field name by layout letter.
+
+    Returns:
+        The fields in row order.
+
+    Raises:
+        ValueError: If a letter recurs after another run or has no entry in ``items`` (a transcription error).
+    """
+    runs = [(letter, len(list(group))) for letter, group in itertools.groupby(template)]
+    letters = [letter for letter, _ in runs if letter != _UNUSED]
+    if len(letters) != len(set(letters)) or not set(letters) <= items.keys():
+        raise ValueError(f"layout template {template!r}: a letter recurs or has no item")
+    return tuple(
+        (f"_{index}" if letter == _UNUSED else items[letter], width) for index, (letter, width) in enumerate(runs)
+    )
 
 
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:

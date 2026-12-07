@@ -5,6 +5,7 @@ import dataclasses
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from string import Formatter
+from typing import Any
 
 import pytest
 from hypothesis import given
@@ -145,12 +146,12 @@ _WRITE_PROFILE = UserProfile(
 )
 
 
-def _encode_user(**changes: object) -> Callable[[], object]:
+def _encode_user(**changes: Any) -> Callable[[], object]:
     user = dataclasses.replace(_WRITE_USER, **changes)
     return lambda: encode_user_row(user, level=_V213, account=1, key_term=0)
 
 
-def _encode_profile(**changes: object) -> Callable[[], object]:
+def _encode_profile(**changes: Any) -> Callable[[], object]:
     return lambda: encode_profile_row(dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213)
 
 

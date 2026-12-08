@@ -12,10 +12,12 @@ from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.panel import DMPPanel
 from pydmp.wire import registry
 from pydmp.wire.spec import CommandSpec
+from tests.fakes import CONNECT_FRAMES, IDENTITY_READ
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pydmp.model.state import OutputState
     from pydmp.testing import FakePanel
 
 _KEY = "ABCD1234"
@@ -48,7 +50,7 @@ async def test_arm_areas_flag_variants(
         await panel.arm_areas(areas, bypass_faulted=bypass, force_arm=force, instant=instant)
     finally:
         await panel.disconnect()
-    assert fake_panel.requests[1] == b"@    1" + body + b"\r"
+    assert fake_panel.requests[CONNECT_FRAMES] == b"@    1" + body + b"\r"
 
 
 async def _arm_33(panel: DMPPanel) -> None:
@@ -87,7 +89,7 @@ async def _area_arm_instant_str(panel: DMPPanel) -> None:
 
 async def _output_mode_x(panel: DMPPanel) -> None:
     # Outputs !Q: the panel never rejects on M; Output.set_mode keeps the documented error type.
-    await Output(panel, 1).set_mode("X")
+    await Output(panel, 1).set_mode(cast("OutputState", "X"))
 
 
 @pytest.mark.usefixtures("rate_limit_off")
@@ -123,7 +125,7 @@ async def test_invalid_values_never_reach_the_wire(
         await panel.connect(fake_panel.host, account, key)
         with pytest.raises(DMPInvalidParameterError):
             await action(panel)
-        expected = (_LOGIN,)
+        expected = (_LOGIN, *IDENTITY_READ)
     await asyncio.sleep(0.05)
     try:
         assert fake_panel.requests == expected

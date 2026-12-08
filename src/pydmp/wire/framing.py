@@ -9,6 +9,7 @@ and a NUL between frames is skipped.
 from typing import Final, final
 
 from ..exceptions import DMPInvalidParameterError, DMPInvalidResponseError
+from .fields import RECORD_END
 
 MAX_FRAME_BYTES: Final = 4096
 """Largest frame :class:`FrameReader` buffers before it gives up on the stream."""
@@ -18,6 +19,7 @@ _LF: Final = 0x0A
 _CR: Final = 0x0D
 _NUL: Final = 0x00
 _ACCOUNT_WIDTH: Final = 5
+_WRITE_ROOTS: Final = ("!P=", "!U")  # "Writes": the only bodies whose rows end in 0x1E
 
 
 def account_field(account: str) -> str:
@@ -44,8 +46,9 @@ def encode_request(account: str, body: str) -> bytes:
     Args:
         account: Panel account, 1-5 digits; surrounding spaces are stripped and the digits are
             right-justified to 5 characters with spaces (``00001`` is kept as given).
-        body: Class, root and arguments, e.g. ``"!H"``; non-empty printable ASCII (0x20-0x7E), so
-            no CR, LF, STX or NUL can end, split or smuggle a frame.
+        body: Class, root and arguments, e.g. ``"!H"``; non-empty printable ASCII (0x20-0x7E), plus the ``0x1E``
+            that ends a write row's name in a ``!P=`` or ``!U`` body only ("Writes"), so no CR, LF, STX or NUL can
+            end, split or smuggle a frame.
 
     Returns:
         ``@`` + account + body + CR.
@@ -55,7 +58,8 @@ def encode_request(account: str, body: str) -> bytes:
             the body, which may carry the remote key.
     """
     field = account_field(account)
-    if not body or not all(" " <= char <= "~" for char in body):
+    row_end = RECORD_END if body.startswith(_WRITE_ROOTS) else ""
+    if not body or not all(" " <= char <= "~" or char == row_end for char in body):
         raise DMPInvalidParameterError("request body must be non-empty printable ASCII")
     return b"@" + field.encode("ascii") + body.encode("ascii") + b"\r"
 

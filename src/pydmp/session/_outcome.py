@@ -8,20 +8,20 @@ from ..exceptions import (
     DMPCommandRejectedError,
     DMPError,
     DMPInvalidResponseError,
-    DMPSessionExpiredError,
 )
 from ..wire.codes import ARM_REFUSALS
-from ..wire.replies import Ack, Data, Nak, Rejected, Reply, SessionClosed
+from ..wire.replies import Ack, Data, Nak, Rejected, Reply
 from ..wire.spec import CommandSpec
 
-_ANY_COMMAND: Final = (Nak, Rejected, SessionClosed)
+_ANY_COMMAND: Final = (Nak, Rejected)
 
 
 def check_reply(spec: CommandSpec, reply: Reply) -> None:
     """Raise unless ``reply`` can answer a request built from ``spec``.
 
     A ``-`` refusal may answer any command, except the faulted-zone arm refusals (``-CS``/``-CL``), which
-    answer only a spec that lists them in ``reply_codes`` (the arm).
+    answer only a spec that lists them in ``reply_codes`` (the arm). A ``+V`` never reaches this check
+    unless the spec expects it: the session reader turns it into ``DMPSessionExpiredError``.
 
     Raises:
         DMPInvalidResponseError: If the reply kind, ``Ack`` code or ``Data`` root belongs to another command,
@@ -55,6 +55,4 @@ def error_for(
         return (DMPArmRefusedError if reply.code in ARM_REFUSALS else error)(spec.name, reply)
     if isinstance(reply, Rejected):
         return DMPCommandRejectedError(spec.name, reply)
-    if isinstance(reply, SessionClosed):
-        return DMPSessionExpiredError(f"{spec.name}: the panel session is not logged in (+V)")
     return DMPInvalidResponseError(f"{spec.name}: a {type(reply).__name__} reply")

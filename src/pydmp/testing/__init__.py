@@ -1,7 +1,13 @@
 """Protocol-accurate fake DMP panel for tests (public).
 
-Semver-stable: the names in ``__all__``, ``frames.reply``/``nak``/``data`` and ``crc.crc16_arc``;
-every other name in this package is an implementation detail.
+Semver-stable: the names in ``__all__``, ``frames.reply``/``nak``/``data``, ``crc.crc16_arc`` and
+``s3.s3_body``/``s3_frame``; every other name in this package is an implementation detail.
+
+``S3Client`` plays the panel's side of a Serial 3 connection against a ``DMPStatusServer``: frames
+built with ``s3.s3_frame`` (this package's own CRC-16/ARC) go out, the listener's ACK/NAK replies come
+back.
+
+``FakeSddpPanel`` plays a panel's SDDP discovery side on a loopback UDP socket (``testing.sddp``).
 
 ``FakePanel`` serves a :class:`Scenario` on a loopback socket from its own thread, applying the session
 rules and paging of docs/protocol.md, and records every request and every protocol violation
@@ -20,18 +26,24 @@ reference or here):
   so a real panel may ignore the extra bytes (unconfirmed).
 - Two requests in one read: the reference gives no reply; the fake records a violation and answers one
   ``--``.
+- ``!J`` answers ``+J`` for doors 01..device count and 17-96, else ``-JA``; ``!M`` answers ``+M`` for any
+  keypad but ``00``; ``!D`` always answers ``+D`` and leaves the ``?EM`` clock unchanged. These replies and
+  the ``!D`` + ``?EM`` round trip are unconfirmed (open item 6 **[bench]**).
 
-Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``?WA``, ``?WB`` and ``?WQ`` answers
-the generic reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those).
-``?WX`` is accepted only so the ``?WB`` cursor rule can be checked; its ``*WX1`` reply is not
-modelled.
+Not modelled yet: every command except ``!V2``, ``!V0``, ``!H``, ``? ``, ``?ZX1``, ``?WA``, ``?WB``, ``?WQ``, ``?WS``,
+``?WX``, ``!Q``, ``!J``, ``!M``, ``?EMS0000000001`` (the clock read), ``!D``, ``?P=`` and ``?U`` answers the generic
+reject ``--``, where a real panel answers it (use ``FakePanel.script`` for those); that includes every other
+``?EM`` argument (event windows) and ``?EI``. ``?P=`` and ``?U`` pages hold at most 2 rows (docs/protocol.md:
+0..2 rows).
 
 Example:
     >>> with FakePanel(Scenario(key="ABCD1234")) as fake:  # doctest: +SKIP
     ...     panel = DMPPanel(port=fake.port)
 """
 
+from .s3 import S3Client
 from .scenario import FakeArea, FakeOutput, FakeZone, Scenario
+from .sddp import FakeSddpPanel
 from .server import FakePanel
 
-__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeZone", "Scenario"]
+__all__ = ["FakeArea", "FakeOutput", "FakePanel", "FakeSddpPanel", "FakeZone", "S3Client", "Scenario"]

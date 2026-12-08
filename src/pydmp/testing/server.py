@@ -14,6 +14,7 @@ from typing import Final, Self, final
 from ._rules import Connection, answer
 from .frames import reply, split_requests
 from .scenario import Scenario
+from .writes import WRITE_ROOTS, apply_write
 
 _HOST: Final = "127.0.0.1"
 _CONTROL_TIMEOUT: Final = 5.0
@@ -24,7 +25,7 @@ _READ_SIZE: Final = 4096
 class FakePanel:
     """A DMP panel that speaks the integrator protocol on ``127.0.0.1``.
 
-    Controls (``script``, ``drop``, ``hold``, ``expire_session``) may be called from any thread and
+    Controls (``script``, ``delay``, ``drop``, ``hold``, ``expire_session``) may be called from any thread and
     take effect before they return; each raises ``TimeoutError`` if the server loop does not run it
     within 5 s. ``requests`` and ``violations`` are thread-safe snapshots.
 
@@ -49,6 +50,7 @@ class FakePanel:
         self._requests: list[bytes] = []
         self._violations: list[str] = []
         self._scripts: dict[str, deque[tuple[str, ...]]] = {}
+        self._delays: dict[str, float] = {}
         self._held = False
         self._sessions: dict[Connection, asyncio.StreamWriter] = {}
         self._tasks: set[asyncio.Task[None]] = set()
@@ -98,7 +100,7 @@ class FakePanel:
     def stop(self) -> None:
         """Close every connection and the server, stop the loop and join the thread (idempotent).
 
-        A later :meth:`start` serves a clean panel: :meth:`hold` and unused scripts are forgotten.
+        A later :meth:`start` serves a clean panel: :meth:`hold`, delays and unused scripts are forgotten.
 
         Raises:
             TimeoutError: If the server loop does not shut down within 5 s.
@@ -114,6 +116,7 @@ class FakePanel:
             self._loop = self._thread = None
             self._held = False
             self._scripts.clear()
+            self._delays.clear()
 
     def __enter__(self) -> Self:
         """Start the fake.
@@ -151,6 +154,20 @@ class FakePanel:
             TimeoutError: If the server loop does not run the control within 5 s.
         """
         self._control(lambda: self._scripts.setdefault(prefix, deque()).append(replies))
+
+    def delay(self, prefix: str, seconds: float) -> None:
+        """From now on answer every request whose body starts with ``prefix`` ``seconds`` late (until :meth:`stop`).
+
+        The connection reads nothing else meanwhile, like a panel busy with a slow query (Inventory ``?WX``).
+
+        Args:
+            prefix: Start of the request body after ``@AAAAA``, e.g. ``"?WX"``.
+            seconds: The delay.
+
+        Raises:
+            TimeoutError: If the server loop does not run the control within 5 s.
+        """
+        self._control(lambda: self._delays.__setitem__(prefix, seconds))
 
     def drop(self) -> None:
         """Close every client connection now; new connections are still accepted.
@@ -222,6 +239,9 @@ class FakePanel:
 
         asyncio.run_coroutine_threadsafe(run(), loop).result(_CONTROL_TIMEOUT)
 
+    def _delay_for(self, body: str) -> float:
+        return max((seconds for prefix, seconds in self._delays.items() if body.startswith(prefix)), default=0.0)
+
     def _violate(self, what: str) -> None:
         with self._lock:
             self._violations.append(what)
@@ -269,7 +289,10 @@ class FakePanel:
                 self._violate(f"{len(frames)} requests in one read: send one and wait for its reply")
                 await self._send(writer, ["--"])
             else:
-                await self._send(writer, self._answer(session, frames[0][:-1].decode("latin-1")))
+                text = frames[0][:-1].decode("latin-1")
+                bodies = self._answer(session, text)
+                await asyncio.sleep(self._delay_for(text[6:]))
+                await self._send(writer, bodies)
 
     async def _send(self, writer: asyncio.StreamWriter, bodies: list[str] | None) -> None:
         if self._held or not bodies:
@@ -286,4 +309,10 @@ class FakePanel:
         for prefix, queue in self._scripts.items():
             if queue and body.startswith(prefix):
                 return list(queue.popleft())
+        if body.startswith(WRITE_ROOTS) and (session.logged_in or not self.scenario.login_required):
+            # Writes change the served state ("Writes (hazardous)"); before a required login they get +V like any
+            # frame, and with no login required the first frame logs the session in.
+            session.logged_in = True
+            replies, self.scenario = apply_write(self.scenario, body, self._violate)
+            return replies
         return answer(self.scenario, session, body, self._violate)

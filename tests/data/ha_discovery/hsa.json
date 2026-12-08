@@ -1,0 +1,193 @@
+{
+  "availability": [
+    {"topic": "pydmp/00001/availability", "payload_available": "online", "payload_not_available": "offline"}
+  ],
+  "dev": {
+    "identifiers": ["pydmp_000b9402c5a9"],
+    "name": "Home alarm",
+    "manufacturer": "DMP",
+    "model": "X150",
+    "sw_version": "213",
+    "serial_number": "00035FE1"
+  },
+  "o": {"name": "pydmp", "sw_version": "PYDMP_VERSION", "support_url": "https://amattas.github.io/pydmp/"},
+  "qos": 1,
+  "cmps": {
+    "area_1_armed": {
+      "p": "binary_sensor",
+      "name": "PERIMETER armed",
+      "unique_id": "pydmp_000b9402c5a9_area_1_armed",
+      "state_topic": "pydmp/00001/area/1",
+      "value_template": "{{ 'ON' if value_json.state == 'armed' else 'OFF' }}"
+    },
+    "area_1_alarm": {
+      "p": "binary_sensor",
+      "name": "PERIMETER alarm",
+      "unique_id": "pydmp_000b9402c5a9_area_1_alarm",
+      "state_topic": "pydmp/00001/area/1",
+      "value_template": "{{ 'ON' if value_json.alarm else 'OFF' }}"
+    },
+    "area_1_late": {
+      "p": "binary_sensor",
+      "name": "PERIMETER late",
+      "unique_id": "pydmp_000b9402c5a9_area_1_late",
+      "state_topic": "pydmp/00001/area/1",
+      "value_template": "{{ 'ON' if value_json.late else 'OFF' }}"
+    },
+    "area_2_armed": {
+      "p": "binary_sensor",
+      "name": "INTERIOR armed",
+      "unique_id": "pydmp_000b9402c5a9_area_2_armed",
+      "state_topic": "pydmp/00001/area/2",
+      "value_template": "{{ 'ON' if value_json.state == 'armed' else 'OFF' }}"
+    },
+    "area_2_alarm": {
+      "p": "binary_sensor",
+      "name": "INTERIOR alarm",
+      "unique_id": "pydmp_000b9402c5a9_area_2_alarm",
+      "state_topic": "pydmp/00001/area/2",
+      "value_template": "{{ 'ON' if value_json.alarm else 'OFF' }}"
+    },
+    "area_2_late": {
+      "p": "binary_sensor",
+      "name": "INTERIOR late",
+      "unique_id": "pydmp_000b9402c5a9_area_2_late",
+      "state_topic": "pydmp/00001/area/2",
+      "value_template": "{{ 'ON' if value_json.late else 'OFF' }}"
+    },
+    "area_3_armed": {
+      "p": "binary_sensor",
+      "name": "GARAGE armed",
+      "unique_id": "pydmp_000b9402c5a9_area_3_armed",
+      "state_topic": "pydmp/00001/area/3",
+      "value_template": "{{ 'ON' if value_json.state == 'armed' else 'OFF' }}"
+    },
+    "area_3_alarm": {
+      "p": "binary_sensor",
+      "name": "GARAGE alarm",
+      "unique_id": "pydmp_000b9402c5a9_area_3_alarm",
+      "state_topic": "pydmp/00001/area/3",
+      "value_template": "{{ 'ON' if value_json.alarm else 'OFF' }}"
+    },
+    "area_3_late": {
+      "p": "binary_sensor",
+      "name": "GARAGE late",
+      "unique_id": "pydmp_000b9402c5a9_area_3_late",
+      "state_topic": "pydmp/00001/area/3",
+      "value_template": "{{ 'ON' if value_json.late else 'OFF' }}"
+    },
+    "zone_1_fault": {
+      "p": "binary_sensor",
+      "name": "FRONT DOOR",
+      "unique_id": "pydmp_000b9402c5a9_zone_1_fault",
+      "device_class": "door",
+      "state_topic": "pydmp/00001/zone/1",
+      "value_template": "{{ 'ON' if value_json.state in ['missing', 'open', 'short'] else 'OFF' if value_json.state in ['low_battery', 'normal'] else 'None' }}"
+    },
+    "zone_1_bypass": {
+      "p": "switch",
+      "name": "FRONT DOOR bypass",
+      "unique_id": "pydmp_000b9402c5a9_zone_1_bypass",
+      "state_topic": "pydmp/00001/zone/1",
+      "value_template": "{{ 'ON' if value_json.bypassed else 'OFF' }}",
+      "command_topic": "pydmp/00001/ha/zone/1/bypass/set"
+    },
+    "zone_2_fault": {
+      "p": "binary_sensor",
+      "name": "BACK DOOR",
+      "unique_id": "pydmp_000b9402c5a9_zone_2_fault",
+      "state_topic": "pydmp/00001/zone/2",
+      "value_template": "{{ 'ON' if value_json.state in ['missing', 'open', 'short'] else 'OFF' if value_json.state in ['low_battery', 'normal'] else 'None' }}"
+    },
+    "zone_2_bypass": {
+      "p": "switch",
+      "name": "BACK DOOR bypass",
+      "unique_id": "pydmp_000b9402c5a9_zone_2_bypass",
+      "state_topic": "pydmp/00001/zone/2",
+      "value_template": "{{ 'ON' if value_json.bypassed else 'OFF' }}",
+      "command_topic": "pydmp/00001/ha/zone/2/bypass/set"
+    },
+    "zone_3_fault": {
+      "p": "binary_sensor",
+      "name": "HALL MOTION",
+      "unique_id": "pydmp_000b9402c5a9_zone_3_fault",
+      "device_class": "motion",
+      "state_topic": "pydmp/00001/zone/3",
+      "value_template": "{{ 'ON' if value_json.state in ['missing', 'open', 'short'] else 'OFF' if value_json.state in ['low_battery', 'normal'] else 'None' }}"
+    },
+    "zone_3_bypass": {
+      "p": "switch",
+      "name": "HALL MOTION bypass",
+      "unique_id": "pydmp_000b9402c5a9_zone_3_bypass",
+      "state_topic": "pydmp/00001/zone/3",
+      "value_template": "{{ 'ON' if value_json.bypassed else 'OFF' }}",
+      "command_topic": "pydmp/00001/ha/zone/3/bypass/set"
+    },
+    "output_001": {
+      "p": "switch",
+      "name": "SIREN",
+      "unique_id": "pydmp_000b9402c5a9_output_001",
+      "state_topic": "pydmp/00001/output/001",
+      "value_template": "{{ 'OFF' if value_json.state == 'off' else 'ON' }}",
+      "command_topic": "pydmp/00001/command/output_set",
+      "payload_on": "{\"id\":\"ha:output_001\",\"mode\":\"steady\",\"output\":\"001\"}",
+      "payload_off": "{\"id\":\"ha:output_001\",\"mode\":\"off\",\"output\":\"001\"}",
+      "state_on": "ON",
+      "state_off": "OFF"
+    },
+    "output_002": {
+      "p": "switch",
+      "name": "STROBE",
+      "unique_id": "pydmp_000b9402c5a9_output_002",
+      "state_topic": "pydmp/00001/output/002",
+      "value_template": "{{ 'OFF' if value_json.state == 'off' else 'ON' }}",
+      "command_topic": "pydmp/00001/command/output_set",
+      "payload_on": "{\"id\":\"ha:output_002\",\"mode\":\"steady\",\"output\":\"002\"}",
+      "payload_off": "{\"id\":\"ha:output_002\",\"mode\":\"off\",\"output\":\"002\"}",
+      "state_on": "ON",
+      "state_off": "OFF"
+    },
+    "system_ac_power": {
+      "p": "binary_sensor",
+      "name": "AC power",
+      "unique_id": "pydmp_000b9402c5a9_system_ac_power",
+      "device_class": "problem",
+      "entity_category": "diagnostic",
+      "state_topic": "pydmp/00001/system",
+      "value_template": "{{ 'ON' if value_json.ac_power == 'trouble' else 'OFF' }}"
+    },
+    "system_battery": {
+      "p": "binary_sensor",
+      "name": "Battery",
+      "unique_id": "pydmp_000b9402c5a9_system_battery",
+      "device_class": "problem",
+      "entity_category": "diagnostic",
+      "state_topic": "pydmp/00001/system",
+      "value_template": "{{ 'ON' if value_json.battery == 'trouble' else 'OFF' }}"
+    },
+    "sensor_reset": {
+      "p": "button",
+      "name": "Sensor reset",
+      "unique_id": "pydmp_000b9402c5a9_sensor_reset",
+      "command_topic": "pydmp/00001/command/sensor_reset",
+      "payload_press": "{\"id\":\"ha:sensor_reset\"}"
+    },
+    "silence_alarm": {
+      "p": "button",
+      "name": "Silence alarm",
+      "unique_id": "pydmp_000b9402c5a9_silence_alarm",
+      "command_topic": "pydmp/00001/command/silence_alarm",
+      "payload_press": "{\"id\":\"ha:silence_alarm\"}"
+    },
+    "alarm_house": {
+      "p": "alarm_control_panel",
+      "name": "House",
+      "unique_id": "pydmp_000b9402c5a9_alarm_house",
+      "state_topic": "pydmp/00001/ha/alarm/house/state",
+      "command_topic": "pydmp/00001/ha/alarm/house/set",
+      "code_arm_required": false,
+      "code_disarm_required": false,
+      "supported_features": ["arm_home", "arm_away", "arm_night"]
+    }
+  }
+}

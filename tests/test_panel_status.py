@@ -8,12 +8,21 @@ import inspect
 import logging
 import os
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
+from datetime import datetime
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
 from pydmp import DMPPanel
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPInvalidResponseError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidResponseError,
+    DMPUnsupportedFirmwareError,
+)
+from pydmp.model.history import HistoryBuffer, HistoryWindow
+from pydmp.model.output_options import OutputAssignments, OutputOptions
+from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
 from pydmp.panel.status import _AREA_WALK, _ZONE_PAGES
@@ -24,6 +33,7 @@ from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
 from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page, decode_wq_page
+from tests import history_rows as rows
 from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
@@ -154,6 +164,126 @@ async def _has_test_user(panel: DMPPanel, fake: FakePanel | None) -> None:
 _SKIP_PAGE = (
     "*P=" + render_user_row(TEST_USER, level=213, account=1, key="ABCD1234") + "\x1e0005" + "Z" * 49 + "\x1e----"
 )
+
+
+# Programming pages, v213 fixed parts (docs/protocol.md "Programming pages"): ?ZL 98, ?Za 28, ?Zi 14, ?ZF 52.
+def _zl_row(number: int, kind: str) -> str:
+    return f"{number:03d}{kind}01" + "-" * 91 + f"ZONE {number}"
+
+
+def _za_row(number: int) -> str:
+    return f"{number:02d}" + "12345NBY000NNAN000060Y001N" + f"AREA {number}"
+
+
+def _zi_row(number: int) -> str:
+    return f"{number:03d}" + "--------" + "-NN" + f"OUT {number}"
+
+
+# Zones of a 2-device panel across its slot gaps: 010 then 011, 014 then 021, 024 then (031: no slot) 500.
+_GAPPED_ZONES: Final = (1, 10, 11, 14, 21, 24, 501)
+
+
+def _zf_row(number: int) -> str:
+    return f"{number:02d}" + "-" * 50 + f"DEVICE {number}"
+
+
+# ?ZG 27 + name, ?ZK 78 (no name, no 0x1E), ?ZH 5-character cells, ?ZQ v213 83 (docs/protocol.md "Programming pages").
+def _zg_row(number: int) -> str:
+    return f"{number:03d}" + "001" + "000" * 7 + f"GROUP {number}"
+
+
+def _zk_row(number: int) -> str:
+    return f"{number:03d}" + "00012" + "05012345" + "1" + "4" + ("01" + "80000000" + "0" + "001" + "S") * 4
+
+
+_ZH_CELLS = ("A2512", "A0000", "B0407", *("A0000",) * 17, "C0101", "A9999")  # slot 22: month 99, skipped
+_ZQ_RECORD = "C015" + "001" + "000" * 16 + "6800" + "------" + "004005---006000007"
+
+
+async def _output_options(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """The one ``?ZQ`` record: cutoff outputs 1 and 2, 15 minutes, heat saver 68, cool saver off."""
+    del fake
+    assignments = OutputAssignments(
+        comm_fail="001", home_perimeter="004", all_away="005", carbon_monoxide="006", zone_monitor="007"
+    )
+    assert await panel.get_output_options() == OutputOptions(
+        cutoff_outputs=(1, 2),
+        cutoff_minutes=15,
+        heat_saver_temperature=68,
+        cool_saver_temperature=None,
+        assignments=assignments,
+    )
+
+
+def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Read:
+    """A read that calls ``panel.<method>()`` and expects these record numbers and skipped count."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        scan = await getattr(panel, method)()
+        assert ([record.number for record in scan.records], scan.skipped) == (list(numbers), skipped)
+
+    return read
+
+
+_EVERY_PROGRAMMING_READ: Final[tuple[tuple[str, dict[str, int]], ...]] = (
+    ("get_zone_programming", {}),
+    ("get_zone_programming", {"zone": 5}),
+    ("get_area_programming", {}),
+    ("get_output_programming", {}),
+    ("get_device_programming", {}),
+    ("get_output_groups", {}),
+    ("get_key_fobs", {}),
+    ("get_holidays", {}),
+    ("get_output_options", {}),
+)
+
+
+def _refused(*calls: tuple[str, dict[str, int]]) -> Read:
+    """Reads that refuse the panel's firmware level before sending (the case's ``sent`` checks nothing went)."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        for method, kwargs in calls:
+            with pytest.raises(DMPUnsupportedFirmwareError):
+                await getattr(panel, method)(**kwargs)
+
+    return read
+
+
+async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """Zone 6's row has an unknown type code: skipped, absent, and its handle keeps no type."""
+    await _programming("get_zone_programming", (1, 2, 3, 4), skipped=1)(panel, fake)
+    assert [panel.zone(n).zone_type for n in (1, 4, 6)] == [ZoneType.NIGHT, ZoneType.FIRE, None]
+
+
+# Get time / event history: five rows inside a 60-minute window (four fill the first ?EI page), one outside it.
+_HISTORY = (rows.ALARM, rows.ARMED, rows.AGE_ZERO, rows.ESCAPED, rows.DOOR, rows.OLD)
+_LAST_HOUR = HistoryWindow(older_minutes=60)
+_BLANK_ACCOUNT = " " * 5 + rows.AGE_ZERO[5:]  # splits by its LLL, but an all-space account does not parse
+
+
+def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Read:
+    """A read that calls ``get_event_history(window)``: the count and one replayed event per expected row."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        history = await panel.get_event_history(window)
+        events = [(event.account, event.minutes_ago, event.raw, event.is_replay) for event in history.events]
+        account = rows.ACCOUNT.strip()
+        assert (history.window, history.count, events) == (
+            window,
+            count,
+            [(account, int(row[7:12]), row[12:], True) for row in expected],
+        )
+
+    return read
+
+
+async def _holidays_other_half(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError, match="other half"):
+        await panel.get_holidays()
 
 
 async def _users_raise_invalid(panel: DMPPanel, fake: FakePanel | None) -> None:
@@ -678,12 +808,212 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "zones-programming (?Zl<NNN>: 2 rows a page, ?Zl<last+1>; a malformed row is counted, not returned)",
+            ScanCase(
+                Scenario(
+                    programming={
+                        "ZL": (*(_zl_row(n, "NT") for n in (1, 2, 3)), _zl_row(4, "FI"), _zl_row(6, "ZZ")),
+                    }
+                ),
+                read=_zone_types,
+                sent={"?Zl": ("?Zl001", "?Zl003", "?Zl005", "?Zl007", "?Zl500")},
+                warning="*Zl scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "zones-programming-gaps (?Zl: the next number with a zone slot, 011 after 010, x1 after x4, then 500)",
+            ScanCase(
+                Scenario(device_count=2, programming={"ZL": tuple(_zl_row(n, "NT") for n in _GAPPED_ZONES)}),
+                read=_programming("get_zone_programming", _GAPPED_ZONES),
+                sent={"?Zl": ("?Zl001", "?Zl011", "?Zl021", "?Zl031", "?Zl500", "?Zl502")},
+            ),
+        ),
+        _scan(
+            "programming-firmware-90 (?Za: no layout below 100; refused with nothing sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_area_programming", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "programming-firmware-613 (the 6xx line has its own layouts: every programming read refused, nothing sent)",
+            ScanCase(Scenario(firmware=613), read=_refused(*_EVERY_PROGRAMMING_READ), sent={"?Z": ()}),
+        ),
+        _scan(
+            "areas-programming (?Za<NN>: 6 rows a page, ?Za<last+1>)",
+            ScanCase(
+                Scenario(programming={"Za": tuple(_za_row(n) for n in range(1, 8))}),
+                read=_programming("get_area_programming", tuple(range(1, 8))),
+                sent={"?Za": ("?Za01", "?Za07", "?Za08")},
+            ),
+        ),
+        _scan(
+            "outputs-programming (?Zi<NNN>: re-send the last output; its row repeats and is dropped)",
+            ScanCase(
+                Scenario(programming={"Zi": tuple(_zi_row(n) for n in range(1, 6))}),
+                read=_programming("get_output_programming", tuple(range(1, 6))),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+            ),
+        ),
+        _scan(
+            "outputs-programming-999 (?Zi: outputs 001-999 at 2 new rows a page walk past 200 pages)",
+            ScanCase(
+                Scenario(programming={"Zi": tuple(_zi_row(n) for n in range(1, 1000))}),
+                read=_programming("get_output_programming", tuple(range(1, 1000))),
+                sent={"?Zi": ("?Zi001", *(f"?Zi{n:03d}" for n in range(3, 1000, 2)))},
+            ),
+        ),
+        _scan(
+            "outputs-programming-malformed-last-row (?Zi: re-send the page's last row number, malformed or not)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), _zi_row(2), "003SHORT", _zi_row(4), _zi_row(5))}),
+                read=_programming("get_output_programming", (1, 2, 4, 5), skipped=1),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+                warning="*Zi scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "outputs-programming-two-malformed-rows (?Zi: each malformed row counted once)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), "002SHORT", "003SHORT", _zi_row(4), _zi_row(5))}),
+                read=_programming("get_output_programming", (1, 4, 5), skipped=2),
+                sent={"?Zi": ("?Zi001", "?Zi003", "?Zi005")},
+            ),
+        ),
+        _scan(
+            "outputs-programming-unnumbered-last-row (?Zi: a Dnn row cannot be re-sent, open item 7; the walk ends)",
+            ScanCase(
+                Scenario(programming={"Zi": (_zi_row(1), _zi_row(2), "D01" + _zi_row(1)[3:], _zi_row(4))}),
+                read=_programming("get_output_programming", (1, 2), skipped=1),
+                sent={"?Zi": ("?Zi001",)},
+            ),
+        ),
+        _scan(
+            "devices-programming (?ZF<NN>: 4 rows a page, ?ZF<last+1>; past the 8 dense devices, ?ZF17 for 17-96)",
+            ScanCase(
+                Scenario(programming={"ZF": tuple(_zf_row(n) for n in (*range(1, 9), 17))}),
+                read=_programming("get_device_programming", (*range(1, 9), 17)),
+                sent={"?ZF": ("?ZF01", "?ZF05", "?ZF09", "?ZF17", "?ZF18")},
+            ),
+        ),
+        _scan(
+            "devices-programming-17-96-only (?ZF: an empty dense range still reads devices 17-96; 96 ends it)",
+            ScanCase(
+                Scenario(programming={"ZF": (_zf_row(17), _zf_row(18), _zf_row(96))}),
+                read=_programming("get_device_programming", (17, 18, 96)),
+                sent={"?ZF": ("?ZF01", "?ZF17")},
+            ),
+        ),
+        _scan(
             "users-pager-backwards (?P=<NNNN>: a page whose last row is before its start raises, never loops)",
             ScanCase(
                 Scenario(),
                 read=_users_raise_invalid,
                 sent={"?P=": ("?P=0000", "?P=0006")},
                 scripts=(("?P=0000", _user_page(5)), ("?P=0006", _user_page(1))),
+            ),
+        ),
+        _scan(
+            "output-groups-programming (?ZG<NNN>: ?ZG<last+1> until a page has no group)",
+            ScanCase(
+                Scenario(programming={"ZG": (_zg_row(1), _zg_row(2), _zg_row(5))}),
+                read=_programming("get_output_groups", (1, 2, 5)),
+                sent={"?ZG": ("?ZG001", "?ZG003", "?ZG006")},
+            ),
+        ),
+        _scan(
+            "key-fobs-programming (?ZK<NNN>: 2 fixed-width records a page, ?ZK<last+1>)",
+            ScanCase(
+                Scenario(programming={"ZK": (_zk_row(1), _zk_row(2), _zk_row(3))}),
+                read=_programming("get_key_fobs", (1, 2, 3)),
+                sent={"?ZK": ("?ZK001", "?ZK003", "?ZK004")},
+            ),
+        ),
+        _scan(
+            "holidays-programming (?ZH1 then ?ZH2: 40 slots; A0000 is empty, a bad date is counted)",
+            ScanCase(
+                Scenario(programming={"ZH": _ZH_CELLS}),
+                read=_programming("get_holidays", (1, 3, 21), skipped=1),
+                sent={"?ZH": ("?ZH1", "?ZH2")},
+                warning="*ZH1 scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "holidays-other-half-raises (?ZH1 answered *ZH2: the reply echoes the request's half)",
+            ScanCase(
+                Scenario(),
+                read=_holidays_other_half,
+                sent={"?ZH": ("?ZH1",)},
+                scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
+            ),
+        ),
+        _scan(
+            "holidays-below-100-refused (no ?ZH table below level 100; nothing is sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_holidays", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "output-options-programming (?ZQ: one record)",
+            ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-two-pages (?EM window, then ?EI<last+1> until the index reaches the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY),
+                read=_history(_LAST_HOUR, 5, _HISTORY[:5]),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ("?EI00000", "?EI00004")},
+            ),
+        ),
+        _scan(
+            "history-door-buffer (?EM<m>: D reads the door-access buffer)",
+            ScanCase(
+                Scenario(door_history_rows=(rows.DOOR,)),
+                read=_history(HistoryWindow(older_minutes=60, buffer=HistoryBuffer.DOOR_ACCESS), 1, (rows.DOOR,)),
+                sent={"?EM": ("?EMD0006000000",), "?EI": ("?EI00000",)},
+            ),
+        ),
+        _scan(
+            "history-count-zero (an empty window sends no ?EI)",
+            ScanCase(
+                Scenario(history_rows=(rows.OLD,)),
+                read=_history(_LAST_HOUR, 0, ()),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ()},
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-early-end (?EI: ----- = no rows ends the walk before the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY[:3]),
+                read=_history(_LAST_HOUR, 3, ()),
+                sent={"?EI": ("?EI00000",)},
+                scripts=(("?EI00000", "+EI-----"),),
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
+            " rows short of the count page on until the index reaches the count)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM, _BLANK_ACCOUNT, rows.with_lll(rows.ARMED, "0x9"))),
+                read=_history(_LAST_HOUR, 3, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000", "?EI00003")},
+                warning="Event history read 1 of 3 events: unreadable rows skipped",
+            ),
+        ),
+        _scan(
+            "history-capped-at-count (a page with more rows than the ?EM count: only count rows are kept)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM,)),
+                read=_history(_LAST_HOUR, 1, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000",)},
+                scripts=(("?EI00000", "+EI00000" + rows.ALARM + rows.ARMED + rows.AGE_ZERO),),
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
+            ScanCase(
+                Scenario(history_rows=(rows.AGE_ZERO,)),
+                read=_history(HistoryWindow(older_minutes=5), 1, (rows.AGE_ZERO,)),
+                sent={"?EM": ("?EMS0000500000",), "?EI": ("?EI00000",)},
             ),
         ),
         _scan(
@@ -882,6 +1212,23 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "get_user_codes": (),
     "get_user_profiles": (),
     "check_code": ("1234",),  # an empty cache is read first
+    "door_access": (1,),
+    "keypad_message": (1, "HI"),
+    "get_clock": (),
+    "get_event_history": (HistoryWindow(older_minutes=60),),
+    "get_zone_programming": (),
+    "get_area_programming": (),
+    "get_output_programming": (),
+    "get_device_programming": (),
+    "get_output_groups": (),
+    "get_key_fobs": (),
+    "get_holidays": (),
+    "get_output_options": (),
+    "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
+    "write_user": (replace(TEST_USER, pin=""),),
+    "delete_user": (1,),
+    "write_profile": (DEFAULT_PROFILES[0],),
+    "forgive_user": (1,),
 }
 _LOCAL_METHODS = frozenset(
     {
@@ -900,13 +1247,16 @@ def _io_coroutines() -> list[str]:
 
 @pytest.mark.filterwarnings("ignore::DeprecationWarning")  # the warning itself: test_deprecated_members_warn
 @pytest.mark.parametrize("method", _io_coroutines())
-async def test_requires_connection(fake_panel: FakePanel, connected_panel: DMPPanel, method: str) -> None:
+@pytest.mark.usefixtures("rate_limit_off")
+async def test_requires_connection(fake_panel: FakePanel, method: str) -> None:
     # The panel was connected and is now down, so only the method's own connection guard can
     # raise; nothing may reach the wire. The rows are every public panel coroutine: the args table
-    # must name exactly those.
+    # must name exactly those. Hazardous is allowed so the hazardous gate does not raise first.
     assert set(_IO_METHODS) == set(_io_coroutines())
-    await connected_panel.disconnect()
+    panel = DMPPanel(port=fake_panel.port, timeout=2.0, allow_hazardous=True)
+    await panel.connect(fake_panel.host, fake_panel.scenario.account, fake_panel.scenario.key)
+    await panel.disconnect()
     sent = fake_panel.requests
     with pytest.raises(DMPConnectionError):
-        await getattr(connected_panel, method)(*_IO_METHODS[method])
+        await getattr(panel, method)(*_IO_METHODS[method])
     assert fake_panel.requests == sent

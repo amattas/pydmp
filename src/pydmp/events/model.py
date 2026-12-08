@@ -10,9 +10,18 @@ from enum import StrEnum
 from typing import final
 
 from ..const.events import DMPEventType
+from ..model.history import HistoryWindow
 from ..model.types import Unsubscribe
 
-__all__ = ["EventCallback", "MessageCallback", "ParsedEvent", "S3Message", "Unsubscribe", "account_matches"]
+__all__ = [
+    "EventCallback",
+    "EventHistory",
+    "MessageCallback",
+    "ParsedEvent",
+    "S3Message",
+    "Unsubscribe",
+    "account_matches",
+]
 
 
 @final
@@ -94,6 +103,26 @@ class ParsedEvent:
     qualifiers: tuple[str, ...] = ()
     minutes_ago: int = 0
     is_replay: bool = False
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class EventHistory:
+    """The events of one event-history window (docs/protocol.md "Get time / event history ``?EM`` ``?EI``").
+
+    History is never live state: every event is ``is_replay=True`` whatever its age, and none may be passed to
+    ``apply_event``.
+
+    Attributes:
+        window: The window that was read.
+        count: The record count the panel reported for the window.
+        events: The events read, in panel order; fewer than ``count`` when rows were unreadable or the panel
+            ended the walk early.
+    """
+
+    window: HistoryWindow
+    count: int
+    events: tuple[ParsedEvent, ...]
 
 
 type EventCallback = Callable[[ParsedEvent], Awaitable[None] | None]

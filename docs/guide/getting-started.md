@@ -71,7 +71,7 @@ print(identity.mac, identity.serial, identity.model, identity.firmware_level, id
 hex digits, and `model` the version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`,
 compared case-insensitively. A panel newer than
 firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
-newest row layouts.
+newest row layouts, except the programming pages, which refuse levels 600 and up.
 
 `refresh()` also reads the system status (`?WS`) into `snapshot.system`; `get_system_status()` reads it alone:
 
@@ -100,6 +100,73 @@ used, `-`).
 reply's last two counts, whose meaning the reference does not name). It is slow (the panel scans every user
 slot, so it waits up to 60 s) and holds the status cursor it shares with the area and zone scans, so a
 concurrent `refresh()` waits for it: read it on demand, not on every poll.
+
+## Doors, keypad messages and the panel clock
+
+```python
+await panel.door_access(1)  # !J01: momentary access at door 1
+await panel.keypad_message(1, "Back at 5")  # !M: shown upper-case on keypad 1
+await panel.keypad_message(1, "")  # clear keypad 1's message
+
+clock = await panel.get_clock()  # ?EMS0000000001
+print(clock.local_time, clock.weekday, clock.offset_code)
+# 2026-12-04 14:30:05 6 5
+```
+
+`door_access()` takes a door 1-96 (never `00`); the panel answers `-JA`, raised as `DMPCommandNAKError`, for a
+door it does not have. `keypad_message()` takes a keypad 1-16 and up to 16 printable ASCII characters without
+`^` (the panel's clear marker); the panel answers `+M` even for a keypad that is not installed, so success does
+not prove the message was shown. The `+J`, `-JA` and `+M` replies are **[bench]** (protocol reference open
+item 6).
+
+`get_clock()` returns a `PanelClock`: the panel's naive local wall time (it has no time zone), the weekday it
+stores (1-7, Sunday = 1) and its hour-offset code. Setting the clock is hazardous (see [Safety](safety.md)):
+
+```python
+from datetime import datetime
+
+panel = DMPPanel(allow_hazardous=True)
+await panel.connect(host, "1", "ABCD1234")
+await panel.set_clock(datetime(2026, 12, 6, 13, 5, 9))  # panel-local wall time, naive, 2000-2099
+print(await panel.get_clock())  # read it back: +D proves nothing
+```
+
+`set_clock()` computes the weekday from the date and, without `offset_code=`, reads the panel's offset code
+first and sends it back unchanged, so the time is written as given. The panel never stores an `offset_code=`
+you pass: a value other than its own shifts the hour written (protocol reference "Set time `!D`"). Every field is
+checked before anything is sent, because the panel answers `+D` to every `!D`, even one it ignored (**[bench]**,
+open item 6): confirm the change with `get_clock()`.
+
+## Zone types and other programming
+
+The programming pages are the only source of a zone's **type** (night, exit, fire, …). They are read-only:
+
+```python
+from pydmp import ZoneType
+
+scan = await panel.get_zone_programming()  # ?Zl001, ?Zl003, … (numbers with a zone slot): every programmed zone
+for zone in scan.records:
+    print(zone.number, zone.name, zone.zone_type.name, zone.area)
+print(panel.zone(1).zone_type)  # the read also sets each zone handle's type
+one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone (no row for a number with no zone slot)
+unused = one.skipped == 0 and [zone.zone_type for zone in one.records] == [ZoneType.UNUSED]
+```
+
+`get_area_programming()`, `get_output_programming()` and `get_device_programming()` return the same
+`ProgrammingScan`: `records` in panel order and `skipped`, the number of malformed rows that were dropped. A
+zone missing from `records` is not proof that it was removed, because its row may have been skipped: treat a
+zone as stale only when it reads `ZoneType.UNUSED`, and only in a scan with `skipped == 0`; a read that returns
+no row at all proves nothing. Each record keeps every field of its row as sent in `fields`; `to_dict()` leaves
+the area account number out unless `include_secrets=True`. The rows' layout depends on the panel's firmware
+level; `?Za` needs level 100 or later. Field meanings are not yet checked against known programming, and the
+area lists (`armed_areas`, `access_areas`, `egress_areas`) read mask bit `a-1` as area `a` (**[bench]**, open
+items 5 and 7).
+
+`get_output_groups()`, `get_key_fobs()` and `get_holidays()` return a `ProgrammingScan` too (`OutputGroup`,
+`KeyFob` with four `KeyFobButton`s, `Holiday` slots 1-40; empty `A0000` slots are left out), and
+`get_output_options()` returns the one `OutputOptions` record, whose `assignments` name the output for each panel
+condition (`None` when none is assigned or the firmware level does not send that role). Codes such as a button's
+`action` stay as sent; the protocol reference lists them.
 
 ## Realtime Status
 

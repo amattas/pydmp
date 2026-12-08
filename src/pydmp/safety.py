@@ -18,6 +18,7 @@ from .wire.spec import CommandSpec, Tier
 __all__ = [
     "HazardGate",
     "Method",
+    "Tier",
     "TieredMember",
     "hazardous",
     "is_sensitive",

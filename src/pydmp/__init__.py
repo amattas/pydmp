@@ -30,7 +30,7 @@ from . import _log as _log
 from . import const, exceptions
 from .discovery import DiscoveredPanel, SddpListener, discover
 from .entities import Area, Output, Zone
-from .events.model import ParsedEvent, S3Message, account_matches
+from .events.model import EventHistory, ParsedEvent, S3Message, account_matches
 from .events.parser import parse_s3_message
 from .events.server import DMPStatusServer
 from .exceptions import (
@@ -53,11 +53,29 @@ from .exceptions import (
     DMPUnsupportedFirmwareError,
     DMPZoneError,
 )
+from .model.history import HistoryBuffer, HistoryWindow
+from .model.output_options import OutputAssignments, OutputOptions
+from .model.programming import (
+    AreaProgramming,
+    BadZones,
+    DeviceProgramming,
+    DualAuthority,
+    FobButton,
+    Holiday,
+    KeyFob,
+    KeyFobButton,
+    OutputGroup,
+    OutputProgramming,
+    ProgrammingScan,
+    ZoneProgramming,
+    ZoneType,
+)
 from .model.results import ArmResult, FaultedZone
 from .model.snapshot import (
     AreaInfo,
     Inventory,
     OutputInfo,
+    PanelClock,
     PanelIdentity,
     PanelSnapshot,
     SystemStatus,
@@ -111,12 +129,14 @@ __all__ = [
     "DEFAULT_PORT",
     "Area",
     "AreaInfo",
+    "AreaProgramming",
     "AreaState",
     "AreaSync",
     "ArmResult",
     "AuthFailure",
     "Availability",
     "Backoff",
+    "BadZones",
     "Clock",
     "DMPAreaError",
     "DMPArmRefusedError",
@@ -141,20 +161,35 @@ __all__ = [
     "DMPTransportSync",
     "DMPUnsupportedFirmwareError",
     "DMPZoneError",
+    "DeviceProgramming",
     "DiscoveredPanel",
+    "DualAuthority",
+    "EventHistory",
     "FaultedZone",
+    "FobButton",
+    "HistoryBuffer",
+    "HistoryWindow",
+    "Holiday",
     "Inventory",
+    "KeyFob",
+    "KeyFobButton",
     "MonotonicClock",
     "NakCode",
     "Output",
+    "OutputAssignments",
+    "OutputGroup",
     "OutputInfo",
+    "OutputOptions",
+    "OutputProgramming",
     "OutputState",
     "OutputSync",
+    "PanelClock",
     "PanelCredentials",
     "PanelIdentity",
     "PanelSnapshot",
     "PanelSupervisor",
     "ParsedEvent",
+    "ProgrammingScan",
     "S3Message",
     "SddpListener",
     "SystemItemState",
@@ -164,8 +199,10 @@ __all__ = [
     "UserProfile",
     "Zone",
     "ZoneInfo",
+    "ZoneProgramming",
     "ZoneState",
     "ZoneSync",
+    "ZoneType",
     "__version__",
     "account_matches",
     "const",

@@ -59,7 +59,9 @@ _ORCHESTRATION: Final = (
     "pydmp.discovery.scanner",
 )
 _SYNC: Final = ("pydmp.sync",)
-_FRONT: Final = ("pydmp.cli", "pydmp.mqtt")
+# ``pydmp._config`` is the click- and MQTT-free config and exit-code module both front ends share
+# (``cli, mqtt -> pydmp._config``); it reads the facade's ``DEFAULT_PORT``, so it sits in the front row.
+_FRONT: Final = ("pydmp.cli", "pydmp.mqtt", "pydmp._config")
 _TESTING: Final = ("pydmp.testing",)
 
 LAYERS: Final[tuple[Layer, ...]] = (

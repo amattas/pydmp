@@ -5,14 +5,21 @@ from .actions import ActionsMixin
 from .control import ControlMixin
 from .events import EventsMixin
 from .hazardous import HazardousMixin
+from .history import HistoryMixin
 from .programming import ProgrammingMixin
 from .status import StatusMixin, update_status_body
 from .system import SystemMixin
-from .users import UsersMixin
 
 
 class DMPPanel(
-    StatusMixin, SystemMixin, ControlMixin, UsersMixin, ActionsMixin, HazardousMixin, ProgrammingMixin, EventsMixin
+    StatusMixin,
+    SystemMixin,
+    ControlMixin,
+    ActionsMixin,
+    HazardousMixin,
+    ProgrammingMixin,
+    HistoryMixin,
+    EventsMixin,
 ):
     """High-level async interface to a DMP panel."""
 

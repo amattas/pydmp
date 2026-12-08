@@ -158,7 +158,7 @@ class Area:
             DMPCommandError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        await self.panel._read(outputs=False)  # noqa: SLF001 - the panel's area and zone read
+        await self.panel._read(full=False)  # noqa: SLF001 - the panel's area and zone read
         return self._state
 
     def __repr__(self) -> str:

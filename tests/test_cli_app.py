@@ -5,6 +5,8 @@ import logging
 import os
 import runpy
 import sys
+from dataclasses import asdict, replace
+from datetime import date, datetime
 from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -14,18 +16,31 @@ from click.testing import CliRunner
 
 import pydmp
 import pydmp.cli as cli
-from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, Output, PanelSnapshot, __version__, exceptions
-from pydmp.cli import _config, _render, _runner
+from pydmp import DEFAULT_PORT, Area, AreaInfo, AreaState, Output, PanelSnapshot, __version__, _config, exceptions
+from pydmp.cli import _render
+from pydmp.events.frame import message_from_body
+from pydmp.events.model import EventHistory
+from pydmp.events.parser import parse_s3_message
 from pydmp.exceptions import DMPError
-from pydmp.model.state import OutputState
+from pydmp.model.history import HistoryWindow
+from pydmp.model.snapshot import FirmwareLevel, Inventory, PanelClock, PanelIdentity, SystemStatus
+from pydmp.model.state import OutputState, SystemItemState
 from pydmp.wire.codes import AuthFailure, NakCode
 from pydmp.wire.replies import Nak, Rejected
+from tests import history_rows
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel
 
 if TYPE_CHECKING:
     from pydmp.entities import CommandSender
 
 _DIRECTORY: Final = "<a directory>"
+_ARM: Final = ["arm", "1"]
+_MQTT: Final = ["mqtt"]
+# The bridge against a fake panel that refuses the key, and a broker port nothing listens on.
+_MQTT_WRONG_KEY: Final = (
+    "panel:\n  host: 127.0.0.1\n  port: FAKE_PORT\n  account: '1'\n  remote_key: WRONGKEY\n"
+    "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n"
+)
 _LOCKED: Final = "<in an unsearchable directory>"
 
 # Every registered panel verb (all non-hidden commands except 'listen') with a minimal valid argv tail.
@@ -43,6 +58,26 @@ _PANEL_COMMANDS = [
     ("set-output", ["1", "on"]),
     ("get-areas", []),
     ("get-zones", []),
+    ("system", ["identity"]),
+    ("system", ["status"]),
+    ("system", ["inventory"]),
+    ("door-access", ["1"]),
+    ("keypad-message", ["1", "hi"]),
+    ("get-clock", []),
+    ("set-clock", ["--time", "2026-12-06T00:05:09"]),
+    ("event-history", ["--older", "60"]),
+    ("program", ["zones"]),
+    ("program", ["areas"]),
+    ("program", ["outputs"]),
+    ("program", ["devices"]),
+    ("program", ["output-groups"]),
+    ("program", ["key-fobs"]),
+    ("program", ["holidays"]),
+    ("program", ["output-options"]),
+    ("write-user", ["9990"]),
+    ("delete-user", ["9990"]),
+    ("write-profile", ["99"]),
+    ("forgive-user", ["9990"]),
 ]
 
 
@@ -67,10 +102,15 @@ _EXIT_CODES: Final[dict[type[DMPError], int]] = {
     exceptions.DMPZoneError: 14,
     exceptions.DMPOutputError: 15,
     exceptions.DMPInvalidParameterError: 16,
+    exceptions.DMPUnsupportedFirmwareError: 17,
+    exceptions.DMPHazardousDisabledError: 18,
+    exceptions.DMPDiscoveryError: 19,
 }
 
 
 def _instance(cls: type[Exception]) -> Exception:
+    if issubclass(cls, exceptions.DMPUnsupportedFirmwareError):
+        return cls(102)
     if issubclass(cls, exceptions.DMPCommandNAKError):
         return cls("sensor_reset", Nak(NakCode.CS if cls is exceptions.DMPArmRefusedError else NakCode.E))
     if issubclass(cls, exceptions.DMPCommandError):
@@ -97,15 +137,16 @@ def test_cli_commands_emit_json_error_contract_on_failure(
     error: type[Exception],
     exit_code: int,
 ) -> None:
-    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen"}
+    # listen and discover need no panel session; mqtt owns its supervised session (no runner connection).
+    registered = {name for name, cmd in cli.cli.commands.items() if not cmd.hidden} - {"listen", "discover", "mqtt"}
     assert registered == {name for name, _ in _PANEL_COMMANDS}
-    assert dict(_runner.EXIT_CODES) == _EXIT_CODES
+    assert dict(_config.EXIT_CODES) == _EXIT_CODES
     calls: list[object] = []
     raised = _instance(error)
 
     class FailingPanel(MinimalPanel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
+            super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             calls.append(("built", port, timeout))
 
         async def connect(self, host: str, account_number: str, remote_key: str) -> None:
@@ -122,7 +163,11 @@ def test_cli_commands_emit_json_error_contract_on_failure(
 
     assert result.exit_code == exit_code
     code = {"code": str(raised.code)} if isinstance(raised, exceptions.DMPCommandNAKError) else {}
-    assert json.loads(result.output) == {"ok": False, "error": str(raised), **code}
+    # A hazardous refusal says how to opt in (docs/guide/cli.md); every other failure is reported as raised.
+    text = str(raised)
+    if isinstance(raised, exceptions.DMPHazardousDisabledError):
+        text = f"refused: {raised.command} is hazardous; re-run with --allow-hazardous"
+    assert json.loads(result.output) == {"ok": False, "error": text, **code}
     assert calls == [("built", 4242, 7.5), "disconnect"]
     # The traceback goes to the debug log only, never to the user-facing output.
     assert any(
@@ -153,32 +198,83 @@ def test_cli_help_sections() -> None:
 
 
 @pytest.mark.parametrize(
-    ("content", "expected"),
+    ("content", "expected", "argv", "exit_code"),
     [
-        pytest.param("[1, 2, 3]", "Invalid config", id="invalid-shape"),
-        pytest.param(None, "Config file not found", id="missing-file"),
-        # A tab-indented key line is a YAML error whose source snippet would echo the remote key.
+        pytest.param("[1, 2, 3]", "Invalid config", _ARM, 1, id="invalid-shape"),
+        pytest.param(None, "Config file not found", _ARM, 1, id="missing-file"),
+        # A tab-indented key line is a YAML error whose source snippet would echo the remote key or, in the
+        # bridge's mqtt: section, the broker password.
         pytest.param(
-            "panel:\n  host: h\n\tremote_key: SECRET12\n", "Error parsing config: line 3, column 1", id="bad-yaml"
+            "panel:\n  host: h\n  remote_key: SECRET12\nmqtt:\n  broker:\n\tpassword: SECRET12\n",
+            "Error parsing config: line 6, column 1",
+            _ARM,
+            1,
+            id="bad-yaml",
         ),
-        pytest.param("panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", id="bad-number"),
-        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", id="null-host"),
-        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", id="empty-host"),
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", id="port-fraction"
+            "panel:\n  host: h\n  account: '1'\n  port: abc\n", "Invalid config: 'port'", _ARM, 1, id="bad-number"
         ),
-        pytest.param(_DIRECTORY, "Cannot read config file", id="directory"),
-        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", id="not-utf8"),
+        pytest.param("panel:\n  host:\n  account: '1'\n", "Invalid config", _ARM, 1, id="null-host"),
+        pytest.param("panel:\n  host: ''\n  account: '1'\n", "Invalid config", _ARM, 1, id="empty-host"),
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  port: 2011.5\n", "Invalid config: 'port'", _ARM, 1, id="port-fraction"
+        ),
+        pytest.param(_DIRECTORY, "Cannot read config file", _ARM, 1, id="directory"),
+        pytest.param(b"panel:\n  host: \xff\xfe\n", "Cannot read config file", _ARM, 1, id="not-utf8"),
         # Valid YAML whose timestamp-shaped scalar is an impossible date: datetime raises ValueError.
         pytest.param(
-            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n", "Error parsing config", id="bad-timestamp"
+            "panel:\n  host: h\n  account: '1'\n  remote_key: 2020-13-45\n",
+            "Error parsing config",
+            _ARM,
+            1,
+            id="bad-timestamp",
         ),
         # The config's parent directory cannot be searched, so even a stat of the file fails (EACCES).
-        pytest.param(_LOCKED, "Cannot read config file", id="permission-denied"),
+        pytest.param(_LOCKED, "Cannot read config file", _ARM, 1, id="permission-denied"),
+        # Only verbs that open a panel session read the key: 'listen' runs with an unresolvable key reference.
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: {env: PYDMP_TEST_UNSET_KEY}\n",
+            "Usage: cli listen",
+            ["listen", "--help"],
+            0,
+            id="listen-unset-key-ref",
+        ),
+        # pydmp mqtt runs pydmp.mqtt.__main__.main: a bad mqtt: section is a config error (exit 1)...
+        pytest.param(
+            "panel:\n  host: h\n  account: '1'\n  remote_key: SECRET12\nmqtt:\n  broker:\n    port: 1883\n",
+            "Error: Invalid config: missing required key 'mqtt.broker.host'",
+            _MQTT,
+            1,
+            id="mqtt-config-invalid",
+        ),
+        # A Serial 3 listener address that cannot be bound (not local here; or a port in use) is a config error.
+        pytest.param(
+            "panel:\n  host: 127.0.0.1\n  port: 1\n  account: '1'\n  remote_key: K\n"
+            "mqtt:\n  broker:\n    host: 127.0.0.1\n    port: 1\n  listener:\n    host: 203.0.113.9\n",
+            "Error: Invalid config: cannot listen on 'mqtt.listener' 203.0.113.9:5001",
+            _MQTT,
+            1,
+            id="mqtt-listener-bind",
+        ),
+        # ...and a refused key ends the bridge with the DMPAuthenticationError exit code.
+        pytest.param(
+            _MQTT_WRONG_KEY, "Error: login refused by panel (-VC): Invalid remote key.", _MQTT, 4, id="mqtt-auth-failed"
+        ),
     ],
 )
-def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected: str) -> None:
+def test_cli_config_errors(
+    request: pytest.FixtureRequest,
+    tmp_path: Path,
+    *,
+    content: str | bytes | None,
+    expected: str,
+    argv: list[str],
+    exit_code: int,
+) -> None:
     cfg = tmp_path / "cfg.yaml"
+    if isinstance(content, str) and "FAKE_PORT" in content:
+        fake = request.getfixturevalue("make_fake_panel")()
+        content = content.replace("FAKE_PORT", str(fake.port))
     if content == _DIRECTORY:
         cfg.mkdir()
     elif content == _LOCKED:
@@ -193,10 +289,10 @@ def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected
     elif content is not None:
         cfg.write_text(content)
     try:
-        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), "arm", "1"])
+        out = CliRunner().invoke(cli.cli, ["-c", str(cfg), *argv])
     finally:
         cfg.parent.chmod(0o700)
-    assert out.exit_code == 1
+    assert out.exit_code == exit_code
     assert out.exc_info is not None
     assert out.exc_info[0] is SystemExit  # a clean exit, never an escaped exception
     assert expected in out.output
@@ -209,6 +305,11 @@ def test_cli_config_errors(tmp_path: Path, content: str | bytes | None, expected
     [
         pytest.param(None, "pydmp group", id="outside-group"),
         pytest.param(["arm", "1,x"], "not a comma-separated list of area numbers", id="arm-bad-areas"),
+        pytest.param(
+            ["--allow-hazardous", "write-profile", "1", "--arm-areas", "1,x"],
+            "not a comma-separated list of area numbers",
+            id="write-profile-bad-areas",
+        ),
     ],
 )
 def test_cli_usage_errors_never_build_a_panel(
@@ -217,8 +318,8 @@ def test_cli_usage_errors_never_build_a_panel(
     built: list[int] = []
 
     class RecordingPanel(MinimalPanel):
-        def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
-            super().__init__(port, timeout)
+        def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
+            super().__init__(port, timeout, allow_hazardous=allow_hazardous)
             built.append(port)
 
     cli_panel(RecordingPanel)
@@ -248,6 +349,25 @@ class _Zone:
 
     def to_dict(self) -> dict[str, object]:
         return {"number": self.number, "name": self.name, "state": self.state}
+
+
+_IDENTITY = PanelIdentity(
+    mac="000b9402c5a9",
+    serial="00035FE1",
+    model="X150",
+    firmware_level=FirmwareLevel(213),
+    build_date=date(2021, 12, 17),
+)
+_SYSTEM = SystemStatus(ac_power=SystemItemState.TROUBLE, battery=SystemItemState.NORMAL)
+_INVENTORY = Inventory(areas=2, zones=3, users=25, unlabelled=(4, 7))
+_CLOCK = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
+# The type code is panel text holding a stray Rich closing tag: it must print literally, never as markup.
+_HISTORY_EVENT = replace(
+    parse_s3_message(message_from_body("    1", history_rows.ALARM[12:], minutes_ago=12)),
+    is_replay=True,
+    type_code="[/x]",
+)
+_HISTORY = EventHistory(window=HistoryWindow(older_minutes=60), count=2, events=(_HISTORY_EVENT,))
 
 
 class _StatusPanel(MinimalPanel):
@@ -281,6 +401,32 @@ class _StatusPanel(MinimalPanel):
     async def sensor_reset(self) -> None:
         return None
 
+    @property
+    def identity(self) -> PanelIdentity:
+        return _IDENTITY
+
+    async def get_system_status(self) -> SystemStatus:
+        return _SYSTEM
+
+    async def get_inventory(self) -> Inventory:
+        return _INVENTORY
+
+    async def door_access(self, door: int) -> None:
+        del door
+
+    async def keypad_message(self, keypad: int, text: str) -> None:
+        del keypad, text
+
+    async def get_clock(self) -> PanelClock:
+        return _CLOCK
+
+    async def get_event_history(self, window: HistoryWindow) -> EventHistory:
+        assert window == _HISTORY.window
+        return _HISTORY
+
+    async def set_clock(self, when: datetime, *, offset_code: int | None = None) -> None:
+        del when, offset_code
+
 
 # get-outputs --json rows are Output.to_dict() (migration: outputs, entry 7).
 _OUTPUTS_JSON = [
@@ -308,10 +454,50 @@ _AREAS_JSON = [
         pytest.param(["sensor-reset"], "Sensor reset", id="sensor-reset-text"),
         pytest.param(["get-areas"], ("Connecting to panel", "Areas", "Armed", "Alarm", "Late"), id="get-areas-text"),
         pytest.param(["get-zones"], ("Connecting to panel", "Zones"), id="get-zones-text"),
+        # System status ?WS labels: R/N normal, T trouble, - not used.
+        pytest.param(["system", "status"], ("AC power", "Trouble", "Battery", "Normal", "Not used"), id="status-text"),
         pytest.param(["disarm", "1", "--json"], {"ok": True, "action": "disarm", "areas": [1]}, id="disarm-json"),
         pytest.param(["get-areas", "--json"], {"ok": True, "areas": _AREAS_JSON}, id="get-areas-json"),
         pytest.param(["get-outputs", "--json"], {"ok": True, "outputs": _OUTPUTS_JSON}, id="get-outputs-json"),
         pytest.param(["sensor-reset", "--json"], {"ok": True, "action": "sensor_reset"}, id="sensor-reset-json"),
+        pytest.param(
+            ["system", "identity", "--json"], {"ok": True, "identity": _IDENTITY.to_dict()}, id="identity-json"
+        ),
+        pytest.param(["system", "status", "--json"], {"ok": True, "system": _SYSTEM.to_dict()}, id="status-json"),
+        pytest.param(
+            ["system", "inventory", "--json"], {"ok": True, "inventory": _INVENTORY.to_dict()}, id="inventory-json"
+        ),
+        pytest.param(["door-access", "1"], "Door 1 access granted", id="door-access-text"),
+        pytest.param(["keypad-message", "1", "hi"], "Message sent to keypad 1", id="keypad-message-text"),
+        pytest.param(["get-clock", "--json"], {"ok": True, "clock": _CLOCK.to_dict()}, id="get-clock-json"),
+        # Get time / event history: the panel's count and the events read, each a replay.
+        pytest.param(
+            ["event-history", "--older", "60"],
+            ("1 of 2 events", "[/x] a=", "replay, 12 min ago"),
+            id="event-history-text",
+        ),
+        pytest.param(
+            ["event-history", "--older", "60", "--json"],
+            {"ok": True, "count": 2, "events": [json.loads(json.dumps(asdict(_HISTORY_EVENT)))]},
+            id="event-history-json",
+        ),
+        # Set time !D: the panel always answers +D and a zz other than its own shifts the time written, so the verb
+        # reports what it sent (time and offset code), never a claimed result.
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": 3},
+            id="set-clock-offset-json",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "3"],
+            "Sent !D for 2026-12-06T00:05:09 with offset code 3",
+            id="set-clock-offset-text",
+        ),
+        pytest.param(
+            ["set-clock", "--time", "2026-12-06T00:05:09", "--json"],
+            {"ok": True, "action": "set-clock", "time": "2026-12-06T00:05:09", "offset_code": None},
+            id="set-clock-echo-json",
+        ),
     ],
 )
 def test_cli_command_success(

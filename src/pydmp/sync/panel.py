@@ -1,9 +1,13 @@
-"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member."""
+"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member; ``discover_sync``."""
 
+import math
 import weakref
 from typing import Self, final
 
 from .._compat import deprecated
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
+from ..discovery.scanner import discover
+from ..discovery.sddp import DiscoveredPanel
 from ..events.model import ParsedEvent
 from ..exceptions import DMPConnectionError
 from ..panel import DMPPanel
@@ -15,8 +19,8 @@ from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _s
 from ._runner import LoopThread
 
 
-async def _build(port: int, reply_timeout: float) -> DMPPanel:
-    return DMPPanel(port, reply_timeout)
+async def _build(port: int, reply_timeout: float, *, allow_hazardous: bool) -> DMPPanel:
+    return DMPPanel(port, reply_timeout, allow_hazardous=allow_hazardous)
 
 
 def _teardown(runner: LoopThread, panel: DMPPanel, listeners: set[EventSource]) -> None:
@@ -60,15 +64,30 @@ class DMPPanelSync:
     _runner: LoopThread
     _target: DMPPanel
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        timeout: float = 10.0,
+        *,
+        allow_hazardous: bool = False,
+    ) -> None:
         """Start the loop thread and create the panel on it.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md); fixed for the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool (the loop thread is stopped first).
         """
         runner = LoopThread()
-        self._owner = _Owner(runner, runner.run(_build(port, timeout)))
+        try:
+            panel = runner.run(_build(port, timeout, allow_hazardous=allow_hazardous))
+        except BaseException:
+            runner.close()
+            raise
+        self._owner = _Owner(runner, panel)
         self._runner, self._target, self._listeners = runner, self._owner.panel, self._owner.listeners
         self._shims: dict[int, _EntityShim] = {}
 
@@ -78,12 +97,20 @@ class DMPPanelSync:
     """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
     """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
+    allow_hazardous = _sync_property(DMPPanel.allow_hazardous)
+    """`DMPPanel.allow_hazardous` (a plain read on the calling thread; it works after close)."""
+    identity = _sync_property(DMPPanel.identity)
+    """`DMPPanel.identity` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)
     """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
     refresh = _sync(DMPPanel.refresh)
     """Blocking `DMPPanel.refresh` (same arguments, result and errors)."""
+    get_system_status = _sync(DMPPanel.get_system_status)
+    """Blocking `DMPPanel.get_system_status` (same arguments, result and errors)."""
+    get_inventory = _sync(DMPPanel.get_inventory)
+    """Blocking `DMPPanel.get_inventory` (same arguments, result and errors)."""
     # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
     areas = _sync_property(DMPPanel.areas)
     """`DMPPanel.areas` (a plain read on the calling thread)."""
@@ -118,12 +145,45 @@ class DMPPanelSync:
     """Blocking `DMPPanel.silence_alarm` (same arguments, result and errors)."""
     sensor_reset = _sync(DMPPanel.sensor_reset)
     """Blocking `DMPPanel.sensor_reset` (same arguments, result and errors)."""
+    door_access = _sync(DMPPanel.door_access)
+    """Blocking `DMPPanel.door_access` (same arguments, result and errors)."""
+    keypad_message = _sync(DMPPanel.keypad_message)
+    """Blocking `DMPPanel.keypad_message` (same arguments, result and errors)."""
+    get_clock = _sync(DMPPanel.get_clock)
+    """Blocking `DMPPanel.get_clock` (same arguments, result and errors)."""
+    set_clock = _sync(DMPPanel.set_clock)
+    """Blocking `DMPPanel.set_clock` (same arguments, result and errors)."""
+    write_user = _sync(DMPPanel.write_user)
+    """Blocking `DMPPanel.write_user` (same arguments, result and errors)."""
+    delete_user = _sync(DMPPanel.delete_user)
+    """Blocking `DMPPanel.delete_user` (same arguments, result and errors)."""
+    write_profile = _sync(DMPPanel.write_profile)
+    """Blocking `DMPPanel.write_profile` (same arguments, result and errors)."""
+    forgive_user = _sync(DMPPanel.forgive_user)
+    """Blocking `DMPPanel.forgive_user` (same arguments, result and errors)."""
+    get_event_history = _sync(DMPPanel.get_event_history)
     get_user_codes = _sync(DMPPanel.get_user_codes)
     """Blocking `DMPPanel.get_user_codes` (same arguments, result and errors)."""
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
     """Blocking `DMPPanel.get_user_profiles` (same arguments, result and errors)."""
     check_code = _sync(DMPPanel.check_code)
     """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
+    get_zone_programming = _sync(DMPPanel.get_zone_programming)
+    """Blocking `DMPPanel.get_zone_programming` (same arguments, result and errors)."""
+    get_area_programming = _sync(DMPPanel.get_area_programming)
+    """Blocking `DMPPanel.get_area_programming` (same arguments, result and errors)."""
+    get_output_programming = _sync(DMPPanel.get_output_programming)
+    """Blocking `DMPPanel.get_output_programming` (same arguments, result and errors)."""
+    get_device_programming = _sync(DMPPanel.get_device_programming)
+    """Blocking `DMPPanel.get_device_programming` (same arguments, result and errors)."""
+    get_output_groups = _sync(DMPPanel.get_output_groups)
+    """Blocking `DMPPanel.get_output_groups` (same arguments, result and errors)."""
+    get_key_fobs = _sync(DMPPanel.get_key_fobs)
+    """Blocking `DMPPanel.get_key_fobs` (same arguments, result and errors)."""
+    get_holidays = _sync(DMPPanel.get_holidays)
+    """Blocking `DMPPanel.get_holidays` (same arguments, result and errors)."""
+    get_output_options = _sync(DMPPanel.get_output_options)
+    """Blocking `DMPPanel.get_output_options` (same arguments, result and errors)."""
 
     @deprecated(
         "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
@@ -211,3 +271,33 @@ class DMPPanelSync:
     def __repr__(self) -> str:
         """String representation."""
         return f"<DMPPanelSync {self._target!r}>"
+
+
+def discover_sync(
+    *,
+    timeout: float = 3.0,
+    bind: str = ALL_INTERFACES,
+    target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
+) -> list[DiscoveredPanel]:
+    """Blocking :func:`~pydmp.discover`, on a private loop thread (works inside a running event loop too).
+
+    Args:
+        timeout: Seconds to collect replies.
+        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
+        target: Where the search goes: the SDDP group, or one panel's address (unicast is **[bench]**).
+
+    Returns:
+        The panels found, sorted by MAC; ``[]`` when nothing answers.
+
+    Raises:
+        DMPDiscoveryError: As :func:`~pydmp.discover`: a non-finite ``timeout``, a bad ``target``, or the socket
+            cannot be created, configured or bound, or the search cannot be sent.
+        DMPTimeoutError: If the search outlives ``timeout`` by more than 2 seconds.
+    """
+    # A non-finite timeout gets no wall-clock limit here: discover() refuses it before opening a socket.
+    limit = timeout + 2.0 if math.isfinite(timeout) else None
+    runner = LoopThread(name="pydmp-discover")
+    try:
+        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=limit)
+    finally:
+        runner.close()

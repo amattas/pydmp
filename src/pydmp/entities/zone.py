@@ -4,9 +4,11 @@ import logging
 from typing import TYPE_CHECKING, Final
 
 from ..exceptions import DMPInvalidParameterError
+from ..model.programming import ZoneType
 from ..model.state import ZoneState, parse_state
 
 if TYPE_CHECKING:
+    from ..model.programming import ZoneProgramming
     from ..model.snapshot import ZoneInfo
     from .sender import CommandSender
 
@@ -42,6 +44,7 @@ class Zone:
         self.number = number
         self.name = name
         self._state = None if state is None else parse_state(ZoneState, state)
+        self._zone_type: ZoneType | None = None
 
         _LOGGER.debug("Zone %s initialized: %s", number, name)
 
@@ -73,6 +76,21 @@ class Zone:
             info: The zone as the panel reported it.
         """
         self.update_state(info.state, info.name)
+
+    @property
+    def zone_type(self) -> ZoneType | None:
+        """The ``?ZL`` zone type; ``None`` until a zone programming page was read on this panel."""
+        return self._zone_type
+
+    def update_from_programming(self, record: "ZoneProgramming") -> None:
+        """Take the type and name of one ``?ZL``/``?Zl`` row.
+
+        Args:
+            record: The zone's programming as the panel reported it.
+        """
+        self._zone_type = record.zone_type
+        if record.name:
+            self.name = record.name
 
     @property
     def is_open(self) -> bool:
@@ -134,7 +152,7 @@ class Zone:
             DMPCommandError: If the panel refuses a page.
             DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        await self.panel._read(outputs=False)  # noqa: SLF001 - the panel's area and zone read
+        await self.panel._read(full=False)  # noqa: SLF001 - the panel's area and zone read
         return self._state
 
     def __repr__(self) -> str:

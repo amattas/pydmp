@@ -21,6 +21,8 @@ from pydmp import (
     DMPTransportSync,
     OutputSync,
     ZoneSync,
+    discover,
+    discover_sync,
     parse_s3_message,
 )
 from pydmp.events.frame import message_from_body
@@ -45,11 +47,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class ParityCase:
-    """One async class and its sync facade."""
+    """One async class and its sync facade, or one coroutine function and its blocking twin."""
 
     name: str
-    async_cls: type
-    sync_cls: type
+    async_cls: type | Callable[..., object]
+    sync_cls: type | Callable[..., object]
     aliases: dict[str, str] = field(default_factory=dict)  # async member -> sync member
     excluded: dict[str, str] = field(default_factory=dict)  # async member -> reason
     sync_only: frozenset[str] = frozenset()
@@ -76,6 +78,7 @@ PAIRS = [
             "cursor": "an asyncio.Lock context manager cannot span sync calls",
             "wait_closed": "loop-bound: it resolves on the session loop; a sync caller cannot await it",
             "__init__": "1.x constructor binds host, key and port",
+            "allow_hazardous": "the sync transport's session keeps the safe default (no hazardous command in 2.0)",
         },
     ),
     ParityCase(
@@ -85,6 +88,8 @@ PAIRS = [
         excluded={"register_callback": "deprecated 1.x shim; the sync facade is new in 2.0"},
         sync_only=frozenset({"close"}),
     ),
+    # SddpListener has no sync counterpart (an async iterator); discovery's blocking form is discover_sync.
+    ParityCase("discover", discover, discover_sync),
 ]
 
 
@@ -127,6 +132,12 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
 
 @pytest.mark.parametrize("case", [pytest.param(case, id=case.name) for case in PAIRS])
 def test_sync_parity(case: ParityCase) -> None:
+    if not isinstance(case.async_cls, type):
+        assert inspect.iscoroutinefunction(case.async_cls)
+        assert not inspect.iscoroutinefunction(case.sync_cls)
+        assert inspect.signature(case.async_cls) == inspect.signature(case.sync_cls)
+        return
+    assert isinstance(case.sync_cls, type)
     wanted = _public(case.async_cls) - set(case.excluded)
     missing = sorted(name for name in wanted if not hasattr(case.sync_cls, case.aliases.get(name, name)))
     assert not missing, f"missing sync members: {', '.join(missing)}"
@@ -138,8 +149,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB``/``?WQ`` status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ"}]
+    """Request bodies after ``@AAAAA``, without what ``refresh()`` reads (``?WA``/``?WB``/``?WQ`` and ``?WS``)."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ", b"?WS"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:
@@ -158,7 +169,7 @@ def _panel_control(fake: FakePanel) -> None:
     assert not panel.is_connected
     with pytest.raises(AttributeError, match="read-only"):  # a mirror, as the 1.x property was
         panel.is_connected = True
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNY", b"!X001", b"!V0"]
 
 
 def _panel_keepalive(fake: FakePanel) -> None:
@@ -263,7 +274,7 @@ def _legacy_script(fake: FakePanel) -> None:
         "OutputSync.set_mode_sync()",
         "OutputSync.toggle_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
     # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
     advertised = {
         name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation
@@ -318,7 +329,7 @@ def _panel_status_server(fake: FakePanel) -> None:
         panel.attach_status_server(listener)
     assert panel._listeners == set()  # the refused attach leaves nothing for a teardown that already ran
     assert listener.callbacks == []
-    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"?P=0000", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"?P=0000", b"?P=0000", b"!V0"]
 
 
 def _status_server(fake: FakePanel) -> None:

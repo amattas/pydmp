@@ -124,7 +124,8 @@ THIRTEEN_OUTPUTS = Scenario(
         pytest.param(
             WB_SCENARIO,
             [b"?WB**N001", b"?WX", b"?WB", b"?WB"],
-            [WB_AREA1, b"--", WB_AREA2, WB_END],
+            # Inventory ?WX counts the programmed objects: WB_SCENARIO's 3 areas and 4 zones.
+            [WB_AREA1, b"*WX1030040000000000000", WB_AREA2, WB_END],
             1,
             id="Framing/Session: ?WX inside a ?WB scan is a violation",
         ),
@@ -179,6 +180,23 @@ THIRTEEN_OUTPUTS = Scenario(
             [b"--", b"--", b"--", b"--"],
             0,
             id="Framing/Reply: malformed ?WB/?WA/?WQ selector -> --, no ?WB cursor opened",
+        ),
+        # Hand-derived: account 1, user 0001, key ABCD1234, seed 2 ^ 0x9F = 0x9D, ks 4E 27 13 09 04 82 41 A0 50 A8 D4
+        # 6A B5; code 12 34 FF FF FF FF -> 5C 13 EC F6 FB 7D, PIN 56 FF FF -> 17 5F AF, profiles 1 255 255 255 ->
+        # 169 043 149 074. Profile 000 is always listed as the zero record (doors 001 x 4, empty name). Profile 001:
+        # areas 1, 2 -> nibble 0b0011 reversed -> C0000000.
+        pytest.param(
+            Scenario(),
+            [b"?P=0000", b"?P=0002", b"?U000", b"?U101"],
+            [
+                b"*P=00015C13ECF6FB7D175FAF169043149074000000----YNN000000TEST USER\x1e----",
+                b"*P=----",
+                b"*U000" + b"0" * 49 + b"001001001001\x1e"
+                b"001C0000000C0000000000FFFF0F00----------------000000000000000000MASTER\x1e----",
+                b"*U----",
+            ],
+            1,
+            id="?P= / ?U: obfuscated user row, ---- fill on every reply, ?U above 100 is a violation",
         ),
     ],
 )

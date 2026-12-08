@@ -1,38 +1,44 @@
-"""Human‑readable strings for statuses and system messages.
+"""Human-readable strings for statuses and system messages.
 
-This module centralizes user‑facing strings to make future
+This module centralizes user-facing strings to make future
 internationalization (i18n) straightforward. By default, it
 exposes English strings. A future enhancement could expose
-per‑locale mappings and a simple selection mechanism.
+per-locale mappings and a simple selection mechanism.
 """
 
-# Status text, split by entity to avoid ambiguity (e.g., 'S')
+from ..model.state import AreaState, OutputState, ZoneState
 
-# Areas: A/D/S
-AREA_STATUS: dict[str, str] = {
-    "A": "Armed (Away)",
-    "D": "Disarmed",
-    "S": "Armed (Stay)",
+# Status text, split by entity to avoid ambiguity (e.g., 'S'); keyed by the state enums, which are the
+# wire letters, so a letter looks up the same text.
+
+# Areas: the panel reports armed or disarmed only (docs/protocol.md "Areas ?WA<aa>").
+AREA_STATUS: dict[AreaState, str] = {
+    AreaState.ARMED: "Armed",
+    AreaState.DISARMED: "Disarmed",
 }
 
-# Zones: N/O/S/X/L/M
-ZONE_STATUS: dict[str, str] = {
-    "N": "Normal",
-    "O": "Open",
-    "S": "Short",
-    "X": "Bypassed",
-    "L": "Low Battery",
-    "M": "Missing",
+# Zones: N/O/S/X/L/M and - (docs/protocol.md "Zones ?WB").
+ZONE_STATUS: dict[ZoneState, str] = {
+    ZoneState.NORMAL: "Normal",
+    ZoneState.OPEN: "Open",
+    ZoneState.SHORT: "Short",
+    ZoneState.BYPASSED: "Bypassed",
+    ZoneState.LOW_BATTERY: "Low Battery",
+    ZoneState.MISSING: "Missing",
+    ZoneState.UNUSED: "Unused",
 }
 
 
-# Outputs: ON/OF/PL/TP/MO (derived from *WQ and realtime)
-OUTPUT_STATUS: dict[str, str] = {
-    "ON": "On",
-    "OF": "Off",
-    "PL": "Pulse",
-    "TP": "Temporal",
-    "MO": "Momentary/Wink",
+# Outputs: the ?WQ letters O/S/P/T/W/a/t, and M, a command mode only (docs/protocol.md "Outputs ?WQ<sss>").
+OUTPUT_STATUS: dict[OutputState, str] = {
+    OutputState.OFF: "Off",
+    OutputState.STEADY: "Steady",
+    OutputState.PULSE: "Pulse",
+    OutputState.TEMPORAL: "Temporal",
+    OutputState.WINK: "Wink",
+    OutputState.PANIC_ALARM: "Panic Alarm",
+    OutputState.PANIC_TEST: "Panic Test",
+    OutputState.MOMENTARY: "Momentary",
 }
 
 

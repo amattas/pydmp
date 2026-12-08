@@ -153,6 +153,15 @@ class DMPPanelSync:
     """Blocking `DMPPanel.get_clock` (same arguments, result and errors)."""
     set_clock = _sync(DMPPanel.set_clock)
     """Blocking `DMPPanel.set_clock` (same arguments, result and errors)."""
+    write_user = _sync(DMPPanel.write_user)
+    """Blocking `DMPPanel.write_user` (same arguments, result and errors)."""
+    delete_user = _sync(DMPPanel.delete_user)
+    """Blocking `DMPPanel.delete_user` (same arguments, result and errors)."""
+    write_profile = _sync(DMPPanel.write_profile)
+    """Blocking `DMPPanel.write_profile` (same arguments, result and errors)."""
+    forgive_user = _sync(DMPPanel.forgive_user)
+    """Blocking `DMPPanel.forgive_user` (same arguments, result and errors)."""
+    get_event_history = _sync(DMPPanel.get_event_history)
     get_user_codes = _sync(DMPPanel.get_user_codes)
     """Blocking `DMPPanel.get_user_codes` (same arguments, result and errors)."""
     get_user_profiles = _sync(DMPPanel.get_user_profiles)

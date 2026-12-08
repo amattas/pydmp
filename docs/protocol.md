@@ -431,6 +431,9 @@ number.
 ### `?U<NNN>` profiles
 → `*U` + 0..2 rows + `----`. Profiles 000–100 (the number is truncated to 8 bits; never send
 above 100). Unpopulated profiles are skipped. Loop `?U<last+1>` until no rows or last ≥ 100.
+Profile 000 is always populated; a profile 001–100 is populated when its arm/disarm or access
+mask, menu byte 1 or 2, menu byte 3 or 4 ignoring bit `0x40`, or its inactive user audit days
+is nonzero. The output group, schedules, re-arm delay and private doors do not count. **[F]**
 
 Row (v202+) **[F]**, names **[name: L]**:
 
@@ -444,7 +447,7 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none, the stored value 0x60 (a zero door byte is device `001`) (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (the stored value 0x60; a zero door byte is device `001`), `001`–`016` a bus device, a wireless device as `501`, `505`, …, `961` **[F]** (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
@@ -463,10 +466,45 @@ device 1) + an empty name. **[F]**
   of `AA AA AA AA AA AA` keeps the existing code. **Delete** = a normal row carrying deleted
   values: code and PIN all `F`, profiles 255, blank name **[L]** (the panel logs it as "code
   deleted"). Up to 6 rows.
-- `!U<rows>---` → `+U`. Up to 6 rows.
+- `!U<rows>---` → `+U`. Up to 6 rows. A row that leaves the profile unpopulated (see `?U`) is
+  written again with menu byte 3 = `0x40` and every schedule cleared; `?U` then skips it. There
+  is no other profile delete. **[F]**
 - On a `!V2` session the panel **skips** its duplicate-code and forbidden-code checks, so the
   client must validate. A user number above 9999 hangs the panel's parse loop; a profile
   number above 100 desynchronises it. **[F]**
+- Both writes read at most 6 rows and reply `+P`/`+U` after the 6th even without the tail. Each
+  row's name is read up to 32 bytes ending at `0x1E`. **[F]**
+- `!P=` row fields are parsed in read order: the code (N hex pairs XOR the keystream, N = 6, or 5
+  below firmware 103), the PIN (3 pairs), the 4 profile triplets, the expiration date (3 x `%02d`),
+  the 4-character pad, then the flags and start date the level has, then the name. **[F]**
+- The stored PIN is not always the one sent. With panel feature 6 on, the panel derives it from
+  the code (its last BCD digit plus 2, mod 10); with it off, it keeps the sent PIN only if one of
+  the user's profiles has menu byte 4 bit 2 set, and otherwise clears it. **[F]** The read-back
+  is **[bench]** (open item 9).
+- The panel's own checks, run only off a plain `!V2` session: the code decoded as BCD with `F`
+  digits skipped must not be 0, 984, 6653, 2313 or 8144, nor belong to another user; otherwise
+  `-PA` and the remaining rows are dropped (earlier rows stay written). **[F]**
+- `-PV` (no user-code rights) and `-PA` answer `!P=`, `-UV` (no profile rights) answers `!U`;
+  none can occur on a `!V2` session (Session). **[F]**
+- `!U` stores a schedule cell of `00` as "none" (`0xFF`), so a read-modify-write of a `00`
+  cell is not idempotent. **[F]**
+- `!U` private doors: `000` is none and `001`–`016` a bus device; any other value goes through
+  a wireless mapping whose inverse is not established, so a door above 16 may store another
+  device **[F]**. pydmp writes only `000`–`016`; writing a wireless door is **[bench]** (open item 9).
+- Profile `000` is made on read as an all-zero record and never taken from storage, so a written
+  profile 000 never reads back **[F]**; whether `!U000` stores anything, and where, is not
+  established. pydmp writes profiles `001`–`100` **[bench]** (open item 9).
+- `!U` on firmware levels up to 181 ORs the stored menu byte 4 bits 3–6 back into the record
+  (per-level gates at 111, 113, 180 and 181), so a write cannot clear them. **[F]**
+- `!P=` send-code-to-locks (levels above 181) is applied only to users 2–20 and only as `Y`; any
+  other user reads `N` whatever was sent, and `N` never clears it. **[F]**
+- `!P=` clears the temporary flag (offset 46) when the row's name is empty or the middle 2 digits
+  of the expiration date are `00`, so such a row reads back `N` whatever was sent. **[F]** The
+  read-back is **[bench]** (open item 9).
+- Not established: the blank (unset) encoding of the expiration and start dates, whether a
+  deleted user still lists on `?P=`, and whether a schedule or private-door cell's position
+  matters (pydmp's models keep only the set cells, so a profile write packs them first)
+  **[bench]** (open item 9).
 
 ## Programming pages `?Z…`
 
@@ -802,6 +840,18 @@ per-command opt-in:
   (harmless `-E` on v213, destructive elsewhere).
 - `!E014` lockdown; `!E009<p><uuuu>` forgive user; `!E010` (changes reply layouts and re-auth
   requirements); `!E011`; `!E015`–`!E023`; `!E008`.
+  - `!E014` → `+E` success, `-E` failure; `-EV` without the session privilege bit; `-VV` only
+    after `!E010` announced a protocol level above 200 (never sent). Remote Link names it
+    LOCKDOWN and sends exactly `!E014` to one panel family (internal family `0x21`; for the
+    others it turns public doors off with `!QD<nn>O`) **[L]**. The firmware reads it as
+    a privileged runtime reset whose effect is not established **[F]**; its effect needs a
+    capture **[bench]** (open item 10).
+  - `!E009<p><uuuu>` → `+E` (forgiven): v213's handler emits only `+E` **[F]**; `-E` is Remote
+    Link's failure text for it **[L]**. Remote Link (FORGIVE_USER) sends `!E009` + the
+    partition as unpadded decimal + the user as 4 digits **[L]**; v213 ignores byte `<p>` and reads
+    the 4 digits after it, so a one-digit partition lines up **[F]**. User `0000` clears every
+    user (all 10000 entries). The firmware reads it as clearing a volatile per-user runtime
+    word, not the stored user record **[F]**; its effect needs a capture **[bench]** (open item 10).
 - **Any `!E` selector not on an allow-list.** The selector is parsed without digit validation
   and truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`.
 - `!J00` (out-of-bounds write).
@@ -923,3 +973,9 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
    length at levels 114–170 (v213 gates the +15 at 171, L at 114); the key-fob numbers a panel
    sends (L: zones 400–449).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.
+9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
+   blank date encoding; whether a deleted user still lists on `?P=`; the PIN read back after a
+   write; whether schedule and private-door cell positions matter; writing a wireless private
+   door; whether `!U000` stores anything; the read-back of menu byte 4 bits 3–6, of
+   send-code-to-locks and of the temporary flag after a write.
+10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

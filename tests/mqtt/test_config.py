@@ -122,6 +122,14 @@ def _ha(extra: str, *, commands: bool = True) -> str:
             0,
             id="commands-hazardous-unknown",
         ),
+        # A hazardous member listed as not exposed (NOT_EXPOSED) is no command either.
+        pytest.param(
+            "K",
+            _COMMANDS.format(name="write_user"),
+            "valid: set_clock",
+            0,
+            id="commands-hazardous-not-exposed",
+        ),
         # Commands on a broker with neither TLS nor credentials: anyone who can publish could disarm.
         pytest.param(
             "K",

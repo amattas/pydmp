@@ -38,8 +38,14 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 | Outputs | `get_outputs()`, `set_output()` | [F]; paging past 11 outputs [bench] (4); `!QD01S` [bench] (6) |
 | Alarm silence | `silence_alarm()` | [F+L]; `!Q000O` on a real panel [bench] (6) |
 | Sensor reset | `sensor_reset()` | [F+L] |
+| Door access | `door_access()` | [F+L]; `+J`/`-JA` on a real panel (`!J01`) [bench] (6) |
+| Keypad message | `keypad_message()` | [F+L]; `+M` on a real panel (`!M01…`) [bench] (6) |
+| Panel clock | `get_clock()`, `set_clock()` (hazardous) | [F] (`!D` encoding, `zz` shift, year 2000 + `YY`), [F+L] (`!D` always answered `+D`); the `!D` + `?EM` round trip [bench] (6) |
 | User codes | `get_user_codes()`, `check_code()` | [F] rows, [F+L] obfuscation; the seed with short, lowercase or non-hex keys [bench] (5) |
 | Profiles | `get_user_profiles()` | [F]; the area-mask bit order [bench] (5) |
+| Zone, area and device programming | `get_zone_programming()`, `get_area_programming()`, `get_device_programming()` | [F+L] widths and offsets; field meanings [bench] (7); the area-mask bit order [bench] (5) |
+| Output programming | `get_output_programming()` | [F+L] layout; the walk inferred (medium) from firmware; its termination and a `Dnn`/`Fnn` selector [bench] (7) |
+| Output groups, key fobs, holidays, output options | `get_output_groups()`, `get_key_fobs()`, `get_holidays()`, `get_output_options()` | [F+L] layouts, [F] paging; field meanings, the `?ZG` page tail, the `?ZQ` mode-dependent block, the `?ZQ` length at levels 114–170 and the key-fob numbers [bench] (7); the key-fob area-mask bit order [bench] (5) |
 | Realtime events (Serial 3) | `DMPStatusServer` | [F+L] (CRC-16/ARC), [L] (ACK/NAK reply) |
 | Discovery (SDDP) | `discover()`, `SddpListener` | [F]; the advertised `Type`, re-send interval, unicast `SEARCH` and MAC case [bench] |
 
@@ -122,7 +128,8 @@ Users are numbered 0001–9999 and profiles 000–100 on every model.
 Row layouts of the user-code and profile pages depend on the panel's firmware level, so older firmware
 returns narrower rows. pydmp selects the layout from the level the panel reports at connect; a panel older
 than every layout pydmp knows raises `DMPUnsupportedFirmwareError`, and a panel newer than v213 (the newest
-the evidence covers) is read with the newest layouts and logs one warning per connection.
+the evidence covers) is read with the newest layouts and logs one warning per connection; the programming
+pages have no newest-layout fallback and refuse levels 600 and up (the 6xx line) before sending.
 
 ## Network Topologies
 

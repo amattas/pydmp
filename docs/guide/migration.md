@@ -96,6 +96,18 @@ panel.refresh()
 state = panel.get_area(1).state
 ```
 
+## New in 2.4
+
+MQTT bridge: `pip install pydmp[mqtt]`, run `pydmp-mqtt`; optional Home Assistant MQTT discovery
+(`mqtt.ha_discovery`). See the [MQTT bridge](mqtt.md) guide. Nothing changes for existing code.
+
+## New in 2.5
+
+Event history: `DMPPanel.get_event_history(HistoryWindow(...))` (and `DMPPanelSync`, `pydmp event-history`)
+reads a window of the panel's event buffer into an `EventHistory`; `HistoryWindow`, `HistoryBuffer` and
+`EventHistory` are new top-level exports. See the [Event history](event-history.md) guide. Nothing changes for
+existing code; `get_clock()` sends the same `?EMS0000000001`.
+
 ## Breaking changes
 
 ### 1. Authentication and sessions

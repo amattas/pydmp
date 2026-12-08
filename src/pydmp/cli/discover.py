@@ -13,9 +13,10 @@ from rich.table import Table
 from rich.text import Text
 
 from .. import DMPError, discover
+from .._config import exit_code_for
 from ..const.sddp import ALL_INTERFACES, SDDP_PORT
 from ._render import Reporter
-from ._runner import exit_code_for, failure_text
+from ._runner import failure_text
 
 
 def _target(ctx: click.Context, param: click.Parameter, value: str | None) -> tuple[str, int] | None:

@@ -99,6 +99,56 @@ def render_user_row(user: UserCode, *, level: int, account: int, key: str) -> st
     return f"{user.number:04d}{text}{expiration}----{_flags(user, level)}{start}{user.name}"
 
 
+def read_user_row(row: str, *, level: int, account: int, key: str) -> UserCode:
+    """Read one ``!P=`` row (without its ``0x1E``): the inverse of :func:`render_user_row`.
+
+    Args:
+        row: The row as the client sent it.
+        level: The panel's firmware level.
+        account: Panel account number.
+        key: The 8-byte key exactly as ``!V2`` sends it.
+
+    Returns:
+        The record; ``F`` digits are stripped from code and PIN, 255 profile slots dropped.
+
+    Raises:
+        ValueError: If a field does not fit the layout (the client sent a row the panel would misparse).
+    """
+    code_digits = 10 if level < 103 else 12  # noqa: PLR2004 - the reference's firmware gate
+    pairs = (code_digits + _PIN_DIGITS) // 2
+    number = int(row[:4]) if row[:4].isdigit() else -1
+    if number < 0:
+        raise ValueError("user number is not 4 digits")
+    keys = stream(seed(account, number, key), pairs + _PROFILE_SLOTS)
+    secret = [int(row[4 + 2 * i : 6 + 2 * i], 16) ^ keys[i] for i in range(pairs)]
+    base = 4 + 2 * pairs
+    triplets = [int(row[base + 3 * i : base + 3 * i + 3]) ^ keys[pairs + i] for i in range(_PROFILE_SLOTS)]
+    clear = "".join(f"{value:02X}" for value in secret)
+    at = base + 3 * _PROFILE_SLOTS
+    expiration, pad = row[at : at + 6], row[at + 6 : at + 10]
+    gates = [above for above in (171, 181, 190) if level > above]
+    flags = row[at + 10 : at + 10 + len(gates)]
+    at += 10 + len(gates)
+    start = row[at : at + 6] if level > 190 else None  # noqa: PLR2004 - the reference's gate
+    at += 6 if start is not None else 0
+    dates = expiration + (start or "")
+    if pad != "----" or not set(flags) <= {"Y", "N"} or not dates.isdigit() or len(row) < at:
+        raise ValueError("flags, dates or pad do not fit the layout")
+    active, locks, temporary = (*(flag == "Y" for flag in flags), None, None, None)[:3]
+    return UserCode(
+        number=number,
+        code=clear[:code_digits].rstrip("F"),
+        pin=clear[code_digits:].rstrip("F"),
+        profiles=tuple(profile for profile in triplets if profile != _NO_PROFILE),
+        expiration_date=expiration,
+        start_date=start,
+        active=active,
+        send_code_to_locks=locks,
+        temporary=temporary,
+        name=row[at:],
+    )
+
+
 @dataclass(frozen=True, slots=True, kw_only=True)
 class KnownAnswer:
     """One hand-derived ``?P=`` row.

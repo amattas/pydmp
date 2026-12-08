@@ -1,170 +1,133 @@
-"""Arm/disarm logic: area validation, flag mapping, NAK handling, concatenation."""
+"""Arm/disarm: three flags, 1-32 areas, validation before I/O, NAK handling, concatenation."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from pydmp.const.commands import DMPCommand
-from pydmp.exceptions import DMPConnectionError
+from pydmp import Area, Output
+from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from tests.fakes import cast_transport
+from pydmp.wire import registry
+from pydmp.wire.spec import CommandSpec
+from tests.fakes import CONNECT_FRAMES, IDENTITY_READ
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from pydmp.model.state import OutputState
+    from pydmp.testing import FakePanel
+
+_KEY = "ABCD1234"
+_LOGIN = b"@    1!V2ABCD1234\r"
 
 
-def _connected_panel() -> DMPPanel:
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-    return p
-
-
-@pytest.mark.parametrize("method", ["arm_areas", "disarm_areas"])
+@pytest.mark.usefixtures("rate_limit_off")
 @pytest.mark.parametrize(
-    ("areas", "should_raise"),
+    ("areas", "bypass", "force", "instant", "body"),
     [
-        ([0], True),
-        ([9], True),
-        ([99], True),
-        ([100], True),
-        ([1, 0], True),
-        ([1, 9], True),
-        ([], True),  # empty list -> ValueError("area_numbers must not be empty"), per panel.py
-        ([1], False),
-        ([8], False),
-        ([1, 8], False),
+        pytest.param([1], True, False, True, b"!C01,YNY", id="bypass-instant"),
+        pytest.param([2], False, True, False, b"!C02,NYN", id="force-no-instant"),
+        # Arm !C: always send all three flags; instant=None is N.
+        pytest.param([3], False, False, None, b"!C03,NNN", id="default-instant"),
     ],
 )
-@pytest.mark.asyncio
-async def test_arm_disarm_area_validation(
-    monkeypatch: pytest.MonkeyPatch,
-    method: str,
+async def test_arm_areas_flag_variants(
+    fake_panel: FakePanel,
     areas: list[int],
-    should_raise: bool,
+    *,
+    bypass: bool,
+    force: bool,
+    instant: bool | None,
+    body: bytes,
 ) -> None:
-    # Area must be 1-8 to match Area's own validation (PYDMP-022); an empty
-    # list is rejected before range-checking (see DMPPanel.arm_areas/disarm_areas).
-    p = _connected_panel()
+    fake_panel.script("!C", "+C")
+    panel = DMPPanel(port=fake_panel.port)
+    await panel.connect(fake_panel.host, "1", _KEY)
+    try:
+        await panel.arm_areas(areas, bypass_faulted=bypass, force_arm=force, instant=instant)
+    finally:
+        await panel.disconnect()
+    assert fake_panel.requests[CONNECT_FRAMES] == b"@    1" + body + b"\r"
 
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
-        return "ACK"
 
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
+async def _arm_33(panel: DMPPanel) -> None:
+    await panel.arm_areas([33])
 
-    if should_raise:
-        with pytest.raises(ValueError):
-            await getattr(p, method)(areas)
+
+async def _arm_instant_str(panel: DMPPanel) -> None:
+    # A truthy non-bool (from YAML or a service call) must not become I=Y (an instant arm).
+    await panel.arm_areas([1], instant="N")  # type: ignore[arg-type]
+
+
+async def _disarm_empty(panel: DMPPanel) -> None:
+    await panel.disarm_areas([])
+
+
+async def _send_unregistered(panel: DMPPanel) -> None:
+    # Do not send: !E004 initialises users; a spec outside the registry must never be sent.
+    await panel._require_session().request(CommandSpec(name="initialise_users", template="!E004").build())
+
+
+async def _send_setstate_body(panel: DMPPanel) -> None:
+    # A registry request whose body was swapped after build (bypassing the validators) is never sent.
+    request = registry.LOGOUT.build()
+    # The slots dataclass hook mypy does not model.
+    request.__setstate__((registry.LOGOUT, (), None, "!E004"))  # type: ignore[attr-defined]
+    await panel._require_session().request(request)
+
+
+async def _arm_bypass_int(panel: DMPPanel) -> None:
+    await panel.arm_areas([1], bypass_faulted=cast("bool", 1))
+
+
+async def _area_arm_instant_str(panel: DMPPanel) -> None:
+    await Area(panel, 3).arm(instant=cast("bool", "False"))
+
+
+async def _output_mode_x(panel: DMPPanel) -> None:
+    # Outputs !Q: the panel never rejects on M; Output.set_mode keeps the documented error type.
+    await Output(panel, 1).set_mode(cast("OutputState", "X"))
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("account", "key", "action"),
+    [
+        pytest.param("1", "TOOLONGKEY", None, id="connect-long-key"),
+        pytest.param("0", _KEY, None, id="connect-account-0"),
+        pytest.param("1", _KEY, _arm_33, id="arm-33"),
+        pytest.param("1", _KEY, _disarm_empty, id="disarm-empty"),
+        pytest.param("1", _KEY, _send_unregistered, id="unregistered-spec"),
+        pytest.param("1", _KEY, _send_setstate_body, id="request-setstate-body"),
+        # Arm !C flags are bool only; instant=None alone maps to N.
+        pytest.param("1", _KEY, _arm_instant_str, id="arm-instant-not-bool"),
+        pytest.param("1", _KEY, _arm_bypass_int, id="arm-bypass-int"),
+        pytest.param("1", _KEY, _area_arm_instant_str, id="area-arm-instant-str"),
+        pytest.param("1", _KEY, _output_mode_x, id="output-set-mode-X"),
+    ],
+)
+async def test_invalid_values_never_reach_the_wire(
+    fake_panel: FakePanel,
+    account: str,
+    key: str,
+    action: Callable[[DMPPanel], Awaitable[None]] | None,
+) -> None:
+    panel = DMPPanel(port=fake_panel.port)
+    if action is None:
+        with pytest.raises(DMPInvalidParameterError):
+            await panel.connect(fake_panel.host, account, key)
+        assert not panel.is_connected
+        expected: tuple[bytes, ...] = ()
     else:
-        await getattr(p, method)(areas)  # should not raise
-
-
-@pytest.mark.asyncio
-async def test_arm_areas_flag_variants(monkeypatch: pytest.MonkeyPatch) -> None:
-    p = _connected_panel()
-    recorded: list[tuple[str, dict[str, object]]] = []
-
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self
-        recorded.append((command, dict(kwargs)))
-        return "ACK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-
-    # instant True
-    await p.arm_areas([1], bypass_faulted=True, force_arm=False, instant=True)
-    # instant False
-    await p.arm_areas([2], bypass_faulted=False, force_arm=True, instant=False)
-    # instant None
-    await p.arm_areas([3], bypass_faulted=False, force_arm=False, instant=None)
-
-    assert recorded[0][0] == DMPCommand.ARM.value
-    assert recorded[0][1]["instant"] == "Y" and recorded[0][1]["bypass"] == "Y" and recorded[0][1]["force"] == "N"
-    assert recorded[1][1]["instant"] == "N" and recorded[1][1]["bypass"] == "N" and recorded[1][1]["force"] == "Y"
-    assert recorded[2][1]["instant"] == "" and recorded[2][1]["bypass"] == "N" and recorded[2][1]["force"] == "N"
-
-
-@pytest.mark.asyncio
-async def test_arm_areas_nak_and_concatenation(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Merge of test_panel_arming_flags.py::test_disarm_nak and
-    # test_panel_commands.py::test_arm_areas_builds_and_handles_nak: NAK
-    # handling on both arm and disarm, plus the two-digit area concatenation
-    # and flag-passthrough assertions.
-    sent: dict[str, object] = {}
-
-    async def fake_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self
-        sent["cmd"] = command
-        sent.update(kwargs)
-        return "NAK"
-
-    p = _connected_panel()
-    monkeypatch.setattr(DMPPanel, "_send_command", fake_send)
-
-    with pytest.raises(DMPConnectionError):
-        await p.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
-
-    assert sent["cmd"] == DMPCommand.ARM.value
-    # areas_concat should be two-digit each
-    assert sent["area"] == "0102"
-    assert sent["bypass"] == "Y" and sent["force"] == "N" and sent["instant"] == "Y"
-
-    async def nak_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
-        return "NAK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", nak_send)
-    with pytest.raises(DMPConnectionError):
-        await p.disarm_areas([1, 2])
-
-    # Successful disarm path
-    async def ok_send(self: DMPPanel, command: str, **kwargs: object) -> str:
-        del self, command, kwargs
-        return "ACK"
-
-    monkeypatch.setattr(DMPPanel, "_send_command", ok_send)
-    await p.disarm_areas([3, 4])
-
-
-@pytest.mark.asyncio
-async def test_arm_disarm_areas_multi_and_nak_via_connection_routing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # test_panel_update_status.py::test_arm_disarm_areas_multi_and_nak: exercises
-    # the same arm-ok/disarm-NAK behavior through send_command routing on the
-    # connection object itself (rather than patching _send_command directly).
-    from pydmp.protocol import AreaStatus, StatusResponse, ZoneStatus
-
-    class FakeConnection:
-        def __init__(self) -> None:
-            self.is_connected = True
-            self._toggle = False
-            self.host = "h"
-            self.port = 0
-            self.account = "a"
-
-        async def send_command(self, cmd: str, **kwargs: object) -> str | StatusResponse:
-            del kwargs
-            if cmd == DMPCommand.ARM.value and not self._toggle:
-                self._toggle = True
-                return "ACK"
-            if cmd == DMPCommand.DISARM.value:
-                return "NAK"
-            if cmd in (DMPCommand.GET_ZONE_STATUS.value, DMPCommand.GET_ZONE_STATUS_CONT.value):
-                return StatusResponse(
-                    areas={"1": AreaStatus("1", "D", "Main")},
-                    zones={"001": ZoneStatus("001", "N", "Front")},
-                )
-            return "ACK"
-
-        async def keep_alive(self) -> None:
-            return None
-
-    panel = DMPPanel()
-    connection = FakeConnection()
-    panel._connection = cast_transport(connection)
-    monkeypatch.setattr(panel, "_send_command", connection.send_command)
-
-    await panel.arm_areas([1, 2], bypass_faulted=True, force_arm=False, instant=True)
-
-    with pytest.raises(DMPConnectionError):
-        await panel.disarm_areas([1, 2])
+        await panel.connect(fake_panel.host, account, key)
+        with pytest.raises(DMPInvalidParameterError):
+            await action(panel)
+        expected = (_LOGIN, *IDENTITY_READ)
+    await asyncio.sleep(0.05)
+    try:
+        assert fake_panel.requests == expected
+    finally:
+        await panel.disconnect()

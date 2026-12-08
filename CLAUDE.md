@@ -1,288 +1,170 @@
-# PyDMP - Python Library for DMP Alarm Systems
+# pydmp — agent instructions
 
-## Project Overview
+## 1. What pydmp is
 
-**Purpose**: Standalone, platform-agnostic Python library for controlling DMP (Digital Monitoring Products) alarm systems via TCP/IP.
+A standalone Python library for DMP (Digital Monitoring Products) XR-series alarm panels over TCP/IP.
+Async-first (`DMPPanel`) with a sync facade (`DMPPanelSync`), zero runtime dependencies (the CLI is the
+optional `pydmp[cli]` extra), Python >= 3.12, Apache-2.0, fully typed (`py.typed`, mypy strict). It is
+not a Home Assistant integration and not tied to any home-automation platform; hass-dmp is its main
+consumer.
 
-**Features**:
-- Low-level protocol communication with DMP panels
-- High-level abstractions (panels, areas, zones, outputs)
-- Both sync and async APIs with automatic rate limiting (0.3s)
-- Full type hints and comprehensive error handling
+## 2. Sources of truth
 
-### What This Is NOT
-- Not a Home Assistant integration (though can be used to build one)
-- Not tied to Control4 or any home automation platform
-- Not a GUI application
-- A standalone, reusable Python library
-- Platform-independent and integration-friendly
+- **Wire protocol: `docs/protocol.md`.** Every request, reply token, range and hazard in code, tests,
+  fixtures and docs must match it. Facts it tags **[bench]**, or lists under "Open items needing a real
+  panel", are unproven until a bench session closes them; keep the tag wherever the fact is repeated.
+- Maintainer decisions are recorded in the maintainer's local, uncommitted `DECISIONS.md`; it is not part
+  of the repository. Treat recorded decisions as final.
+- Research material lives under the gitignored `panel/` directory. For protocol questions about it, use
+  Binary Ninja (headless) analysis, not only strings or reconstructed source.
 
-## Quick Start
-
-### Async API (Recommended)
-```python
-import asyncio
-from pydmp import DMPPanel
-from pydmp.const import AreaState, ZoneType
-
-
-async def main():
-    panel = DMPPanel()
-    await panel.connect("192.168.1.100", "00001", "YOUR_KEY")
-
-    # Arm/disarm area
-    areas = await panel.get_areas()
-    await areas[0].arm()
-
-    # Check status
-    state = await areas[0].get_state()
-    if state == AreaState.ARMED_AWAY:
-        print("Armed")
-
-    # Check zones
-    zones = await panel.get_zones()
-    for zone in zones:
-        if zone.zone_type == ZoneType.FIRE and zone.is_open:
-            print(f"Fire alarm: Zone {zone.number}")
-
-    await panel.disconnect()
-
-
-asyncio.run(main())
-```
-
-### Sync API (Simple Scripts)
-```python
-from pydmp import DMPPanelSync
-from pydmp.const import AreaState, ZoneState
-
-panel = DMPPanelSync()
-panel.connect("192.168.1.100", "00001", "YOUR_KEY")
-
-areas = panel.get_areas()
-areas[0].arm_sync()
-
-state = areas[0].get_state_sync()
-if state == AreaState.ARMED_AWAY:
-    print("Armed")
-
-panel.disconnect()
-```
-
-## Architecture Overview
-
-```
-pydmp/
-├── src/pydmp/
-│   ├── transport.py         # Async TCP transport (raw bytes I/O)
-│   ├── transport_sync.py    # Sync wrapper (transport + protocol)
-│   ├── protocol.py          # DMP protocol encoder/decoder
-│   ├── crypto.py            # LFSR encryption for user codes
-│   ├── panel.py             # Async panel controller
-│   ├── panel_sync.py        # Sync panel controller
-│   ├── status_server.py     # Serial 3 (S3) realtime listener
-│   ├── status_parser.py     # Parse S3 Z-frames to typed events
-│   ├── user.py              # User model
-│   ├── profile.py           # Profile model
-│   ├── area.py              # Area abstraction
-│   ├── zone.py              # Zone abstraction
-│   ├── output.py            # Output abstraction
-│   ├── const/               # Constants (states, types, commands)
-│   └── exceptions.py        # Exception hierarchy
-├── src/pydmp/cli.py         # CLI tool
-└── tests/                   # Unit & integration tests
-```
-
-**Core Classes** (see code docstrings for full API):
-- `DMPTransport/DMPTransportSync`: TCP transport (async) and sync wrapper
-- `DMPProtocol`: Message encoding/decoding
-- `DMPCrypto`: LFSR encryption for user codes
-- `DMPPanel/DMPPanelSync`: High-level panel control
-- `DMPStatusServer`: Serial 3 (S3) realtime listener
-- `Area`, `Zone`, `Output`: Entity abstractions
-
-## DMP Protocol Essentials
-
-### Connection
-- **Protocol**: TCP/IP
-- **Port**: 2011 (default)
-- **Format**: `@[ACCOUNT][COMMAND]\r`
-- **Account**: 5 digits, left-padded (e.g., `00001`)
-- **Rate Limit**: 0.3s minimum between commands
-
-### Encryption (LFSR)
-User codes in arm/disarm commands are encrypted:
-- Seed: `(account_number + user_code) & 0xFF`
-- Control string: `"----2222222223333"` defines transformation
-- Symmetric: encrypt = decrypt
-
-### Core Commands
-
-| Command | Description | Format | Encrypted |
-|---------|-------------|--------|-----------|
-| `!V2[KEY]` | Authenticate | `@[ACCT]!V2[KEY]\r` | No |
-| `!V0` | Drop connection | `@[ACCT]!V0\r` | No |
-| `!C` | Get config | `@[ACCT]!C\r` | No |
-| `!S` | Get status | `@[ACCT]!S\r` | No |
-| `?WB**Y001` | Get zone/area status | `@[ACCT]?WB**Y001\r` | No |
-| `!O[A],[CODE]` | Disarm area | `@[ACCT]!O[A],[CODE]\r` | Yes |
-| `!C[A],YN[I]` | Arm away | `@[ACCT]!C[A],YN[I]\r` | Partial |
-| `!C[A],NN[I]` | Arm stay | `@[ACCT]!C[A],NN[I]\r` | Partial |
-| `!X[ZZZ]` | Bypass zone | `@[ACCT]!X[ZZZ]\r` | No |
-| `!Y[ZZZ]` | Restore zone | `@[ACCT]!Y[ZZZ]\r` | No |
-| `!P[N]ON` | Output on | `@[ACCT]!P[N]ON\r` | No |
-| `!P[N]OFF` | Output off | `@[ACCT]!P[N]OFF\r` | No |
-
-Where: `[A]` = Area 1-8, `[ZZZ]` = Zone 001-999, `[N]` = Output 1-4, `[I]` = Instant flag
-
-## ⚠️ CRITICAL: Complete DMP Protocol Implementation
-
-**ESSENTIAL**: Implement ALL DMP panel commands from the Control4 Lua driver. Extract the **DMP protocol commands**, NOT Control4-specific code.
-
-### Reference Implementation Guide
-
-#### Using dmp.lua (Control4 Driver)
-
-**Location**: `/Users/amattas/GitHub/pydmp/dmp.lua`
-
-**EXTRACT DMP Commands From** (lines 803-935, 2211-2311, 4515-6105):
-- `PARTITION_ARM/DISARM` → Extract `!C` and `!O` commands
-- `BYPASS_ZONE` → Extract `!X` command
-- `PGM_ON/OFF` → Extract `!P[N]ON/OFF` commands
-- Encryption routine (lines 3773-3955) → LFSR implementation
-
-**IGNORE Control4-Specific**:
-- All `C4:*` functions
-- `SendToProxy` calls
-- XML proxy updates
-- Properties handlers
-
-**Key**: If it starts with `C4:` or mentions "Proxy", it's Control4-specific. Find the underlying DMP command inside.
-
-**Terminology**: Control4 "Partitions" = DMP "Areas", Control4 "PGMs" = DMP "Outputs"
-
-#### Using hass-dmp (Home Assistant)
-
-**Location**: `/Users/amattas/GitHub/hass-dmp`
-
-**EXTRACT**:
-- `dmp_codes.py`: Command codes, response definitions
-- `dmp_sender.py`: TCP implementation, message encoding
-- Test files: Mock panel behavior, protocol examples
-
-**IGNORE**: `async_setup_entry`, `config_flow`, `Entity` classes, HA-specific patterns
-
-## Development Checklist
-
-### Phase 1: Core Library
-- [ ] TCP transport (`transport.py`, `transport_sync.py`)
-- [ ] Protocol encoder/decoder (`protocol.py`)
-- [ ] LFSR encryption (`crypto.py`)
-- [ ] Exception hierarchy (`exceptions.py`)
-
-### Phase 2: Abstractions
-- [ ] Panel controllers (`panel.py`, `panel_sync.py`)
-- [ ] Entity classes (`area.py`, `zone.py`, `output.py`)
-- [ ] Constants module (`const/`)
-- [ ] **VERIFY**: All DMP commands mapped to methods
-
-### Phase 3: CLI & Documentation
-- [ ] CLI tool (`utils/cli.py`)
-- [ ] Examples and API docs
-- [ ] **DMP command coverage matrix**
-
-### Phase 4: Polish & Release
-- [ ] **FINAL AUDIT**: All DMP panel commands implemented
-- [ ] Security audit, testing (>80% coverage)
-- [ ] PyPI package preparation
-
-## Implementation Priority
-
-**v0.1.0 (Core)**:
-- Transport, authentication, encryption
-- Basic area control (arm/disarm)
-- Zone status, output control
-- Error handling, CLI tool
-
-**v0.2.0 (Enhanced)**:
-- Additional arm modes (instant, night)
-- Output pulse/toggle
-- Emergency triggers
-- State caching
-
-**v0.3.0+ (Advanced)**:
-- Panel configuration
-- Event system
-- Multiple panels
-- Plugin architecture
-
-## Testing Strategy
+## 3. Quick start
 
 ```python
-# Mock panel for testing
-class MockDMPPanel:
-    async def handle_client(self, reader, writer):
-        data = await reader.readline()
-        command = data.decode().strip()
+from pydmp import AreaState, DMPPanel
 
-        if command.startswith("@00001!V2"):
-            response = "OK: Authenticated\r\n"
-        elif command == "@00001!S":
-            response = "OK: Status\r\n"
-        # ... handle other commands
-
-        writer.write(response.encode())
-        await writer.drain()
+panel = DMPPanel(port=2011)
+await panel.connect(host, "1", "ABCD1234")
+snapshot = await panel.refresh()
+areas = await panel.get_areas()
+await panel.arm_areas([1], instant=False)
+await panel.disarm_areas([1])
+if areas[0].state is AreaState.ARMED:
+    ...
+await panel.disconnect()
 ```
 
-Coverage goals: 80%+ overall, 95%+ critical paths
+Sync scripts: `DMPPanelSync()` with `connect(host, account, remote_key)`, `get_areas()`, `disconnect()`.
 
-## Security Considerations
+## 4. Modules (`src/pydmp`)
 
-- Never log credentials or keys
-- Validate all inputs (account: 5 digits, zone: 1-999, code: 4-6 digits)
-- Don't expose sensitive info in errors
-- Support TLS if panel allows
-- Rate limit commands (0.3s minimum)
+| Module | Responsibility |
+|---|---|
+| `__init__.py` | Public facade: `__all__`, `__version__` |
+| `_log.py` | `PACKAGE_LOGGER` (`pydmp`) with one `NullHandler`; `sensitive_scope()`/`in_sensitive_scope()` (contextvar) |
+| `safety.py` | Tiers (D3/D3a): `@hazardous(spec)` gate on `allow_hazardous`, `@sensitive` log scope, `refuse_unless_allowed` (also called by `Session.request`), `iter_tiered`/`TieredMember`, `tier_of`, `is_sensitive` |
+| `_compat.py` | `deprecated(replacement)` (the one deprecation mechanism, functions, coroutines and classes) and `iter_deprecated()` |
+| `wire/` | Pure wire format: `spec` (`CommandSpec`, `Request`, `Tier`, `CursorGroup`), `registry` (the allow-list: every `CommandSpec` pydmp may send, `ALL_SPECS`, `require_registered`), `fields` (exact-width validators), `codes` (`AckCode`, `NakCode`, `AuthFailure`), `replies` (closed `Reply` union, `decode_reply`), `framing` (`encode_request`, `strip_account`, `FrameReader`: CR end, optional NUL, STX resync, bounded), `redact` (`redact()`, the only log-redaction code), `layouts` (firmware-level `RowLayout`/`LayoutTable`, `decode_fixed_row`, `NumberedPage`/`decode_numbered_page`), `pages/scans` (`*WB`, `*WA`, `*WQ`), `pages/system` (`? `, `?ZX1`, `?WS`, `?WX`), `pages/users` and `pages/profiles` (`?P=`/`?U` rows by firmware level) |
+| `session/` | `transport` (`Transport`: one request on the wire under the wire lock, read to one frame, fail-closed; `Pacer`/`IntervalPacer`, `ConnectionFactory`, `log_frame`, `DEFAULT_PORT`), `session` (`Session`: login/logout, wire lock, tier gate, `request`), private `_pump` (`Pump`: single reader, pending slot, counted late keep-alive replies, `SessionState`), `_cursor` (`CursorLocks`: `?WA`/`?WB`/`?WX` cursor groups), `_expect` (`ExpectReplies`: `expect_ack`/`expect_data`), `_outcome` (`check_reply`, `error_for`), `keepalive` (`KeepAlive`: `!H` with `*H` checked, 3-miss rule; `Clock`, `MonotonicClock`), `paging` (`iter_cursor_pages`, `ResendWalk`/`iter_resend_last`, `iter_numbered_rows`), `supervisor` (`PanelSupervisor`: reconnect with backoff, re-login after `+V`, shielded reconnect attempt), `_supervision` (`Availability`, `PanelCredentials`, `Backoff`, `SupervisedPanel`, `AvailabilityReporter`, re-exported by `supervisor`) |
+| `panel/` | `DMPPanel` = `_PanelCore` (`core`: connect/disconnect, identity, keep-alive, connection guard) + mixins `status` (`refresh`, getters, registry), `control` (arm/disarm, bypass/restore, outputs, alarm silence, sensor reset), `system` (`?WS`, `?WX`), `users` (`UsersMixin`: `get_user_codes`, `get_user_profiles`, `check_code`), `events` (`attach_status_server`, `apply_event`) |
+| `entities/` | `Area`, `Zone`, `Output` handles (`area`, `zone`, `output`), the `CommandSender` protocol (`sender`) and `EntityRegistry` (`registry`: one live `Area`/`Zone` per number and `Output` per selector, copy-on-write read-only mappings) |
+| `model/` | Frozen values: `state` (`AreaState`, `ZoneState`, `OutputState`, `SystemItemState`), `snapshot` (`PanelSnapshot`, `AreaInfo`, `ZoneInfo`, `OutputInfo`, `PanelIdentity`, `SystemStatus`, `Inventory`, `FirmwareLevel`), `results` (`ArmResult`, `FaultedZone`), `users` (`UserCode` with code/PIN out of `repr`, `redacted()`, `to_dict(include_secrets=)`; `UserProfile`), `types` (`Unsubscribe`) |
+| `crypto.py` | `?P=` row obfuscation, pure: `key_term`, `row_seed`, `keystream`, `xor_secret_block` |
+| `sync/` | `DMPPanelSync` and `discover_sync` (`panel`), `DMPTransportSync` (`session`), `DMPStatusServerSync` (`events`) over a private `LoopThread` (`_runner`, `_adapter`); deprecated `AreaSync`/`ZoneSync`/`OutputSync` shims (`_legacy`, removed in 3.0) |
+| `exceptions.py` | `DMPError` hierarchy: `DMPConnectionError` (→ `DMPAuthenticationError`, `DMPSessionExpiredError`, `DMPTimeoutError`), `DMPCommandError` (→ `DMPCommandRejectedError`, `DMPCommandNAKError` → `DMPAreaError` (→ `DMPArmRefusedError`), `DMPZoneError`, `DMPOutputError`), `DMPProtocolError` (→ `DMPInvalidResponseError`, `DMPUnsupportedFirmwareError`), `DMPInvalidParameterError`, `DMPHazardousDisabledError`, `DMPDiscoveryError` |
+| `events/` | Serial 3 (PC Log): `frame` (`parse_frame`, CRC-16/ARC, ACK/NAK bytes, `message_from_body`), `model` (`S3Message`, `ParsedEvent`, `account_matches`), `parser` (`parse_s3_message`), `server` (`DMPStatusServer`: ACK/NAK before a bounded dispatch, `subscribe`), `apply` (`apply_event`); `sync/events.py` is `DMPStatusServerSync`, `testing/s3.py` the frame oracle and `S3Client` |
+| `discovery/` | SDDP panel discovery: `sddp` (pure: `parse_sddp`, `panel_from_message`, `build_search`, `DiscoveredPanel`, `PanelTable`, `ChangeKind`/`DiscoveryChange`, bounds), `_udp` (shared socket setup and the strict IPv4 check; `SDDP_GROUP`, `SDDP_PORT` and `ALL_INTERFACES` live in `const/sddp.py`), `scanner` (active: `discover()`), `listener` (passive: `SddpListener`); `sync/panel.py` has `discover_sync`, `testing/sddp.py` the `FakeSddpPanel` oracle |
+| `cli/` | `pydmp` command-line tool (`pydmp[cli]`): group and entry point, `__main__` (`python -m pydmp.cli`), `_runner` (`@panel_command`), `_config`, `_render`, verb groups `status`, `control`, `users`, `events`, `system`, `discover` (no config, no session) |
+| `const/` | `events`, `strings` (`AREA_STATUS`/`ZONE_STATUS`/`OUTPUT_STATUS` keyed by `AreaState`/`ZoneState`/`OutputState`), `sddp` (`SDDP_GROUP`, `SDDP_PORT`, `ALL_INTERFACES`) constants |
+| `testing/` | Public fake panel (`pydmp.testing`): `FakePanel` (`server`, thread-hosted loopback), `Scenario`/`FakeArea`/`FakeZone`/`FakeOutput` (`scenario`), private session rules (`_rules`) and `?WB`/`?WA`/`?WQ`/`?P=`/`?U` pagers and `? `/`?ZX1`/`?WX` replies (`_pages`), `FakePanel.delay()`, own `frames`, `crc` and `?P=` obfuscation oracle with hand-derived `KAT_ROWS` (`obfuscation`), `FakeSddpPanel` (`sddp`, loopback UDP); imports no pydmp framing |
 
-## Configuration
+A PR that adds, moves or deletes a module updates this table.
 
-```yaml
-# config.yaml for CLI
-panel:
-  host: 192.168.1.100
-  port: 2011
-  account: "00001"
-  remote_key: "ABCD1234"
-```
+## 5. Protocol essentials (from `docs/protocol.md`)
 
-## Technical Decisions
+- Request: `@AAAAA<class><root>[args]CR`. `AAAAA` is exactly 5 chars, right-justified; a space reads as
+  `0`, so `    1` equals `00001`. Class `!` command, `?` query, `=` programming write. ("Framing")
+- Reply: `STX @ SP AAAAA <body> CR [NUL]`. Body is `*…` data, a `+…`/`-…` status token, `*H`, or `--`
+  (generic reject). The trailing NUL is optional **[bench]** (open item 1). ("Framing")
+- Send one request at a time and wait for its reply; two requests in one TCP read can parse as one frame.
+  ("Framing")
+- Idle timeout 90 s, reloaded by login, `!H` and any command not answered `--`; on expiry the panel sends
+  an unsolicited `+V` **[bench]** (open item 2). Whether port 2011 requires login (pre-login `+V`) is panel
+  configuration **[bench]** (open item 1). ("Session")
+- `?WA`, `?WB` and `?WX` share per-session cursor state: never run `?WA` or `?WX` in the middle of a `?WB`
+  scan. ("Session")
 
-1. **Dual API**: Async (modern apps) + Sync (simple scripts)
-2. **No global state**: All config via parameters
-3. **Type hints**: Full mypy strict mode
-4. **Logging**: Standard `logging` module
-5. **State caching**: Optional with TTL
-6. **Error handling**: Custom exception hierarchy
+## 6. Commands
 
-## pyproject.toml Essentials
+Rule: any fact `docs/protocol.md` tags **[bench]** or lists under "Open items needing a real panel" keeps
+that tag here, with its open-item number.
 
-```toml
-[project]
-name = "pydmp"
-version = "0.1.0"
-description = "Python library for controlling DMP alarm systems"
-requires-python = ">=3.10"
+| Wire | Reply | `docs/protocol.md` section |
+|---|---|---|
+| `!V2<KEY8>` (key right-padded with spaces to 8) | `+V0…`/`+V1…` success; `-VC` wrong key, `-VA` login not allowed, `-VB` busy or already logged in (double login **[bench]**, open item 2), `-VU` account mismatch | Login `!V2` |
+| `!V0` | `+V` (session reset) | Logout `!V0` |
+| `!H` | `*H` | Keep-alive `!H` |
+| `? ` | `* ` + version, model, date | Version `? ` |
+| `?ZX1` | `*ZX1` + 12 hex MAC + 8 hex serial | Identity `?ZX1` |
+| `?WS` | `*WS` + 14 chars | System status `?WS` |
+| `?WX` | `*WX1` + object counts (slow) | Inventory `?WX` |
+| `?WA<aa>` from `01` | `*WA` + up to 10 rows + `--`; loop `?WA<last+1>` until exactly `*WA--` | Areas `?WA<aa>` |
+| `?WB**Y001`, then bare `?WB` | `*WB` + 0..11 records + `-`; the only end signal is `*WB-` | Zones `?WB` |
+| `?WQ<sss>` from `001` | `*WQ` + 0..11 rows + `---`; re-send `?WQ<last selector>` and drop the duplicate first row **[bench]** (open item 4) | Outputs `?WQ<sss>` |
+| `!C<AA>[<AA>…],<B><F><I>` (bypass, force, instant) | `+C`, `+CB`, `+CF`, `-CA`, `-CS` + rows, `--`; instant flag and the `--` gate **[bench]** (open item 3) | Arm `!C` |
+| `!O<AA>[<AA>…][,]` | `+O`, `-OA`, `-OO` | Disarm `!O` |
+| `!X<ZZZ>` / `!Y<ZZZ>` | `+X`, `-XU`, `-XP` / `+Y`, `-YU` | Zone bypass / reset `!X` `!Y` |
+| `!Q<SSS><M>` (`SSS` = 3-digit output, `Dnn` door or `Fnn` favorite with `Fnn` limited to `F01`–`F20`; `M` in `O S P M T`) | `+Q`, `-Q`; the panel never rejects on `M`, so the client validates it | Outputs `!Q` |
+| `!Q000O` (alarm silence) | `+Q` **[bench]** (open item 6) | Outputs `!Q` |
+| `!E001` (sensor reset) | `+E` | Sensor reset `!E001` |
+| `!J<NN>` (never `!J00`) | `+J`, `-JA` **[bench]** (open item 6) | Door access `!J<NN>` |
+| `!M<NN><LL><text>` | `+M` **[bench]** (open item 6) | Keypad message `!M<NN><LL><text>` |
+| `!D…` (hazardous; validate every field) | always `+D` **[bench]** (open item 6) | Set time `!D` |
+| `?EM…` / `?EI<NNNNN>` | `+EM…` / `+EI…`; full paging and row-split arithmetic **[bench]** (open item 6) | Get time / event history `?EM` `?EI` |
+| `?P=<NNNN>` | `*P=` + 0..2 rows + `----`; LFSR obfuscation seeded by the user **number** (seed with short, lowercase or non-hex keys **[bench]**, open item 5) | `?P=<NNNN>` user codes |
+| `?U<NNN>` (000–100 only) | `*U` + 0..2 rows + `----` | `?U<NNN>` profiles |
 
-[project.optional-dependencies]
-dev = ["pytest>=7.4", "pytest-asyncio>=0.21", "ruff>=0.17", "mypy>=1.5"]
-cli = ["click>=8.1", "pyyaml>=6.0", "rich>=13.0"]
+**Three tiers** (maintainer decisions D3, D3a):
+1. Normal API: everything in the table above except `!D`.
+2. Opt-in hazardous: user and profile writes (`!P=`, `!U`), lockdown, forgive user, set time (`!D`). From
+   2.0 these are gated by a `@hazardous` decorator; results carrying secrets are marked `@sensitive` and
+   redacted in logs.
+3. Never implemented: initialize (`!E004`–`!E007`), firmware and Z-Wave transfer, every `=` programming
+   write.
 
-[project.scripts]
-pydmp = "pydmp.cli:main"
-```
+**Do not send** ("Do not send"): any `=` command; `!E004` `!E005` `!E006` `!E007` (initialize); `!E014`
+lockdown, `!E009<p><uuuu>` forgive user, `!E010`, `!E011`, `!E015`–`!E023`, `!E008`; any `!E` selector
+not on an allow-list (it is truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`); `!J00`;
+`!RU`, `!RZ…`, `!RL…`, `!G0`–`!G3`, `!T0`; `!P=`, `!U`, `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`;
+`!D` only with every field validated client-side.
 
-## Documentation (Zensical + mike)
+**Never log**: the remote key, user codes and PINs, `?ZZ`, `?ZI1`/`?ZI2`/`?Zn`/`?Zn2` payloads.
+
+## 7. Development
+
+- Environment: conda env `pydmp-py312` (Python 3.12, the floor) with `pip install -e '.[dev]'`
+  (`hypothesis` included, so `tests/test_fuzz.py` runs). Run tools from the repo root.
+- Gates, all clean before a commit is called done:
+  ```bash
+  ruff check . && ruff format --check .
+  python -m mypy                      # strict: src, tests, scripts
+  bandit -q -r src
+  python -m pytest -q                 # branch coverage >= fail_under in pyproject.toml
+  python -m build && twine check --strict dist/*     # when packaging changes
+  zensical build --clean --strict     # zero warnings, when docs/ or zensical.toml changes
+  ```
+- TDD: a failing test first for every feature and fix, and its red run recorded. No test bloat: input
+  variations are rows of one parametrised test; extend an existing test before adding a sibling; no
+  mock-wiring assertions; no test that can only fail when another fails. Deleting or merging tests needs
+  a maintainer-approved candidate list and its own commit.
+- Quality bar: PEP 8; Google-style docstrings with `Raises:` on public items; no `Any` in public
+  signatures; modules <= 400 lines, functions <= 50 lines, complexity <= 10.
+- Structural gates (`LEGACY_MODULES` and the `tests/` ruff baseline may only shrink; the tests assert exact
+  equality):
+  - `tests/test_code_size.py`: no exemptions; any module > 400 or function > 50 lines fails.
+    `test_src_ruff_baseline_is_empty` rejects a `ruff.toml` per-file-ignore that reaches `src/` (path,
+    glob, basename, `!` negation, `{a,b}` braces, `extend-per-file-ignores`, under `[lint]` or the
+    deprecated top level) outside `POLICY_SRC_IGNORES`, an `exclude`/`extend-exclude` entry matching `src/`,
+    `extend = …`, a root `.ruff.toml` and any ruff config file under `src/`; a policy ignore adds its entry
+    (with reason) in the same commit as its `ruff.toml` line. Keys and exclude entries are resolved against the
+    repo root first, as ruff does (trailing `/`, `.`/`..` segments, including `../<root name>/src`,
+    absolute paths under the repo root); one that names the root or resolves outside it (`../**`,
+    `../*/src/**`, an absolute parent, `/**`) is treated as reaching `src/`. The guard does not inspect the
+    global `ignore`/`extend-ignore` lists, the mccabe/pylint limits (`max-complexity`, `max-args`, …) or a
+    file-level `# ruff: noqa` comment in `src/`; review those by hand.
+  - `tests/test_layers.py`: import layering (`data` → `pure` → `session` → `orchestration` → `sync`;
+    `front` and `testing` see public names only); not-yet-layered modules sit in `LEGACY_MODULES`.
+  - `tests/test_public_api.py`: hass-dmp's and the 1.x sync script's import paths and call shapes. A row
+    changes only together with a `docs/guide/migration.md` entry.
+- Ruff baseline: `ruff.toml` grandfathers existing violations per file (`# baseline: PR <n>`), for `tests/`
+  only; the `src/` baseline is empty. New files get no entry; the PR that rewrites or deletes a file deletes
+  its entry.
+- Pytest runs with `--strict-markers`; the `bench` marker is registered for tests that need the bench
+  panel. `panel_target` points a `bench` test at the XR150 only under `pytest --bench -m bench` with
+  `PYDMP_BENCH_HOST`/`_ACCOUNT`/`_KEY` set (key via `op run`); otherwise at `pydmp.testing.FakePanel`.
+- Git: Conventional Commits, no attribution trailers; never rebase, amend or force-push pushed commits.
+
+## 8. Documentation (Zensical + mike)
 
 Docs are built with [Zensical](https://zensical.org) (config: `zensical.toml`, content: `docs/`) and versioned with the [Zensical fork of mike](https://github.com/squidfunk/mike) at `https://amattas.github.io/pydmp/`. The mike fork is not on PyPI — `requirements-docs.txt` pins it by commit.
 
@@ -315,11 +197,3 @@ python scripts/publish_versioned_docs.py --list  # versions a publish would buil
 - Docs not updating: check [GitHub Actions](https://github.com/amattas/pydmp/actions) and that the `gh-pages` branch exists
 - Version selector missing: ensure `zensical.toml` has `[project.extra.version]` with `provider = "mike"` and `default = "latest"`
 - Wrong versions or default: run `python scripts/publish_versioned_docs.py --list` and check the tags; a manual Docs run rebuilds everything
-
-## License
-
-MIT License
-
----
-
-**Remember**: This is a **standalone library**. Keep it platform-agnostic, well-tested, and properly documented. Extract DMP protocol knowledge from references, not platform-specific code.

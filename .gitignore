@@ -40,3 +40,4 @@ docs/api/reference.md
 # Local agent tooling
 .claude/
 .codex/
+/panel/

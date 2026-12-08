@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydmp"
-version = "1.2.0-beta1"
+version = "2.0.0"
 description = "Python library for controlling DMP alarm systems"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -27,13 +27,13 @@ dependencies = []
 [project.optional-dependencies]
 dev = [
     "pytest==9.2.0",
-    "pytest-asyncio==1.4.1",
+    "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
     # Property tests for the line parsers (tests/test_fuzz.py); the atheris targets in fuzz/
     # run only in the ClusterFuzzLite image, so atheris is not a dev dependency.
-    "hypothesis==6.170.13",
+    "hypothesis==6.170.17",
     "mypy==2.4.1",
-    "ruff==0.17.3",
+    "ruff==0.17.6",
     "bandit==1.9.4",
     "pre-commit==4.7.0",
     # The verify's build job runs `python -m build` from the dev install.
@@ -41,18 +41,18 @@ dev = [
     # CI installs .[dev] only and the test suite imports pydmp.cli — the cli deps must
     # ride along. Inlined (not a pydmp[cli] self-reference) because the §11.3 pin-form
     # gate doesn't yet recognize self-referential extras; keep in sync with [cli].
-    "click==8.5.0",
-    "pyyaml==6.0.3",
+    "click==8.5.1",
+    "pyyaml==6.0.4",
     "rich==15.0.0",
-    "types-PyYAML==6.0.12.20260906",
+    "types-PyYAML==6.0.12.20261122",
 ]
 cli = [
-    "click==8.5.0",
-    "pyyaml==6.0.3",
+    "click==8.5.1",
+    "pyyaml==6.0.4",
     "rich==15.0.0",
 ]
 docs = [
-    "zensical==0.0.73",
+    "zensical==0.1.3",
     "pydoc-markdown==4.8.2",
 ]
 
@@ -70,21 +70,29 @@ packages = ["src/pydmp"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "--cov --cov-report=term-missing:skip-covered"
+addopts = "--strict-markers --cov --cov-report=term-missing:skip-covered"
+# An empty enumeration (test_deprecated_members_warn) fails collection instead of skipping.
+empty_parameter_set_mark = "fail_at_collect"
+markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set"]
 
 [tool.coverage.run]
 source = ["src/pydmp"]
 branch = true
 
 [tool.coverage.report]
-fail_under = 88
+fail_under = 90
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
 
 [tool.mypy]
 # Pinned to the project Python floor so results don't drift with the runner's interpreter.
 python_version = "3.12"
-files = ["src", "tests", "scripts"]
+files = ["src", "tests", "scripts", "fuzz"]
 strict = true
 warn_unused_configs = true
 warn_redundant_casts = true
 warn_unused_ignores = true
+
+# The atheris engine runs only in the ClusterFuzzLite image; the fuzz targets import it lazily.
+[[tool.mypy.overrides]]
+module = "atheris"
+ignore_missing_imports = true

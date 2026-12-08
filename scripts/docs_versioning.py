@@ -16,9 +16,12 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
-from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 # --- Repository configuration ------------------------------------------------
 PROJECT_NAME = "PyDMP"
@@ -190,6 +193,7 @@ def _git_path_exists(tag: str, path: str) -> bool:
         cwd=REPO_ROOT,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        check=False,
     )
     return result.returncode == 0
 

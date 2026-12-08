@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import inspect
 import json
 import logging
 import re
@@ -25,25 +26,40 @@ from click.testing import CliRunner
 import pydmp
 import pydmp.cli as cli
 from pydmp import DMPPanel, DMPPanelSync
-from pydmp.cli._runner import FALLBACK_EXIT_CODE, exit_code_for, panel_command
+from pydmp._config import FALLBACK_EXIT_CODE, exit_code_for
+from pydmp.cli._runner import panel_command
+from pydmp.crypto import key_term
 from pydmp.exceptions import (
     DMPConnectionError,
     DMPHazardousDisabledError,
     DMPInvalidParameterError,
     DMPInvalidResponseError,
 )
+from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.users import UserCode
-from pydmp.safety import hazardous, iter_tiered, refuse_unless_allowed, sensitive
+from pydmp.mqtt.commands import BINDINGS, NOT_EXPOSED
+from pydmp.safety import (
+    hazardous,
+    is_sensitive,
+    iter_tiered,
+    refuse_unless_allowed,
+    sensitive,
+    tier_of,
+)
 from pydmp.session.session import Session
 from pydmp.session.transport import IntervalPacer
 from pydmp.sync._adapter import _sync
 from pydmp.testing import Scenario
-from pydmp.testing._pages import profile_page
+from pydmp.testing._profiles import profile_page
 from pydmp.testing.frames import page
 from pydmp.testing.obfuscation import render_user_row
+from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.replies import Data
 from pydmp.wire.spec import CommandSpec, Tier
+from tests.fakes import CONNECT_FRAMES
 from tests.safety_support import secret_returning_methods, undecorated_references
 
 if TYPE_CHECKING:
@@ -98,6 +114,30 @@ class _Sample:
     spec_values: dict[str, object]
     wire: bytes
     root: str | None = None  # the data root the call returns (the probe's ?WS); None for an acknowledged command
+    cli_input: str = ""  # answers to the verb's hidden prompts (codes and PINs never come from argv)
+
+
+# Writes (hazardous), over the default scenario (account 1, key ABCD1234, v213, TEST_USER 1 with code 1234, profile
+# 1 MASTER): the CLI edits existing records, so every sample does; wire rows come from the fake's own oracle,
+# session rows from the encoder.
+_GATE_USER: Final = dataclasses.replace(TEST_USER, code="482913", pin="7531", name="PYDMP TEST")
+_GATE_DELETE: Final = dataclasses.replace(TEST_USER, code="", pin="", profiles=(), name="")
+_GATE_PROFILE: Final = dataclasses.replace(DEFAULT_PROFILES[0], arm_disarm_areas=(1,), name="PYDMP TEST")
+_GATE_PROFILE_ROW: Final = (profile_page(Scenario(profiles=(_GATE_PROFILE,)), "001") or "")[2:].split("\x1e")[0]
+_V213: Final = FirmwareLevel(213)
+
+
+def _user_sample(args: tuple[object, ...], user: UserCode, cli_argv: tuple[str, ...], cli_input: str = "") -> _Sample:
+    row = render_user_row(user, level=213, account=1, key="ABCD1234")
+    encoded = encode_user_row(user, level=_V213, account=1, key_term=key_term("ABCD1234"))
+    return _Sample(
+        args=args,
+        kwargs={},
+        cli_argv=cli_argv,
+        spec_values={"row": encoded},
+        wire=f"!P={row}\x1e----\r".encode(),
+        cli_input=cli_input,
+    )
 
 
 HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
@@ -106,8 +146,33 @@ HAZARDOUS_SAMPLES: Final[dict[str, _Sample]] = {
         args=(datetime.fromisoformat("2026-12-06T00:05:09"),),
         kwargs={"offset_code": 5},
         cli_argv=("set-clock", "--time", "2026-12-06T00:05:09", "--offset-code", "5"),
-        spec_values={"hh": 0, "mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5},
+        spec_values={
+            "hh": 0,
+            "mm": 5,
+            "ss": 9,
+            "month": 12,
+            "day": 6,
+            "yy": 26,
+            "w": 1,
+            "zz": 5,
+        },
         wire=b"!D120509120626105\r",
+    ),
+    # The code and PIN are answered at hidden, confirmed prompts.
+    "write_user": _user_sample(
+        (_GATE_USER,), _GATE_USER, ("write-user", "1", "--name", "PYDMP TEST", "--pin"), "482913\n" * 2 + "7531\n" * 2
+    ),
+    # delete_user reads ?P=0001 first, then writes the delete fill over the user's other fields.
+    "delete_user": _user_sample((1,), _GATE_DELETE, ("delete-user", "1")),
+    "write_profile": _Sample(
+        args=(_GATE_PROFILE,),
+        kwargs={},
+        cli_argv=("write-profile", "1", "--name", "PYDMP TEST", "--arm-areas", "1"),
+        spec_values={"row": encode_profile_row(_GATE_PROFILE, level=_V213)},
+        wire=f"!U{_GATE_PROFILE_ROW}\x1e---\r".encode(),
+    ),
+    "forgive_user": _Sample(
+        args=(9990,), kwargs={}, cli_argv=("forgive-user", "9990"), spec_values={"user": 9990}, wire=b"!E00919990\r"
     ),
 }
 """Every ``@hazardous`` member of ``DMPPanel`` (check ``hazardous-samples-complete``) -> its sample call."""
@@ -169,8 +234,10 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
             f"  remote_key: '{scenario.key}'\n  timeout: 2\n"
         )
         opt_in = ["--allow-hazardous"] if allow else []
-        result = CliRunner().invoke(cli.cli, ["-c", str(cfg), *opt_in, *_sample(member).cli_argv, "--json"])
-    payload = json.loads(result.output)
+        sample = _sample(member)
+        argv = ["-c", str(cfg), *opt_in, *sample.cli_argv, "--json"]
+        result = CliRunner().invoke(cli.cli, argv, input=sample.cli_input)
+    payload = json.loads(result.stdout)  # prompts go to stderr
     if result.exit_code == 0:
         root: object = payload.get("root")
         assert root is None or isinstance(root, str)
@@ -179,7 +246,10 @@ def _via_cli(fake: FakePanel, member: str, *, allow: bool) -> str | None:
     name = _spec_of(member).name
     assert result.exit_code == exit_code_for(DMPHazardousDisabledError(name))
     assert result.exit_code not in {2, FALLBACK_EXIT_CODE}
-    assert payload == {"ok": False, "error": f"refused: {name} is hazardous; re-run with --allow-hazardous"}
+    assert payload == {
+        "ok": False,
+        "error": f"refused: {name} is hazardous; re-run with --allow-hazardous",
+    }
     raise DMPHazardousDisabledError(name)
 
 
@@ -285,13 +355,14 @@ def test_hazardous_gate(fake_panel: FakePanel, member: str, surface: str | None,
     else:
         with pytest.raises(DMPHazardousDisabledError, match=rf"^{_spec_of(member).name} is hazardous"):
             _run(surface, fake_panel, member, allow=False)
-        assert _sent(fake_panel, sample.wire) == 0
+        # Not even a read: only the connection's own frames (login, identity, logout).
+        assert [frame for frame in fake_panel.requests[CONNECT_FRAMES:] if not frame.endswith(b"!V0\r")] == []
 
 
 _LOG_USER: Final = UserCode(
     number=5,
-    code="1A2B3C",
-    pin="9E8D",
+    code="918273",  # BCD, as the panel stores it: a non-decimal digit means a row that did not decode
+    pin="6450",
     profiles=(1,),
     expiration_date="000000",
     start_date="000000",
@@ -356,6 +427,14 @@ async def _check_code(panel: DMPPanel, fake: FakePanel) -> UserCode | None:
     return user
 
 
+_LOG_WRITE: Final = dataclasses.replace(_LOG_USER, number=6, code="482913", pin="7531", name="LOG WRITE")
+
+
+async def _write_user(panel: DMPPanel, fake: FakePanel) -> None:
+    await panel.write_user(_LOG_WRITE)
+    assert fake.scenario.users[-1] == dataclasses.replace(_LOG_WRITE, pin="")  # MASTER grants no PIN ("Writes" [F])
+
+
 async def _reader_failure(panel: DMPPanel, fake: FakePanel) -> DMPConnectionError:
     del fake
 
@@ -414,6 +493,18 @@ _LOG_CASES: Final = {
         (_PROFILE_PAYLOAD,),
         (_sensitive(">>>", "?U"), _sensitive("<<<", "*U")),
     ),
+    # Writes (hazardous): the !P= body and its *P= scan are logged as root and length only.
+    "write-user-body": _LogCase(
+        _USERS,
+        _write_user,
+        (
+            _LOG_WRITE.code,
+            _LOG_WRITE.pin,
+            render_user_row(_LOG_WRITE, level=_USERS.firmware, account=1, key=_USERS.key)[4:22],
+            _WIRE_SECRET,
+        ),
+        (_sensitive(">>>", "!P="), _sensitive("<<<", "*P=")),
+    ),
     # Session: no command carries a user code on a !V2 session, so check_code compares locally.
     "check-code": _LogCase(_USERS, _check_code, (_LOG_USER.code, _WIRE_SECRET)),
     # Audit: a reader-task crash ends the session; the error it hands the caller names the failure, not the frame.
@@ -430,7 +521,7 @@ async def test_wire_logging_redacts_secrets(
 ) -> None:
     case = _LOG_CASES[row]
     fake = make_fake_panel(case.scenario)
-    panel = DMPPanel(port=fake.port, timeout=2.0)
+    panel = DMPPanel(port=fake.port, timeout=2.0, allow_hazardous=True)
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
         await panel.connect(fake.host, fake.scenario.account, fake.scenario.key)
         try:
@@ -461,7 +552,8 @@ class Panel:
 
 def _hazardous_specs_match() -> None:
     specs = sorted(spec.name for spec in registry.ALL_SPECS if spec.tier is Tier.HAZARDOUS)
-    marked = sorted(m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None)
+    # A spec may back several members (write_user and delete_user both send WRITE_USER).
+    marked = sorted({m.spec.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS and m.spec is not None})
     assert marked == specs
     # Positive control: a hazardous member is enumerated with the very spec it sends.
     assert [m.spec for m in iter_tiered(_ProbePanel) if m.name == "probe"] == [SPEC]
@@ -503,6 +595,16 @@ def _sync_marks_equal() -> None:
     assert list(iter_tiered(DMPPanelSync)) == members
 
 
+def _mqtt_bindings() -> None:
+    # Every hazardous member is decided for MQTT: bound (and then gated per command) or listed as not exposed.
+    members = {binding.method: inspect.getattr_static(DMPPanel, binding.method) for binding in BINDINGS.values()}
+    hazardous_members = {m.name for m in iter_tiered(DMPPanel) if m.tier is Tier.HAZARDOUS}
+    bound = {name for name, member in members.items() if tier_of(member) is Tier.HAZARDOUS}
+    assert hazardous_members == bound | set(NOT_EXPOSED)
+    assert not bound & set(NOT_EXPOSED)
+    assert [name for name, member in members.items() if is_sensitive(member)] == []
+
+
 _MARKING_CHECKS: Final[dict[str, Callable[[], None]]] = {
     "hazardous-specs-match": _hazardous_specs_match,
     "ast-references-decorated": _ast_references_decorated,
@@ -510,6 +612,7 @@ _MARKING_CHECKS: Final[dict[str, Callable[[], None]]] = {
     "sensitive-returns-marked": _sensitive_returns_marked,
     "sync-marks-equal": _sync_marks_equal,
     "hazardous-samples-complete": _hazardous_samples_complete,
+    "mqtt-bindings": _mqtt_bindings,
 }
 
 

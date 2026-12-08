@@ -125,7 +125,7 @@ class Reporter:
         Args:
             exc: The failure; its text is shown, never its traceback (``-d`` logs that). A panel refusal
                 (``DMPCommandNAKError``) also reports its token as ``code`` in JSON mode.
-            exit_code: The process exit status (``pydmp.cli._runner.exit_code_for``).
+            exit_code: The process exit status (``pydmp._config.exit_code_for``).
             text: The text to report instead of ``str(exc)`` (``pydmp.cli._runner.failure_text``).
 
         Raises:

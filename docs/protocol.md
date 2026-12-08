@@ -431,6 +431,9 @@ number.
 ### `?U<NNN>` profiles
 → `*U` + 0..2 rows + `----`. Profiles 000–100 (the number is truncated to 8 bits; never send
 above 100). Unpopulated profiles are skipped. Loop `?U<last+1>` until no rows or last ≥ 100.
+Profile 000 is always populated; a profile 001–100 is populated when its arm/disarm or access
+mask, menu byte 1 or 2, menu byte 3 or 4 ignoring bit `0x40`, or its inactive user audit days
+is nonzero. The output group, schedules, re-arm delay and private doors do not count. **[F]**
 
 Row (v202+) **[F]**, names **[name: L]**:
 
@@ -444,7 +447,7 @@ Row (v202+) **[F]**, names **[name: L]**:
 | 30 | 16 | Schedules 1–8 (2 digits each; `--` = none) |
 | 46 | 3 | Re-arm delay |
 | 49 | 3 | Inactive user audit days (firmware > 171) |
-| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none, the stored value 0x60 (a zero door byte is device `001`) (> 201) |
+| 52 | 12 | Private doors 1–4, 3 digits each; `000` = none (the stored value 0x60; a zero door byte is device `001`), `001`–`016` a bus device, a wireless device as `501`, `505`, …, `961` **[F]** (> 201) |
 | 64 | … | Profile name + `0x1E` |
 
 Name offset is 64 (firmware > 201), 52 (172–201) or 49 (≤ 171).
@@ -463,10 +466,45 @@ device 1) + an empty name. **[F]**
   of `AA AA AA AA AA AA` keeps the existing code. **Delete** = a normal row carrying deleted
   values: code and PIN all `F`, profiles 255, blank name **[L]** (the panel logs it as "code
   deleted"). Up to 6 rows.
-- `!U<rows>---` → `+U`. Up to 6 rows.
+- `!U<rows>---` → `+U`. Up to 6 rows. A row that leaves the profile unpopulated (see `?U`) is
+  written again with menu byte 3 = `0x40` and every schedule cleared; `?U` then skips it. There
+  is no other profile delete. **[F]**
 - On a `!V2` session the panel **skips** its duplicate-code and forbidden-code checks, so the
   client must validate. A user number above 9999 hangs the panel's parse loop; a profile
   number above 100 desynchronises it. **[F]**
+- Both writes read at most 6 rows and reply `+P`/`+U` after the 6th even without the tail. Each
+  row's name is read up to 32 bytes ending at `0x1E`. **[F]**
+- `!P=` row fields are parsed in read order: the code (N hex pairs XOR the keystream, N = 6, or 5
+  below firmware 103), the PIN (3 pairs), the 4 profile triplets, the expiration date (3 x `%02d`),
+  the 4-character pad, then the flags and start date the level has, then the name. **[F]**
+- The stored PIN is not always the one sent. With panel feature 6 on, the panel derives it from
+  the code (its last BCD digit plus 2, mod 10); with it off, it keeps the sent PIN only if one of
+  the user's profiles has menu byte 4 bit 2 set, and otherwise clears it. **[F]** The read-back
+  is **[bench]** (open item 9).
+- The panel's own checks, run only off a plain `!V2` session: the code decoded as BCD with `F`
+  digits skipped must not be 0, 984, 6653, 2313 or 8144, nor belong to another user; otherwise
+  `-PA` and the remaining rows are dropped (earlier rows stay written). **[F]**
+- `-PV` (no user-code rights) and `-PA` answer `!P=`, `-UV` (no profile rights) answers `!U`;
+  none can occur on a `!V2` session (Session). **[F]**
+- `!U` stores a schedule cell of `00` as "none" (`0xFF`), so a read-modify-write of a `00`
+  cell is not idempotent. **[F]**
+- `!U` private doors: `000` is none and `001`–`016` a bus device; any other value goes through
+  a wireless mapping whose inverse is not established, so a door above 16 may store another
+  device **[F]**. pydmp writes only `000`–`016`; writing a wireless door is **[bench]** (open item 9).
+- Profile `000` is made on read as an all-zero record and never taken from storage, so a written
+  profile 000 never reads back **[F]**; whether `!U000` stores anything, and where, is not
+  established. pydmp writes profiles `001`–`100` **[bench]** (open item 9).
+- `!U` on firmware levels up to 181 ORs the stored menu byte 4 bits 3–6 back into the record
+  (per-level gates at 111, 113, 180 and 181), so a write cannot clear them. **[F]**
+- `!P=` send-code-to-locks (levels above 181) is applied only to users 2–20 and only as `Y`; any
+  other user reads `N` whatever was sent, and `N` never clears it. **[F]**
+- `!P=` clears the temporary flag (offset 46) when the row's name is empty or the middle 2 digits
+  of the expiration date are `00`, so such a row reads back `N` whatever was sent. **[F]** The
+  read-back is **[bench]** (open item 9).
+- Not established: the blank (unset) encoding of the expiration and start dates, whether a
+  deleted user still lists on `?P=`, and whether a schedule or private-door cell's position
+  matters (pydmp's models keep only the set cells, so a profile write packs them first)
+  **[bench]** (open item 9).
 
 ## Programming pages `?Z…`
 
@@ -487,10 +525,21 @@ Common rules:
 - Normal mode scans from the requested number and lists only programmed rows (a separate
   "unseen" continuation mode exists in the session but is not entered by these requests).
   **[F]**
-- After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`). `?ZL` has
-  no fill, and `?Zi` ends in `----` (both from the finalizers' length arithmetic, inferred).
-  **[F]**
-- Areas 1–32, zones 1–999, outputs 001–999, devices 01–96. **[F]**
+- After the rows the reply ends in a `-` fill: `--` (`?Za`, `?ZF`), `---` (`?Zl`, `?ZK`). `?ZL`
+  has no fill, and `?Zi` ends in `----` (from the finalizer's length arithmetic, inferred).
+  `?ZG` reserves a 4-byte tail whose last byte the firmware may overwrite (see `?ZG<NNN>`).
+  `?ZH` and `?ZQ` are single fixed records with no fill. **[F]**
+- None of these handlers touches the `?WB` zone cursor (session `+0xbc`/`+0xbe`): they keep
+  their position in the reply row-family state (`+0x3e`/`+0x40`/`+0x44`, `0x80033fbc`), which
+  every request in normal mode resets. They can run between `?WB` pages. **[F]**
+- Areas 1–32, zones 1–999, outputs 001–999, devices 01–96, output groups 001–020. **[F]**
+  A key fob's number is a zone number (`%03u`): the firmware adds the record index to a key-fob
+  base it reads at run time **[F]**, and Remote Link places XR150/XR550 key fobs at zones
+  400–449 **[L]**. The numbers a panel sends are **[bench]** (open item 7).
+- **Output selector** (3 chars, Remote Link kind 9): the output's visible number as `%03u`,
+  then a leading `2` is written `D` (door, `Dnn`), a leading `3` `G` (output group, `Gnn`), and
+  a leading `4` with a second digit `0`–`4` `F` (favorite, `Fnn`) (formatter `0x800364e4`).
+  `000` is no output. **[F]**
 - Ranges of firmware levels below are Remote Link's; L also lists 6xx/7xx tables, a separate
   firmware line not covered here. On that line the session level is not the version: the login
   finalizer subtracts 500 from a version of 600 or more **[F]**, and L's 6xx layouts are their
@@ -508,9 +557,16 @@ Common rules:
 | `?Za` | 100–180: 23; 181: 24; 182–190: 24; 191–201: 27; 202–599: 28 (no table below 100) |
 | `?Zi` | 1–599: 14 |
 | `?ZF` | 1–201: 50; 202–210: 51; 211–599: 52 |
+| `?ZG` | 1–599: 27 |
+| `?ZK` | 1–599: 78 per record, no name |
+| `?ZH` | 100–599: 20 cells of 5, no name (no table below 100) |
+| `?ZQ` | 1–113: 59; 114–182: 74; 183–190: 77; 191: 80; 192–599: 83; no name |
 
 v213 firmware gates agree **[F]**: `?Za` 23 base, `> 0xb4` +1, `> 0xbe` +3, `> 0xc9` +1;
-`?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10.
+`?ZL` 82 base, `> 0x6c` +1, `> 0xab` +2, `> 0xb4` +1, `> 0xbe` +1, `> 0xca` +1, `> 0xd4` +10;
+`?ZQ` 59 base, `> 0xaa` +15, `> 0xb6` +3, `> 0xbe` +3, `> 0xbf` +3 (`0x80035e40`). `?ZQ`'s +15
+gate is at 171 in v213 but 114 in L; L's boundary is used, and levels 114–170 cannot be
+checked on an XR150 **[bench]** (open item 7). `?ZG`, `?ZK` and `?ZH` have no level gate in v213.
 
 Area masks (8 characters) use the `?U` encoding: least-significant nibble first, bits
 reversed within each nibble (as in `?U<NNN>` profiles). **[F]** Reading bit `a-1` as area `a`
@@ -657,9 +713,116 @@ use of `?ZF01` applies only to another panel family.)
 | 50 | 1 | Private door (`PRIVATE_DR`) | Y/N | ≥ 202 |
 | 51 | 1 | 1100T frequency (`FREQ1100T`) | digit | ≥ 211 (F: ≥ 203) |
 
-Others, existence confirmed, layouts partly decoded: `?ZG<NNN>` output groups, `?ZK<NNN>` key
-fobs, `?ZH1`/`?ZH2` holidays, `?Zr<NN>` schedules, `?ZY1` feature flags, `?ZQ` output options,
-`?Zw` `?Zs` `?ZP` `?ZV` Z-Wave.
+**`?ZG<NNN>` output groups.** Lists groups from `NNN` (001–020) in number order, skipping a
+group whose eight outputs are all `000`; there is no fixed row count, the page is cut at a
+150-byte budget, then a 4-byte tail. Loop `?ZG<last+1>` until a page has no row or last ≥ 20.
+Handler `0x80032098`. **[F]** The handler reserves the tail's 4 bytes at the start and never
+writes `-` there; it formats every examined group's eight outputs at the insertion point + 3
+before deciding to list the group, so when the last group examined is not listed (all `000`,
+or cut by the budget) the tail's 4th byte is that group's first output character: `---0`, not
+`----`. **[F]** The exact tail on a panel is **[bench]** (open item 7). Remote Link layout `aaacccdddeeefffggghhhiiijjjb` (all levels). **[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Output group number (`NUMBER`) | `%03u` | all |
+| 3 | 3 | 1st output (`OUT_NUM1`) | output selector; `000` none | all |
+| 6–24 | 3 each | 2nd–8th outputs (`OUT_NUM2`–`OUT_NUM8`) | same | all |
+| 27 | … | Group name (`NAME`) + `0x1E` | | all |
+
+**`?ZK<NNN>` key fobs.** Lists programmed key fobs from `NNN`: at most 2 records, then `---`;
+loop `?ZK<last+1>` until a page has no record. A record is exactly 78 characters with no name
+and no `0x1E`; the next record follows at once. Its number is the panel's key-fob base plus the
+record index (a zone number; see the common rules), and a request at or below the base starts
+at the first fob. Handler
+`0x800342a8`. **[F]** Remote Link layout
+`aaaUUUUUPPPPPPPPRcAAEEEEEEEEWIIIMDDHHHHHHHHZLLLQBBFFFFFFFFXJJJNCCGGGGGGGGYKKKO` (all levels).
+**[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 3 | Key fob number (`NUMBER`) | `%03u` | all |
+| 3 | 5 | User number (`USER_NUM`) | `%05u`; `32000` = no user [name: L] | all |
+| 8 | 8 | Serial number (`KF_SERIAL`) | 8 decimal digits; `00000000` = none [name: L] | all |
+| 16 | 1 | Supervision time (`SUP_TIME`) | digit (list code; `0` none) | all |
+| 17 | 1 | Number of buttons (`BUTTONS`) | digit, `1`/`2`/`4` [name: L] | all |
+| 18 | 15 | Top button (`ACTION_B1`, `AREAS_B1`, `PRESS_TM1`, `OUTPUT_B1`, `OUT_ACT_B1`) | button | all |
+| 33 | 15 | Bottom button (`ACTION_B4`, `AREAS_B4`, `PRESS_TM4`, `OUTPUT_B4`, `OUT_ACT_B4`) | button | all |
+| 48 | 15 | Left button (`ACTION_B2`, `AREAS_B2`, `PRESS_TM2`, `OUTPUT_B2`, `OUT_ACT_B2`) | button | all |
+| 63 | 15 | Right button (`ACTION_B3`, `AREAS_B3`, `PRESS_TM3`, `OUTPUT_B3`, `OUT_ACT_B3`) | button | all |
+
+Each button, in wire order **[F]**, names **[name: L]**:
+
+| Off | Len | Field | Encoding |
+|---|---|---|---|
+| +0 | 2 | Action | `%02u` list code: `00` unused, `01` arming, `02` disarming, `03` toggle arm/disarm, `04` status, `05` panic, `06` panic 2 button, others per Remote Link's list |
+| +2 | 8 | Areas | area mask (the `?U` encoding, formatter `0x80031060`) |
+| +10 | 1 | Press time | `0` short, `1` long |
+| +11 | 3 | Output | output selector; `000` none |
+| +14 | 1 | Output action | letter from `OPSMFT` (`0x80036228`); L names `O` off, `P` pulse, `S` steady, `M` momentary, `T` toggle |
+
+**`?ZH1` / `?ZH2` holidays.** Exactly `*ZH1` or `*ZH2` (the request's variant echoed; any
+variant other than `1` reads the second half) + 20 cells of 5 characters, no fill: `?ZH1` holds
+holiday slots 1–20, `?ZH2` slots 21–40. Handler `0x80032458`. **[F]** Remote Link layout `bcccc`
+with `FIXED_REPEAT 40`, `SPLIT 100,100`, `EMPTY_STRING "A0000"` (levels 100–999). **[F+L]**
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 1 | Class (`CLASS`) | `A` + class index; Remote Link offers `A`, `B`, `C` | ≥ 100 |
+| 1 | 2 | Day of month (`DATE`) | `%02u` | ≥ 100 |
+| 3 | 2 | Month (`DATE`) | `%02u`, 1–12 | ≥ 100 |
+
+A cell is a 16-bit word: day in the high byte, class in bits 4–7, month in bits 0–3. The
+schedule check `0x8009cb58` matches the high byte against the RTC day of month (`0x4002402c`)
+and the low nibble against the RTC month (`0x40024038`), so the order is day, then month. A date
+of `0000` (`A0000`) is an empty slot. **[F]**
+
+**`?ZQ` output options.** One fixed record, no name, no fill: `*ZQ` + the fixed part. Handler
+`0x80035e40`. **[F]** Remote Link layouts **[F+L]**, by level: 1–113
+`ddeefffhhhiiirrrkkklllmmmnnnooopppqqqIIIJJJKKKLLLMMMNNNOOPP`; 114–182 the same +
+`------SSSTTTUUU`; 183–190 + `sssRRRSSSTTTUUUVVV`; 191 + `sssRRRSSSTTTUUUVVVWWW`; 192–599 +
+`sssRRRSSSTTTUUUVVVWWWXXX`.
+
+| Off | Len | Field (L id) | Encoding | Levels |
+|---|---|---|---|---|
+| 0 | 2 | Cutoff outputs (`CUTOFF_OUT`) | 2 hex: output `n` (1–6) is mask bit `n-1`, digit `(n-1) // 4`, value `0x8 >> ((n-1) % 4)` (the `?U` digit rule) [F] | all |
+| 2 | 2 | Cutoff time, minutes (`CUTOFF_TIM`) | `%02u` | all |
+| 4 | 3 | Communication fail output (`COMM_FAIL`) | output selector | all |
+| 7 | 3 | Fire alarm output (`FIRE`) | same | all |
+| 10 | 3 | Fire trouble output (`FIRE_TRBL`) | same | all |
+| 13 | 3 | Ambush output (`AMBUSH`) | same | all |
+| 16 | 3 | Entry output (`ENT_DLY`) | same | all |
+| 19 | 3 | Exit output (`EXIT_DLY`) | same | all |
+| 22 | 3 | Ready output (`READY`) | same | all |
+| 25 | 3 | Phone trouble output (`PHN_TRBL`) | same | all |
+| 28 | 3 | Late to close output (`LATE_CLOSE`) | same | all |
+| 31 | 3 | Device fail output (`DEV_MISS`) | same | all |
+| 34 | 3 | Sensor reset output (`SNSR_RESET`) | same | all |
+| 37 | 3 | Panic alarm output (`PANIC_OUT`) | same | all |
+| 40 | 3 | Closing wait output (`CLS_WT_OUT`) | same | all |
+| 43 | 3 | Arm-alarm output (`ARM_ALMOUT`) | same | all |
+| 46 | 3 | Supervisory alarm output (`SU_ALM_OUT`) | same | all |
+| 49 | 3 | End exit output (`END_EXIT`) | same | all |
+| 52 | 3 | Disarmed output (`DISARM_OUT`) | same | all |
+| 55 | 2 | Heat saver temperature (`HEAT_SAVER`) | `%02u`; `00` off | all |
+| 57 | 2 | Cool saver temperature (`COOL_SAVER`) | `%02u`; `00` off | all |
+| 59 | 3 | Burglary output (`BURGLARY`) | output selector; never written by v213 (reads `---`) [F] | ≥ 183 |
+| 62 | 3 | AC fail output (`AC_FAIL`) | same, never written by v213 [F] | ≥ 183 |
+| 65 | 3 | Home/Perimeter output (`HM_PER_OUT`) | output selector | ≥ 114 |
+| 68 | 3 | All/Away output (`ALL_AW_OUT`) | same | ≥ 114 |
+| 71 | 3 | Sleep output (`SLEEP_OUT`) | same | ≥ 114 |
+| 74 | 3 | Carbon monoxide output (`CO_OUT`) | same | ≥ 183 |
+| 77 | 3 | Lockdown output (`LOCKDN_OUT`) | same | ≥ 191 |
+| 80 | 3 | Zone monitor output (`ZONEMN_OUT`) | same | ≥ 192 |
+
+Offsets 59–73 are one 15-character block in v213: 59–64 are never written, and what fills
+65–73 depends on a panel mode byte (`0xa00227b8` + 0x12): modes 2 and 3 write three outputs,
+mode 1 writes only 65 and 68 (from other record fields), and any other mode leaves the block
+`-`. **[F]** Which arming mode each value is, and so which of Remote Link's paired names
+(home or perimeter, all or away) applies, is not established; the fields are output selectors
+under Remote Link's names.
+
+Others, existence confirmed, layouts partly decoded: `?Zr<NN>` schedules, `?ZY1` feature
+flags, `?Zw` `?Zs` `?ZP` `?ZV` Z-Wave.
 
 Sensitive — never log: `?ZZ` (programmer lockout code, plaintext), `?ZI1`/`?ZI2`/`?Zn`/`?Zn2`
 (network settings; key material in hex, or AES decryptable with the remote key).
@@ -677,6 +840,18 @@ per-command opt-in:
   (harmless `-E` on v213, destructive elsewhere).
 - `!E014` lockdown; `!E009<p><uuuu>` forgive user; `!E010` (changes reply layouts and re-auth
   requirements); `!E011`; `!E015`–`!E023`; `!E008`.
+  - `!E014` → `+E` success, `-E` failure; `-EV` without the session privilege bit; `-VV` only
+    after `!E010` announced a protocol level above 200 (never sent). Remote Link names it
+    LOCKDOWN and sends exactly `!E014` to one panel family (internal family `0x21`; for the
+    others it turns public doors off with `!QD<nn>O`) **[L]**. The firmware reads it as
+    a privileged runtime reset whose effect is not established **[F]**; its effect needs a
+    capture **[bench]** (open item 10).
+  - `!E009<p><uuuu>` → `+E` (forgiven): v213's handler emits only `+E` **[F]**; `-E` is Remote
+    Link's failure text for it **[L]**. Remote Link (FORGIVE_USER) sends `!E009` + the
+    partition as unpadded decimal + the user as 4 digits **[L]**; v213 ignores byte `<p>` and reads
+    the 4 digits after it, so a one-digit partition lines up **[F]**. User `0000` clears every
+    user (all 10000 entries). The firmware reads it as clearing a volatile per-user runtime
+    word, not the stored user record **[F]**; its effect needs a capture **[bench]** (open item 10).
 - **Any `!E` selector not on an allow-list.** The selector is parsed without digit validation
   and truncated to 8 bits: `!E257` runs `!E001`, `!E260` runs `!E004`.
 - `!J00` (out-of-bounds write).
@@ -793,4 +968,14 @@ whether a `SEARCH` sent unicast to the panel is answered, MAC case in `Host`.
 7. `?ZL001`, `?Za01`, `?ZF01` against known programming; does `?Zi` accept a `Dnn`/`Fnn`
    selector, and how does a `?Zi` walk terminate (page cut, fill length); the keypad-bus device
    count bounding `?ZL`/`?Zl` slots; the text of `?ZF`'s short reply past the dense devices.
+   `?ZG001`, `?ZK001`, `?ZH1`, `?ZH2` and `?ZQ` against known programming, the `?ZQ` mode byte's
+   values, and the `?ZG` page tail (`----`, or `---` and an output character); the `?ZQ` record
+   length at levels 114–170 (v213 gates the +15 at 171, L at 114); the key-fob numbers a panel
+   sends (L: zones 400–449).
 8. Whether v213 ever emits `HO`/`MO`; All/Perimeter area mapping.
+9. `!P=`/`!U` round trip: write a user and a profile, read them back, delete the user; the
+   blank date encoding; whether a deleted user still lists on `?P=`; the PIN read back after a
+   write; whether schedule and private-door cell positions matter; writing a wireless private
+   door; whether `!U000` stores anything; the read-back of menu byte 4 bits 3–6, of
+   send-code-to-locks and of the temporary flag after a write.
+10. `!E009<p><uuuu>` and `!E014` captures: the frame, the reply and the effect.

@@ -1,4 +1,4 @@
-"""The ``program`` verbs: zones, areas, outputs and devices (programming pages, read-only)."""
+"""The ``program`` verbs: zones, areas, outputs, devices, output groups, key fobs, holidays, output options."""
 
 import json
 
@@ -6,11 +6,16 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
+from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import (
     AreaProgramming,
     BadZones,
     DeviceProgramming,
     DualAuthority,
+    Holiday,
+    KeyFob,
+    KeyFobButton,
+    OutputGroup,
     OutputProgramming,
     ProgrammingScan,
     ZoneProgramming,
@@ -47,6 +52,47 @@ _DEVICE = DeviceProgramming(
     serial="--------",
     fields={"type": "1"},
 )
+_GROUP = OutputGroup(number=5, outputs=("001", "D02"), name="LIGHTS")
+_BUTTON = KeyFobButton(
+    position="top",
+    action="01",
+    areas=(1,),
+    press_time="0",
+    output="001",
+    output_action="S",
+)
+_FOB = KeyFob(
+    number=401,
+    user_number=12,
+    serial="05012345",
+    supervision="1",
+    button_count=1,
+    buttons=(_BUTTON,),
+)
+_HOLIDAY = Holiday(number=3, holiday_class="B", month=7, day=4)
+_OPTIONS = OutputOptions(
+    cutoff_outputs=(1, 2),
+    cutoff_minutes=15,
+    heat_saver_temperature=68,
+    cool_saver_temperature=None,
+    assignments=OutputAssignments(comm_fail="G03"),
+)
+
+type _Record = (
+    ZoneProgramming | AreaProgramming | OutputProgramming | DeviceProgramming | OutputGroup | KeyFob | Holiday
+) | OutputOptions
+
+# A value each verb's text table shows.
+_SHOWN = {
+    "zones": "FRONT",
+    "areas": "SHOP",
+    "outputs": "SIREN",
+    "devices": "LOBBY",
+    "output-groups": "001,D02",
+    "key-fobs": "05012345",
+    "holidays": "07-04",
+    "output-options": "G03",
+}
 
 
 class _ProgramPanel(MinimalPanel):
@@ -63,6 +109,18 @@ class _ProgramPanel(MinimalPanel):
     async def get_device_programming(self) -> ProgrammingScan[DeviceProgramming]:
         return ProgrammingScan(records=(_DEVICE,), skipped=4)
 
+    async def get_output_groups(self) -> ProgrammingScan[OutputGroup]:
+        return ProgrammingScan(records=(_GROUP,), skipped=5)
+
+    async def get_key_fobs(self) -> ProgrammingScan[KeyFob]:
+        return ProgrammingScan(records=(_FOB,), skipped=6)
+
+    async def get_holidays(self) -> ProgrammingScan[Holiday]:
+        return ProgrammingScan(records=(_HOLIDAY,), skipped=7)
+
+    async def get_output_options(self) -> OutputOptions:
+        return _OPTIONS
+
 
 @pytest.mark.parametrize(
     ("verb", "record", "skipped", "global_args"),
@@ -73,6 +131,11 @@ class _ProgramPanel(MinimalPanel):
         pytest.param("areas", _AREA, 2, ("--show-secrets",), id="areas-show-secrets"),
         pytest.param("outputs", _OUTPUT, 3, (), id="outputs"),
         pytest.param("devices", _DEVICE, 4, (), id="devices"),
+        pytest.param("output-groups", _GROUP, 5, (), id="output-groups"),
+        pytest.param("key-fobs", _FOB, 6, (), id="key-fobs"),
+        pytest.param("holidays", _HOLIDAY, 7, (), id="holidays"),
+        # One record, not a scan: no skipped count.
+        pytest.param("output-options", _OPTIONS, None, (), id="output-options"),
     ],
 )
 def test_cli_program(
@@ -80,21 +143,21 @@ def test_cli_program(
     cli_cfg: ConfigFactory,
     *,
     verb: str,
-    record: ZoneProgramming | AreaProgramming | OutputProgramming | DeviceProgramming,
-    skipped: int,
+    record: _Record,
+    skipped: int | None,
     global_args: tuple[str, ...],
 ) -> None:
     cli_panel(_ProgramPanel)
     args = ["-c", str(cli_cfg()), *global_args, "program", verb]
     res = CliRunner().invoke(cli.cli, [*args, "--json"])
     assert res.exit_code == 0
-    assert json.loads(res.output) == {
-        "ok": True,
-        verb: [record.to_dict(include_secrets=bool(global_args))],
-        "skipped": skipped,
-    }
+    row = record.to_dict(include_secrets=bool(global_args))
+    key = verb.replace("-", "_")
+    assert json.loads(res.output) == (
+        {"ok": True, key: row} if skipped is None else {"ok": True, key: [row], "skipped": skipped}
+    )
     assert (_ACCOUNT in res.output) == bool(global_args)
     text = CliRunner().invoke(cli.cli, args, env={"COLUMNS": "200"})
     assert text.exit_code == 0
-    assert record.name in text.output
-    assert f"skipped {skipped} malformed rows" in text.output
+    assert _SHOWN[verb] in text.output
+    assert skipped is None or f"skipped {skipped} malformed rows" in text.output

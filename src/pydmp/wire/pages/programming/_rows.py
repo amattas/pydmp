@@ -10,12 +10,15 @@ from typing import Final
 
 from ....exceptions import DMPInvalidResponseError
 from ....model.snapshot import FirmwareLevel
-from ...layouts import LayoutTable, NumberedPage, decode_fixed_row, decode_numbered_page
+from ...layouts import LayoutTable, NumberedPage, decode_fixed_row, decode_numbered_page, decode_numbered_rows
 from ...replies import Data
 from ..profiles import decode_areas_mask
 
 _UNWRITTEN: Final = "-"
 _YES: Final = "Y"
+_NO_OUTPUT: Final = frozenset({"000", "---"})
+_SELECTOR_WIDTH: Final = 3
+_SELECTOR_FIRST: Final = frozenset("0123456789DGF")
 
 
 def number(text: str) -> int:
@@ -50,6 +53,20 @@ def areas(text: str) -> tuple[int, ...]:
         ValueError: If ``text`` is neither unwritten nor 8 uppercase hex digits.
     """
     return () if text and set(text) == {_UNWRITTEN} else decode_areas_mask(text)
+
+
+def output(text: str) -> str | None:
+    """An output selector as sent (``001``, ``Dnn``, ``Gnn``, ``Fnn``); ``000`` (none) and unwritten are ``None``.
+
+    Raises:
+        ValueError: If ``text`` is not 3 digits, or a ``D``/``G``/``F`` and 2 digits.
+    """
+    if text in _NO_OUTPUT:
+        return None
+    if len(text) != _SELECTOR_WIDTH or text[0] not in _SELECTOR_FIRST:
+        raise ValueError("not an output selector")
+    number(text[1:])
+    return text
 
 
 def flag(text: str) -> bool:
@@ -99,4 +116,38 @@ def decode_page[T](
         fill=None,
         decode=lambda row: build(decode_fixed_row(row, layout)),
         final_row=final_row,
+    )
+
+
+def decode_record_page[T](
+    data: Data,
+    root: str,
+    *,
+    level: FirmwareLevel,
+    layouts: LayoutTable[dict[str, str]],
+    build: Callable[[Mapping[str, str]], T],
+    fill: str,
+) -> NumberedPage[T]:
+    """Decode a page of fixed-width records with no name and no ``0x1E`` (``*ZK``), then its ``fill``.
+
+    Records are cut every ``layout.length`` characters up to the first one starting ``-``; a short last
+    record is malformed (counted in ``skipped``), never part of the fill.
+
+    Raises:
+        DMPUnsupportedFirmwareError: If no layout covers ``level``.
+        DMPInvalidResponseError: If the reply is not a ``root`` page ending in ``fill``, or text other than
+            ``-`` follows the first record that starts with ``-``.
+    """
+    layout = layouts.select(level)
+    if data.root != root:
+        raise DMPInvalidResponseError(f"*{root} page: a reply with another root")
+    payload, width = data.payload, layout.length
+    end = next((start for start in range(0, len(payload), width) if payload[start] == _UNWRITTEN), len(payload))
+    if not payload.endswith(fill) or payload[end:].strip(_UNWRITTEN):
+        raise DMPInvalidResponseError(f"*{root} page without its {fill} fill")
+    return decode_numbered_rows(
+        [payload[start : start + width] for start in range(0, end, width)],
+        root,
+        number_width=layout.fields[0].width,
+        decode=lambda row: build(decode_fixed_row(row, layout)),
     )

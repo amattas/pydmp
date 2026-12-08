@@ -10,9 +10,9 @@ open item 7); widths and offsets are **[F+L]**.
 """
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import StrEnum
-from typing import Final, final
+from typing import Final, Literal, final
 
 _ACCOUNT_FIELD: Final = "acct_num"
 
@@ -236,6 +236,144 @@ class DeviceProgramming:
             "serial": self.serial,
             "fields": _plain(self.fields),
         }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OutputGroup:
+    """One ``?ZG`` output group row.
+
+    Attributes:
+        number: The output group number, 1-20.
+        outputs: The group's output selectors as sent (``001``, ``Dnn``, ``Gnn``, ``Fnn``), in slot order;
+            empty (``000``) slots are left out.
+        name: The group name, trimmed.
+    """
+
+    number: int
+    outputs: tuple[str, ...]
+    name: str
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; an output group carries no secret.
+
+        Returns:
+            The attributes, the outputs as a list.
+        """
+        del include_secrets
+        return {"number": self.number, "outputs": list(self.outputs), "name": self.name}
+
+
+type FobButton = Literal["top", "bottom", "left", "right"]
+"""A key-fob button by position (Remote Link's B1 top, B4 bottom, B2 left, B3 right)."""
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KeyFobButton:
+    """One button of a ``?ZK`` key fob.
+
+    Attributes:
+        position: Which button.
+        action: The button action code as sent (2 digits; ``00`` unused).
+        areas: The areas the action applies to, ascending.
+        press_time: The press-time code as sent (``0`` short, ``1`` long).
+        output: The output selector as sent (``001``, ``Dnn``, ``Gnn``, ``Fnn``), or ``None`` for none.
+        output_action: The output action letter, one of ``OPSMFT`` (``O`` off, ``P`` pulse, ``S`` steady,
+            ``M`` momentary, ``T`` toggle; ``F`` is unnamed).
+    """
+
+    position: FobButton
+    action: str
+    areas: tuple[int, ...]
+    press_time: str
+    output: str | None
+    output_action: str
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a button carries no secret.
+
+        Returns:
+            The attributes, the areas as a list.
+        """
+        del include_secrets
+        return {**asdict(self), "areas": list(self.areas)}
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class KeyFob:
+    """One ``?ZK`` key-fob record.
+
+    Attributes:
+        number: The key-fob number.
+        user_number: The user the fob belongs to, or ``None`` (``32000``) for none.
+        serial: The 8-digit serial number as sent, or ``None`` (``00000000``) when unset.
+        supervision: The supervision-time code as sent (1 digit).
+        button_count: How many buttons the fob has.
+        buttons: The four buttons, top, bottom, left, right.
+    """
+
+    number: int
+    user_number: int | None
+    serial: str | None
+    supervision: str
+    button_count: int
+    buttons: tuple[KeyFobButton, ...]
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a key fob carries no secret.
+
+        Returns:
+            The attributes, the buttons as a list of mappings.
+        """
+        return {
+            "number": self.number,
+            "user_number": self.user_number,
+            "serial": self.serial,
+            "supervision": self.supervision,
+            "button_count": self.button_count,
+            "buttons": [button.to_dict(include_secrets=include_secrets) for button in self.buttons],
+        }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class Holiday:
+    """One programmed ``?ZH`` holiday slot.
+
+    Attributes:
+        number: The slot, 1-40.
+        holiday_class: The holiday class letter as sent (``A``, ``B``, ``C``).
+        month: The month, 1-12.
+        day: The day of the month, 1-31.
+    """
+
+    number: int
+    holiday_class: str
+    month: int
+    day: int
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; a holiday carries no secret.
+
+        Returns:
+            The attributes.
+        """
+        del include_secrets
+        return {"number": self.number, "holiday_class": self.holiday_class, "month": self.month, "day": self.day}
 
 
 @final

@@ -1,11 +1,14 @@
-"""User verbs: get-users, get-profiles and check-code."""
+"""User verbs: get-users, get-profiles, check-code and the hazardous write-user."""
 
 import json
+from dataclasses import replace
 
+import click
 import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
+import pydmp.cli.users as cli_users
 from pydmp.model.users import UserCode, UserProfile
 from tests.fakes import CliPanel, ConfigFactory, MinimalPanel, make_user_code
 
@@ -35,9 +38,20 @@ _PROFILE = UserProfile(
 )
 
 
+_WRITTEN: list[UserCode] = []
+_EVENTS: list[str] = []
+
+
 class _UsersPanel(MinimalPanel):
+    async def connect(self, host: str, account_number: str, remote_key: str) -> None:
+        del host, account_number, remote_key
+        _EVENTS.append("connect")
+
     async def get_user_codes(self) -> list[UserCode]:
         return [_USER]
+
+    async def write_user(self, user: UserCode) -> None:
+        _WRITTEN.append(user)
 
     async def get_user_profiles(self) -> list[UserProfile]:
         return [_PROFILE]
@@ -105,10 +119,65 @@ def test_cli_check_code(cli_panel: CliPanel, cli_cfg: ConfigFactory, code: str, 
         assert ("Match" in res.output) if found else ("No match" in res.output)
 
 
-def test_cli_check_code_prompts_for_code(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
-    """PYDMP-015: code is no longer a positional argv argument; it is prompted securely."""
+@pytest.mark.parametrize(
+    ("argv", "answers", "written"),
+    [
+        pytest.param(("check-code",), ("1234",), None, id="check-code"),
+        # write-user --pin: a hidden, confirmed prompt for the code, then one for the PIN; no option takes either.
+        pytest.param(
+            ("--allow-hazardous", "write-user", "1", "--pin", "--json"),
+            ("482913", "482913", "7531", "7531"),
+            replace(_USER, code="482913", pin="7531"),
+            id="write-user-code-and-pin",
+        ),
+    ],
+)
+def test_cli_prompts_for_secrets(
+    cli_panel: CliPanel,
+    cli_cfg: ConfigFactory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    argv: tuple[str, ...],
+    answers: tuple[str, ...],
+    written: object,
+) -> None:
+    """PYDMP-015: codes and PINs are never argv values; they are prompted securely."""
+    _WRITTEN.clear()
+    _EVENTS.clear()
+    secret = cli_users._secret
+
+    def recorded_secret(label: str) -> str:
+        _EVENTS.append("prompt")
+        return secret(label)
+
+    monkeypatch.setattr(cli_users, "_secret", recorded_secret)
     cli_panel(_UsersPanel)
-    cfg = cli_cfg()
-    r = CliRunner().invoke(cli.cli, ["-c", str(cfg), "check-code"], input="1234\n")
-    assert r.exit_code == 0
-    assert "Match" in r.output
+    r = CliRunner().invoke(cli.cli, ["-c", str(cli_cfg()), *argv], input="".join(f"{answer}\n" for answer in answers))
+    assert r.exit_code == 0, r.output
+    if written is None:
+        assert "Match" in r.output
+        return
+    assert [written] == _WRITTEN
+    # Typed before the session opens: no secret entry can outlast the panel's idle timeout.
+    assert _EVENTS == ["prompt", "prompt", "connect"]
+    assert json.loads(r.stdout) == {"ok": True, "action": "write-user", "user": 1}
+    assert [answer for answer in answers if answer in r.output] == []
+    command = cli.cli.commands["write-user"]
+    takes_value = [p.name for p in command.params if isinstance(p, click.Option) and not p.is_flag]
+    assert {"code", "pin"} & set(takes_value) == set()
+
+
+class _OddPinPanel(_UsersPanel):
+    async def get_user_codes(self) -> list[UserCode]:
+        return [replace(_USER, pin="56")]
+
+
+def test_cli_write_user_keeps_only_a_pin_it_could_write(cli_panel: CliPanel, cli_cfg: ConfigFactory) -> None:
+    # A stored PIN write_user() would refuse (not empty or 4-6 digits) is never re-sent: the error names --pin.
+    _WRITTEN.clear()
+    cli_panel(_OddPinPanel)
+    argv = ["-c", str(cli_cfg()), "--allow-hazardous", "write-user", "1", "--json"]
+    r = CliRunner().invoke(cli.cli, argv, input="482913\n482913\n")
+    assert r.exit_code == 16, r.output
+    assert json.loads(r.stdout)["error"].startswith("write-user: the user's PIN cannot be kept")
+    assert _WRITTEN == []

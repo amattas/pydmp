@@ -1,18 +1,18 @@
 """The allow-list: every command pydmp may send, one frozen :class:`CommandSpec` each.
 
-Each spec cites its docs/protocol.md section. Nothing outside this module describes a sendable body;
-commands the reference lists under "Do not send" or "Not for general use" have no spec, so they cannot
-be built.
+Each spec cites its docs/protocol.md section. Nothing outside this module and the programming-page specs it
+imports (``_programming_specs``) describes a sendable body; commands the reference lists under "Do not send"
+or "Not for general use" have no spec, so they cannot be built.
 """
 
-from collections.abc import Mapping
-from datetime import date
 from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text
+from . import _programming_specs as _programming
+from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text, calendar_date
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
+from .rows import Row
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
 _AREAS: Final = AreaList()
@@ -26,22 +26,6 @@ _DATA: Final = frozenset({Data})
 
 def _codes(*codes: str) -> frozenset[str]:
     return frozenset(codes)
-
-
-def _calendar_date(rendered: Mapping[str, str]) -> None:
-    """Refuse a ``!D`` date that does not exist, or a ``w`` that is not its weekday (Sunday = 1).
-
-    The panel has no range checks and rolls day, month and weekday on (docs/protocol.md "Set time ``!D``").
-
-    Raises:
-        DMPInvalidParameterError: If the date does not exist or ``w`` is not its weekday.
-    """
-    try:
-        day = date(2000 + int(rendered["yy"]), int(rendered["month"]), int(rendered["day"]))
-    except ValueError:
-        raise DMPInvalidParameterError("day: must exist in the month") from None
-    if int(rendered["w"]) != day.isoweekday() % 7 + 1:
-        raise DMPInvalidParameterError("w: must be the weekday of the date (Sunday = 1)")
 
 
 # Session commands
@@ -229,50 +213,50 @@ USER_PROFILES: Final = CommandSpec(
     length=5,
 )
 """``?U<NNN>`` profiles; never send above 100."""
+WRITE_USER: Final = CommandSpec(
+    name="write_user",
+    template="!P={row}----",
+    fields=(Row("row", "user"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("P"),
+)
+"""User write ``!P=<row>----`` (Writes): one encoder-made ``?P=``-shaped row; hazardous, carries a code."""
+WRITE_PROFILE: Final = CommandSpec(
+    name="write_profile",
+    template="!U{row}---",
+    fields=(Row("row", "profile"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("U"),
+)
+"""Profile write ``!U<row>---`` (Writes): one encoder-made ``?U``-shaped row; hazardous."""
+FORGIVE_USER: Final = CommandSpec(
+    name="forgive_user",
+    template="!E0091{user}",
+    fields=(Digits("user", 4, 1, 9999),),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("E"),
+    length=10,
+)
+"""Forgive user ``!E009<p><uuuu>`` (Do not send): ``<p>`` is Remote Link's unpadded partition, sent as ``1`` (v213
+ignores the byte); the user is 0001-9999, never ``0000`` (which clears every user). Hazardous."""
 
-# Programming pages (read-only; the page letter is case-sensitive: ?Zi is not the sensitive ?ZI)
-ZONE_PROGRAMMING: Final = CommandSpec(
-    name="zone_programming",
-    template="?ZL{zone}",
-    fields=(Digits("zone", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("ZL"),
-)
-"""``?ZL<NNN>``: one zone's programming row (an unprogrammed zone reads type ``UN``)."""
-ZONE_PROGRAMMING_LIST: Final = CommandSpec(
-    name="zone_programming_list",
-    template="?Zl{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("Zl"),
-)
-"""``?Zl<NNN>``: programmed zones from ``NNN``, at most 2 per page."""
-AREA_PROGRAMMING: Final = CommandSpec(
-    name="area_programming",
-    template="?Za{start}",
-    fields=(Digits("start", 2, 1, 32),),
-    expects=_DATA,
-    reply_codes=_codes("Za"),
-)
-"""``?Za<NN>``: programmed areas from ``NN``, at most 6 per page."""
-OUTPUT_PROGRAMMING: Final = CommandSpec(
-    name="output_programming",
-    template="?Zi{start}",
-    fields=(Digits("start", 3, 1, 999),),
-    expects=_DATA,
-    reply_codes=_codes("Zi"),
-)
-"""``?Zi<NNN>``: outputs from output ``NNN`` (3 digits only; a ``Dnn``/``Fnn`` form is open item 7)."""
-DEVICE_PROGRAMMING: Final = CommandSpec(
-    name="device_programming",
-    template="?ZF{start}",
-    fields=(Digits("start", 2, 1, 96),),
-    expects=_DATA,
-    reply_codes=_codes("ZF"),
-)
-"""``?ZF<NN>``: devices from ``NN`` (01-96), at most 4 per page."""
+# Programming pages: read-only, defined (with their docstrings) in _programming_specs.
+ZONE_PROGRAMMING: Final = _programming.ZONE_PROGRAMMING
+ZONE_PROGRAMMING_LIST: Final = _programming.ZONE_PROGRAMMING_LIST
+AREA_PROGRAMMING: Final = _programming.AREA_PROGRAMMING
+OUTPUT_PROGRAMMING: Final = _programming.OUTPUT_PROGRAMMING
+DEVICE_PROGRAMMING: Final = _programming.DEVICE_PROGRAMMING
+OUTPUT_GROUP_PROGRAMMING: Final = _programming.OUTPUT_GROUP_PROGRAMMING
+KEY_FOB_PROGRAMMING: Final = _programming.KEY_FOB_PROGRAMMING
+HOLIDAY_PROGRAMMING: Final = _programming.HOLIDAY_PROGRAMMING
+OUTPUT_OPTIONS_PROGRAMMING: Final = _programming.OUTPUT_OPTIONS_PROGRAMMING
 
-# Panel clock
+# Panel clock and event history
 GET_CLOCK: Final = CommandSpec(
     name="get_clock",
     template="?EMS0000000001",
@@ -281,6 +265,31 @@ GET_CLOCK: Final = CommandSpec(
     reply_codes=_codes("EM"),
 )
 """Get time ``?EMS0000000001``: a pure clock read; it re-opens the session's event window, so it holds HISTORY."""
+_MINUTES_AGO: Final = 65535
+EVENT_WINDOW: Final = CommandSpec(
+    name="event_window",
+    template="?EM{buffer}{older}{newer}",
+    fields=(
+        Choice("buffer", frozenset({"S", "D"})),
+        Digits("older", 5, 0, _MINUTES_AGO),
+        Digits("newer", 5, 0, _MINUTES_AGO),
+    ),
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EM"),
+)
+"""Event window ``?EM<m><UUUUU><LLLLL>`` (``S`` standard or ``D`` door-access buffer; older, then newer bound in
+minutes ago): answered with the window's count and the clock. It replaces the session's window, so it holds
+HISTORY."""
+EVENT_ROWS: Final = CommandSpec(
+    name="event_rows",
+    template="?EI{index}",
+    fields=(Digits("index", 5, 0, 99999),),
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EI"),
+)
+"""Event history ``?EI<NNNNN>``: the open window's rows from ``NNNNN``; paged with ``<last + 1>``."""
 SET_CLOCK: Final = CommandSpec(
     name="set_clock",
     template="!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}",
@@ -297,7 +306,7 @@ SET_CLOCK: Final = CommandSpec(
     tier=Tier.HAZARDOUS,
     expects=_ACK,
     reply_codes=_codes("D"),
-    check=_calendar_date,
+    check=calendar_date,
     length=17,
 )
 """Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field, the date and its weekday are
@@ -327,12 +336,21 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     KEYPAD_CLEAR,
     USER_CODES,
     USER_PROFILES,
+    WRITE_USER,
+    WRITE_PROFILE,
+    FORGIVE_USER,
     ZONE_PROGRAMMING,
     ZONE_PROGRAMMING_LIST,
     AREA_PROGRAMMING,
     OUTPUT_PROGRAMMING,
     DEVICE_PROGRAMMING,
+    OUTPUT_GROUP_PROGRAMMING,
+    KEY_FOB_PROGRAMMING,
+    HOLIDAY_PROGRAMMING,
+    OUTPUT_OPTIONS_PROGRAMMING,
     GET_CLOCK,
+    EVENT_WINDOW,
+    EVENT_ROWS,
     SET_CLOCK,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""

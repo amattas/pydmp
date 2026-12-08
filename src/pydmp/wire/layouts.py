@@ -10,7 +10,7 @@ Decoders are pure and never log payloads.
 
 import contextlib
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, final
 
@@ -23,6 +23,7 @@ NEWEST_VERIFIED_LEVEL: Final = 213
 
 _RECORD_END: Final = "\x1e"
 _FILL: Final = "----"
+_UNUSED: Final = "-"
 
 
 @final
@@ -92,6 +93,31 @@ def fixed_layout(name: str, *fields: tuple[str, int], named: bool = True) -> Row
             specs.append(FieldSpec(name=field_name, start=start, width=width))
         start += width
     return RowLayout(name=name, length=start, fields=tuple(specs), named=named)
+
+
+def template_fields(template: str, items: Mapping[str, str]) -> tuple[tuple[str, int], ...]:
+    """Run-length encode a Remote Link layout string into :func:`fixed_layout`'s ``(name, width)`` pairs.
+
+    Each run of one letter is a field named ``items[letter]``; each run of ``-`` (unused) is a spacer named
+    ``_<run index>``. Offsets are left to :func:`fixed_layout`.
+
+    Args:
+        template: The layout string as Remote Link lists it, e.g. ``"aaacccddd"``.
+        items: Field name by layout letter.
+
+    Returns:
+        The fields in row order.
+
+    Raises:
+        ValueError: If a letter recurs after another run or has no entry in ``items`` (a transcription error).
+    """
+    runs = [(letter, len(list(group))) for letter, group in itertools.groupby(template)]
+    letters = [letter for letter, _ in runs if letter != _UNUSED]
+    if len(letters) != len(set(letters)) or not set(letters) <= items.keys():
+        raise ValueError(f"layout template {template!r}: a letter recurs or has no item")
+    return tuple(
+        (f"_{index}" if letter == _UNUSED else items[letter], width) for index, (letter, width) in enumerate(runs)
+    )
 
 
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:
@@ -261,6 +287,28 @@ def decode_numbered_page[T](
     *rows, tail = data.payload.split(_RECORD_END)
     if (tail != fill) if fill is not None else bool(tail.strip("-")):
         raise DMPInvalidResponseError(f"*{root} page without its {fill or '-'} fill")
+    return decode_numbered_rows(rows, root, number_width=number_width, decode=decode, final_row=final_row)
+
+
+def decode_numbered_rows[T](
+    rows: Sequence[str], root: str, *, number_width: int, decode: Callable[[str], T], final_row: bool = False
+) -> NumberedPage[T]:
+    """Decode a numbered page's rows, already split, as :func:`decode_numbered_page` does.
+
+    Args:
+        rows: The rows, in page order.
+        root: The page's data root, for error messages.
+        number_width: Width of the clear number that starts every row.
+        decode: Decodes one row; raises ``DMPInvalidResponseError`` when malformed.
+        final_row: As for :func:`decode_numbered_page`.
+
+    Returns:
+        The page: a rejected row is counted in ``skipped`` and its clear number still sets ``last_number``.
+
+    Raises:
+        DMPInvalidResponseError: If (unless ``final_row``) there are rows and none starts with a number.
+        DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
+    """
     records: list[T] = []
     last: int | None = None
     for row in rows:

@@ -7,7 +7,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, ClassVar, Final, Self, cast
 
-from ..crypto import key_term
+from ..crypto import key_term, key_term_proven
 from ..entities import CommandSender, EntityRegistry
 from ..exceptions import (
     DMPCommandError,
@@ -98,6 +98,7 @@ class _PanelCore:
         # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
         self._account_number = 0
         self._key_term: int | None = None
+        self._key_term_proven = False  # the key is 8 uppercase hex bytes (open item 5 [bench] otherwise)
         self._active_key: tuple[str, int, str] | None = None
         self._login_account: str | None = None  # the last successful login's; kept across disconnects
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
@@ -105,10 +106,13 @@ class _PanelCore:
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
         self._identity: PanelIdentity | None = None
+        # Held across a write's read-check-write (write_user's duplicate-code check needs it atomic).
+        self._write_lock = asyncio.Lock()
         self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
         self._user_cache_loaded = False  # set by UsersMixin once a user-code cache refresh completes
+        self._user_cache_generation = 0  # bumped by every invalidation; a refresh that spans one is discarded
 
     async def _refresh_user_cache(self) -> None:
         """Refresh the user-code cache (``UsersMixin`` implements it; ``EventsMixin`` calls it on ``Zu``)."""
@@ -165,7 +169,7 @@ class _PanelCore:
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session, (account_number, term) = self._new_session(account), _credentials(account, remote_key)
+        session, (account_number, term, proven) = self._new_session(account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._identity = None
@@ -187,7 +191,7 @@ class _PanelCore:
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
         self._identity, self._login_account = identity, account
-        self._account_number, self._key_term = account_number, term  # the ?P= seed inputs, never the key
+        self._account_number, self._key_term, self._key_term_proven = account_number, term, proven  # never the key
         _LOGGER.info("Panel connected")
 
     def _new_session(self, account: str) -> Session:
@@ -221,7 +225,7 @@ class _PanelCore:
         (``disconnect()`` or a lost keep-alive), so nothing read or derived on one connection is used on the next.
         Mixins that keep such state extend it.
         """
-        self._key_term = None
+        self._key_term, self._key_term_proven = None, False
         self._last_snapshot = None
 
     def _release(self) -> None:
@@ -323,8 +327,8 @@ class _PanelCore:
         return session  # an expired session raises DMPSessionExpiredError from its request, sending nothing
 
 
-def _credentials(account: str, remote_key: str) -> tuple[int, int]:
-    """Validate the login before any I/O and return the ``?P=`` seed inputs: account number and key term.
+def _credentials(account: str, remote_key: str) -> tuple[int, int, bool]:
+    """Validate the login before any I/O; return the account number, key term and whether the term is proven.
 
     Raises:
         DMPInvalidParameterError: If the account is not 1-99999 or the key cannot form a ``!V2`` body.
@@ -336,7 +340,7 @@ def _credentials(account: str, remote_key: str) -> tuple[int, int]:
         number = 0
     if not 1 <= number <= _LAST_ACCOUNT:
         raise DMPInvalidParameterError("account must be 1-99999")
-    return number, key_term(key8)
+    return number, key_term(key8), key_term_proven(key8)
 
 
 async def _close(session: Session) -> None:

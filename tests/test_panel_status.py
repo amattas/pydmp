@@ -20,6 +20,8 @@ from pydmp.exceptions import (
     DMPInvalidResponseError,
     DMPUnsupportedFirmwareError,
 )
+from pydmp.model.history import HistoryBuffer, HistoryWindow
+from pydmp.model.output_options import OutputAssignments, OutputOptions
 from pydmp.model.programming import ZoneType
 from pydmp.model.snapshot import AreaInfo, Inventory, OutputInfo, SystemStatus, ZoneInfo
 from pydmp.model.state import AreaState, OutputState, SystemItemState, ZoneState
@@ -31,6 +33,7 @@ from pydmp.testing.obfuscation import render_user_row
 from pydmp.testing.scenario import DEFAULT_PROFILES, TEST_USER
 from pydmp.wire import registry
 from pydmp.wire.pages.scans import decode_wa_page, decode_wb_page, decode_wq_page
+from tests import history_rows as rows
 from tests.fakes import CONNECT_FRAMES
 
 if TYPE_CHECKING:
@@ -184,6 +187,34 @@ def _zf_row(number: int) -> str:
     return f"{number:02d}" + "-" * 50 + f"DEVICE {number}"
 
 
+# ?ZG 27 + name, ?ZK 78 (no name, no 0x1E), ?ZH 5-character cells, ?ZQ v213 83 (docs/protocol.md "Programming pages").
+def _zg_row(number: int) -> str:
+    return f"{number:03d}" + "001" + "000" * 7 + f"GROUP {number}"
+
+
+def _zk_row(number: int) -> str:
+    return f"{number:03d}" + "00012" + "05012345" + "1" + "4" + ("01" + "80000000" + "0" + "001" + "S") * 4
+
+
+_ZH_CELLS = ("A2512", "A0000", "B0407", *("A0000",) * 17, "C0101", "A9999")  # slot 22: month 99, skipped
+_ZQ_RECORD = "C015" + "001" + "000" * 16 + "6800" + "------" + "004005---006000007"
+
+
+async def _output_options(panel: DMPPanel, fake: FakePanel | None) -> None:
+    """The one ``?ZQ`` record: cutoff outputs 1 and 2, 15 minutes, heat saver 68, cool saver off."""
+    del fake
+    assignments = OutputAssignments(
+        comm_fail="001", home_perimeter="004", all_away="005", carbon_monoxide="006", zone_monitor="007"
+    )
+    assert await panel.get_output_options() == OutputOptions(
+        cutoff_outputs=(1, 2),
+        cutoff_minutes=15,
+        heat_saver_temperature=68,
+        cool_saver_temperature=None,
+        assignments=assignments,
+    )
+
+
 def _programming(method: str, numbers: tuple[int, ...], skipped: int = 0) -> Read:
     """A read that calls ``panel.<method>()`` and expects these record numbers and skipped count."""
 
@@ -201,6 +232,10 @@ _EVERY_PROGRAMMING_READ: Final[tuple[tuple[str, dict[str, int]], ...]] = (
     ("get_area_programming", {}),
     ("get_output_programming", {}),
     ("get_device_programming", {}),
+    ("get_output_groups", {}),
+    ("get_key_fobs", {}),
+    ("get_holidays", {}),
+    ("get_output_options", {}),
 )
 
 
@@ -220,6 +255,35 @@ async def _zone_types(panel: DMPPanel, fake: FakePanel | None) -> None:
     """Zone 6's row has an unknown type code: skipped, absent, and its handle keeps no type."""
     await _programming("get_zone_programming", (1, 2, 3, 4), skipped=1)(panel, fake)
     assert [panel.zone(n).zone_type for n in (1, 4, 6)] == [ZoneType.NIGHT, ZoneType.FIRE, None]
+
+
+# Get time / event history: five rows inside a 60-minute window (four fill the first ?EI page), one outside it.
+_HISTORY = (rows.ALARM, rows.ARMED, rows.AGE_ZERO, rows.ESCAPED, rows.DOOR, rows.OLD)
+_LAST_HOUR = HistoryWindow(older_minutes=60)
+_BLANK_ACCOUNT = " " * 5 + rows.AGE_ZERO[5:]  # splits by its LLL, but an all-space account does not parse
+
+
+def _history(window: HistoryWindow, count: int, expected: tuple[str, ...]) -> Read:
+    """A read that calls ``get_event_history(window)``: the count and one replayed event per expected row."""
+
+    async def read(panel: DMPPanel, fake: FakePanel | None) -> None:
+        del fake
+        history = await panel.get_event_history(window)
+        events = [(event.account, event.minutes_ago, event.raw, event.is_replay) for event in history.events]
+        account = rows.ACCOUNT.strip()
+        assert (history.window, history.count, events) == (
+            window,
+            count,
+            [(account, int(row[7:12]), row[12:], True) for row in expected],
+        )
+
+    return read
+
+
+async def _holidays_other_half(panel: DMPPanel, fake: FakePanel | None) -> None:
+    del fake
+    with pytest.raises(DMPInvalidResponseError, match="other half"):
+        await panel.get_holidays()
 
 
 async def _users_raise_invalid(panel: DMPPanel, fake: FakePanel | None) -> None:
@@ -847,6 +911,112 @@ async def _check_refresh(panel: DMPPanel, fake: FakePanel | None, case: ScanCase
             ),
         ),
         _scan(
+            "output-groups-programming (?ZG<NNN>: ?ZG<last+1> until a page has no group)",
+            ScanCase(
+                Scenario(programming={"ZG": (_zg_row(1), _zg_row(2), _zg_row(5))}),
+                read=_programming("get_output_groups", (1, 2, 5)),
+                sent={"?ZG": ("?ZG001", "?ZG003", "?ZG006")},
+            ),
+        ),
+        _scan(
+            "key-fobs-programming (?ZK<NNN>: 2 fixed-width records a page, ?ZK<last+1>)",
+            ScanCase(
+                Scenario(programming={"ZK": (_zk_row(1), _zk_row(2), _zk_row(3))}),
+                read=_programming("get_key_fobs", (1, 2, 3)),
+                sent={"?ZK": ("?ZK001", "?ZK003", "?ZK004")},
+            ),
+        ),
+        _scan(
+            "holidays-programming (?ZH1 then ?ZH2: 40 slots; A0000 is empty, a bad date is counted)",
+            ScanCase(
+                Scenario(programming={"ZH": _ZH_CELLS}),
+                read=_programming("get_holidays", (1, 3, 21), skipped=1),
+                sent={"?ZH": ("?ZH1", "?ZH2")},
+                warning="*ZH1 scan skipped 1 malformed rows",
+            ),
+        ),
+        _scan(
+            "holidays-other-half-raises (?ZH1 answered *ZH2: the reply echoes the request's half)",
+            ScanCase(
+                Scenario(),
+                read=_holidays_other_half,
+                sent={"?ZH": ("?ZH1",)},
+                scripts=(("?ZH1", "*ZH2" + "A0000" * 20),),
+            ),
+        ),
+        _scan(
+            "holidays-below-100-refused (no ?ZH table below level 100; nothing is sent)",
+            ScanCase(Scenario(firmware=90), read=_refused(("get_holidays", {})), sent={"?Z": ()}),
+        ),
+        _scan(
+            "output-options-programming (?ZQ: one record)",
+            ScanCase(Scenario(programming={"ZQ": (_ZQ_RECORD,)}), read=_output_options, sent={"?ZQ": ("?ZQ",)}),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-two-pages (?EM window, then ?EI<last+1> until the index reaches the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY),
+                read=_history(_LAST_HOUR, 5, _HISTORY[:5]),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ("?EI00000", "?EI00004")},
+            ),
+        ),
+        _scan(
+            "history-door-buffer (?EM<m>: D reads the door-access buffer)",
+            ScanCase(
+                Scenario(door_history_rows=(rows.DOOR,)),
+                read=_history(HistoryWindow(older_minutes=60, buffer=HistoryBuffer.DOOR_ACCESS), 1, (rows.DOOR,)),
+                sent={"?EM": ("?EMD0006000000",), "?EI": ("?EI00000",)},
+            ),
+        ),
+        _scan(
+            "history-count-zero (an empty window sends no ?EI)",
+            ScanCase(
+                Scenario(history_rows=(rows.OLD,)),
+                read=_history(_LAST_HOUR, 0, ()),
+                sent={"?EM": ("?EMS0006000000",), "?EI": ()},
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-early-end (?EI: ----- = no rows ends the walk before the count)",
+            ScanCase(
+                Scenario(history_rows=_HISTORY[:3]),
+                read=_history(_LAST_HOUR, 3, ()),
+                sent={"?EI": ("?EI00000",)},
+                scripts=(("?EI00000", "+EI-----"),),
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-bad-row-skipped (unsplittable or unparseable rows are skipped with one count-only WARNING;"
+            " rows short of the count page on until the index reaches the count)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM, _BLANK_ACCOUNT, rows.with_lll(rows.ARMED, "0x9"))),
+                read=_history(_LAST_HOUR, 3, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000", "?EI00003")},
+                warning="Event history read 1 of 3 events: unreadable rows skipped",
+            ),
+        ),
+        _scan(
+            "history-capped-at-count (a page with more rows than the ?EM count: only count rows are kept)",
+            ScanCase(
+                Scenario(history_rows=(rows.ALARM,)),
+                read=_history(_LAST_HOUR, 1, (rows.ALARM,)),
+                sent={"?EI": ("?EI00000",)},
+                scripts=(("?EI00000", "+EI00000" + rows.ALARM + rows.ARMED + rows.AGE_ZERO),),
+            ),
+        ),
+        _scan(
+            # [bench] open item 6: relies on a row aged 00000 being inside a window whose newer bound is 0.
+            "history-age-zero-is-replay (a history event aged 00000 is still a replay, never live state)",
+            ScanCase(
+                Scenario(history_rows=(rows.AGE_ZERO,)),
+                read=_history(HistoryWindow(older_minutes=5), 1, (rows.AGE_ZERO,)),
+                sent={"?EM": ("?EMS0000500000",), "?EI": ("?EI00000",)},
+            ),
+        ),
+        _scan(
             "users-bench-test-user (bench item 5: the dedicated test user decodes to its programmed code and PIN)",
             ScanCase(Scenario(), read=_has_test_user),
             pytest.mark.bench,
@@ -1045,11 +1215,20 @@ _IO_METHODS: dict[str, tuple[object, ...]] = {
     "door_access": (1,),
     "keypad_message": (1, "HI"),
     "get_clock": (),
+    "get_event_history": (HistoryWindow(older_minutes=60),),
     "get_zone_programming": (),
     "get_area_programming": (),
     "get_output_programming": (),
     "get_device_programming": (),
+    "get_output_groups": (),
+    "get_key_fobs": (),
+    "get_holidays": (),
+    "get_output_options": (),
     "set_clock": (datetime.fromisoformat("2026-12-06T00:05:09"),),  # a valid wall time reaches the guard
+    "write_user": (replace(TEST_USER, pin=""),),
+    "delete_user": (1,),
+    "write_profile": (DEFAULT_PROFILES[0],),
+    "forgive_user": (1,),
 }
 _LOCAL_METHODS = frozenset(
     {

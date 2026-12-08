@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pydmp"
-version = "2.2.0"
+version = "2.6.0"
 description = "Python library for controlling DMP alarm systems"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -45,11 +45,21 @@ dev = [
     "pyyaml==6.0.4",
     "rich==15.0.0",
     "types-PyYAML==6.0.12.20261122",
+    # The MQTT bridge tests (tests/mqtt) import pydmp.mqtt; inlined for the same reason as the cli pins.
+    # Keep in sync with [mqtt].
+    "aiomqtt==2.5.1",
+    "paho-mqtt==2.2.0",
 ]
 cli = [
     "click==8.5.1",
     "pyyaml==6.0.4",
     "rich==15.0.0",
+]
+# The MQTT bridge (pydmp-mqtt, pydmp mqtt): a client of an existing broker. pyyaml reads its config file.
+mqtt = [
+    "aiomqtt==2.5.1",
+    "paho-mqtt==2.2.0",
+    "pyyaml==6.0.4",
 ]
 docs = [
     "zensical==0.1.3",
@@ -62,6 +72,7 @@ Source = "https://github.com/amattas/pydmp"
 
 [project.scripts]
 pydmp = "pydmp.cli:main"
+pydmp-mqtt = "pydmp.mqtt.__main__:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pydmp"]
@@ -73,7 +84,10 @@ asyncio_default_fixture_loop_scope = "function"
 addopts = "--strict-markers --cov --cov-report=term-missing:skip-covered"
 # An empty enumeration (test_deprecated_members_warn) fails collection instead of skipping.
 empty_parameter_set_mark = "fail_at_collect"
-markers = ["bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set"]
+markers = [
+    "bench: needs the XR150 bench panel; runs against FakePanel unless pytest runs with --bench and PYDMP_BENCH_* is set",
+    "broker: needs a real MQTT broker; skipped unless PYDMP_MQTT_BROKER=host:port is set",
+]
 
 [tool.coverage.run]
 source = ["src/pydmp"]

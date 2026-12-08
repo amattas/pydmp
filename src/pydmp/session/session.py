@@ -1,23 +1,27 @@
 """``Session``: typed requests and replies over one panel connection (docs/protocol.md "Framing", "Session").
 
-Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path, one
-frame is on the wire at a time (the session's wire lock, held until the reply is routed), both frames are
-logged redacted, and the reply is decoded and checked against the command's spec, so a reply to some other
-request (a desync) raises instead of passing for this one. One reader task (:mod:`._pump`) reads every
-frame, so an unsolicited ``+V`` ends the session whenever it arrives.
+Every request goes through :meth:`Session.request`: the registry is the allow-list at the send path (by
+identity), a ``Tier.HAZARDOUS`` request needs ``allow_hazardous``, one frame is on the wire at a time (the
+session's wire lock, held until the reply is routed), both frames are logged redacted (root and length only
+for a sensitive command or inside a ``@sensitive`` call), and the reply is decoded and checked against the
+command's spec, so a reply to some other request (a desync) raises instead of passing for this one. One
+reader task (:mod:`._pump`) reads every frame, so an unsolicited ``+V`` ends the session whenever it arrives.
 """
 
 import asyncio
 import logging
 from typing import Final, final
 
+from .._log import in_sensitive_scope
 from ..exceptions import (
     DMPAuthenticationError,
     DMPConnectionError,
+    DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPSessionExpiredError,
     DMPTimeoutError,
 )
+from ..safety import refuse_unless_allowed
 from ..wire import registry
 from ..wire.framing import account_field, encode_request
 from ..wire.replies import (
@@ -56,6 +60,7 @@ class Session(ExpectReplies, CursorLocks):
         account: str,
         pacer: Pacer | None = None,
         connection_factory: ConnectionFactory | None = None,
+        allow_hazardous: bool = False,
     ) -> None:
         """Create a closed session.
 
@@ -63,12 +68,17 @@ class Session(ExpectReplies, CursorLocks):
             account: Panel account, 1-5 digits.
             pacer: Send pacing; default the transport's 0.3 s interval.
             connection_factory: Opens the stream; default ``asyncio.open_connection``.
+            allow_hazardous: Send ``Tier.HAZARDOUS`` requests (docs/guide/safety.md); fixed for the session's
+                lifetime.
 
         Raises:
-            DMPInvalidParameterError: If the account is not 1-5 digits.
+            DMPInvalidParameterError: If the account is not 1-5 digits, or ``allow_hazardous`` is not a bool.
         """
         super().__init__()
         self._account = account_field(account)
+        if not isinstance(allow_hazardous, bool):  # a truthy "0" from a config file must not open the gate
+            raise DMPInvalidParameterError("allow_hazardous: must be a bool")
+        self._allow_hazardous = allow_hazardous
         self._pacer = pacer
         self._factory = connection_factory
         self._transport: Transport | None = None
@@ -86,6 +96,11 @@ class Session(ExpectReplies, CursorLocks):
     def expired(self) -> bool:
         """Whether the panel ended the session (``+V``); its socket may still be open."""
         return self._pump is not None and self._pump.state is SessionState.EXPIRED
+
+    @property
+    def allow_hazardous(self) -> bool:
+        """Whether ``Tier.HAZARDOUS`` requests may be sent (the constructor's ``allow_hazardous``; read-only)."""
+        return self._allow_hazardous
 
     async def open(self, host: str, port: int, *, timeout: float) -> None:  # noqa: ASYNC109 - connection setting
         """Open the connection, closing any connection this session still holds (never orphaned).
@@ -205,35 +220,43 @@ class Session(ExpectReplies, CursorLocks):
         Raises:
             DMPInvalidParameterError: If the request's spec is not a registry spec or its body does not match
                 its values (nothing is sent).
+            DMPHazardousDisabledError: If the spec is ``Tier.HAZARDOUS`` and the session was built without
+                ``allow_hazardous`` (nothing is sent).
             RuntimeError: If the spec has a cursor group the current task does not hold (programming error;
                 nothing is sent).
             DMPSessionExpiredError: If the panel answers ``+V``, or already ended the session (then nothing
                 is sent).
             DMPConnectionError: If the session is closed, the panel closed it or the connection failed.
-            DMPTimeoutError: If no reply arrives in time (the session is then closed, except after a
-                keep-alive), or a timed-out keep-alive's late reply never came (closed; nothing sent).
+            DMPTimeoutError: If no reply arrives in time: the session's timeout, or the spec's when it is
+                longer (the session is then closed, except after a keep-alive), or a timed-out keep-alive's
+                late reply never came (closed; nothing sent).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
                 is then closed).
         """
         registry.require_registered(request)  # the body now matches its values: request.body is the checked body
+        refuse_unless_allowed(request.spec, allowed=self._allow_hazardous)
         self._require_cursor(request.spec)
         async with self._wire:
             return await self._exchange(request)
 
     async def _exchange(self, request: Request) -> Reply:
-        """:meth:`request` after its checks, with the wire lock held."""
+        """:meth:`request` after its checks, with the wire lock held (runs in the caller's task)."""
         spec = request.spec
         if KeepAlive not in spec.expects:
             await self._settle()
         await self._live()[0].pace()
+        # Read in the caller's task: the reader task that logs the reply cannot see this task's scope.
+        sensitive = spec.sensitive or in_sensitive_scope()
         # The reply slot opens only now: a frame that arrived while pacing answers nothing sent.
         transport, pump = self._live()
         frame = encode_request(self._account, request.body)
-        log_frame(">>>", frame, sensitive=spec.sensitive)
-        future = pump.expect(spec)
+        log_frame(">>>", frame, sensitive=sensitive)
+        future = pump.expect(spec, sensitive=sensitive)
         try:
             await transport.send(frame)
-            reply = await asyncio.wait_for(future, transport.timeout)
+            # A slow command (spec.timeout) never waits less than the session default.
+            timeout = transport.timeout if spec.timeout is None else max(spec.timeout, transport.timeout)
+            reply = await asyncio.wait_for(future, timeout)
             check_reply(spec, reply)
         except TimeoutError as exc:
             if KeepAlive in spec.expects:

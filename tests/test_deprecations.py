@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Final, cast
 import pytest
 
 import pydmp
-from pydmp import AreaSync, DMPPanel, DMPPanelSync, OutputSync, ZoneSync
+from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPStatusServer, OutputSync, ZoneSync
 from pydmp._compat import Deprecation, iter_deprecated
 
 if TYPE_CHECKING:
@@ -36,11 +36,22 @@ OWNERS: Final[dict[type, Callable[[DMPPanelSync], object]]] = {
     OutputSync: lambda panel: panel.get_outputs()[0],  # read, so toggle_sync() knows the state
     DMPPanel: lambda panel: panel._target,
     DMPPanelSync: lambda panel: panel,
+    DMPStatusServer: lambda _: DMPStatusServer(port=0),
 }
 # Required parameter name -> the value a row passes.
-SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S"}
+SAMPLE_ARGS: Final[dict[str, object]] = {"mode": "S", "callback": print}
 # Scripted replies for the commands the deprecated actions send (the fake does not model them).
 REPLIES: Final = (("!C01", "+C"), ("!O01", "+O"), ("!X001", "+X"), ("!Y001", "+Y"), ("!Q001", "+Q"))
+# Members whose replacement is not a drop-in: the warning itself must say what refresh() adds and how to keep
+# the 1.x ?WA + ?WB scope (migration guide, item 5), not only name refresh().
+_WQ_FAILS: Final = "also reads outputs, and a ?WQ failure fails it"
+_SYNC_SCOPE: Final = (_WQ_FAILS, "no sync ?WA + ?WB re-read exists yet, so keep this call for that scope")
+SCOPE_GUIDANCE: Final[dict[str, tuple[str, ...]]] = {
+    "DMPPanel.update_status()": (_WQ_FAILS, "the 1.x scope is Area.get_state()"),
+    "DMPPanelSync.update_status()": _SYNC_SCOPE,
+    "AreaSync.get_state_sync()": _SYNC_SCOPE,
+    "ZoneSync.get_state_sync()": _SYNC_SCOPE,
+}
 
 
 def _table() -> dict[str, str]:
@@ -107,6 +118,8 @@ def test_deprecated_members_warn(legacy: DMPPanelSync, display: str) -> None:
         _call(member, owner, instance, legacy)
     found = [w for w in caught if issubclass(w.category, DeprecationWarning)]
     assert [(str(w.message), w.filename) for w in found] == [(deprecation.message, __file__)]
+    missing = [phrase for phrase in SCOPE_GUIDANCE.get(display, ()) if phrase not in deprecation.message]
+    assert not missing, f"{display}: the warning no longer says what to keep or use: {missing}"
     assert deprecation.replacement in _table().get(deprecation.display, ""), "migration table row missing or drifted"
     if member is owner:
         undecorated = [

@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import gc
 import inspect
+import socket
 import threading
 import weakref
 from dataclasses import dataclass, field
@@ -12,32 +12,46 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp import AreaSync, DMPPanel, DMPPanelSync, DMPTransportSync, OutputSync, ZoneSync
+from pydmp import (
+    AreaSync,
+    DMPPanel,
+    DMPPanelSync,
+    DMPStatusServer,
+    DMPStatusServerSync,
+    DMPTransportSync,
+    OutputSync,
+    ZoneSync,
+    discover,
+    discover_sync,
+    parse_s3_message,
+)
+from pydmp.events.frame import message_from_body
 from pydmp.exceptions import DMPConnectionError, DMPInvalidParameterError
 from pydmp.model.results import ArmResult
 from pydmp.session.session import Session
-from pydmp.status_server import S3Message
-from pydmp.sync.panel import _LoopHopServer
 from pydmp.testing import Scenario
+from pydmp.testing.s3 import s3_body
 from pydmp.wire import registry
 from pydmp.wire.codes import AckCode
 from pydmp.wire.replies import Ack, Data
+from tests.fake_client import REFERENCE_S3_FRAME
 from tests.fakes import wait_until
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from pydmp.panel.events import EventCallback
+    from pydmp.events.model import EventCallback, ParsedEvent
+    from pydmp.model.types import Unsubscribe
     from pydmp.testing import FakePanel
 
 
 @dataclass(frozen=True)
 class ParityCase:
-    """One async class and its sync facade."""
+    """One async class and its sync facade, or one coroutine function and its blocking twin."""
 
     name: str
-    async_cls: type
-    sync_cls: type
+    async_cls: type | Callable[..., object]
+    sync_cls: type | Callable[..., object]
     aliases: dict[str, str] = field(default_factory=dict)  # async member -> sync member
     excluded: dict[str, str] = field(default_factory=dict)  # async member -> reason
     sync_only: frozenset[str] = frozenset()
@@ -64,8 +78,18 @@ PAIRS = [
             "cursor": "an asyncio.Lock context manager cannot span sync calls",
             "wait_closed": "loop-bound: it resolves on the session loop; a sync caller cannot await it",
             "__init__": "1.x constructor binds host, key and port",
+            "allow_hazardous": "the sync transport's session keeps the safe default (no hazardous command in 2.0)",
         },
     ),
+    ParityCase(
+        "status-server",
+        DMPStatusServer,
+        DMPStatusServerSync,
+        excluded={"register_callback": "deprecated 1.x shim; the sync facade is new in 2.0"},
+        sync_only=frozenset({"close"}),
+    ),
+    # SddpListener has no sync counterpart (an async iterator); discovery's blocking form is discover_sync.
+    ParityCase("discover", discover, discover_sync),
 ]
 
 
@@ -108,6 +132,12 @@ def _mismatches(case: ParityCase, name: str) -> list[str]:
 
 @pytest.mark.parametrize("case", [pytest.param(case, id=case.name) for case in PAIRS])
 def test_sync_parity(case: ParityCase) -> None:
+    if not isinstance(case.async_cls, type):
+        assert inspect.iscoroutinefunction(case.async_cls)
+        assert not inspect.iscoroutinefunction(case.sync_cls)
+        assert inspect.signature(case.async_cls) == inspect.signature(case.sync_cls)
+        return
+    assert isinstance(case.sync_cls, type)
     wanted = _public(case.async_cls) - set(case.excluded)
     missing = sorted(name for name in wanted if not hasattr(case.sync_cls, case.aliases.get(name, name)))
     assert not missing, f"missing sync members: {', '.join(missing)}"
@@ -119,8 +149,8 @@ def test_sync_parity(case: ParityCase) -> None:
 
 
 def _bodies(fake: FakePanel) -> list[bytes]:
-    """Request bodies after ``@AAAAA``, without the ``?WA``/``?WB``/``?WQ`` status-scan pages."""
-    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ"}]
+    """Request bodies after ``@AAAAA``, without what ``refresh()`` reads (``?WA``/``?WB``/``?WQ`` and ``?WS``)."""
+    return [frame[6:-1] for frame in fake.requests if frame[6:9] not in {b"?WA", b"?WB", b"?WQ", b"?WS"}]
 
 
 def _panel(fake: FakePanel) -> DMPPanelSync:
@@ -139,7 +169,7 @@ def _panel_control(fake: FakePanel) -> None:
     assert not panel.is_connected
     with pytest.raises(AttributeError, match="read-only"):  # a mirror, as the 1.x property was
         panel.is_connected = True
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNY", b"!X001", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNY", b"!X001", b"!V0"]
 
 
 def _panel_keepalive(fake: FakePanel) -> None:
@@ -244,7 +274,7 @@ def _legacy_script(fake: FakePanel) -> None:
         "OutputSync.set_mode_sync()",
         "OutputSync.toggle_sync()",
     ]
-    assert _bodies(fake) == [b"!V2ABCD1234", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"!C01,NNN", b"!X001", b"!Q001S", b"!Q001O", b"!V0"]
     # help() and inspect.signature() advertise the shim each getter returns, not the 2.0 handle.
     advertised = {
         name: inspect.signature(getattr(DMPPanelSync, name)).return_annotation
@@ -260,55 +290,63 @@ def _legacy_script(fake: FakePanel) -> None:
     }
 
 
-async def _ignore(_: S3Message) -> None:
-    pass
-
-
 class _ListenerDouble:
-    """A Serial 3 listener on its own thread and loop, with just the two subscription methods."""
+    """A Serial 3 listener whose callbacks run on another thread, with just ``subscribe``."""
 
     def __init__(self) -> None:
         self.callbacks: list[EventCallback] = []
 
-    def register_callback(self, cb: EventCallback) -> None:
-        self.callbacks.append(cb)
+    def subscribe(self, callback: EventCallback) -> Unsubscribe:
+        self.callbacks.append(callback)
+        return lambda: self.callbacks.remove(callback)
 
-    def remove_callback(self, cb: EventCallback) -> None:
-        self.callbacks.remove(cb)
-
-    def deliver(self, msg: S3Message) -> None:
-        """Run every callback on a fresh event loop in a second thread, as a listener would."""
-
-        async def run() -> None:
-            for cb in list(self.callbacks):
-                await cb(msg)
-
-        thread = threading.Thread(target=asyncio.run, args=(run(),))
+    def deliver(self, event: ParsedEvent) -> None:
+        """Run every callback in a second thread, as a ``DMPStatusServerSync`` would."""
+        thread = threading.Thread(target=lambda: [callback(event) for callback in list(self.callbacks)])
         thread.start()
         thread.join()
 
 
 def _panel_status_server(fake: FakePanel) -> None:
     fake.script("?P=0000", "*P=----")
+    fake.script("?P=0000", "*P=----")
     listener = _ListenerDouble()
     with _panel(fake) as panel:
+        assert panel.check_code("1234", refresh_if_missing=False) is None  # loads the (empty) user cache
         panel.attach_status_server(listener)
         panel.attach_status_server(listener)  # idempotent
-        # A user-code change (Zu) refreshes the user cache: ?P= paging runs on the panel loop.
-        listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
-        wait_until(lambda: b"?P=0000" in _bodies(fake))
+        # A user-code change (Zu) refreshes the loaded user cache: ?P= paging runs on the panel loop.
+        listener.deliver(parse_s3_message(message_from_body("    1", s3_body("Zu", 't "CH'))))
+        wait_until(lambda: _bodies(fake).count(b"?P=0000") == 2)
+        # apply_event runs on the facade's loop: a Zx bypass event marks zone 1 bypassed.
+        assert panel.apply_event(parse_s3_message(message_from_body("    1", s3_body("Zx", 'z 001"DOOR')))) is True
+        assert panel.zones[1].state == "X"
         panel.detach_status_server(listener)
         assert listener.callbacks == []
         panel.attach_status_server(listener)
     assert listener.callbacks == []  # leaving the block detaches what is still attached
     with pytest.raises(DMPConnectionError, match="closed"):
         panel.attach_status_server(listener)
-    assert panel._listeners == {}  # the refused attach leaves nothing for a teardown that already ran
-    assert _bodies(fake) == [b"!V2ABCD1234", b"?P=0000", b"!V0"]
-    # A hop registered while close() runs on another thread removes itself at its first message.
-    _LoopHopServer(listener, panel._runner).register_callback(_ignore)
-    listener.deliver(S3Message("00001", "Zu", None, ["Zu"], "Zu\\"))
+    assert panel._listeners == set()  # the refused attach leaves nothing for a teardown that already ran
     assert listener.callbacks == []
+    assert _bodies(fake) == [b"!V2ABCD1234", b"? ", b"?ZX1", b"?P=0000", b"?P=0000", b"!V0"]
+
+
+def _status_server(fake: FakePanel) -> None:
+    del fake
+    seen: list[tuple[str | None, threading.Thread]] = []
+    with DMPStatusServerSync("127.0.0.1", 0) as server:
+        server.start()
+        server.subscribe(lambda event: seen.append((event.category, threading.current_thread())))
+        with socket.create_connection(("127.0.0.1", server.port), timeout=2) as panel_side:
+            panel_side.sendall(REFERENCE_S3_FRAME)
+            assert panel_side.recv(16) == b"\x02    1\x06\r"
+        wait_until(lambda: seen)
+        # The callback runs on the listener's loop thread, after the ACK.
+        assert seen == [("Za", server._runner._thread)]
+        assert server.last_event_at is not None
+    with pytest.raises(DMPConnectionError, match="closed"):
+        server.subscribe(print)  # like every other member once closed: no silent registration
 
 
 def _transport_request(fake: FakePanel) -> None:
@@ -348,6 +386,7 @@ def _transport_request(fake: FakePanel) -> None:
         pytest.param(_panel_keepalive, None, id="panel-keepalive"),
         pytest.param(_panel_close_releases, None, id="panel-close-releases"),
         pytest.param(_panel_status_server, None, id="panel-status-server"),
+        pytest.param(_status_server, None, id="status-server"),
         pytest.param(_legacy_script, None, id="legacy-script"),
         pytest.param(_transport_request, Scenario(key="TESTKEY "), id="transport-request"),
     ],

@@ -1,13 +1,26 @@
 """``DMPPanel``: the async panel controller, assembled from its mixins."""
 
 from .._compat import deprecated
+from .actions import ActionsMixin
 from .control import ControlMixin
 from .events import EventsMixin
+from .hazardous import HazardousMixin
+from .history import HistoryMixin
+from .programming import ProgrammingMixin
 from .status import StatusMixin, update_status_body
-from .users import UsersMixin
+from .system import SystemMixin
 
 
-class DMPPanel(StatusMixin, ControlMixin, UsersMixin, EventsMixin):
+class DMPPanel(
+    StatusMixin,
+    SystemMixin,
+    ControlMixin,
+    ActionsMixin,
+    HazardousMixin,
+    ProgrammingMixin,
+    HistoryMixin,
+    EventsMixin,
+):
     """High-level async interface to a DMP panel."""
 
     # Defined here, not in StatusMixin, so the warning names DMPPanel.update_status().

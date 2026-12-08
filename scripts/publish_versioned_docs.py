@@ -20,8 +20,8 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
-from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from docs_versioning import (
     REPO_NAME,
@@ -32,6 +32,9 @@ from docs_versioning import (
     prepare_release,
     select_documented_releases,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CURRENT_CONFIG = REPO_ROOT / "zensical.toml"
@@ -110,7 +113,7 @@ def _mike(subcommand: str, config: Path, branch: str, remote: str, *args: str) -
     )
 
 
-def publish(branch: str, remote: str, push: bool) -> list[Deployment]:
+def publish(branch: str, remote: str, *, push: bool) -> list[Deployment]:
     """Build every planned documentation version onto ``branch``."""
     if push and branch != "gh-pages":
         raise ValueError("Only the gh-pages branch can be pushed")
@@ -158,6 +161,7 @@ def _describe(deployment: Deployment) -> str:
 
 
 def main() -> None:
+    """Publish (or with ``--list`` only plan) the docs versions and print one line per version."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--branch", default="gh-pages")
     parser.add_argument("--remote", default="origin")
@@ -169,10 +173,9 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    plan = _plan() if args.list else publish(args.branch, args.remote, args.push)
-    for deployment in plan:
-        print(_describe(deployment))
-    print(f"default\t{default_version(plan)}")
+    plan = _plan() if args.list else publish(args.branch, args.remote, push=args.push)
+    lines = [_describe(deployment) for deployment in plan]
+    sys.stdout.write("\n".join([*lines, f"default\t{default_version(plan)}"]) + "\n")
 
 
 if __name__ == "__main__":

@@ -4,10 +4,22 @@ Every value is validated when it is built, so a scenario can only describe what 
 report (docs/protocol.md).
 """
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Final
 
-_MAX_NAME: Final = 32
+from ..model.snapshot import PanelClock
+from ..model.users import UserCode, UserProfile
+from ._checks import check_hex, check_name, check_range, check_unique, check_users
+
+_MAC_DIGITS: Final = 12
+_SERIAL_DIGITS: Final = 8
+_MODEL_CHARS: Final = 4
+_WS_CHARS: Final = 14
+_WS_LETTERS: Final = frozenset("NRT-")
+_WS_ITEMS: Final = frozenset({3, 5, 6, 8, 9, 11, 13})
+_WX_WIDTHS: Final = (4, 3, 3)
 _KEY_BYTES: Final = 8
 _ACCOUNT_DIGITS: Final = 5
 _ONBOARD_ZONES: Final = 10
@@ -15,36 +27,22 @@ _KEYPAD_DEVICES: Final = 16
 _ZONES_PER_KEYPAD: Final = 4
 _LX_BUS_FIRST: Final = 500
 _LX_BUS_LAST: Final = 999
+_CLOCK_YEARS: Final = (2000, 2099)  # ?EM sends YY only (Get time ?EM)
 
 
-def _check_name(name: str) -> None:
-    if len(name) > _MAX_NAME or not all(" " <= char <= "~" for char in name):
-        raise ValueError(f"names are at most {_MAX_NAME} printable ASCII characters")
-    if name != name.strip(" "):
-        raise ValueError("names are trimmed: no leading or trailing spaces")
-
-
-def is_zone_number(number: int) -> bool:
+def is_zone_number(number: int, devices: int = _KEYPAD_DEVICES) -> bool:
     """Whether a zone with this number can exist (Panel prerequisites and limits).
 
     Args:
         number: Zone number.
+        devices: Keypad-bus devices whose zones count: all 16 by default; a panel has zone slots only for its
+            configured device count (docs/protocol.md "``?ZL<NNN>`` one zone / ``?Zl<NNN>`` list").
 
     Returns:
-        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-16) and 500-999 LX-Bus.
+        True for 1-10 on-board, ``k1``-``k4`` of keypad-bus device ``k`` (1-``devices``) and 500-999 LX-Bus.
     """
-    keypad_bus = 1 <= number // 10 <= _KEYPAD_DEVICES and 1 <= number % 10 <= _ZONES_PER_KEYPAD
+    keypad_bus = 1 <= number // 10 <= devices and 1 <= number % 10 <= _ZONES_PER_KEYPAD
     return 1 <= number <= _ONBOARD_ZONES or keypad_bus or _LX_BUS_FIRST <= number <= _LX_BUS_LAST
-
-
-def _check_range(what: str, number: int, low: int, high: int) -> None:
-    if not low <= number <= high:
-        raise ValueError(f"{what} must be {low}-{high}, got {number}")
-
-
-def _check_unique(what: str, keys: list[object]) -> None:
-    if len(set(keys)) != len(keys):
-        raise ValueError(f"duplicate {what} numbers")
 
 
 ZONE_TYPES_24H: Final = frozenset({"FI", "PN", "EM", "SV", "FV", "AR", "CO"})
@@ -113,8 +111,8 @@ class FakeArea:
 
     def __post_init__(self) -> None:
         """Validate the area."""
-        _check_range("area", self.number, 1, 32)
-        _check_name(self.name)
+        check_range("area", self.number, 1, 32)
+        check_name(self.name)
         if self.burglary and not self.armed:
             raise ValueError("status B is an armed status")
 
@@ -146,8 +144,8 @@ class FakeZone:
         """Validate the zone."""
         if not is_zone_number(self.number):
             raise ValueError(f"zone number {self.number} is not on-board, keypad-bus or LX-Bus")
-        _check_range("zone area", self.area, 1, 32)
-        _check_name(self.name)
+        check_range("zone area", self.area, 1, 32)
+        check_name(self.name)
         if self.zone_type not in ZONE_TYPES or len(self.status) != 1 or self.status not in ZONE_STATUSES:
             raise ValueError("unknown zone type or status")
 
@@ -178,7 +176,7 @@ class FakeOutput:
         ranges = ((1, 96),) if door else _OUTPUT_RANGES
         if not any(low <= number <= high for low, high in ranges):
             raise ValueError("output selector is outside the panel's output ranges")
-        _check_name(self.name)
+        check_name(self.name)
         if len(self.state) != 1 or self.state not in OUTPUT_STATES:
             raise ValueError("unknown output state letter")
 
@@ -190,6 +188,46 @@ DEFAULT_ZONES: Final = (
     FakeZone(3, "HALL MOTION", area=2),
 )
 DEFAULT_OUTPUTS: Final = (FakeOutput("001", "SIREN"), FakeOutput("002", "STROBE"), FakeOutput("D01", "STRIKE"))
+TEST_USER: Final = UserCode(
+    number=1,
+    code="1234",
+    pin="56",
+    profiles=(1,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="TEST USER",
+)
+"""The dedicated test user (the bench panel's is named by ``PYDMP_BENCH_TEST_USER``/``_CODE``/``_PIN``)."""
+DEFAULT_PROFILES: Final = (
+    UserProfile(
+        number=1,
+        arm_disarm_areas=(1, 2),
+        access_areas=(1, 2),
+        output_group=0,
+        menu_options=(0xFF, 0xFF, 0x0F, 0x00),
+        schedules=(),
+        rearm_delay=0,
+        inactive_audit_days=0,
+        private_doors=(),
+        name="MASTER",
+    ),
+)
+
+
+DEFAULT_CLOCK: Final = PanelClock(local_time=datetime.fromisoformat("2026-12-04T14:30:05"), weekday=6, offset_code=5)
+"""The ``?EM`` clock: Friday 2026-12-04 14:30:05 (weekday 6, Sunday = 1), hour-offset code 05."""
+
+
+def _check_clock(clock: PanelClock) -> None:
+    """Validate a clock ``?EM`` can report: naive, a two-digit year, weekday 1-7 and offset code 0-23."""
+    if clock.local_time.tzinfo is not None:
+        raise ValueError("the panel clock is naive local time")
+    check_range("clock year", clock.local_time.year, *_CLOCK_YEARS)
+    check_range("clock weekday", clock.weekday, 1, 7)
+    check_range("clock offset code", clock.offset_code, 0, 23)
 
 
 @dataclass(frozen=True)
@@ -209,9 +247,38 @@ class Scenario:
             get ``-VB`` (open item 2 **[bench]**).
         login_allowed: When false every ``!V2`` is answered ``-VA``.
         busy: When true every ``!V2`` is answered ``-VB``.
+        firmware: Firmware level of the ``? `` reply (0-999; v213 by default).
+        model: Model token of the ``? `` reply (4 printable characters, e.g. ``X150``).
+        build_date: Firmware build date of the ``? `` reply.
+        data_version: Data version of the ``? `` reply (0-999; 213 in the v213 sample).
+        mac: MAC of the ``?ZX1`` reply, 12 uppercase hex digits (the C4 sample by default).
+        serial: Serial of the ``?ZX1`` reply, 8 uppercase hex digits.
+        system: The 14 characters of the ``?WS`` reply after ``*WS`` (``N``/``R`` normal, ``T`` trouble, ``-``
+            not used) at the item positions 3, 5, 6, 8, 9, 11 and 13, ``-`` everywhere else; all items normal
+            by default.
+        inventory: The ``?WX`` counts the scenario does not model: users and the two unlabelled counts (4, 3
+            and 3 digits). The areas and zones counts are always ``len(areas)`` and ``len(zones)`` (counts of
+            programmed objects, docs/protocol.md "Inventory ``?WX``").
+        users: The ``?P=`` users, rendered at ``firmware`` and obfuscated with ``account`` and ``key``
+            (:mod:`pydmp.testing.obfuscation`); the default is :data:`TEST_USER`.
+        profiles: The ``?U`` profiles, rendered at ``firmware``.
+        clock: The ``?EM`` clock (Get time ``?EM``); ``!D`` is answered ``+D`` and leaves it unchanged (open
+            item 6 **[bench]**).
+        device_count: Keypad-bus devices (1-16, XR150 preset 8): ``!J`` doors 01..count and 17-96 answer ``+J``,
+            others ``-JA`` (Door access ``!J<NN>``; open item 6 **[bench]**); it also bounds the ``?ZL``/``?Zl``
+            keypad-bus zone slots and ``?ZF``'s dense device range.
+        programming: Raw programming-page rows (without ``0x1E``) in panel order, by page: ``"ZL"`` zones
+            (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices, ``"ZG"`` output groups,
+            ``"ZK"`` key fobs, ``"ZH"`` holiday cells (slots 1-40 in order), ``"ZQ"`` the one output-options
+            record. Served as given, so a row may be malformed on purpose; only its leading number is read.
+        history_rows: Raw ``?EI`` rows of the standard event buffer, oldest first (Get time / event history):
+            served verbatim, so a row may be malformed on purpose; only its age (characters 7-11) is read, to
+            fill an ``?EM`` window.
+        door_history_rows: The same for the door-access buffer (``?EMD…``).
+        forgiven: The users ``!E009`` forgave, in order (the effect is not modelled; open item 10 **[bench]**).
 
     Raises:
-        ValueError: If the account, key or object numbers are invalid.
+        ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.
     """
 
     account: str = "1"
@@ -222,6 +289,22 @@ class Scenario:
     login_required: bool = True
     login_allowed: bool = True
     busy: bool = False
+    firmware: int = 213
+    model: str = "X150"
+    build_date: date = date(2021, 12, 17)
+    data_version: int = 213
+    mac: str = "000B9402C5A9"
+    serial: str = "00035FE1"
+    system: str = "---N-NN-NN-N-N"
+    inventory: tuple[int, int, int] = (0, 0, 0)
+    users: tuple[UserCode, ...] = (TEST_USER,)
+    profiles: tuple[UserProfile, ...] = DEFAULT_PROFILES
+    clock: PanelClock = DEFAULT_CLOCK
+    device_count: int = 8
+    programming: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
+    history_rows: tuple[str, ...] = ()
+    door_history_rows: tuple[str, ...] = ()
+    forgiven: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the scenario."""
@@ -230,11 +313,32 @@ class Scenario:
             raise ValueError("account must be 1-5 digits")
         if len(self.key) != _KEY_BYTES or not all(" " <= char <= "~" for char in self.key):
             raise ValueError("key must be exactly 8 printable ASCII characters")
-        _check_unique("area", [area.number for area in self.areas])
-        _check_unique("zone", [zone.number for zone in self.zones])
-        _check_unique("output", [output.selector for output in self.outputs])
+        check_unique("area", [area.number for area in self.areas])
+        check_unique("zone", [zone.number for zone in self.zones])
+        check_unique("output", [output.selector for output in self.outputs])
         if not {zone.area for zone in self.zones} <= {area.number for area in self.areas}:
             raise ValueError("every zone's area must be in areas")
+        self._check_reports()
+        check_users(self.users, self.profiles, self.firmware)
+        _check_clock(self.clock)
+        check_range("device count", self.device_count, 1, 16)
+
+    def _check_reports(self) -> None:
+        """Validate what the panel reports about itself: ``? ``, ``?ZX1``, ``?WS`` and ``?WX``."""
+        check_range("firmware", self.firmware, 0, 999)
+        check_range("data_version", self.data_version, 0, 999)
+        if len(self.model) != _MODEL_CHARS or not all(" " <= char <= "~" for char in self.model):
+            raise ValueError("model must be 4 printable ASCII characters")
+        check_hex("mac", self.mac, _MAC_DIGITS)
+        check_hex("serial", self.serial, _SERIAL_DIGITS)
+        if len(self.system) != _WS_CHARS or not set(self.system) <= _WS_LETTERS:
+            raise ValueError("system must be 14 characters of N, R, T and -")
+        if any(char != "-" for position, char in enumerate(self.system) if position not in _WS_ITEMS):
+            raise ValueError("system positions other than 3, 5, 6, 8, 9, 11 and 13 are always -")
+        if len(self.inventory) != len(_WX_WIDTHS):
+            raise ValueError("inventory must be 3 counts")
+        for count, width in zip(self.inventory, _WX_WIDTHS, strict=True):
+            check_range("inventory count", count, 0, 10**width - 1)
 
     @property
     def account_digits(self) -> str:

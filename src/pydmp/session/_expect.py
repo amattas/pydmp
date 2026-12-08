@@ -38,6 +38,7 @@ class ExpectReplies:
                 expiry, open item 2 **[bench]**, or a request before login on a listener that requires
                 it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPHazardousDisabledError: If the spec is hazardous and ``allow_hazardous`` is off (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session
@@ -64,6 +65,7 @@ class ExpectReplies:
                 expiry, open item 2 **[bench]**, or a request before login on a listener that requires
                 it, open item 1 **[bench]**).
             DMPInvalidParameterError: If the request's spec is not a registry spec (nothing is sent).
+            DMPHazardousDisabledError: If the spec is hazardous and ``allow_hazardous`` is off (nothing is sent).
             DMPConnectionError: If the session is closed or the connection fails.
             DMPTimeoutError: If no reply arrives in time (the session is then closed).
             DMPInvalidResponseError: If the reply cannot be decoded or answers another command (the session

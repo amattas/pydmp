@@ -1,96 +1,37 @@
-"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member."""
+"""``DMPPanelSync``: the blocking face of :class:`~pydmp.panel.DMPPanel`, one line per member; ``discover_sync``."""
 
-import concurrent.futures
-import logging
+import math
 import weakref
-from collections.abc import Awaitable, Callable
 from typing import Self, final
 
 from .._compat import deprecated
+from ..const.sddp import ALL_INTERFACES, SDDP_GROUP, SDDP_PORT
+from ..discovery.scanner import discover
+from ..discovery.sddp import DiscoveredPanel
+from ..events.model import ParsedEvent
 from ..exceptions import DMPConnectionError
 from ..panel import DMPPanel
-from ..panel.events import EventCallback, EventSource
+from ..panel.events import EventSource
 from ..panel.status import update_status_body
 from ..session.transport import DEFAULT_PORT
-from ._adapter import _sync, _sync_property
+from ._adapter import _on_loop, _sync, _sync_property
 from ._legacy import AreaSync, OutputSync, ZoneSync, _EntityShim, _shim_list, _shim_one
 from ._runner import LoopThread
 
-_LOGGER = logging.getLogger(__name__)
+
+async def _build(port: int, reply_timeout: float, *, allow_hazardous: bool) -> DMPPanel:
+    return DMPPanel(port, reply_timeout, allow_hazardous=allow_hazardous)
 
 
-async def _build(port: int, reply_timeout: float) -> DMPPanel:
-    return DMPPanel(port, reply_timeout)
+def _teardown(runner: LoopThread, panel: DMPPanel, listeners: set[EventSource]) -> None:
+    """Detach every listener, then disconnect (log out), as the loop stops; never references the facade."""
 
+    async def release() -> None:
+        while listeners:  # pop: safe against a concurrent attach or a second close()
+            panel.detach_status_server(listeners.pop())
+        await panel.disconnect()
 
-async def _on_loop(method: Callable[[EventSource], None], server: EventSource) -> None:
-    method(server)
-
-
-def _log_failure(future: concurrent.futures.Future[None]) -> None:
-    """Log a status-event handler that failed on the panel loop (exception type only)."""
-    if not future.cancelled() and (error := future.exception()) is not None:
-        _LOGGER.warning("Status event handler failed on the sync panel loop: %s", type(error).__name__)
-
-
-async def _deliver[M](cb: Callable[[M], Awaitable[None]], msg: M) -> None:
-    await cb(msg)
-
-
-type _Callback[M] = Callable[[M], Awaitable[None]]
-
-
-def _hop[M](cb: _Callback[M], runner: LoopThread, remove: Callable[[_Callback[M]], None]) -> _Callback[M]:
-    """A callback for the listener's loop that runs ``cb`` on the panel loop and returns at once.
-
-    Once the facade is closed it ``remove``s itself from the listener, so a hop registered while ``close()``
-    ran on another thread cannot outlive the facade.
-    """
-
-    async def hop(msg: M) -> None:
-        try:
-            future = runner.submit(_deliver(cb, msg))
-        except DMPConnectionError:
-            remove(hop)
-            _LOGGER.debug("Status listener detached from a closed sync panel")
-            return
-        future.add_done_callback(_log_failure)
-
-    return hop
-
-
-@final
-class _LoopHopServer:
-    """A listener on another loop, presented to the panel so its callbacks run on the panel's loop."""
-
-    def __init__(self, server: EventSource, runner: LoopThread) -> None:
-        self._server, self._runner = server, runner
-        self._hops: dict[EventCallback, EventCallback] = {}
-
-    def register_callback(self, cb: EventCallback) -> None:
-        """Register a hop on the real listener that submits ``cb`` to the panel loop without waiting."""
-        hop = _hop(cb, self._runner, self._server.remove_callback)
-        self._hops[cb] = hop
-        self._server.register_callback(hop)
-
-    def remove_callback(self, cb: EventCallback) -> None:
-        """Remove the hop registered for ``cb``."""
-        if (hop := self._hops.pop(cb, None)) is not None:
-            self._server.remove_callback(hop)
-
-    def detach_all(self) -> None:
-        """Remove every hop from the real listener, which may outlive the closed facade."""
-        while self._hops:  # popitem: safe against a concurrent register or a second close()
-            _, hop = self._hops.popitem()
-            self._server.remove_callback(hop)
-
-
-def _teardown(runner: LoopThread, panel: DMPPanel, listeners: dict[EventSource, _LoopHopServer]) -> None:
-    """Disconnect (log out) as the loop stops, then detach every listener; never references the facade."""
-    runner.close(release=panel.disconnect)
-    while listeners:  # popitem: safe against a concurrent attach or a second close()
-        _, hop_server = listeners.popitem()
-        hop_server.detach_all()
+    runner.close(release=release)
 
 
 @final
@@ -105,7 +46,7 @@ class _Owner:
 
     def __init__(self, runner: LoopThread, panel: DMPPanel) -> None:
         self.runner, self.panel = runner, panel
-        self.listeners: dict[EventSource, _LoopHopServer] = {}
+        self.listeners: set[EventSource] = set()
         self.close = weakref.finalize(self, _teardown, runner, panel, self.listeners)
 
 
@@ -123,15 +64,30 @@ class DMPPanelSync:
     _runner: LoopThread
     _target: DMPPanel
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        port: int = DEFAULT_PORT,
+        timeout: float = 10.0,
+        *,
+        allow_hazardous: bool = False,
+    ) -> None:
         """Start the loop thread and create the panel on it.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md); fixed for the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool (the loop thread is stopped first).
         """
         runner = LoopThread()
-        self._owner = _Owner(runner, runner.run(_build(port, timeout)))
+        try:
+            panel = runner.run(_build(port, timeout, allow_hazardous=allow_hazardous))
+        except BaseException:
+            runner.close()
+            raise
+        self._owner = _Owner(runner, panel)
         self._runner, self._target, self._listeners = runner, self._owner.panel, self._owner.listeners
         self._shims: dict[int, _EntityShim] = {}
 
@@ -141,12 +97,20 @@ class DMPPanelSync:
     """Blocking `DMPPanel.disconnect` (same arguments, result and errors)."""
     is_connected = _sync_property(DMPPanel.is_connected)
     """`DMPPanel.is_connected` (a plain read on the calling thread; it works after close)."""
+    allow_hazardous = _sync_property(DMPPanel.allow_hazardous)
+    """`DMPPanel.allow_hazardous` (a plain read on the calling thread; it works after close)."""
+    identity = _sync_property(DMPPanel.identity)
+    """`DMPPanel.identity` (a plain read on the calling thread; it works after close)."""
     start_keepalive = _sync(DMPPanel.start_keepalive)
     """Blocking `DMPPanel.start_keepalive` (same arguments, result and errors)."""
     stop_keepalive = _sync(DMPPanel.stop_keepalive)
     """Blocking `DMPPanel.stop_keepalive` (same arguments, result and errors)."""
     refresh = _sync(DMPPanel.refresh)
     """Blocking `DMPPanel.refresh` (same arguments, result and errors)."""
+    get_system_status = _sync(DMPPanel.get_system_status)
+    """Blocking `DMPPanel.get_system_status` (same arguments, result and errors)."""
+    get_inventory = _sync(DMPPanel.get_inventory)
+    """Blocking `DMPPanel.get_inventory` (same arguments, result and errors)."""
     # Read without a loop hop: the registry is copy-on-write, so a view taken here never changes size.
     areas = _sync_property(DMPPanel.areas)
     """`DMPPanel.areas` (a plain read on the calling thread)."""
@@ -154,8 +118,6 @@ class DMPPanelSync:
     """`DMPPanel.zones` (a plain read on the calling thread)."""
     outputs = _sync_property(DMPPanel.outputs)
     """`DMPPanel.outputs` (a plain read on the calling thread)."""
-    update_output_status = _sync(DMPPanel.update_output_status)
-    """Blocking `DMPPanel.update_output_status` (same arguments, result and errors)."""
     # 2.x keeps the 1.x return types (deprecated shims, one per number); 3.0 makes these plain _sync lines.
     get_areas = _shim_list(DMPPanel.get_areas, AreaSync)
     """Blocking `DMPPanel.get_areas`; in 2.x returns deprecated `AreaSync` wrappers."""
@@ -179,18 +141,58 @@ class DMPPanelSync:
     """Blocking `DMPPanel.restore_zone` (same arguments, result and errors)."""
     set_output = _sync(DMPPanel.set_output)
     """Blocking `DMPPanel.set_output` (same arguments, result and errors)."""
+    silence_alarm = _sync(DMPPanel.silence_alarm)
+    """Blocking `DMPPanel.silence_alarm` (same arguments, result and errors)."""
     sensor_reset = _sync(DMPPanel.sensor_reset)
     """Blocking `DMPPanel.sensor_reset` (same arguments, result and errors)."""
+    door_access = _sync(DMPPanel.door_access)
+    """Blocking `DMPPanel.door_access` (same arguments, result and errors)."""
+    keypad_message = _sync(DMPPanel.keypad_message)
+    """Blocking `DMPPanel.keypad_message` (same arguments, result and errors)."""
+    get_clock = _sync(DMPPanel.get_clock)
+    """Blocking `DMPPanel.get_clock` (same arguments, result and errors)."""
+    set_clock = _sync(DMPPanel.set_clock)
+    """Blocking `DMPPanel.set_clock` (same arguments, result and errors)."""
+    write_user = _sync(DMPPanel.write_user)
+    """Blocking `DMPPanel.write_user` (same arguments, result and errors)."""
+    delete_user = _sync(DMPPanel.delete_user)
+    """Blocking `DMPPanel.delete_user` (same arguments, result and errors)."""
+    write_profile = _sync(DMPPanel.write_profile)
+    """Blocking `DMPPanel.write_profile` (same arguments, result and errors)."""
+    forgive_user = _sync(DMPPanel.forgive_user)
+    """Blocking `DMPPanel.forgive_user` (same arguments, result and errors)."""
+    get_event_history = _sync(DMPPanel.get_event_history)
     get_user_codes = _sync(DMPPanel.get_user_codes)
     """Blocking `DMPPanel.get_user_codes` (same arguments, result and errors)."""
     get_user_profiles = _sync(DMPPanel.get_user_profiles)
     """Blocking `DMPPanel.get_user_profiles` (same arguments, result and errors)."""
     check_code = _sync(DMPPanel.check_code)
     """Blocking `DMPPanel.check_code` (same arguments, result and errors)."""
+    get_zone_programming = _sync(DMPPanel.get_zone_programming)
+    """Blocking `DMPPanel.get_zone_programming` (same arguments, result and errors)."""
+    get_area_programming = _sync(DMPPanel.get_area_programming)
+    """Blocking `DMPPanel.get_area_programming` (same arguments, result and errors)."""
+    get_output_programming = _sync(DMPPanel.get_output_programming)
+    """Blocking `DMPPanel.get_output_programming` (same arguments, result and errors)."""
+    get_device_programming = _sync(DMPPanel.get_device_programming)
+    """Blocking `DMPPanel.get_device_programming` (same arguments, result and errors)."""
+    get_output_groups = _sync(DMPPanel.get_output_groups)
+    """Blocking `DMPPanel.get_output_groups` (same arguments, result and errors)."""
+    get_key_fobs = _sync(DMPPanel.get_key_fobs)
+    """Blocking `DMPPanel.get_key_fobs` (same arguments, result and errors)."""
+    get_holidays = _sync(DMPPanel.get_holidays)
+    """Blocking `DMPPanel.get_holidays` (same arguments, result and errors)."""
+    get_output_options = _sync(DMPPanel.get_output_options)
+    """Blocking `DMPPanel.get_output_options` (same arguments, result and errors)."""
 
-    @deprecated("DMPPanelSync.refresh()")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands)"
+    )
     def update_status(self) -> None:
-        """Update status of all areas and zones from panel (one :meth:`refresh`; returns ``None``).
+        """Update every area and zone from the panel (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``).
+
+        Returns ``None``; :meth:`refresh` also reads outputs.
 
         Raises:
             DMPConnectionError: If not connected or the connection fails.
@@ -199,28 +201,42 @@ class DMPPanelSync:
         """
         self._runner.run(update_status_body(self._target))
 
-    def attach_status_server(self, server: EventSource) -> None:
-        """Attach a DMPStatusServer to auto-refresh the user cache on Zu events.
-
-        The listener may run on any loop or thread: its callbacks hop to this facade's loop, so the
-        refresh runs where the panel lives. Attaching the same listener twice is a no-op.
+    def apply_event(self, event: ParsedEvent, *, include_replays: bool = False) -> bool:
+        """Update the zone or area an event names, on this facade's loop (see :meth:`DMPPanel.apply_event`).
 
         Args:
-            server: The listener.
+            event: The event.
+            include_replays: Also apply events the panel re-sent late (``is_replay``).
+
+        Returns:
+            Whether a zone's or area's state changed.
 
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        if (hop := self._listeners.get(server)) is None:
-            hop = self._listeners[server] = _LoopHopServer(server, self._runner)
+        return self._runner.run(_on_loop(self._target.apply_event, event, include_replays=include_replays))
+
+    def attach_status_server(self, server: EventSource) -> None:
+        """Apply every event of a Serial 3 listener to this panel (see :meth:`DMPPanel.attach_status_server`).
+
+        The listener may run on any loop or thread: each event is handed to this facade's loop, where the panel
+        lives. Attaching the same listener twice is a no-op.
+
+        Args:
+            server: The listener (``DMPStatusServer`` or ``DMPStatusServerSync``).
+
+        Raises:
+            DMPConnectionError: If the facade is closed.
+        """
+        self._listeners.add(server)  # close() detaches it, whichever thread attached it
         try:
-            self._runner.run(_on_loop(self._target.attach_status_server, hop))
+            self._runner.run(_on_loop(self._target.attach_status_server, server))
         except DMPConnectionError:  # closed: teardown already ran, so nothing else would remove it
-            self._listeners.pop(server, None)
+            self._listeners.discard(server)
             raise
 
     def detach_status_server(self, server: EventSource) -> None:
-        """Detach a previously attached listener (unknown listeners are ignored).
+        """Stop applying a listener's events (a listener that is not attached is ignored).
 
         Args:
             server: The listener.
@@ -228,8 +244,8 @@ class DMPPanelSync:
         Raises:
             DMPConnectionError: If the facade is closed.
         """
-        if (hop := self._listeners.pop(server, None)) is not None:
-            self._runner.run(_on_loop(self._target.detach_status_server, hop))
+        self._listeners.discard(server)
+        self._runner.run(_on_loop(self._target.detach_status_server, server))
 
     def close(self) -> None:
         """Detach status listeners, disconnect (``!V0``) and stop the loop thread (idempotent).
@@ -255,3 +271,33 @@ class DMPPanelSync:
     def __repr__(self) -> str:
         """String representation."""
         return f"<DMPPanelSync {self._target!r}>"
+
+
+def discover_sync(
+    *,
+    timeout: float = 3.0,
+    bind: str = ALL_INTERFACES,
+    target: tuple[str, int] = (SDDP_GROUP, SDDP_PORT),
+) -> list[DiscoveredPanel]:
+    """Blocking :func:`~pydmp.discover`, on a private loop thread (works inside a running event loop too).
+
+    Args:
+        timeout: Seconds to collect replies.
+        bind: Local IPv4 address to send from; also the multicast interface unless it is ``0.0.0.0``.
+        target: Where the search goes: the SDDP group, or one panel's address (unicast is **[bench]**).
+
+    Returns:
+        The panels found, sorted by MAC; ``[]`` when nothing answers.
+
+    Raises:
+        DMPDiscoveryError: As :func:`~pydmp.discover`: a non-finite ``timeout``, a bad ``target``, or the socket
+            cannot be created, configured or bound, or the search cannot be sent.
+        DMPTimeoutError: If the search outlives ``timeout`` by more than 2 seconds.
+    """
+    # A non-finite timeout gets no wall-clock limit here: discover() refuses it before opening a socket.
+    limit = timeout + 2.0 if math.isfinite(timeout) else None
+    runner = LoopThread(name="pydmp-discover")
+    try:
+        return runner.run(discover(timeout=timeout, bind=bind, target=target), timeout=limit)
+    finally:
+        runner.close()

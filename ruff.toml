@@ -24,8 +24,10 @@ max-statements = 40
 [lint.pydocstyle]
 convention = "google"
 
-# Banned APIs are added from PR 20.
+# The MQTT client stays behind pydmp.mqtt.BrokerClient: only src/pydmp/mqtt/client.py imports it.
 [lint.flake8-tidy-imports.banned-api]
+"aiomqtt".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
+"paho".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
 
 [lint.per-file-ignores]
 # assert IS the pytest mechanism; tests carry no docstrings or annotations requirement, use magic
@@ -33,37 +35,9 @@ convention = "google"
 "tests/**" = ["S101", "D", "ANN", "PLR2004", "SLF001"]
 # Docs publishing scripts run git/mike/pydoc-markdown with fixed argv lists.
 "scripts/**" = ["S603", "S607"]
+# Policy (tests/test_code_size.py POLICY_SRC_IGNORES): the sole aiomqtt importer behind BrokerClient.
+"src/pydmp/mqtt/client.py" = ["TID251"]
 
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
-# rewrites or deletes the file; new files get no entry.
-# baseline: PR 7
-"tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
-# baseline: PR 9
-"src/pydmp/const/strings.py" = ["RUF002"]
-# baseline: PR 10
-"src/pydmp/const/events.py" = ["D101", "ERA001", "RUF002", "RUF003"]
-# baseline: PR 10
-"src/pydmp/status_parser.py" = ["C901", "D202", "PLR0912", "PLR0915", "RUF002", "TC001"]
-# baseline: PR 10
-"src/pydmp/status_server.py" = ["ANN204", "BLE001", "D102", "D107", "PLR2004"]
-# baseline: PR 10
-"tests/test_fuzz.py" = ["PT018", "TC003"]
-# baseline: PR 10
-"tests/test_status_server.py" = ["ARG001", "FBT001", "PLW0108"]
-# baseline: PR 12
-"src/pydmp/crypto.py" = ["ANN204", "C901", "PLR2004", "RET504"]
-# baseline: PR 12
-"src/pydmp/profile.py" = ["D100"]
-# baseline: PR 12
-"src/pydmp/user.py" = ["D100"]
-# baseline: PR 12
-"tests/test_crypto_edges.py" = ["PT018"]
-# baseline: PR 15
-"scripts/docs_versioning.py" = ["PLW1510", "TC003"]
-# baseline: PR 15
-"scripts/publish_versioned_docs.py" = ["D103", "FBT001", "T201", "TC003"]
-# baseline: PR 15
-"src/pydmp/__init__.py" = ["D205", "D209", "D403", "RUF022", "TRY004"]
-# baseline: PR 15
-"tests/docs/test_publish_versioned_docs.py" = ["ARG001", "ARG005"]
+# rewrites or deletes the file; new files get no entry. Every entry has been deleted.

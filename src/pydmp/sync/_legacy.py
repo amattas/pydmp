@@ -1,9 +1,11 @@
 """Deprecated 1.x sync entity wrappers (D19): thin views over the 2.0 handles, removed in 3.0.
 
 Each shim is bound to one :class:`~pydmp.sync.DMPPanelSync`. Its read-only properties mirror the live
-handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Area and zone
-``*_sync`` actions run the panel method their warning names; output actions run the handle's own method,
-so the handle's local state (``is_on``, which ``toggle_sync`` reads) updates as in 1.x. A shim holds the
+handle (and are not deprecated: ``Area``, ``Zone`` and ``Output`` have the same names). Each ``*_sync``
+action runs the panel method its warning names, except ``AreaSync``/``ZoneSync.get_state_sync``: their
+warning names ``DMPPanelSync.refresh()``, but they keep the 1.x ``?WA`` + ``?WB`` scope (no ``?WQ``)
+through the handle's ``get_state()``. ``DMPPanel.set_output`` updates the output handle's state
+(which ``toggle_sync``, through ``Output.toggle``, reads), as the 1.x local state did. A shim holds the
 facade's connection owner, never the facade: the facade's shim cache must not form a reference cycle, so the
 connection is torn down at once on the dropping thread when the last of the facade and its shims goes, and a
 shim that outlives its facade keeps working, as in 1.x.
@@ -16,7 +18,7 @@ from typing import TYPE_CHECKING, Concatenate, Self, final
 
 from .._compat import deprecated
 from ..entities import Area, Output, Zone
-from ..model.state import AreaState, ZoneState
+from ..model.state import AreaState, OutputState, ZoneState, parse_state
 from ..panel import DMPPanel
 from ._adapter import _sync_property
 from ._runner import LoopThread
@@ -27,8 +29,8 @@ if TYPE_CHECKING:
 type _Handle = Area | Zone | Output
 
 
-def _number(handle: _Handle) -> int:
-    """Entity number."""
+def _number(handle: _Handle) -> int | None:
+    """Entity number (``None`` for a door or favorite output)."""
     return handle.number
 
 
@@ -104,7 +106,9 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        arm = self._panel.arm_areas([self.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant)
+        arm = self._panel.arm_areas(
+            [self._target.number], bypass_faulted=bypass_faulted, force_arm=force_arm, instant=instant
+        )
         self._runner.run(arm)
 
     @deprecated("DMPPanelSync.disarm_areas([n])")
@@ -115,20 +119,24 @@ class AreaSync(_EntityShim):
             DMPAreaError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._panel.disarm_areas([self.number]))
+        self._runner.run(self._panel.disarm_areas([self._target.number]))
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands), then read .state"
+    )
     def get_state_sync(self) -> AreaState | None:
-        """Refresh the panel status and return this area's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this area's state.
 
         Returns:
             The area state (``None`` if the panel does not list the area).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._runner.run(self._panel.refresh())
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final
@@ -163,7 +171,7 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._panel.bypass_zone(self.number))
+        self._runner.run(self._panel.bypass_zone(self._target.number))
 
     @deprecated("DMPPanelSync.restore_zone(n)")
     def restore_sync(self) -> None:
@@ -173,20 +181,24 @@ class ZoneSync(_EntityShim):
             DMPZoneError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._panel.restore_zone(self.number))
+        self._runner.run(self._panel.restore_zone(self._target.number))
 
-    @deprecated("DMPPanelSync.refresh(), then read .state")
+    @deprecated(
+        "DMPPanelSync.refresh() (also reads outputs, and a ?WQ failure fails it; no sync ?WA + ?WB re-read "
+        "exists yet, so keep this call for that scope until a scoped refresh lands), then read .state"
+    )
     def get_state_sync(self) -> ZoneState | None:
-        """Refresh the panel status and return this zone's state.
+        """Read areas and zones (``?WA`` + ``?WB``, the 1.x scope; no ``?WQ``) and return this zone's state.
 
         Returns:
             The zone state (``None`` if the panel does not list the zone).
 
         Raises:
             DMPConnectionError: If not connected, or the connection fails.
+            DMPCommandError: If the panel refuses a page.
+            DMPInvalidResponseError: If a reply cannot be decoded or a scan does not end within its bound.
         """
-        self._runner.run(self._panel.refresh())
-        return self.state
+        return self._runner.run(self._target.get_state())
 
 
 @final
@@ -210,7 +222,7 @@ class OutputSync(_EntityShim):
     is_on = _sync_property(Output.is_on)
     is_off = _sync_property(Output.is_off)
 
-    @deprecated('DMPPanelSync.set_output(n, "S")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.STEADY)")
     def turn_on_sync(self) -> None:
         """Turn this output on (steady, ``!Q<SSS>S``).
 
@@ -218,9 +230,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._target.turn_on())
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.STEADY))
 
-    @deprecated('DMPPanelSync.set_output(n, "O")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.OFF)")
     def turn_off_sync(self) -> None:
         """Turn this output off (``!Q<SSS>O``).
 
@@ -228,9 +240,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._target.turn_off())
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.OFF))
 
-    @deprecated('DMPPanelSync.set_output(n, "P")')
+    @deprecated("DMPPanelSync.set_output(selector, OutputState.PULSE)")
     def pulse_sync(self) -> None:
         """Pulse this output (``!Q<SSS>P``).
 
@@ -238,9 +250,9 @@ class OutputSync(_EntityShim):
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._target.pulse())
+        self._runner.run(self._panel.set_output(self._target.selector, OutputState.PULSE))
 
-    @deprecated("DMPPanelSync.set_output(n, mode)")
+    @deprecated("DMPPanelSync.set_output(selector, mode)")
     def set_mode_sync(self, mode: str) -> None:
         """Set this output's mode (``!Q<SSS><M>``).
 
@@ -248,17 +260,18 @@ class OutputSync(_EntityShim):
             mode: ``O`` off, ``S`` steady, ``P`` pulse, ``M`` momentary, ``T`` temporal.
 
         Raises:
-            DMPInvalidParameterError: If the mode is invalid (nothing is sent).
+            DMPInvalidParameterError: If the mode is not an output letter or not a command mode (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """
-        self._runner.run(self._target.set_mode(mode))
+        self._runner.run(self._panel.set_output(self._target.selector, parse_state(OutputState, mode)))
 
-    @deprecated("DMPPanelSync.set_output(n, …) with the mode chosen from output.is_on")
+    @deprecated("DMPPanelSync.set_output(selector, …) with the mode chosen from output.state")
     def toggle_sync(self) -> None:
-        """Turn this output off when it is on, else on (steady).
+        """Turn this output off when it is active, on (steady) when it is off.
 
         Raises:
+            DMPInvalidParameterError: If the state is unknown or a panic state (nothing is sent).
             DMPOutputError: If the panel refuses the command.
             DMPConnectionError: If not connected, or the connection fails.
         """

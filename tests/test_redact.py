@@ -18,6 +18,13 @@ from pydmp.wire.redact import redact
         pytest.param("@     1*ZZ12345678", "@     1*ZZ<redacted>", id="Programming pages: ?ZZ lockout code"),
         pytest.param("@     1*ZI1C0A80001", "@     1*ZI<redacted>", id="Programming pages: ?ZI network"),
         pytest.param("@     1*Zn2DEADBEEF", "@     1*Zn<redacted>", id="Programming pages: ?Zn network"),
+        # User codes and profiles > Writes (hazardous): the request bodies mirror the read rows.
+        pytest.param(
+            b"@    1!P=00051A2B3C4D5E6F0A1B2C000000000000010125----YNN000000ALICE\x1e----\r",
+            "@    1!P=<redacted>\r",
+            id="p-eq-write-body",
+        ),
+        pytest.param(b"@    1!U001FF000000FF000000001\x1e---\r", "@    1!U<redacted>\r", id="u-write-body"),
         pytest.param(b"@     1*WS---N-NN-NN-N-N", "@     1*WS---N-NN-NN-N-N", id="non-secret frame unchanged"),
         pytest.param(
             b"\x02@     1*P=00011A2B3C\r\x00\x02@     1*H\r",

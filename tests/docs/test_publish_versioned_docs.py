@@ -77,7 +77,7 @@ def test_rejects_duplicate_normalized_semver_tags(
     tags: list[str],
 ) -> None:
     # Duplicates are fatal even among tags without documentation.
-    monkeypatch.setattr(docs_versioning, "_git_path_exists", lambda tag, path: False)
+    monkeypatch.setattr(docs_versioning, "_git_path_exists", lambda *_: False)
 
     with pytest.raises(ValueError, match="same SemVer revision"):
         docs_versioning.select_latest_revisions(tags)
@@ -188,10 +188,10 @@ def test_prepares_legacy_docusaurus_release_with_optional_api_reference(
         "src/demo/__init__.py": b"",
     }
 
-    def git_path_exists(tag: str, path: str) -> bool:
+    def git_path_exists(_tag: str, path: str) -> bool:
         return any(name == path or name.startswith(f"{path}/") for name in tree)
 
-    def git_files(tag: str, prefix: str) -> list[str]:
+    def git_files(_tag: str, prefix: str) -> list[str]:
         return [name for name in tree if name.startswith(f"{prefix}/")]
 
     def generate_api_reference(root: Path) -> Path:
@@ -205,7 +205,7 @@ def test_prepares_legacy_docusaurus_release_with_optional_api_reference(
     monkeypatch.setattr(docs_versioning, "SOURCE_PATHS", ("src",))
     monkeypatch.setattr(docs_versioning, "_git_path_exists", git_path_exists)
     monkeypatch.setattr(docs_versioning, "_git_files", git_files)
-    monkeypatch.setattr(docs_versioning, "_git_file", lambda tag, path: tree[path])
+    monkeypatch.setattr(docs_versioning, "_git_file", lambda _tag, path: tree[path])
     monkeypatch.setattr(docs_versioning, "generate_api_reference", generate_api_reference)
     release = docs_versioning.parse_semver_tag("1.0.1")
     assert release is not None
@@ -234,14 +234,14 @@ def test_publish_deploys_release_aliases_with_alias_updates(
     plan = docs_versioning.plan_deployments(docs_versioning.select_latest_revisions(["1.0.1", "1.1.0"]))
     calls: list[tuple[str, ...]] = []
 
-    def mike(subcommand: str, config: Path, branch: str, remote: str, *args: str) -> None:
+    def mike(subcommand: str, _config: Path, _branch: str, _remote: str, *args: str) -> None:
         calls.append((subcommand, *args))
 
     monkeypatch.setattr(publish_versioned_docs, "_plan", lambda: plan)
     monkeypatch.setattr(importlib.util, "find_spec", lambda _: True)
     monkeypatch.setattr(publish_versioned_docs, "_reset_publish_branch", lambda _: None)
     monkeypatch.setattr(publish_versioned_docs, "generate_api_reference", lambda _: None)
-    monkeypatch.setattr(publish_versioned_docs, "prepare_release", lambda release, path: path / "z.toml")
+    monkeypatch.setattr(publish_versioned_docs, "prepare_release", lambda _release, path: path / "z.toml")
     monkeypatch.setattr(publish_versioned_docs, "_mike", mike)
 
     publish_versioned_docs.publish("docs-version-test", "origin", push=False)

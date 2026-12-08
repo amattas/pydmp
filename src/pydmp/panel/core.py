@@ -7,7 +7,7 @@ import threading
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, ClassVar, Final, Self, cast
 
-from ..crypto import key_term
+from ..crypto import key_term, key_term_proven
 from ..entities import CommandSender, EntityRegistry
 from ..exceptions import (
     DMPCommandError,
@@ -40,7 +40,7 @@ async def _load_identity(session: Session) -> PanelIdentity:
     """Read Version ``? `` and Identity ``?ZX1`` (one round trip each) into the panel's identity.
 
     Logs one WARNING when the firmware is newer than :data:`~pydmp.wire.layouts.NEWEST_VERIFIED_LEVEL` (pages
-    then use their newest row layouts).
+    then use their newest row layouts, except the programming pages, which refuse levels 600 and up).
 
     Raises:
         DMPConnectionError: If either query is refused, its reply is malformed or it times out; the typed reply
@@ -58,7 +58,8 @@ async def _load_identity(session: Session) -> PanelIdentity:
         raise DMPConnectionError("panel identity read failed") from exc
     if identity.firmware_level > NEWEST_VERIFIED_LEVEL:
         _LOGGER.warning(
-            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts",
+            "Panel firmware level %d is newer than the newest verified level %d; using the newest row layouts"
+            " (programming pages refuse levels 600 and up)",
             identity.firmware_level,
             NEWEST_VERIFIED_LEVEL,
         )
@@ -76,19 +77,28 @@ class _PanelCore:
     _active: ClassVar[set[tuple[str, int, str]]] = set()
     _active_lock: ClassVar[threading.Lock] = threading.Lock()
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (``@hazardous`` methods; docs/guide/safety.md); fixed for
+                the panel's lifetime.
+
+        Raises:
+            DMPInvalidParameterError: If ``allow_hazardous`` is not a bool.
         """
+        if not isinstance(allow_hazardous, bool):  # a truthy "0" from a config file must not open the gate
+            raise DMPInvalidParameterError("allow_hazardous: must be a bool")
         self.port = port
         self.timeout = timeout
+        self._allow_hazardous = allow_hazardous
         self._session: Session | None = None
         # The ?P= seed inputs, set at login: the account number and the key's term (never the key itself).
         self._account_number = 0
         self._key_term: int | None = None
+        self._key_term_proven = False  # the key is 8 uppercase hex bytes (open item 5 [bench] otherwise)
         self._active_key: tuple[str, int, str] | None = None
         self._login_account: str | None = None  # the last successful login's; kept across disconnects
         # DMPPanel adds the commands of ControlMixin and StatusMixin, so it is the handles' CommandSender.
@@ -96,10 +106,13 @@ class _PanelCore:
         self._keepalive: KeepAlive | None = None
         self._last_snapshot: PanelSnapshot | None = None
         self._identity: PanelIdentity | None = None
+        # Held across a write's read-check-write (write_user's duplicate-code check needs it atomic).
+        self._write_lock = asyncio.Lock()
         self._scan_lock = asyncio.Lock()  # get_*() calls made at once before the first refresh share one scan
         self._teardown: asyncio.Task[None] | None = None
         self._user_cache_lock = asyncio.Lock()
         self._user_cache_loaded = False  # set by UsersMixin once a user-code cache refresh completes
+        self._user_cache_generation = 0  # bumped by every invalidation; a refresh that spans one is discarded
 
     async def _refresh_user_cache(self) -> None:
         """Refresh the user-code cache (``UsersMixin`` implements it; ``EventsMixin`` calls it on ``Zu``)."""
@@ -109,6 +122,11 @@ class _PanelCore:
     def is_connected(self) -> bool:
         """Check if connected to panel (False once the panel ended the session with ``+V``)."""
         return self._session is not None and self._session.is_connected
+
+    @property
+    def allow_hazardous(self) -> bool:
+        """Whether hazardous commands may be sent (the constructor's ``allow_hazardous``; read-only)."""
+        return self._allow_hazardous
 
     @property
     def identity(self) -> PanelIdentity:
@@ -151,7 +169,7 @@ class _PanelCore:
         if self.is_connected:
             _LOGGER.warning("Already connected")
             return
-        session, (account_number, term) = Session(account=account), _credentials(account, remote_key)
+        session, (account_number, term, proven) = self._new_session(account), _credentials(account, remote_key)
         await self.disconnect()  # the stale session and its keep-alive never act on the new one
         _LOGGER.info("Connecting to panel at %s:%s", host, self.port)
         self._identity = None
@@ -173,8 +191,12 @@ class _PanelCore:
             await session.close()
             raise DMPConnectionError("Disconnected while connecting")
         self._identity, self._login_account = identity, account
-        self._account_number, self._key_term = account_number, term  # the ?P= seed inputs, never the key
+        self._account_number, self._key_term, self._key_term_proven = account_number, term, proven  # never the key
         _LOGGER.info("Panel connected")
+
+    def _new_session(self, account: str) -> Session:
+        """A closed session for ``account`` that carries this panel's ``allow_hazardous``."""
+        return Session(account=account, allow_hazardous=self._allow_hazardous)
 
     def _claim(self, key: tuple[str, int, str]) -> None:
         """Register this instance for ``key``.
@@ -203,7 +225,7 @@ class _PanelCore:
         (``disconnect()`` or a lost keep-alive), so nothing read or derived on one connection is used on the next.
         Mixins that keep such state extend it.
         """
-        self._key_term = None
+        self._key_term, self._key_term_proven = None, False
         self._last_snapshot = None
 
     def _release(self) -> None:
@@ -305,8 +327,8 @@ class _PanelCore:
         return session  # an expired session raises DMPSessionExpiredError from its request, sending nothing
 
 
-def _credentials(account: str, remote_key: str) -> tuple[int, int]:
-    """Validate the login before any I/O and return the ``?P=`` seed inputs: account number and key term.
+def _credentials(account: str, remote_key: str) -> tuple[int, int, bool]:
+    """Validate the login before any I/O; return the account number, key term and whether the term is proven.
 
     Raises:
         DMPInvalidParameterError: If the account is not 1-99999 or the key cannot form a ``!V2`` body.
@@ -318,7 +340,7 @@ def _credentials(account: str, remote_key: str) -> tuple[int, int]:
         number = 0
     if not 1 <= number <= _LAST_ACCOUNT:
         raise DMPInvalidParameterError("account must be 1-99999")
-    return number, key_term(key8)
+    return number, key_term(key8), key_term_proven(key8)
 
 
 async def _close(session: Session) -> None:

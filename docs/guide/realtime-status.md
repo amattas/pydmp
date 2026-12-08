@@ -85,7 +85,8 @@ panel, or restrict it with firewall rules.
 
 The panel retries an unacknowledged event for up to 45 days, so an event can arrive long after it happened.
 `ParsedEvent.minutes_ago` carries the header's minutes field and `is_replay` is `minutes_ago > 0`. Skip
-replays when you update live state; `apply_event()` does unless you pass `include_replays=True`.
+replays when you update live state; `apply_event()` does unless you pass `include_replays=True`. Past events
+read with `get_event_history()` are always replays ([Event history](event-history.md)).
 
 ## The event
 

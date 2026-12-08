@@ -72,22 +72,24 @@ PROFILE_ROWS: Final = LayoutTable(
 """``?U`` row layouts: audit days above 171, private doors above 201."""
 
 
-def decode_areas_mask(text: str) -> tuple[int, ...]:
-    """Decode an area mask: 8 hex digits, least-significant nibble first, bits reversed within each nibble.
+def decode_areas_mask(text: str, *, digits: int = _MASK_DIGITS) -> tuple[int, ...]:
+    """Decode an area mask: hex digits, least-significant nibble first, bits reversed within each nibble.
 
     Bit ``b`` of the mask is digit ``b // 4``, value ``0x8 >> (b % 4)``; it is read as area ``b + 1``
-    (``C8000001`` = areas 1, 2, 5, 32; the area mapping is open item 5 **[bench]**).
+    (``C8000001`` = areas 1, 2, 5, 32; the area mapping is open item 5 **[bench]**). The ``?ZQ`` cutoff-output
+    mask uses the same rule over 2 digits.
 
     Args:
-        text: The 8 digits as sent.
+        text: The digits as sent.
+        digits: How many digits the mask has (8 for an area mask).
 
     Returns:
-        The areas, ascending.
+        The areas (or outputs), ascending.
 
     Raises:
-        ValueError: If ``text`` is not 8 uppercase hex digits.
+        ValueError: If ``text`` is not ``digits`` uppercase hex digits.
     """
-    if len(text) != _MASK_DIGITS or not set(text) <= _HEX:
+    if len(text) != digits or not set(text) <= _HEX:
         raise ValueError("not an area mask")
     return tuple(
         _NIBBLE * digit + bit + 1

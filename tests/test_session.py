@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.session.transport import ConnectionFactory
     from pydmp.testing import FakePanel
+    from pydmp.wire.spec import Request
 
     from .bench import PanelTarget
 
@@ -112,17 +113,27 @@ async def test_close_always_closes_the_socket(row: str) -> None:
     await asyncio.wait([first])
 
 
-@pytest.mark.parametrize("case", ["unregistered-spec", "cursor-without-lock"])
-async def test_request_refused_before_send(fake_panel: FakePanel, case: str) -> None:
-    # "Do not send": a spec outside wire.registry (here !E004, initialise) can never reach the wire.
-    # Session: ?WA/?WB/?WX share cursor state, so a cursor command is sent only inside session.cursor().
+@pytest.mark.parametrize(
+    ("make_request", "raises"),
+    [
+        # "Do not send": a spec outside wire.registry (here !E004, initialise) can never reach the wire.
+        pytest.param(
+            lambda: CommandSpec(name="initialise_users", template="!E004").build(),
+            DMPInvalidParameterError,
+            id="unregistered-spec",
+        ),
+        # Session: ?WA/?WB/?WX share cursor state, so a cursor command is sent only inside session.cursor().
+        pytest.param(registry.ZONE_SCAN_NEXT.build, RuntimeError, id="cursor-without-lock"),
+        # Get time ?EM: the event window lives in the session, so a clock read never interleaves with ?EI.
+        pytest.param(registry.GET_CLOCK.build, RuntimeError, id="cursor-without-lock-get-clock (?EM)"),
+    ],
+)
+async def test_request_refused_before_send(
+    fake_panel: FakePanel, make_request: Callable[[], Request], raises: type[Exception]
+) -> None:
     session = await _session(fake_panel, login=False)
-    if case == "unregistered-spec":
-        with pytest.raises(DMPInvalidParameterError):
-            await session.request(CommandSpec(name="initialise_users", template="!E004").build())
-    else:
-        with pytest.raises(RuntimeError):
-            await session.request(registry.ZONE_SCAN_NEXT.build())
+    with pytest.raises(raises):
+        await session.request(make_request())
     assert fake_panel.requests == ()
     await session.close()
 

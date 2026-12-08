@@ -1,20 +1,25 @@
 """The allow-list: every command pydmp may send, one frozen :class:`CommandSpec` each.
 
-Each spec cites its docs/protocol.md section. Nothing outside this module describes a sendable body;
-commands the reference lists under "Do not send" or "Not for general use" have no spec, so they cannot
-be built.
+Each spec cites its docs/protocol.md section. Nothing outside this module and the programming-page specs it
+imports (``_programming_specs``) describes a sendable body; commands the reference lists under "Do not send"
+or "Not for general use" have no spec, so they cannot be built.
 """
 
 from typing import Final
 
 from ..exceptions import DMPInvalidParameterError
 from ..model.state import OUTPUT_COMMAND_MODES
-from .fields import AreaList, Choice, Digits, Flag, Key8, OutputSelector
+from . import _programming_specs as _programming
+from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text, calendar_date
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
-from .spec import CommandSpec, CursorGroup, Request
+from .rows import Row
+from .spec import CommandSpec, CursorGroup, Request, Tier
 
 _AREAS: Final = AreaList()
 _ZONE: Final = Digits("zone", 3, 1, 999)
+_KEYPAD_TEXT: Final = 16
+"""Keypad text width, and the keypad-bus capacity (docs/protocol.md "Panel prerequisites and limits")."""
+_KEYPAD: Final = Digits("keypad", 2, 1, _KEYPAD_TEXT)
 _ACK: Final = frozenset({Ack})
 _DATA: Final = frozenset({Data})
 
@@ -30,6 +35,7 @@ LOGIN: Final = CommandSpec(
     fields=(Key8(),),
     sensitive=True,
     expects=frozenset({LoginAccepted, LoginRefused}),
+    length=11,
 )
 """Login ``!V2``: the key is compared as exactly 8 bytes, right-padded with spaces."""
 LOGOUT: Final = CommandSpec(name="logout", template="!V0", expects=frozenset({SessionClosed}))
@@ -60,6 +66,7 @@ AREA_STATUS: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WA"),
+    length=5,
 )
 """Areas ``?WA<aa>``: 2-digit start cursor 01-99, not an area capacity; there is no bare continuation.
 
@@ -72,6 +79,7 @@ ZONE_SCAN_START: Final = CommandSpec(
     cursor=CursorGroup.STATUS,
     expects=_DATA,
     reply_codes=_codes("WB"),
+    length=9,
 )
 """Zones ``?WB`` seed: all areas, 24-hour phase on, 3-digit start zone."""
 ZONE_SCAN_NEXT: Final = CommandSpec(
@@ -88,6 +96,7 @@ OUTPUT_STATUS: Final = CommandSpec(
     fields=(OutputSelector(favorites=False),),
     expects=_DATA,
     reply_codes=_codes("WQ"),
+    length=6,
 )
 """Outputs ``?WQ<sss>``: 3-digit output or ``Dnn`` door; paged by re-sending the last selector
 (docs/protocol.md open item 4 **[bench]**)."""
@@ -115,6 +124,7 @@ BYPASS_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("X"),
+    length=5,
 )
 """Zone bypass ``!X<ZZZ>``."""
 RESTORE_ZONE: Final = CommandSpec(
@@ -123,6 +133,7 @@ RESTORE_ZONE: Final = CommandSpec(
     fields=(_ZONE,),
     expects=_ACK,
     reply_codes=_codes("Y"),
+    length=5,
 )
 """Zone reset ``!Y<ZZZ>``."""
 SET_OUTPUT: Final = CommandSpec(
@@ -131,6 +142,7 @@ SET_OUTPUT: Final = CommandSpec(
     fields=(OutputSelector(favorites=True), Choice("mode", OUTPUT_COMMAND_MODES)),
     expects=_ACK,
     reply_codes=_codes("Q"),
+    length=6,
 )
 """Outputs ``!Q<SSS><M>``: the panel never rejects on ``M``, so the client validates it.
 
@@ -145,8 +157,39 @@ SENSOR_RESET: Final = CommandSpec(
     fields=(Choice("selector", frozenset({"001"})),),
     expects=_ACK,
     reply_codes=_codes("E"),
+    length=5,
 )
 """Sensor reset ``!E001``; every other ``!E`` selector is on the "Do not send" list."""
+DOOR_ACCESS: Final = CommandSpec(
+    name="door_access",
+    template="!J{door}",
+    fields=(Digits("door", 2, 1, 96),),
+    expects=_ACK,
+    reply_codes=_codes("J"),
+    length=4,
+)
+"""Door access ``!J<NN>``: 2-digit door 01-96; ``!J00`` writes outside the door table, so it is unrepresentable."""
+KEYPAD_MESSAGE: Final = CommandSpec(
+    name="keypad_message",
+    template="!M{keypad}{length}{text}",
+    fields=(_KEYPAD, Digits("length", 2, 1, _KEYPAD_TEXT), Text("text", _KEYPAD_TEXT, forbidden="^")),
+    expects=_ACK,
+    reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
+)
+"""Keypad message ``!M<NN><LL><text>``: keypad 01-16, ``LL`` the unpadded length, text upper-case padded to 16."""
+KEYPAD_CLEAR: Final = CommandSpec(
+    name="keypad_clear",
+    template="!M{keypad}01^" + " " * (_KEYPAD_TEXT - 1),
+    fields=(_KEYPAD,),
+    expects=_ACK,
+    reply_codes=_codes("M"),
+    length=6 + _KEYPAD_TEXT,
+)
+"""Keypad message: ``^`` + 15 spaces clears the keypad's message.
+
+``LL`` is sent as ``01``, the sentinel's unpadded length; v213 ignores ``LL`` (docs/protocol.md "Keypad message").
+"""
 
 # User codes and profiles
 USER_CODES: Final = CommandSpec(
@@ -156,6 +199,7 @@ USER_CODES: Final = CommandSpec(
     sensitive=True,
     expects=_DATA,
     reply_codes=_codes("P="),
+    length=7,
 )
 """``?P=<NNNN>`` user codes: 4-digit user number, wire limit 9999 ("Panel prerequisites and limits";
 the loop ends at 9999)."""
@@ -163,10 +207,110 @@ USER_PROFILES: Final = CommandSpec(
     name="user_profiles",
     template="?U{profile}",
     fields=(Digits("profile", 3, 0, 100),),
+    sensitive=True,
     expects=_DATA,
     reply_codes=_codes("U"),
+    length=5,
 )
 """``?U<NNN>`` profiles; never send above 100."""
+WRITE_USER: Final = CommandSpec(
+    name="write_user",
+    template="!P={row}----",
+    fields=(Row("row", "user"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("P"),
+)
+"""User write ``!P=<row>----`` (Writes): one encoder-made ``?P=``-shaped row; hazardous, carries a code."""
+WRITE_PROFILE: Final = CommandSpec(
+    name="write_profile",
+    template="!U{row}---",
+    fields=(Row("row", "profile"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("U"),
+)
+"""Profile write ``!U<row>---`` (Writes): one encoder-made ``?U``-shaped row; hazardous."""
+FORGIVE_USER: Final = CommandSpec(
+    name="forgive_user",
+    template="!E0091{user}",
+    fields=(Digits("user", 4, 1, 9999),),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("E"),
+    length=10,
+)
+"""Forgive user ``!E009<p><uuuu>`` (Do not send): ``<p>`` is Remote Link's unpadded partition, sent as ``1`` (v213
+ignores the byte); the user is 0001-9999, never ``0000`` (which clears every user). Hazardous."""
+
+# Programming pages: read-only, defined (with their docstrings) in _programming_specs.
+ZONE_PROGRAMMING: Final = _programming.ZONE_PROGRAMMING
+ZONE_PROGRAMMING_LIST: Final = _programming.ZONE_PROGRAMMING_LIST
+AREA_PROGRAMMING: Final = _programming.AREA_PROGRAMMING
+OUTPUT_PROGRAMMING: Final = _programming.OUTPUT_PROGRAMMING
+DEVICE_PROGRAMMING: Final = _programming.DEVICE_PROGRAMMING
+OUTPUT_GROUP_PROGRAMMING: Final = _programming.OUTPUT_GROUP_PROGRAMMING
+KEY_FOB_PROGRAMMING: Final = _programming.KEY_FOB_PROGRAMMING
+HOLIDAY_PROGRAMMING: Final = _programming.HOLIDAY_PROGRAMMING
+OUTPUT_OPTIONS_PROGRAMMING: Final = _programming.OUTPUT_OPTIONS_PROGRAMMING
+
+# Panel clock and event history
+GET_CLOCK: Final = CommandSpec(
+    name="get_clock",
+    template="?EMS0000000001",
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EM"),
+)
+"""Get time ``?EMS0000000001``: a pure clock read; it re-opens the session's event window, so it holds HISTORY."""
+_MINUTES_AGO: Final = 65535
+EVENT_WINDOW: Final = CommandSpec(
+    name="event_window",
+    template="?EM{buffer}{older}{newer}",
+    fields=(
+        Choice("buffer", frozenset({"S", "D"})),
+        Digits("older", 5, 0, _MINUTES_AGO),
+        Digits("newer", 5, 0, _MINUTES_AGO),
+    ),
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EM"),
+)
+"""Event window ``?EM<m><UUUUU><LLLLL>`` (``S`` standard or ``D`` door-access buffer; older, then newer bound in
+minutes ago): answered with the window's count and the clock. It replaces the session's window, so it holds
+HISTORY."""
+EVENT_ROWS: Final = CommandSpec(
+    name="event_rows",
+    template="?EI{index}",
+    fields=(Digits("index", 5, 0, 99999),),
+    cursor=CursorGroup.HISTORY,
+    expects=_DATA,
+    reply_codes=_codes("EI"),
+)
+"""Event history ``?EI<NNNNN>``: the open window's rows from ``NNNNN``; paged with ``<last + 1>``."""
+SET_CLOCK: Final = CommandSpec(
+    name="set_clock",
+    template="!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}",
+    fields=(
+        Hour12("hh"),
+        Digits("mm", 2, 0, 59),
+        Digits("ss", 2, 0, 59),
+        Digits("month", 2, 1, 12),
+        Digits("day", 2, 1, 31),
+        Digits("yy", 2, 0, 99),
+        Digits("w", 1, 1, 7),
+        Digits("zz", 2, 0, 23),
+    ),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("D"),
+    check=calendar_date,
+    length=17,
+)
+"""Set time ``!D``: hazardous; the panel answers ``+D`` to anything, so every field, the date and its weekday are
+validated here."""
 
 ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     LOGIN,
@@ -187,10 +331,31 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     SET_OUTPUT,
     SILENCE_ALARM,
     SENSOR_RESET,
+    DOOR_ACCESS,
+    KEYPAD_MESSAGE,
+    KEYPAD_CLEAR,
     USER_CODES,
     USER_PROFILES,
+    WRITE_USER,
+    WRITE_PROFILE,
+    FORGIVE_USER,
+    ZONE_PROGRAMMING,
+    ZONE_PROGRAMMING_LIST,
+    AREA_PROGRAMMING,
+    OUTPUT_PROGRAMMING,
+    DEVICE_PROGRAMMING,
+    OUTPUT_GROUP_PROGRAMMING,
+    KEY_FOB_PROGRAMMING,
+    HOLIDAY_PROGRAMMING,
+    OUTPUT_OPTIONS_PROGRAMMING,
+    GET_CLOCK,
+    EVENT_WINDOW,
+    EVENT_ROWS,
+    SET_CLOCK,
 )
 """Every spec above; a request whose spec is not one of these is never sent."""
+REGISTERED_SPEC_IDS: Final[frozenset[int]] = frozenset(map(id, ALL_SPECS))
+"""``id()`` of every :data:`ALL_SPECS` member: membership is identity, so a hand-built or value-equal copy fails."""
 
 
 def require_registered(request: Request) -> str:
@@ -209,7 +374,7 @@ def require_registered(request: Request) -> str:
         DMPInvalidParameterError: If its spec is not a registry spec (by identity), its values are
             invalid, or its stored body does not match its values.
     """
-    if not any(request.spec is spec for spec in ALL_SPECS):
+    if id(request.spec) not in REGISTERED_SPEC_IDS:
         raise DMPInvalidParameterError(f"{request.spec.name}: not a registry command")
     body = request.spec._render(dict(request.values))  # noqa: SLF001 - the wire package's send gate
     if body != request.body:

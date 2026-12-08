@@ -3,7 +3,7 @@
 # --copy-metadata: pydmp resolves __version__ from package metadata at import time,
 # which PyInstaller bundles leave out unless asked.
 
-python3 -m pip install --no-cache-dir .
+python3 -m pip install --no-cache-dir ".[mqtt]"  # fuzz_mqtt_command imports pydmp.mqtt (aiomqtt)
 
 for fuzzer in fuzz/fuzz_*.py; do
   name=$(basename -s .py "$fuzzer")

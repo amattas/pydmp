@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pydmp import DMPPanel
-    from pydmp.testing import FakePanel, Scenario
+    from pydmp.testing import FakePanel, FakeSddpPanel, Scenario
 
 __all__ = ["FakeWriter", "ManualClock", "MinimalPanel", "make_user_code"]
 
@@ -123,18 +123,33 @@ def rate_limit_off(monkeypatch: pytest.MonkeyPatch) -> None:
 def panel_target(request: pytest.FixtureRequest, make_fake_panel: Callable[..., FakePanel]) -> PanelTarget:
     """The bench XR150 under ``--bench`` for ``bench``-marked tests (see ``tests/bench.py``), else a fake.
 
-    Indirect param (fake only): a ``Scenario`` or ``{"nul": bool}``. The fake runs without pacing.
+    Indirect param (fake only): a ``Scenario`` or ``{"nul": bool}``. The fake runs without pacing. A test marked
+    ``bench(hazardous=True)`` is skipped on the bench panel unless ``PYDMP_BENCH_ALLOW_HAZARDOUS=1``, and so is
+    any test that builds an ``allow_hazardous`` panel or session against it (``select_bench_target``
+    installs that guard on this test's ``monkeypatch``).
     """
+    marker = request.node.get_closest_marker("bench")
     real = select_bench_target(
         bench=bool(request.config.getoption("--bench")),
-        marked=request.node.get_closest_marker("bench") is not None,
+        marked=marker is not None,
         environ=os.environ,
+        hazardous=marker is not None and bool(marker.kwargs.get("hazardous")),
+        monkeypatch=request.getfixturevalue("monkeypatch"),
     )
     if real is not None:
         return real
     request.getfixturevalue("rate_limit_off")
     fake = _fake_from_param(request, make_fake_panel)
     return PanelTarget(fake.host, fake.port, fake.scenario.account, fake.scenario.key, fake)
+
+
+@pytest.fixture
+def fake_sddp() -> Iterator[FakeSddpPanel]:
+    """A started loopback :class:`pydmp.testing.FakeSddpPanel` (MAC ``000b9402c5a9``); closed at teardown."""
+    from pydmp.testing import FakeSddpPanel
+
+    with FakeSddpPanel(mac="000b9402c5a9") as fake:
+        yield fake
 
 
 @pytest.fixture(autouse=True)

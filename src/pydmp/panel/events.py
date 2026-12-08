@@ -34,14 +34,15 @@ def _log_refresh_failure(task: "asyncio.Task[None]") -> None:
 class EventsMixin(_PanelCore):
     """Status-server attachment and :meth:`apply_event`."""
 
-    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0) -> None:
+    def __init__(self, port: int = DEFAULT_PORT, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
         """Initialize panel.
 
         Args:
             port: TCP port (default: 2011)
             timeout: Connection and reply timeout in seconds
+            allow_hazardous: Allow hazardous commands (docs/guide/safety.md).
         """
-        super().__init__(port, timeout)
+        super().__init__(port, timeout, allow_hazardous=allow_hazardous)
         # Per listener: the token its deliveries carry (a delivery queued before a detach is dropped) and the
         # function that unsubscribes it.
         self._status_subscriptions: dict[EventSource, tuple[object, Unsubscribe]] = {}

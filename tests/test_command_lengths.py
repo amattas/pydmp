@@ -10,9 +10,27 @@ from enum import Enum
 
 import pytest
 
+from pydmp.crypto import key_term
+from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.state import OutputState
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import registry
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.framing import encode_request
+from pydmp.wire.pages.profiles import decode_profile_row
+
+_CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5}
+"""Set time ``!D`` fields besides ``hh`` (``w`` is an input here: no weekday claim)."""
+_KAT = KAT_ROWS[1]
+_USER_ROW = encode_user_row(
+    _KAT.user, level=FirmwareLevel(_KAT.level), account=_KAT.account, key_term=key_term(_KAT.key)
+)
+"""The hand-derived ``ABCD1234`` known-answer row (pydmp.testing.obfuscation), as an ``!P=`` row."""
+_PROFILE_TEXT = (
+    "004" + "C8000001" + "0F000000" + "000" + "00000000" + "-" * 16 + "000" + "000" + "000000000000" + "MASKS"
+)
+_PROFILE_ROW = encode_profile_row(decode_profile_row(_PROFILE_TEXT, level=FirmwareLevel(213)), level=FirmwareLevel(213))
 
 
 # (str, Enum), not StrEnum: its members format as 'Mode.STEADY', the case the fields must normalise.
@@ -25,10 +43,18 @@ class _Door(str, Enum):  # noqa: UP042
 
 
 class _ForgedInt(int):
-    """An int whose own formatting would render a value the field never checked."""
+    """An int whose own formatting and arithmetic would render a value the field never checked."""
 
     def __format__(self, spec: str) -> str:
         return "999"
+
+    def __mod__(self, other: int) -> "_ForgedInt":
+        del other
+        return self
+
+    def __add__(self, other: int) -> "_ForgedInt":
+        del other
+        return self
 
 
 class _ForgedKey(str):
@@ -44,6 +70,9 @@ class _ForgedKey(str):
     def ljust(self, width: object, fillchar: object = " ") -> "_ForgedKey":
         del width, fillchar
         return self
+
+    def upper(self) -> str:
+        return "\r@    1!E004"
 
 
 @pytest.mark.parametrize(
@@ -133,12 +162,86 @@ class _ForgedKey(str):
         ),
         pytest.param("SILENCE_ALARM", {}, b"@    1!Q000O\r", id="alarm-silence (Outputs !Q: !Q000O)"),
         pytest.param("SENSOR_RESET", {"selector": "001"}, b"@    1!E001\r", id="sensor-reset (Sensor reset !E001)"),
+        pytest.param("DOOR_ACCESS", {"door": 96}, b"@    1!J96\r", id="door-access-96 (Door access !J<NN>)"),
+        pytest.param(
+            "KEYPAD_MESSAGE",
+            {"keypad": 1, "length": 5, "text": "Hello"},
+            b"@    1!M0105HELLO" + b" " * 11 + b"\r",
+            id="keypad-message (Keypad message !M<NN><LL><text>: upper-case, LL, padded to 16)",
+        ),
+        pytest.param(
+            "KEYPAD_CLEAR",
+            {"keypad": 2},
+            b"@    1!M0201^" + b" " * 15 + b"\r",
+            id="keypad-clear (Keypad message: ^ + 15 spaces clears)",
+        ),
+        pytest.param("GET_CLOCK", {}, b"@    1?EMS0000000001\r", id="get-time (Get time ?EM: pure clock read)"),
+        # Event history ?EM<m><UUUUU><LLLLL> (older, then newer bound, minutes ago) and ?EI<NNNNN> from 00000.
+        pytest.param(
+            "EVENT_WINDOW",
+            {"buffer": "S", "older": 60, "newer": 0},
+            b"@    1?EMS0006000000\r",
+            id="event-window-standard-60 (Get time / event history ?EM)",
+        ),
+        pytest.param(
+            "EVENT_WINDOW",
+            {"buffer": "D", "older": 65535, "newer": 0},
+            b"@    1?EMD6553500000\r",
+            id="event-window-door-max (Get time / event history ?EM)",
+        ),
+        pytest.param("EVENT_ROWS", {"index": 0}, b"@    1?EI00000\r", id="event-rows-00000 (Event history ?EI)"),
+        # Set time !D: hh is 12 at midnight, 01-11 AM, 92 at noon, 81-91 for 1-11 PM (field values in, bytes out).
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 0}, b"@    1!D120509120626105\r", id="set-time-midnight-12 (Set time !D)"
+        ),
+        pytest.param("SET_CLOCK", {**_CLOCK, "hh": 7}, b"@    1!D070509120626105\r", id="set-time-am-07 (Set time !D)"),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 12}, b"@    1!D920509120626105\r", id="set-time-noon-92 (Set time !D)"
+        ),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": 23}, b"@    1!D910509120626105\r", id="set-time-pm-91 (Set time !D)"
+        ),
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
         pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),
+        # Writes (hazardous): the read row, its name ending in 0x1E, then the 4-dash (!P=) or 3-dash (!U) tail.
+        pytest.param(
+            "WRITE_USER",
+            {"row": _USER_ROW},
+            b"@    1!P=" + _KAT.row.encode() + b"\x1e----\r",
+            id="write-user-kat-row (Writes: !P=<rows>----)",
+        ),
+        pytest.param(
+            "WRITE_PROFILE",
+            {"row": _PROFILE_ROW},
+            b"@    1!U" + _PROFILE_TEXT.encode() + b"\x1e---\r",
+            id="write-profile-masks-row (Writes: !U<rows>---)",
+        ),
+        # Do not send > !E009<p><uuuu>: Remote Link's unpadded partition, a one-digit 1 (v213 ignores it), then
+        # the user as 4 digits.
+        pytest.param("FORGIVE_USER", {"user": 5}, b"@    1!E00910005\r", id="forgive-user-0005 (!E009<p><uuuu>)"),
+        # Programming pages ?Z… (the page letter is case-sensitive)
+        pytest.param("ZONE_PROGRAMMING", {"zone": 5}, b"@    1?ZL005\r", id="zone-programming-005 (?ZL<NNN>)"),
+        pytest.param("ZONE_PROGRAMMING_LIST", {"start": 1}, b"@    1?Zl001\r", id="zone-list-001 (?Zl<NNN>)"),
+        pytest.param("AREA_PROGRAMMING", {"start": 1}, b"@    1?Za01\r", id="area-programming-01 (?Za<NN>)"),
+        pytest.param("OUTPUT_PROGRAMMING", {"start": 1}, b"@    1?Zi001\r", id="output-programming-001 (?Zi<NNN>)"),
+        pytest.param("DEVICE_PROGRAMMING", {"start": 1}, b"@    1?ZF01\r", id="device-programming-01 (?ZF<NN>)"),
+        pytest.param("OUTPUT_GROUP_PROGRAMMING", {"start": 1}, b"@    1?ZG001\r", id="output-groups-001 (?ZG<NNN>)"),
+        pytest.param("KEY_FOB_PROGRAMMING", {"start": 1}, b"@    1?ZK001\r", id="key-fobs-001 (?ZK<NNN>)"),
+        pytest.param("HOLIDAY_PROGRAMMING", {"half": "1"}, b"@    1?ZH1\r", id="holidays-1 (?ZH1)"),
+        pytest.param("OUTPUT_OPTIONS_PROGRAMMING", {}, b"@    1?ZQ\r", id="output-options (?ZQ)"),
         # str/int subclasses (enums included) render as the plain value each field validated.
         pytest.param("LOGIN", {"key": _ForgedKey("TESTKEY")}, b"@    1!V2TESTKEY \r", id="key-str-subclass"),
+        pytest.param(
+            "KEYPAD_MESSAGE",
+            {"keypad": 1, "length": 5, "text": _ForgedKey("Hello")},
+            b"@    1!M0105HELLO" + b" " * 11 + b"\r",
+            id="text-str-subclass",
+        ),
         pytest.param("DISARM", {"areas": [_ForgedInt(1)]}, b"@    1!O01\r", id="digits-int-subclass"),
+        pytest.param(
+            "SET_CLOCK", {**_CLOCK, "hh": _ForgedInt(17)}, b"@    1!D850509120626105\r", id="hour12-int-subclass"
+        ),
         pytest.param("SET_OUTPUT", {"output": 1, "mode": _Mode.STEADY}, b"@    1!Q001S\r", id="choice-str-enum"),
         pytest.param("OUTPUT_STATUS", {"output": _Door.D01}, b"@    1?WQD01\r", id="selector-str-enum"),
     ],

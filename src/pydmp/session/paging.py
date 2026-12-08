@@ -9,7 +9,7 @@ walks the numbered queries (``?P=``, ``?U``) instead, yielding :class:`~pydmp.wi
 """
 
 import contextlib
-from collections.abc import AsyncIterator, Callable, Hashable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Hashable
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from typing import final
@@ -196,8 +196,9 @@ async def iter_numbered_rows[T](
     *,
     limit: int,
     decode: Callable[[Data], NumberedPage[T]],
-) -> AsyncIterator[NumberedPage[T]]:
-    """Walk a numbered query by re-sending it from ``<last + 1>`` (``?P=<NNNN>``, ``?U<NNN>``).
+    held: bool = False,
+) -> AsyncGenerator[NumberedPage[T], None]:
+    """Walk a numbered query by re-sending it from ``<last + 1>`` (``?P=<NNNN>``, ``?U<NNN>``, ``?EI<NNNNN>``).
 
     One request at a time ("Framing": never pipeline), each answered before the next is built; the spec's
     cursor group, if any, is held for the whole walk. The walk stops after a page with no row or whose last
@@ -209,6 +210,8 @@ async def iter_numbered_rows[T](
         start: The first request's number.
         limit: The highest number the query serves (9999 users, 100 profiles).
         decode: Decodes one reply into a page; checks the reply's root.
+        held: The caller already holds the spec's cursor group (``?EI`` pages the ``?EM`` window opened
+            under it); the walk does not take it again (the lock is not re-entrant).
 
     Yields:
         Every page, in order.
@@ -225,7 +228,7 @@ async def iter_numbered_rows[T](
     if len(spec.fields) != 1:
         raise ValueError(f"{spec.name}: a numbered walk needs exactly one field")
     name, number = spec.fields[0].name, start
-    async with _hold(session, spec):
+    async with contextlib.nullcontext() if held else _hold(session, spec):
         while True:
             page = decode(await session.expect_data(spec.build(**{name: number})))
             yield page

@@ -8,7 +8,7 @@ import asyncio
 import dataclasses
 import json
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 
 import pytest
@@ -17,7 +17,6 @@ from pydmp import Backoff, PanelSnapshot
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
 from pydmp.mqtt import bridge as bridge_mod
-from pydmp.mqtt.client import Will
 from pydmp.mqtt.inbox import EVENT_QUEUE, RefreshOverlay
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
@@ -32,7 +31,7 @@ async def _idle(h: Harness) -> None:
 
 
 async def _state_before_online(h: Harness) -> None:
-    assert h.broker.settings[0].will == Will(f"{BASE}/availability", b"offline", 1, retain=True)
+    # The last will of every connect, this first one included, is test_resilience's broker-drop row.
     topics = [message.topic for message in h.broker.publishes]
     online = h.broker.publishes.index(Published(f"{BASE}/availability", b"online", 1, retain=True))
     assert {f"{BASE}/identity", f"{BASE}/system", f"{BASE}/area/1", f"{BASE}/zone/3", f"{BASE}/output/D01"} <= set(
@@ -71,6 +70,35 @@ async def _mid_refresh(h: Harness) -> None:
 async def _shutdown_mid_refresh(h: Harness) -> None:
     await _mid_refresh(h)
     await _shutdown(h)  # a cancelled request would close the session (fail-closed) and lose the logout
+
+
+async def _shutdown_mid_command(h: Harness) -> None:
+    h.fake.delay("?EM", 0.3)
+    assert h.broker.inject(f"{BASE}/command/set_clock", b'{"time":"2026-12-06T00:05:09"}')
+    await h.until(lambda: any(request.startswith(b"@    1?EM") for request in h.fake.requests))
+    await _shutdown(h)  # set_clock (?EM, then !D) ends before the logout: it may not take the lock between them
+    assert list(h.fake.requests[-3:-1]) == [b"@    1?EMS0000000001\r", b"@    1!D120509120626105\r"]
+
+
+async def _shutdown_hung_command(h: Harness) -> None:
+    started = asyncio.Event()
+
+    async def hang() -> None:
+        started.set()
+        await asyncio.Event().wait()  # a command that never returns, with no request on the wire
+        raise AssertionError("unreachable")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(bridge_mod, "PANEL_CALL_WAIT_SECONDS", 0.2)
+        patch.setattr(h.bridge._panel, "sensor_reset", hang)
+        assert h.broker.inject(f"{BASE}/command/sensor_reset", b"{}")
+        await asyncio.wait_for(started.wait(), 2.0)
+        async with asyncio.timeout(2.0):  # the same bound as a hung resync, then the hung command is cancelled
+            await _shutdown(h)
+
+
+_SET_CLOCK: Mapping[str, object] = {"enabled": True, "hazardous": ["set_clock"]}
+_COMMANDS: Mapping[str, object] = {"enabled": True}
 
 
 async def _cancelled_twice_mid_refresh(h: Harness) -> None:
@@ -190,6 +218,7 @@ class Row:
     payload: bytes
     drive: Drive = _idle
     listener: bool = False
+    commands: Mapping[str, object] | None = None
 
 
 _ROWS = [
@@ -255,6 +284,11 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown), id="shutdown-offline"),
     # ...also when stop() arrives while a poll waits for the panel's reply: the refresh ends before the logout.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_refresh), id="shutdown-mid-refresh"),
+    # ...and while an MQTT command waits for a reply: the whole command ends before the logout.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _shutdown_mid_command, commands=_SET_CLOCK),
+        id="shutdown-mid-command",
+    ),
     # ...and when the shutdown itself is cancelled again while it waits for that refresh.
     pytest.param(
         Row(Scenario(), "availability", b"offline", _cancelled_twice_mid_refresh), id="shutdown-cancelled-twice"
@@ -263,6 +297,11 @@ _ROWS = [
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_mid_resync), id="shutdown-mid-resync"),
     # ...and when that resync never returns: the shutdown cancels it after PANEL_CALL_WAIT_SECONDS, then logs out.
     pytest.param(Row(Scenario(), "availability", b"offline", _shutdown_hung_resync), id="shutdown-hung-resync"),
+    # ...and an MQTT command that never returns gets the same bound.
+    pytest.param(
+        Row(Scenario(), "availability", b"offline", _shutdown_hung_command, commands=_COMMANDS),
+        id="shutdown-hung-command",
+    ),
     # "Realtime events": Zx bypasses the zone at once, without waiting for the next poll...
     pytest.param(
         Row(
@@ -313,7 +352,7 @@ _ROWS = [
 
 @pytest.mark.parametrize("row", _ROWS)
 async def test_state_topics(bridge_harness: BridgeHarness, row: Row) -> None:
-    async with bridge_harness(row.scenario, listener=row.listener) as h:
+    async with bridge_harness(row.scenario, listener=row.listener, commands=row.commands) as h:
         await h.broker.wait_for(f"{BASE}/availability", b"online")
         await row.drive(h)
         topic = f"{BASE}/{row.topic}"

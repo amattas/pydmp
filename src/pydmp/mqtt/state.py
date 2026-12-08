@@ -32,6 +32,7 @@ class StatePublisher:
         """
         self._topics, self._qos, self._retain = topics, qos, retain
         self._cache: dict[str, bytes] = {topics.availability: OFFLINE}
+        self._unsent: set[str] = {topics.availability}
         self._client: BrokerClient | None = None
         self._lost = asyncio.Event()
         self._dropped_events = 0
@@ -47,6 +48,22 @@ class StatePublisher:
         """
         return self._cache.get(topic)
 
+    @property
+    def retain(self) -> bool:
+        """Whether state and availability are retained."""
+        return self._retain
+
+    def delivered(self, topic: str) -> bool:
+        """Whether a retained topic's cached payload has reached the broker since it was cached.
+
+        Args:
+            topic: The topic.
+
+        Returns:
+            ``False`` while the cached payload waits for a broker (never set counts as not delivered).
+        """
+        return topic in self._cache and topic not in self._unsent
+
     async def update(self, topic: str, payload: bytes, *, force: bool = False) -> bool:
         """Cache a retained topic's payload and publish it if it changed (or ``force``) and a broker is up.
 
@@ -61,7 +78,8 @@ class StatePublisher:
         if not force and self._cache.get(topic) == payload:
             return False
         self._cache[topic] = payload
-        return await self._send(topic, payload, retain=self._retain)
+        self._unsent.add(topic)
+        return await self._send_cached(topic)
 
     async def publish_event(self, payload: bytes) -> bool:
         """Publish one Serial 3 event, never retained; while no broker is up it is dropped (counted).
@@ -80,6 +98,18 @@ class StatePublisher:
             self._dropped_events,
         )
         return False
+
+    async def publish(self, topic: str, payload: bytes) -> bool:
+        """Publish one message that is neither cached nor retained (a command result); dropped while offline.
+
+        Args:
+            topic: The topic.
+            payload: The payload.
+
+        Returns:
+            Whether it was published.
+        """
+        return await self._send(topic, payload, retain=False)
 
     async def serve(self, client: BrokerClient) -> None:
         """Publish through ``client`` until its connection is lost: republish the cache first.
@@ -111,8 +141,15 @@ class StatePublisher:
         availability = self._topics.availability
         topics = [topic for topic in self._cache if topic != availability]
         for topic in [*topics, availability]:
-            if not await self._send(topic, self._cache[topic], retain=self._retain):
+            if not await self._send_cached(topic):
                 return
+
+    async def _send_cached(self, topic: str) -> bool:
+        payload = self._cache[topic]
+        sent = await self._send(topic, payload, retain=self._retain)
+        if sent and self._cache[topic] is payload:  # not replaced while it was on its way
+            self._unsent.discard(topic)
+        return sent
 
     async def _send(self, topic: str, payload: bytes, *, retain: bool) -> bool:
         client, lost = self._client, self._lost  # a late failure marks only the connection it was sent on

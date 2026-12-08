@@ -1,0 +1,16 @@
+# Mosquitto ACL for the pydmp-mqtt Compose example (users from private/mosquitto_passwd).
+
+# The bridge: its state, events and command results, its command subscriptions, HA discovery and HA's birth.
+user pydmp
+topic readwrite pydmp/#
+topic readwrite homeassistant/#
+
+# Home Assistant: reads the bridge's topics and discovery, publishes only its own birth and last will.
+user homeassistant
+topic read pydmp/#
+topic read homeassistant/#
+topic write homeassistant/status
+# With mqtt.commands.enabled: true, uncomment to let Home Assistant send commands (it can then arm and disarm):
+# topic write pydmp/+/command/+
+# topic write pydmp/+/ha/alarm/+/set
+# topic write pydmp/+/ha/zone/+/bypass/set

@@ -2,8 +2,10 @@
 
 The supervisor's ``resync`` hook and availability callback only queue; one panel task publishes from that queue
 and polls ``refresh()`` every ``poll.refresh`` s while available. Every publish goes through the ``StatePublisher``,
-so a broker error never reaches the panel side. The bridge sends no wire request of its own, only ``refresh()``
-(docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share one cursor).
+so a broker error never reaches the panel side. Wire requests come only from ``refresh()`` and, with
+``mqtt.commands.enabled``, from the :class:`~pydmp.mqtt.dispatch.CommandDispatcher`'s single worker through public
+``DMPPanel`` methods. Those share the session's wire lock, one request at a time, and may run between ``?WB``
+pages (docs/protocol.md "Session": ``?WA``/``?WB``/``?WX`` share one cursor; it is silent on control commands).
 """
 
 import asyncio
@@ -26,9 +28,12 @@ from .. import (
     PanelSupervisor,
 )
 from ..const.events import DMPEventType
-from .client import AiomqttClient, BrokerFactory
+from .client import AiomqttClient, BrokerClient, BrokerFactory
 from .config import MqttConfig
 from .connection import broker_settings, stay_connected
+from .dispatch import CommandDispatcher
+from .ha_discovery import node_id
+from .ha_publisher import HaDiscoveryPublisher
 from .inbox import EventInbox, RefreshOverlay
 from .payloads import OFFLINE, ONLINE, encode_area, encode_event, encode_zone, snapshot_payloads
 from .state import StatePublisher
@@ -37,7 +42,7 @@ from .topics import Topics
 _LOG = logging.getLogger(__name__)
 
 PANEL_CALL_WAIT_SECONDS: Final = 3 * 10.0
-"""How long the shutdown waits for panel calls in flight (a poll, a resync) before cancelling them.
+"""How long the shutdown waits for panel calls in flight (a poll, a resync, a command) before cancelling them.
 
 The bound the supervisor gives a reconnect attempt in ``stop()``: a call still running then (a ``resync`` that
 never returns) is cancelled, which closes its session if a request is on the wire (no ``!V0`` then).
@@ -51,6 +56,10 @@ type _Change = tuple[Availability, DMPError | None] | PanelSnapshot | None
 class MqttBridge:
     """Publish one panel's state and events to an MQTT broker until stopped."""
 
+    _refreshed_areas: frozenset[int] = frozenset()  # the areas of the last published refresh
+    _poll_queued = False  # a refresh asked for by an event or a command is queued and has not started
+    _terminal: DMPError | None = None
+
     def __init__(
         self, config: MqttConfig, *, broker_factory: BrokerFactory = AiomqttClient, clock: Clock | None = None
     ) -> None:
@@ -62,21 +71,43 @@ class MqttBridge:
             clock: Time source of every wait (poll interval, reconnect backoff); default ``MonotonicClock``.
         """
         self._config, self._clock = config, clock or MonotonicClock()
-        self._topics = Topics(config.base_topic)
+        self._factory = broker_factory
+        self._topics = Topics(config.base_topic, config.ha_discovery.prefix)
         self._publisher = StatePublisher(self._topics, qos=config.qos, retain=config.retain)
         settings = broker_settings(config, self._topics)
-        self._broker = functools.partial(stay_connected, broker_factory, settings, self._publisher, self._clock)
-        panel = config.panel
-        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout)
+        self._broker = functools.partial(stay_connected, broker_factory, settings, self._serve, self._clock)
+        panel, commands = config.panel, config.commands
+        # Defence in depth: with no hazardous command named, the panel's own @hazardous gate refuses too.
+        allow_hazardous = commands.enabled and bool(commands.hazardous)
+        self._panel = DMPPanel(port=panel.port, timeout=panel.timeout, allow_hazardous=allow_hazardous)
         credentials = PanelCredentials(host=panel.host, account=panel.account, remote_key=panel.remote_key)
         self._supervisor = PanelSupervisor(self._panel, credentials, resync=self._resync, clock=self._clock)
+        self._dispatcher: CommandDispatcher | None = None
+        if commands.enabled:
+            self._dispatcher = CommandDispatcher(
+                panel=self._panel,
+                publisher=self._publisher,
+                topics=self._topics,
+                config=commands,
+                is_available=lambda: self._supervisor.availability is Availability.AVAILABLE,
+                on_success=self._request_poll,
+            )
+        self._ha: HaDiscoveryPublisher | None = None
+        if config.ha_discovery.enabled:
+            self._ha = HaDiscoveryPublisher(
+                publisher=self._publisher,
+                topics=self._topics,
+                cfg=config.ha_discovery,
+                qos=config.qos,
+                dispatcher=self._dispatcher,
+                sleep=self._clock.sleep,
+            )
         listener = config.listener
         self._listener = None if listener is None else DMPStatusServer(listener.host, listener.port)
         self._changes: asyncio.Queue[_Change] = asyncio.Queue()
         self._inbox, self._overlay = EventInbox(panel.account), RefreshOverlay()
         self._stopping, self._finished = asyncio.Event(), asyncio.Event()
         self._running = False
-        self._terminal: DMPError | None = None
         self._panel_calls: set[Awaitable[object]] = set()
 
     async def run(self) -> None:
@@ -103,6 +134,8 @@ class MqttBridge:
             tasks.append(asyncio.create_task(self._panel_loop(), name="pydmp-mqtt-panel"))
             if self._listener is not None:
                 tasks.append(asyncio.create_task(self._event_loop(), name="pydmp-mqtt-events"))
+            if self._dispatcher is not None:
+                tasks.append(asyncio.create_task(self._dispatcher.run(), name="pydmp-mqtt-commands"))
             await asyncio.wait({stopping, *tasks}, return_when=asyncio.FIRST_COMPLETED)
         finally:
             stopping.cancel()
@@ -126,13 +159,35 @@ class MqttBridge:
         if self._running:
             await self._finished.wait()
 
+    async def purge_ha_discovery(self) -> None:
+        """Delete this panel's Home Assistant device: publish an empty retained payload to its discovery topic.
+
+        Run it instead of :meth:`run` (``pydmp-mqtt --purge-ha-discovery``), with the bridge stopped: it logs in
+        to the panel once for the ``?ZX1`` identity that names the device, then connects to the broker.
+
+        Raises:
+            DMPError: If the panel cannot be reached or refuses the login.
+            BrokerConnectionError: If the broker cannot be reached or the publish fails.
+        """
+        panel = self._config.panel
+        await self._panel.connect(panel.host, panel.account, panel.remote_key)
+        try:
+            topic = self._topics.ha_device_config(node_id(self._panel.identity))
+        finally:
+            await self._panel.disconnect()
+        async with self._factory(broker_settings(self._config, self._topics)) as client:
+            await client.publish(topic, b"", qos=self._config.qos, retain=True)
+        _LOG.info("HA discovery device purged: %s", topic)
+
     async def _shutdown(self, tasks: list[asyncio.Task[None]]) -> None:
         broker, others = tasks[:1], tasks[1:]
         if self._listener is not None:
             await self._listener.stop()
         await _cancel(others)
         await self._publisher.update(self._topics.availability, OFFLINE, force=True)
-        await self._end_panel_calls()  # interrupted panel calls end first, so the logout below still goes out
+        await self._end_panel_calls()  # interrupted panel calls and commands end first, so the logout still goes out
+        if self._ha is not None:
+            await self._ha.aclose()
         await self._panel.stop_keepalive()  # a !H on the wire ends too: disconnect() would cancel it, losing !V0
         await self._supervisor.stop()  # its reconnect in flight gets the same bound, then it logs out
         await _cancel(broker)
@@ -150,7 +205,10 @@ class MqttBridge:
             await asyncio.wait(hung, timeout=PANEL_CALL_WAIT_SECONDS)
 
     def _in_flight(self) -> set[asyncio.Future[object]]:
-        return {asyncio.ensure_future(call) for call in self._panel_calls}  # each is already a future
+        calls: list[Awaitable[object]] = [*self._panel_calls]
+        if self._dispatcher is not None and (command := self._dispatcher.in_flight) is not None:
+            calls.append(command)  # an MQTT command gets the same bound
+        return {future for call in calls if not (future := asyncio.ensure_future(call)).done()}  # each a future
 
     async def _shielded[T](self, call: Coroutine[object, object, T]) -> T:
         """Await a panel call no cancel interrupts (that would close the session and lose the logout)."""
@@ -158,6 +216,23 @@ class MqttBridge:
         self._panel_calls.add(future)
         future.add_done_callback(self._panel_calls.discard)
         return await asyncio.shield(future)
+
+    async def _serve(self, client: BrokerClient) -> None:
+        """Publish through ``client`` until it is lost; subscribe first and read the subscriptions meanwhile."""
+        dispatcher, ha = self._dispatcher, self._ha
+        if dispatcher is None and ha is None:
+            await self._publisher.serve(client)
+            return
+        # A clean session: subscribe again on every connect.
+        if dispatcher is not None:
+            await client.subscribe(self._topics.command_filter(), qos=self._config.qos)
+        if ha is not None:
+            await ha.start(client)
+        reader = asyncio.create_task(_read(client, dispatcher, ha))
+        try:
+            await self._publisher.serve(client)
+        finally:
+            await _cancel([reader])
 
     async def _refreshed(self) -> PanelSnapshot:
         """``refresh()``; events applied meanwhile are applied again over its scan in the step that stored it."""
@@ -222,7 +297,18 @@ class MqttBridge:
         if availability is Availability.AUTH_FAILED:
             self._terminal = error
 
+    def _request_poll(self) -> None:
+        """With HA discovery on, queue one refresh at once; requests made before it starts merge into it.
+
+        HA's alarm panels and switches show only published state, and the alarm flag comes only from ``?WA``.
+        Merged, because Serial 3 frames are not authenticated: a flood of them starts one refresh, not one each.
+        """
+        if self._ha is not None and not self._poll_queued:
+            self._poll_queued = True
+            self._changes.put_nowait(None)
+
     async def _refresh(self, *, force: bool) -> None:
+        self._poll_queued = False  # an event or command from here on needs another refresh
         try:
             snapshot = await self._shielded(self._refreshed())
         except DMPError as exc:
@@ -231,26 +317,52 @@ class MqttBridge:
         await self._publish_snapshot(snapshot, force=force)
 
     async def _publish_snapshot(self, snapshot: PanelSnapshot, *, force: bool) -> None:
+        identity = self._panel.identity
         # Areas and zones from the live handles, read as each is published: never older than an event since.
         areas = (self._panel.area(area.number) for area in snapshot.areas)
         zones = (self._panel.zone(zone.number) for zone in snapshot.zones)
-        for topic, payload in snapshot_payloads(self._topics, self._panel.identity, snapshot, areas=areas, zones=zones):
+        for topic, payload in snapshot_payloads(self._topics, identity, snapshot, areas=areas, zones=zones):
             await self._publisher.update(topic, payload, force=force)
+        self._refreshed_areas = frozenset(area.number for area in snapshot.areas)
+        if self._ha is not None:
+            await self._ha.publish_discovery(identity, snapshot)
+            # The areas the refresh names (a handle it no longer names keeps its last state), read from the live
+            # handles like the area topics above, so an event applied over the scan counts too.
+            await self._ha.publish_alarm_states({a.number: self._panel.area(a.number) for a in snapshot.areas})
+
+    async def _publish_area_event(self, number: int) -> None:
+        area = self._panel.area(number)
+        await self._publisher.update(self._topics.area(area.number), encode_area(area))
+        if self._ha is None:
+            return
+        areas = {n: a for n, a in self._panel.areas.items() if n in self._refreshed_areas}
+        if any(a.in_alarm for a in areas.values()):
+            self._request_poll()  # an event carries no alarm flag: refresh it from ?WA
+        await self._ha.publish_alarm_states(areas)
 
     async def _event_loop(self) -> None:
         """Publish each event of the panel's account, then apply it (replays are not) and publish what changed."""
         while True:
             event = await self._inbox.get()
             await self._publisher.publish_event(encode_event(event))
+            if event.category is DMPEventType.ZONE_ALARM and not event.is_replay:
+                self._request_poll()  # it changes no state itself: the alarm flag comes from ?WA
             if not self._panel.apply_event(event):
                 continue
             self._overlay.record(event)
             if event.category is DMPEventType.ARMING_STATUS and event.area_number is not None:
-                area = self._panel.area(event.area_number)
-                await self._publisher.update(self._topics.area(area.number), encode_area(area))
+                await self._publish_area_event(event.area_number)
             elif event.zone_number is not None:
                 zone = self._panel.zone(event.zone_number)
                 await self._publisher.update(self._topics.zone(zone.number), encode_zone(zone))
+
+
+async def _read(client: BrokerClient, dispatcher: CommandDispatcher | None, ha: HaDiscoveryPublisher | None) -> None:
+    async for message in client.messages():
+        if ha is not None and ha.handle(message):
+            continue
+        if dispatcher is not None:
+            dispatcher.submit(message)
 
 
 async def _cancel(tasks: list[asyncio.Task[None]]) -> None:

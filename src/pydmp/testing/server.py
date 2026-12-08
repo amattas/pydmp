@@ -14,6 +14,7 @@ from typing import Final, Self, final
 from ._rules import Connection, answer
 from .frames import reply, split_requests
 from .scenario import Scenario
+from .writes import WRITE_ROOTS, apply_write
 
 _HOST: Final = "127.0.0.1"
 _CONTROL_TIMEOUT: Final = 5.0
@@ -308,4 +309,10 @@ class FakePanel:
         for prefix, queue in self._scripts.items():
             if queue and body.startswith(prefix):
                 return list(queue.popleft())
+        if body.startswith(WRITE_ROOTS) and (session.logged_in or not self.scenario.login_required):
+            # Writes change the served state ("Writes (hazardous)"); before a required login they get +V like any
+            # frame, and with no login required the first frame logs the session in.
+            session.logged_in = True
+            replies, self.scenario = apply_write(self.scenario, body, self._violate)
+            return replies
         return answer(self.scenario, session, body, self._violate)

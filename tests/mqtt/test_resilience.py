@@ -6,7 +6,7 @@ Every wait runs on the harness's gated ``ManualClock``: a reconnect happens only
 import asyncio
 import dataclasses
 import signal
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Self
@@ -15,7 +15,7 @@ import pytest
 
 from pydmp import Backoff, DMPAuthenticationError, DMPError, DMPInvalidParameterError
 from pydmp.mqtt.__main__ import main
-from pydmp.mqtt.client import BrokerConnectionError, Will
+from pydmp.mqtt.client import BrokerConnectionError, InboundMessage, Will
 from pydmp.mqtt.state import StatePublisher
 from pydmp.mqtt.topics import Topics
 from tests.mqtt.conftest import BASE, POLL, BridgeHarness, Harness
@@ -24,7 +24,17 @@ from tests.mqtt.fake_broker import Published
 _AVAILABILITY = f"{BASE}/availability"
 _STATE_TOPICS = frozenset(
     f"{BASE}/{topic}"
-    for topic in ("identity", "system", "area/1", "area/2", "zone/1", "zone/2", "zone/3", "output/001", "output/D01")
+    for topic in (
+        "identity",
+        "system",
+        "area/1",
+        "area/2",
+        "zone/1",
+        "zone/2",
+        "zone/3",
+        "output/001",
+        "output/D01",
+    )
 )
 _LOGIN = b"@    1!V2"
 _LOGOUT = b"@    1!V0\r"
@@ -97,7 +107,10 @@ async def _broker_drop(h: Harness) -> None:
     await h.broker.wait_for(_AVAILABILITY, b"online", count=3)
     will = Will(_AVAILABILITY, b"offline", 1, retain=True)
     assert [settings.will for settings in h.broker.settings] == [will] * 4
-    assert (_logins(h), _LOGOUT in h.fake.requests) == (1, False)  # the panel session stayed up
+    assert (_logins(h), _LOGOUT in h.fake.requests) == (
+        1,
+        False,
+    )  # the panel session stayed up
     assert Published(_AVAILABILITY, b"offline", 1, retain=True) not in h.broker.publishes[first_online:]
 
 
@@ -202,7 +215,10 @@ class Row:
         # Backoff().delays() between attempts, fresh after each connect; the last will on every attempt.
         pytest.param(Row(_broker_drop, b"online"), id="broker-drop"),
         # retain: false covers the last will too: no retained offline outlives the reconnect's unretained online.
-        pytest.param(Row(_broker_drop_unretained, None, retain=False), id="broker-drop-unretained"),
+        pytest.param(
+            Row(_broker_drop_unretained, None, retain=False),
+            id="broker-drop-unretained",
+        ),
         # State read while the broker is down is published on reconnect.
         pytest.param(Row(_broker_outage_change, b"online"), id="broker-outage-change"),
         # A publish that fails on a live connection publishes offline itself before the clean disconnect.
@@ -212,10 +228,14 @@ class Row:
         # ...also while the supervisor's reconnect waits for it.
         pytest.param(Row(_stop_mid_connect(reconnect=True), b"offline"), id="stop-mid-reconnect"),
         # A wrong key (-VC) is terminal: offline and run() raises, after exactly one login attempt.
-        pytest.param(Row(_terminal(DMPAuthenticationError, 1), b"offline", key="WRONGKEY"), id="auth-failed-terminal"),
+        pytest.param(
+            Row(_terminal(DMPAuthenticationError, 1), b"offline", key="WRONGKEY"),
+            id="auth-failed-terminal",
+        ),
         # A key no login can carry (over 8 bytes) is refused before any I/O, so it is never retried.
         pytest.param(
-            Row(_terminal(DMPInvalidParameterError, 0), b"offline", key="TOOLONGKEY"), id="invalid-key-terminal"
+            Row(_terminal(DMPInvalidParameterError, 0), b"offline", key="TOOLONGKEY"),
+            id="invalid-key-terminal",
         ),
         # ...also on a re-login after a working session.
         pytest.param(Row(_auth_failed_on_reconnect, b"offline"), id="auth-failed-on-reconnect"),
@@ -245,13 +265,23 @@ class _Connection:
             await self.release.wait()
             raise BrokerConnectionError("connection lost")
 
+    async def subscribe(self, topic_filter: str, *, qos: int) -> None:
+        raise NotImplementedError  # the publisher alone never subscribes
+
+    def messages(self) -> AsyncIterator[InboundMessage]:
+        raise NotImplementedError  # ...nor reads
+
     async def wait_closed(self) -> None:
         await self.closed.wait()
 
 
 async def test_late_publish_failure_spares_the_next_connection() -> None:
     """A publish that fails on a connection already replaced marks only that connection lost."""
-    publisher, old, new = StatePublisher(Topics(BASE), qos=1, retain=True), _Connection(f"{BASE}/zone/1"), _Connection()
+    publisher, old, new = (
+        StatePublisher(Topics(BASE), qos=1, retain=True),
+        _Connection(f"{BASE}/zone/1"),
+        _Connection(),
+    )
     serve_old = asyncio.create_task(publisher.serve(old))
     late = asyncio.create_task(publisher.update(f"{BASE}/zone/1", b"{}"))
     await asyncio.sleep(0)  # the update is now waiting on the old connection

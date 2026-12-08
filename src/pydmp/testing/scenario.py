@@ -271,6 +271,11 @@ class Scenario:
             (``?ZL``/``?Zl``), ``"Za"`` areas, ``"Zi"`` outputs, ``"ZF"`` devices, ``"ZG"`` output groups,
             ``"ZK"`` key fobs, ``"ZH"`` holiday cells (slots 1-40 in order), ``"ZQ"`` the one output-options
             record. Served as given, so a row may be malformed on purpose; only its leading number is read.
+        history_rows: Raw ``?EI`` rows of the standard event buffer, oldest first (Get time / event history):
+            served verbatim, so a row may be malformed on purpose; only its age (characters 7-11) is read, to
+            fill an ``?EM`` window.
+        door_history_rows: The same for the door-access buffer (``?EMD…``).
+        forgiven: The users ``!E009`` forgave, in order (the effect is not modelled; open item 10 **[bench]**).
 
     Raises:
         ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.
@@ -297,6 +302,9 @@ class Scenario:
     clock: PanelClock = DEFAULT_CLOCK
     device_count: int = 8
     programming: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
+    history_rows: tuple[str, ...] = ()
+    door_history_rows: tuple[str, ...] = ()
+    forgiven: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the scenario."""

@@ -5,12 +5,12 @@ connection, and :func:`stay_connected` backs off and reconnects, so a broker out
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 
 from .. import Backoff, Clock
-from .client import BrokerConnectionError, BrokerFactory, BrokerSettings, Will
+from .client import BrokerClient, BrokerConnectionError, BrokerFactory, BrokerSettings, Will
 from .config import MqttConfig
 from .payloads import OFFLINE
-from .state import StatePublisher
 from .topics import Topics
 
 _LOG = logging.getLogger(__name__)
@@ -44,17 +44,17 @@ def broker_settings(config: MqttConfig, topics: Topics) -> BrokerSettings:
 async def stay_connected(
     factory: BrokerFactory,
     settings: BrokerSettings,
-    publisher: StatePublisher,
+    serve: Callable[[BrokerClient], Awaitable[None]],
     clock: Clock,
 ) -> None:
-    """Stay connected to the broker until cancelled: ``publisher`` serves each connection, republishing first.
+    """Stay connected to the broker until cancelled: ``serve`` uses each connection until it is lost.
 
     Between attempts it waits ``Backoff().delays()`` on ``clock``; a successful connect starts the backoff over.
 
     Args:
         factory: Builds a broker connection from ``settings``.
         settings: Where and how to connect.
-        publisher: The bridge's publisher.
+        serve: Uses one connection until it is lost (the bridge's publisher republishes first).
         clock: Time source of the backoff.
     """
     delays = Backoff().delays()
@@ -68,7 +68,7 @@ async def stay_connected(
                     settings.port,
                     settings.client_id,
                 )
-                await publisher.serve(client)
+                await serve(client)
             reason = "connection lost"
         except BrokerConnectionError as exc:
             reason = str(exc)

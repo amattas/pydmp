@@ -13,6 +13,27 @@ if TYPE_CHECKING:
     from .wire.codes import AuthFailure, NakCode
     from .wire.replies import Nak, Reply
 
+__all__ = [
+    "DMPAreaError",
+    "DMPArmRefusedError",
+    "DMPAuthenticationError",
+    "DMPCommandError",
+    "DMPCommandNAKError",
+    "DMPCommandRejectedError",
+    "DMPConnectionError",
+    "DMPDiscoveryError",
+    "DMPError",
+    "DMPHazardousDisabledError",
+    "DMPInvalidParameterError",
+    "DMPInvalidResponseError",
+    "DMPOutputError",
+    "DMPProtocolError",
+    "DMPSessionExpiredError",
+    "DMPTimeoutError",
+    "DMPUnsupportedFirmwareError",
+    "DMPZoneError",
+]
+
 
 class DMPError(Exception):
     """Base exception for DMP errors."""
@@ -182,6 +203,10 @@ class DMPHazardousDisabledError(DMPError):
             The reconstruction recipe.
         """
         return type(self), (self.command,)
+
+
+class DMPDiscoveryError(DMPError):
+    """An SDDP discovery socket could not be opened, bound, joined to the group or sent on."""
 
 
 class DMPAreaError(DMPCommandNAKError):

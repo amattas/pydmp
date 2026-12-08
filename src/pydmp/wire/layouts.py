@@ -3,13 +3,14 @@
 A page whose row shape changed across firmware versions declares one :class:`RowLayout` per shape and a
 :class:`LayoutTable` mapping firmware ranges to them; :meth:`LayoutTable.select` picks the layout for the
 panel's level, so no code branches on a level. A level newer than the newest range uses the newest layout
-(the panel layer warns once per connection above :data:`NEWEST_VERIFIED_LEVEL`); an older or unknown level
-raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`. Decoders are pure and never log payloads.
+(the panel layer warns once per connection above :data:`NEWEST_VERIFIED_LEVEL`) unless the table opts out
+of that fallback; an older or unknown level raises :class:`~pydmp.exceptions.DMPUnsupportedFirmwareError`.
+Decoders are pure and never log payloads.
 """
 
 import contextlib
 import itertools
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final, final
 
@@ -22,6 +23,7 @@ NEWEST_VERIFIED_LEVEL: Final = 213
 
 _RECORD_END: Final = "\x1e"
 _FILL: Final = "----"
+_UNUSED: Final = "-"
 
 
 @final
@@ -69,6 +71,53 @@ class RowLayout:
         keys = [spec.name for spec in self.fields] + (["name"] if self.named else [])
         if len(set(keys)) != len(keys):
             raise ValueError(f"{self.name}: duplicate or reserved layout field name")
+
+
+def fixed_layout(name: str, *fields: tuple[str, int], named: bool = True) -> RowLayout:
+    """Build a layout from consecutive ``(field name, width)`` pairs; offsets accumulate from 0.
+
+    A field whose name starts with ``_`` is a spacer: it takes its width but is not returned.
+
+    Args:
+        name: The layout's identifier.
+        *fields: The fields in row order.
+        named: The fixed part is followed by a ``0x1E``-terminated name.
+
+    Returns:
+        The layout; its length is the sum of the widths.
+    """
+    specs: list[FieldSpec] = []
+    start = 0
+    for field_name, width in fields:
+        if not field_name.startswith("_"):
+            specs.append(FieldSpec(name=field_name, start=start, width=width))
+        start += width
+    return RowLayout(name=name, length=start, fields=tuple(specs), named=named)
+
+
+def template_fields(template: str, items: Mapping[str, str]) -> tuple[tuple[str, int], ...]:
+    """Run-length encode a Remote Link layout string into :func:`fixed_layout`'s ``(name, width)`` pairs.
+
+    Each run of one letter is a field named ``items[letter]``; each run of ``-`` (unused) is a spacer named
+    ``_<run index>``. Offsets are left to :func:`fixed_layout`.
+
+    Args:
+        template: The layout string as Remote Link lists it, e.g. ``"aaacccddd"``.
+        items: Field name by layout letter.
+
+    Returns:
+        The fields in row order.
+
+    Raises:
+        ValueError: If a letter recurs after another run or has no entry in ``items`` (a transcription error).
+    """
+    runs = [(letter, len(list(group))) for letter, group in itertools.groupby(template)]
+    letters = [letter for letter, _ in runs if letter != _UNUSED]
+    if len(letters) != len(set(letters)) or not set(letters) <= items.keys():
+        raise ValueError(f"layout template {template!r}: a letter recurs or has no item")
+    return tuple(
+        (f"_{index}" if letter == _UNUSED else items[letter], width) for index, (letter, width) in enumerate(runs)
+    )
 
 
 def decode_fixed_row(text: str, layout: RowLayout) -> dict[str, str]:
@@ -124,6 +173,7 @@ class LayoutTable[T]:
         name: The page, e.g. ``"profiles"``.
         entries: ``(firmware range, layout)`` pairs, oldest first, ranges ascending (gaps allowed).
         build: Converts a row's field texts into the page's value type.
+        fallback: Whether a level at or past the last stop uses the newest layout; ``False`` refuses it.
 
     Raises:
         ValueError: If ``entries`` is empty or its ranges are not non-empty, step 1, ascending and
@@ -133,6 +183,7 @@ class LayoutTable[T]:
     name: str
     entries: tuple[tuple[range, RowLayout], ...]
     build: Callable[[Mapping[str, str]], T]
+    fallback: bool = True
 
     def __post_init__(self) -> None:
         """Check that the ranges are non-empty, step 1 and strictly ascending, so the last entry is the newest."""
@@ -145,6 +196,8 @@ class LayoutTable[T]:
     def select(self, level: FirmwareLevel) -> RowLayout:
         """The layout for ``level``: the entry whose range holds it, or the newest at or past the last stop.
 
+        A table without ``fallback`` refuses a level at or past the last stop.
+
         Args:
             level: The panel's firmware level.
 
@@ -152,9 +205,10 @@ class LayoutTable[T]:
             The layout.
 
         Raises:
-            DMPUnsupportedFirmwareError: If ``level`` is below the oldest range or in a gap between ranges.
+            DMPUnsupportedFirmwareError: If ``level`` is below the oldest range, in a gap between ranges, or
+                at or past the last stop of a table without ``fallback``.
         """
-        if level >= self.entries[-1][0].stop:
+        if self.fallback and level >= self.entries[-1][0].stop:
             return self.entries[-1][1]
         for levels, layout in self.entries:
             if level in levels:
@@ -195,39 +249,75 @@ class NumberedPage[T]:
     skipped: int = 0
 
 
-def decode_numbered_page[T](data: Data, root: str, *, number_width: int, decode: Callable[[str], T]) -> NumberedPage[T]:
-    """Split a ``*P=``/``*U`` page into rows and decode each (docs/protocol.md "User codes and profiles").
+def decode_numbered_page[T](
+    data: Data,
+    root: str,
+    *,
+    number_width: int,
+    decode: Callable[[str], T],
+    fill: str | None = _FILL,
+    final_row: bool = False,
+) -> NumberedPage[T]:
+    """Split a numbered page (``*P=``, ``*U``, ``*Z…``) into rows and decode each.
 
-    Every reply ends in the ``----`` fill, with or without rows; it never means "more". A row ``decode`` rejects
-    is counted in ``skipped``, and its clear number (the first ``number_width`` digits) still sets
-    ``last_number``, so the pager advances past it. Pure: nothing is logged.
+    The reply ends in its ``-`` fill, with or without rows; it never means "more" (docs/protocol.md "User codes
+    and profiles", "Programming pages"). A row ``decode`` rejects is counted in ``skipped``, and its clear number
+    (the first ``number_width`` digits) still sets ``last_number``, so the pager advances past it. Pure:
+    nothing is logged.
 
     Args:
         data: The reply.
-        root: The data root the reply must carry (``"P="`` or ``"U"``).
+        root: The data root the reply must carry (e.g. ``"P="``, ``"U"``, ``"Za"``).
         number_width: Width of the clear number that starts every row.
         decode: Decodes one row (without its ``0x1E``); raises ``DMPInvalidResponseError`` when malformed.
+        fill: The exact fill after the last row (``----`` by default); ``None`` accepts any run of ``-``,
+            including none.
+        final_row: For the ``?Zi`` walk: ``last_number`` is the final row's number or ``None``, never an error.
 
     Returns:
         The page.
 
     Raises:
-        DMPInvalidResponseError: If the root differs, the page does not end in ``----``, or it has rows and none
-            starts with a number.
+        DMPInvalidResponseError: If the root differs, the page does not end in its fill, or (unless
+            ``final_row``) it has rows and none starts with a number.
         DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
     """
     if data.root != root:
         raise DMPInvalidResponseError(f"*{root} page: a reply with another root")
     *rows, tail = data.payload.split(_RECORD_END)
-    if tail != _FILL:
-        raise DMPInvalidResponseError(f"*{root} page without its {_FILL} fill")
+    if (tail != fill) if fill is not None else bool(tail.strip("-")):
+        raise DMPInvalidResponseError(f"*{root} page without its {fill or '-'} fill")
+    return decode_numbered_rows(rows, root, number_width=number_width, decode=decode, final_row=final_row)
+
+
+def decode_numbered_rows[T](
+    rows: Sequence[str], root: str, *, number_width: int, decode: Callable[[str], T], final_row: bool = False
+) -> NumberedPage[T]:
+    """Decode a numbered page's rows, already split, as :func:`decode_numbered_page` does.
+
+    Args:
+        rows: The rows, in page order.
+        root: The page's data root, for error messages.
+        number_width: Width of the clear number that starts every row.
+        decode: Decodes one row; raises ``DMPInvalidResponseError`` when malformed.
+        final_row: As for :func:`decode_numbered_page`.
+
+    Returns:
+        The page: a rejected row is counted in ``skipped`` and its clear number still sets ``last_number``.
+
+    Raises:
+        DMPInvalidResponseError: If (unless ``final_row``) there are rows and none starts with a number.
+        DMPUnsupportedFirmwareError: If ``decode`` finds no layout for the panel's firmware.
+    """
     records: list[T] = []
     last: int | None = None
     for row in rows:
-        if (number := row[:number_width]).isascii() and number.isdigit() and len(number) == number_width:
-            last = int(number)
+        number = row[:number_width]
+        key = int(number) if number.isascii() and number.isdigit() and len(number) == number_width else None
+        if key is not None or final_row:
+            last = key
         with contextlib.suppress(DMPInvalidResponseError):
             records.append(decode(row))
-    if rows and last is None:
+    if rows and last is None and not final_row:
         raise DMPInvalidResponseError(f"*{root} page: no row starts with a number")
     return NumberedPage(records=tuple(records), last_number=last, skipped=len(rows) - len(records))

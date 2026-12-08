@@ -1,7 +1,7 @@
 """Frozen values read from the panel: one area, zone or output and the whole :class:`PanelSnapshot`."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import NewType, final
 
 from .state import AreaState, OutputState, SystemItemState, ZoneState
@@ -128,6 +128,34 @@ class Inventory:
             "users": self.users,
             "unlabelled": list(self.unlabelled),
         }
+
+
+@final
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PanelClock:
+    """The panel's clock from ``?EM`` (docs/protocol.md "Get time / event history ``?EM`` ``?EI``").
+
+    Attributes:
+        local_time: The panel's wall-clock time, naive: the panel has no time zone.
+        weekday: The day of the week as the panel stores it, 1-7 with Sunday = 1 (not recomputed from the date).
+        offset_code: The hour-offset code ``zz``, 0-23; ``set_clock`` echoes it for no shift ("Set time ``!D``").
+    """
+
+    local_time: datetime
+    weekday: int
+    offset_code: int
+
+    def to_dict(self, *, include_secrets: bool = False) -> dict[str, object]:
+        """Return a JSON-serialisable mapping.
+
+        Args:
+            include_secrets: Accepted for the value-type contract; the clock carries no secret.
+
+        Returns:
+            The fields, the local time in ISO format.
+        """
+        del include_secrets
+        return {"local_time": self.local_time.isoformat(), "weekday": self.weekday, "offset_code": self.offset_code}
 
 
 @final

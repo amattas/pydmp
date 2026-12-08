@@ -19,6 +19,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from pydmp.discovery.sddp import MAX_AGE_CAP, MAX_PANELS, PanelTable, panel_from_message, parse_sddp
 from pydmp.events.frame import message_from_body, parse_frame
 from pydmp.events.model import S3Message
 from pydmp.events.parser import parse_s3_message
@@ -168,3 +169,56 @@ def test_scan_page_properties(payload: str) -> None:
             continue
         assert all(1 <= record.number <= high for record in page.records)
         assert not (page.end and (page.records or page.skipped))
+
+
+def _announcement(mac: int, max_age: int, noise: str) -> bytes:
+    """A DMP announcement from 192.0.2.9 with ``mac`` and ``max_age``, plus one header of biased noise."""
+    return (
+        "NOTIFY ALIVE SDDP/1.0\r\n"
+        'From: "192.0.2.9:1902"\r\n'
+        f'Host: "xr150-{mac:012x}"\r\n'
+        f"Max-Age: {max_age}\r\n"
+        'Type: "dmp:security:XR150"\r\n'
+        'Manufacturer: "DMP"\r\n'
+        f"X-Noise: {noise}\r\n"
+    ).encode("ascii")
+
+
+# Bias generated datagrams toward SDDP syntax: separators, quotes, line ends, hex digits and the header names.
+_sddp_text = st.lists(
+    st.one_of(
+        st.sampled_from([":", '"', "\r", "\n", "-", *"0123456789abcdefABCDEF"]),
+        st.sampled_from(["Host", "From", "Type", "Max-Age", "Manufacturer", "Tran", "NOTIFY ALIVE SDDP/1.0"]),
+        st.characters(max_codepoint=0x7F),
+    ),
+    max_size=60,
+).map("".join)
+_sddp_datagrams = st.lists(
+    st.one_of(
+        st.builds(
+            _announcement,
+            st.integers(min_value=0, max_value=2**48 - 1),
+            st.integers(min_value=0, max_value=10**7),
+            _sddp_text.filter(lambda text: "\n" not in text),
+        ),
+        _sddp_text.map(lambda text: text.encode("ascii")),
+        st.binary(max_size=600),
+    ),
+    max_size=200,
+)
+
+
+@given(datagrams=_sddp_datagrams)
+# More distinct MACs than the table holds, each with a Max-Age far above the cap.
+@example(datagrams=[_announcement(mac, 10**7, "") for mac in range(MAX_PANELS + 1)])
+def test_parse_sddp_properties(datagrams: list[bytes]) -> None:
+    # Discovery (SDDP): untrusted datagrams never raise; the table stays bounded in size and in time.
+    table = PanelTable()
+    for datagram in datagrams:
+        msg = parse_sddp(datagram)
+        panel = None if msg is None else panel_from_message(msg, source="192.0.2.9", seen_at=0.0)
+        if panel is not None:
+            table.observe(panel)
+    assert len(table) <= MAX_PANELS
+    table.expire(0.0 + MAX_AGE_CAP)
+    assert len(table) == 0

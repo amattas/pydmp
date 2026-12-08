@@ -6,8 +6,9 @@ leak through an error. A ``str`` or ``int`` subclass (an enum member included) i
 exact builtin, so its own ``__eq__``/``__format__`` can neither pass a check nor change the rendered text.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
+from datetime import date
 from typing import Final, Protocol, final
 
 from ..exceptions import DMPInvalidParameterError
@@ -17,6 +18,11 @@ AREA_MAX: Final = 32
 _KEY_BYTES: Final = 8
 _SELECTOR_WIDTH: Final = 3  # "sss", "Dnn" or "Fnn"
 _SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
+_NOON: Final = 12
+_HOURS: Final = 24
+_PM_FLAG: Final = 80  # set time !D: 81-91 are 1-11 PM, 92 is noon
+RECORD_END: Final = "\x1e"
+"""Ends every name in a data reply and in a write row (docs/protocol.md "Framing" > "Reply", "Writes")."""
 
 
 class Field(Protocol):
@@ -38,6 +44,11 @@ class Field(Protocol):
 
 def _reject(name: str, constraint: str) -> DMPInvalidParameterError:
     return DMPInvalidParameterError(f"{name}: {constraint}")
+
+
+def _printable(text: str) -> bool:
+    """Whether every character is printable ASCII (0x20-0x7E): no CR, LF, STX or NUL can end or restart a frame."""
+    return all(" " <= char <= "~" for char in text)
 
 
 def _plain_str(value: object) -> str | None:
@@ -238,6 +249,91 @@ class Key8:
         key = text.rstrip(" ")
         if len(key) > _KEY_BYTES:
             raise _reject(self.name, f"must be at most {_KEY_BYTES} characters")
-        if not all(" " <= char <= "~" for char in key):
+        if not _printable(key):
             raise _reject(self.name, "must be printable ASCII")
         return key.ljust(_KEY_BYTES)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Text:
+    """Caller text of a fixed width, space-padded (docs/protocol.md "Keypad message ``!M<NN><LL><text>``").
+
+    The text is checked for printable ASCII (0x20-0x7E) before anything else, so a CR, LF, STX or NUL never
+    reaches the frame ("Framing" > "Request") and no non-ASCII character reaches ``upper()`` (which can
+    lengthen it).
+
+    Attributes:
+        name: Template placeholder.
+        width: Exact number of characters sent.
+        upper: Upper-case the text.
+        forbidden: Characters refused even though printable (``^`` is the keypad clear sentinel).
+    """
+
+    name: str
+    width: int
+    _: KW_ONLY
+    upper: bool = True
+    forbidden: str = ""
+
+    def render(self, value: object) -> str:
+        """Render a ``str`` of at most ``width`` printable ASCII characters, upper-cased and right-padded with spaces.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not a ``str``, holds a character outside 0x20-0x7E or in
+                ``forbidden``, or is longer than ``width``.
+        """
+        if (text := _plain_str(value)) is None:
+            raise _reject(self.name, "must be a str")
+        if not _printable(text):
+            raise _reject(self.name, "must be printable ASCII")
+        if set(text) & set(self.forbidden):
+            raise _reject(self.name, f"must not contain {' '.join(sorted(set(self.forbidden)))}")
+        if len(text) > self.width:
+            raise _reject(self.name, f"must be at most {self.width} characters")
+        return (text.upper() if self.upper else text).ljust(self.width)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Hour12:
+    """The ``hh`` of set time ``!D``: a 24-hour clock hour in the panel's 12-hour code.
+
+    ``12`` is midnight, ``01``-``11`` the AM hours, ``92`` noon and ``81``-``91`` the PM hours 1-11 (80 added to
+    the 12-hour value), docs/protocol.md "Set time ``!D``".
+
+    Attributes:
+        name: Template placeholder.
+    """
+
+    name: str
+
+    def render(self, value: object) -> str:
+        """Render an ``int`` hour 0-23 (``bool`` excluded) as its two-digit 12-hour code.
+
+        Raises:
+            DMPInvalidParameterError: If the value is not an ``int`` in 0-23.
+        """
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise _reject(self.name, "must be an int")
+        hour = int.__index__(value)
+        if not 0 <= hour < _HOURS:
+            raise _reject(self.name, f"must be 0-{_HOURS - 1}")
+        twelve = hour % _NOON or _NOON
+        return f"{twelve + (_PM_FLAG if hour >= _NOON else 0):02d}"
+
+
+def calendar_date(rendered: Mapping[str, str]) -> None:
+    """Refuse a ``!D`` date that does not exist, or a ``w`` that is not its weekday (Sunday = 1).
+
+    The panel has no range checks and rolls day, month and weekday on (docs/protocol.md "Set time ``!D``").
+
+    Raises:
+        DMPInvalidParameterError: If the date does not exist or ``w`` is not its weekday.
+    """
+    try:
+        day = date(2000 + int(rendered["yy"]), int(rendered["month"]), int(rendered["day"]))
+    except ValueError:
+        raise DMPInvalidParameterError("day: must exist in the month") from None
+    if int(rendered["w"]) != day.isoweekday() % 7 + 1:
+        raise DMPInvalidParameterError("w: must be the weekday of the date (Sunday = 1)")

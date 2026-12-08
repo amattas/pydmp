@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -53,8 +53,9 @@ class ManualClock:
     """A ``pydmp.session.keepalive.Clock`` whose time moves only when it is read or slept on.
 
     ``monotonic()`` advances ``step`` per call; ``sleep(d)`` records ``d``, advances by it and yields to the
-    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step and
-    ``sleep(d)`` records ``d``, then blocks until cancelled (a reconnect stopped mid-backoff).
+    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step:
+    ``sleep(d)`` records ``d``, then blocks until :meth:`advance` moves time to its deadline, or until
+    cancelled (a reconnect stopped mid-backoff). With ``fail`` set, every later sleep raises it when awaited.
     """
 
     def __init__(self, *, step: float = 0.25, gated: bool = False) -> None:
@@ -62,15 +63,35 @@ class ManualClock:
         self.step = 0.0 if gated else step
         self.gated = gated
         self.sleeps: list[float] = []
+        self.fail: Exception | None = None
+        self._moved = asyncio.Event()
 
     def monotonic(self) -> float:
         self.now += self.step
         return self.now
 
-    async def sleep(self, seconds: float) -> None:
+    def advance(self, seconds: float) -> None:
+        """Move time forward and wake every gated sleep whose deadline it reaches."""
+        self.now += seconds
+        moved, self._moved = self._moved, asyncio.Event()
+        moved.set()
+
+    def sleep(self, seconds: float) -> Coroutine[object, object, None]:
+        # Not ``async def``: a gated deadline counts from the call, not from when the sleep task first runs.
         self.sleeps.append(seconds)
-        if self.gated:
-            await asyncio.Event().wait()
+        if self.fail is not None:
+            return self._raise(self.fail)
+        return self._until(self.now + seconds) if self.gated else self._step(seconds)
+
+    @staticmethod
+    async def _raise(exc: Exception) -> None:
+        raise exc
+
+    async def _until(self, deadline: float) -> None:
+        while self.now < deadline:
+            await self._moved.wait()
+
+    async def _step(self, seconds: float) -> None:
         self.now += seconds
         await asyncio.sleep(0)
 

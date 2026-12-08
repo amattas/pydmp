@@ -8,6 +8,7 @@ in ``LEGACY_MODULES`` and removed before classification; the map may only shrink
 """
 
 import ast
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -41,6 +42,7 @@ _DATA: Final = (
 _PURE: Final = (
     "pydmp.wire",
     "pydmp.crypto",
+    "pydmp.events",
     "pydmp.events.frame",
     "pydmp.events.parser",
     "pydmp.events.model",
@@ -53,10 +55,13 @@ _ORCHESTRATION: Final = (
     "pydmp.panel",
     "pydmp.events.server",
     "pydmp.events.apply",
+    "pydmp.discovery",
     "pydmp.discovery.scanner",
 )
 _SYNC: Final = ("pydmp.sync",)
-_FRONT: Final = ("pydmp.cli", "pydmp.mqtt")
+# ``pydmp._config`` is the click- and MQTT-free config and exit-code module both front ends share
+# (``cli, mqtt -> pydmp._config``); it reads the facade's ``DEFAULT_PORT``, so it sits in the front row.
+_FRONT: Final = ("pydmp.cli", "pydmp.mqtt", "pydmp._config")
 _TESTING: Final = ("pydmp.testing",)
 
 LAYERS: Final[tuple[Layer, ...]] = (
@@ -81,19 +86,13 @@ LAYERS: Final[tuple[Layer, ...]] = (
 )
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
-LEGACY_MODULES: Final[dict[str, int]] = {
-    "pydmp.area": 5,
-    "pydmp.output": 5,
-    "pydmp.panel": 5,
-    "pydmp.panel_sync": 6,
-    "pydmp.profile": 12,
-    "pydmp.protocol": 5,
-    "pydmp.status_parser": 10,
-    "pydmp.status_server": 10,
-    "pydmp.transport": 5,
-    "pydmp.transport_sync": 6,
-    "pydmp.user": 12,
-    "pydmp.zone": 5,
+LEGACY_MODULES: Final[dict[str, int]] = {}
+
+# Importer -> modules it may import only under ``if TYPE_CHECKING:`` (spec §3.3 typing edge: the exception
+# attributes are typed with ``wire`` types, while ``wire.replies`` imports ``exceptions`` at runtime).
+# Shrink-only: the ``type-checking-edges`` row fails on an edge that is unused or imported at runtime.
+TYPE_CHECKING_EDGES: Final[dict[str, frozenset[str]]] = {
+    "pydmp.exceptions": frozenset({"pydmp.wire.codes", "pydmp.wire.replies"}),
 }
 
 
@@ -117,49 +116,122 @@ def _classify(module: str) -> Layer | None:
     return max(matches, key=lambda match: match[0])[1] if matches else None
 
 
-def _imports(module: str) -> set[str]:
-    """Resolve every ``pydmp`` import of ``module`` to the module it names."""
+def _is_type_checking(test: ast.expr) -> bool:
+    return (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+        isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+    )
+
+
+def _import_nodes(
+    nodes: list[ast.stmt], *, guarded: bool = False
+) -> Iterator[tuple[ast.Import | ast.ImportFrom, bool]]:
+    """Yield every import in ``nodes`` with whether it sits in an ``if TYPE_CHECKING:`` body."""
+    for node in nodes:
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            yield node, guarded
+        elif isinstance(node, ast.If) and _is_type_checking(node.test):
+            yield from _import_nodes(node.body, guarded=True)
+            yield from _import_nodes(node.orelse, guarded=guarded)
+        else:
+            for field in ("body", "orelse", "finalbody", "handlers"):
+                yield from _import_nodes(getattr(node, field, []), guarded=guarded)
+
+
+def _imports(module: str, *, runtime_only: bool = False) -> set[str]:
+    """Resolve every ``pydmp`` import of ``module`` to the module it names (optionally runtime imports only)."""
     path = _sources()[module]
     package = module if path.name == "__init__.py" else module.rpartition(".")[0]
     targets = set()
-    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+    for node, guarded in _import_nodes(ast.parse(path.read_text(encoding="utf-8")).body):
+        if guarded and runtime_only:
+            continue
         if isinstance(node, ast.Import):
             targets |= {alias.name for alias in node.names}
-        elif isinstance(node, ast.ImportFrom):
-            base = node.module or ""
-            if node.level:
-                anchor = package.rsplit(".", node.level - 1)[0]
-                base = f"{anchor}.{base}" if base else anchor
-            for alias in node.names:
-                submodule = f"{base}.{alias.name}"
-                targets.add(submodule if submodule in _sources() else base)
+            continue
+        base = node.module or ""
+        if node.level:
+            anchor = package.rsplit(".", node.level - 1)[0]
+            base = f"{anchor}.{base}" if base else anchor
+        for alias in node.names:
+            submodule = f"{base}.{alias.name}"
+            targets.add(submodule if submodule in _sources() else base)
     return {target for target in targets if target == FACADE or target.startswith(FACADE + ".")}
 
 
+def _typing_only(module: str) -> set[str]:
+    return _imports(module) - _imports(module, runtime_only=True)
+
+
 def _violations(module: str, layer: Layer) -> list[str]:
-    return sorted(target for target in _imports(module) if not layer.allows(target))
+    exempt = _typing_only(module) & TYPE_CHECKING_EDGES.get(module, frozenset())
+    return sorted(target for target in _imports(module) - exempt if not layer.allows(target))
 
 
 def _layered() -> dict[str, Layer | None]:
     return {module: _classify(module) for module in _sources() if module != FACADE and module not in LEGACY_MODULES}
 
 
+# Spec §3.4 "no raw path to the socket": who may frame a request and who may put it on the wire.
+RAW_FRAME_USERS: Final = ("pydmp.wire.framing", "pydmp.session.session", "pydmp.testing")
+WIRE_CALLERS: Final = ("pydmp.session",)
+_WIRE_METHODS: Final = frozenset({"send", "read_frame"})
+
+
+def _raw_frame_sites(module: str) -> tuple[bool, bool]:
+    """Whether ``module`` names ``encode_request`` and whether it calls ``.send(...)`` or ``.read_frame(...)``."""
+    tree = ast.parse(_sources()[module].read_text(encoding="utf-8"))
+    names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+    names |= {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute)}
+    names |= {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    calls = any(
+        isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _WIRE_METHODS
+        for node in ast.walk(tree)
+    )
+    return "encode_request" in names, calls
+
+
+def _raw_frame() -> dict[str, list[str]]:
+    sites = {module: _raw_frame_sites(module) for module in _sources()}
+    framers = [m for m, (frames, _) in sites.items() if frames and not any(_under(m, p) for p in RAW_FRAME_USERS)]
+    senders = [m for m, (_, sends) in sites.items() if sends and not any(_under(m, p) for p in WIRE_CALLERS)]
+    return {"encode_request outside the session": framers, "Transport.send/read_frame outside session/": senders}
+
+
+def _unclassified() -> dict[str, list[str]]:
+    unmatched = sorted(module for module, row in _layered().items() if row is None)
+    stale = sorted(
+        key
+        for key in LEGACY_MODULES
+        if key not in _sources() or ((row := _classify(key)) is not None and not _violations(key, row))
+    )
+    return {"modules in no layer row": unmatched, "stale legacy keys": stale}
+
+
+def _type_checking_edges() -> dict[str, list[str]]:
+    edges = [(module, target) for module, targets in TYPE_CHECKING_EDGES.items() for target in sorted(targets)]
+    unused = [f"{m} -> {t}" for m, t in edges if t not in _imports(m)]
+    runtime = [f"{m} -> {t}" for m, t in edges if t in _imports(m, runtime_only=True)]
+    allowed = [f"{m} -> {t}" for m, t in edges if (row := _classify(m)) is not None and row.allows(t)]
+    return {"unused edges": unused, "edges imported at runtime": runtime, "edges the row already allows": allowed}
+
+
+_GLOBAL_ROWS: Final[dict[str, Callable[[], dict[str, list[str]]]]] = {
+    "unclassified": _unclassified,
+    "type-checking-edges": _type_checking_edges,
+    "raw-frame": _raw_frame,
+}
+
+
 @pytest.mark.parametrize(
     "layer",
     [
         *(pytest.param(row, id=row.name) for row in LAYERS),
-        pytest.param(None, id="unclassified"),
+        *(pytest.param(name, id=name) for name in _GLOBAL_ROWS),
     ],
 )
-def test_layers(layer: Layer | None) -> None:
-    if layer is None:
-        unmatched = sorted(module for module, row in _layered().items() if row is None)
-        stale = sorted(
-            key
-            for key in LEGACY_MODULES
-            if key not in _sources() or ((row := _classify(key)) is not None and not _violations(key, row))
-        )
-        report = {"modules in no layer row": unmatched, "stale legacy keys": stale}
+def test_layers(layer: Layer | str) -> None:
+    if isinstance(layer, str):
+        report = _GLOBAL_ROWS[layer]()
         assert not any(report.values()), report
         return
     members = sorted(module for module, row in _layered().items() if row is layer)

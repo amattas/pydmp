@@ -23,6 +23,8 @@ from pydmp.wire.framing import FrameReader, encode_request
         pytest.param("1", "!V2AB\x02CD", DMPInvalidParameterError, id="Framing/Request: STX discards a partial frame"),
         pytest.param("1", "!V2AB\x00CD", DMPInvalidParameterError, id="body: NUL"),
         pytest.param("1", "!V2ABÄCD", DMPInvalidParameterError, id="body: non-ASCII"),
+        pytest.param("1", "!U000X\x1e---", b"@    1!U000X\x1e---\r", id="Writes: a write row's name ends in 0x1E"),
+        pytest.param("1", "!V2AB\x1eCD", DMPInvalidParameterError, id="Writes: 0x1E only in a !P= or !U body"),
     ],
 )
 def test_encode_request(account: str, body: str, expected: bytes | type[Exception]) -> None:

@@ -5,7 +5,7 @@ target-version = "py312"
 select = [
     "E", "W", "F", "I", "B", "UP", "SIM", "S", "C90", "N", "D", "ANN", "ASYNC", "A", "DTZ", "ERA", "G",
     "ICN", "LOG", "PERF", "PIE", "PT", "PTH", "PYI", "RET", "RUF", "T20", "TC", "ARG", "BLE", "PLC", "PLE",
-    "PLW", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR1714", "PLR5501", "TRY002", "TRY004",
+    "PLW", "SLF", "PLR2004", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR1714", "PLR5501", "TRY002", "TRY004",
     "TRY201", "TRY203", "TRY300", "TRY301", "TRY400", "TID251", "FBT",
 ]
 # PLC0415: deliberate lazy imports. The rest: message style, commas, copyright and TODO markers.
@@ -24,8 +24,10 @@ max-statements = 40
 [lint.pydocstyle]
 convention = "google"
 
-# Banned APIs are added from PR 20.
+# The MQTT client stays behind pydmp.mqtt.BrokerClient: only src/pydmp/mqtt/client.py imports it.
 [lint.flake8-tidy-imports.banned-api]
+"aiomqtt".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
+"paho".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
 
 [lint.per-file-ignores]
 # assert IS the pytest mechanism; tests carry no docstrings or annotations requirement, use magic
@@ -33,73 +35,9 @@ convention = "google"
 "tests/**" = ["S101", "D", "ANN", "PLR2004", "SLF001"]
 # Docs publishing scripts run git/mike/pydoc-markdown with fixed argv lists.
 "scripts/**" = ["S603", "S607"]
+# Policy (tests/test_code_size.py POLICY_SRC_IGNORES): the sole aiomqtt importer behind BrokerClient.
+"src/pydmp/mqtt/client.py" = ["TID251"]
 
 # Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
 # entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
-# rewrites or deletes the file; new files get no entry.
-# baseline: PR 5 (documentation marker: SLF is selected from PR 5; the private reach in cli.control._zone_command)
-"src/pydmp/cli/control.py" = ["SLF001"]
-# baseline: PR 5
-"tests/fakes.py" = ["TC002", "TC006"]
-# baseline: PR 5
-"tests/test_panel_connection.py" = ["ARG001", "ARG002", "FBT001", "PT018"]
-# baseline: PR 5
-"src/pydmp/area.py" = ["ANN204", "FBT001", "FBT002", "G004", "TC006", "TRY301"]
-# baseline: PR 5
-"src/pydmp/output.py" = ["ANN204", "G004", "TRY301"]
-# baseline: PR 5
-"src/pydmp/panel.py" = ["ANN204", "ANN401", "BLE001", "C901", "D202", "FBT001", "FBT002", "G004", "PLR0912", "PLR5501", "PYI034", "PYI036"]
-# baseline: PR 5
-"src/pydmp/protocol.py" = ["ANN204", "C901", "D101", "D301", "ERA001", "G004", "PLR0911", "PLR0912", "PLR0915", "PLW2901", "RET505", "TRY300"]
-# baseline: PR 5
-"src/pydmp/zone.py" = ["ANN204", "G004", "TC006", "TRY301"]
-# baseline: PR 5
-"tests/test_entities.py" = ["FBT001", "PT006", "PT018", "TC006"]
-# baseline: PR 5
-"tests/test_protocol.py" = ["ERA001", "PT006"]
-# baseline: PR 5
-"tests/test_protocol_edges.py" = ["PT018"]
-# baseline: PR 6
-"src/pydmp/panel_sync.py" = ["ANN204", "ANN401", "PYI034", "PYI036"]
-# baseline: PR 6
-"src/pydmp/transport_sync.py" = ["ANN204", "ANN401", "ARG002", "BLE001", "D102", "D105", "FBT001", "FBT002", "PLR0917", "PYI034", "PYI036"]
-# baseline: PR 6
-"tests/test_panel_sync.py" = ["FBT001", "FBT002", "PT018", "TC006"]
-# baseline: PR 6
-"tests/test_transport_sync.py" = ["FBT001", "FBT002", "PT018", "TC002"]
-# baseline: PR 7
-"tests/test_panel_integration.py" = ["ARG005", "RET501", "TC006"]
-# baseline: PR 8
-"src/pydmp/const/__init__.py" = ["RUF022"]
-# baseline: PR 8
-"tests/test_panel_status.py" = ["RET501"]
-# baseline: PR 9
-"src/pydmp/const/strings.py" = ["ERA001", "RUF002"]
-# baseline: PR 10
-"fuzz/fuzz_status_frame.py" = ["D103"]
-# baseline: PR 10
-"src/pydmp/const/events.py" = ["D101", "ERA001", "RUF002", "RUF003"]
-# baseline: PR 10
-"src/pydmp/status_parser.py" = ["C901", "D202", "PLR0912", "PLR0915", "RUF002", "TC001"]
-# baseline: PR 10
-"src/pydmp/status_server.py" = ["ANN204", "BLE001", "D102", "D107"]
-# baseline: PR 10
-"tests/test_fuzz.py" = ["PT018", "TC003"]
-# baseline: PR 10
-"tests/test_status_server.py" = ["ARG001", "FBT001", "PLW0108"]
-# baseline: PR 12
-"src/pydmp/crypto.py" = ["ANN204", "C901", "RET504"]
-# baseline: PR 12
-"src/pydmp/profile.py" = ["D100"]
-# baseline: PR 12
-"src/pydmp/user.py" = ["D100"]
-# baseline: PR 12
-"tests/test_crypto_edges.py" = ["PT018"]
-# baseline: PR 15
-"scripts/docs_versioning.py" = ["PLW1510", "TC003"]
-# baseline: PR 15
-"scripts/publish_versioned_docs.py" = ["D103", "FBT001", "T201", "TC003"]
-# baseline: PR 15
-"src/pydmp/__init__.py" = ["D205", "D209", "D403", "RUF022", "TRY004"]
-# baseline: PR 15
-"tests/docs/test_publish_versioned_docs.py" = ["ARG001", "ARG005"]
+# rewrites or deletes the file; new files get no entry. Every entry has been deleted.

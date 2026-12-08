@@ -1,13 +1,23 @@
-"""Panel control commands of the PyDMP CLI: arming, zones, outputs and sensor reset."""
+"""Panel control commands of the PyDMP CLI: arming, zones, outputs, alarm silence and sensor reset."""
 
-from typing import Final, Literal
+from typing import Final
 
 import click
 
-from .. import DMPPanel, Zone
-from ..exceptions import DMPZoneError
+from .. import DMPPanel
+from ..exceptions import DMPInvalidParameterError
+from ..model.state import OutputState
 from ._render import Reporter
 from ._runner import panel_command
+
+_OUTPUT_MODES: Final = {
+    "on": OutputState.STEADY,
+    "off": OutputState.OFF,
+    "pulse": OutputState.PULSE,
+    "momentary": OutputState.MOMENTARY,
+    "temporal": OutputState.TEMPORAL,
+}
+"""``set-output`` actions that send one ``!Q`` mode; ``toggle`` reads the outputs first."""
 
 
 def _parse_areas(ctx: click.Context, param: click.Parameter, value: str) -> list[int]:
@@ -21,6 +31,20 @@ def _parse_areas(ctx: click.Context, param: click.Parameter, value: str) -> list
         return [int(item) for item in value.split(",") if item.strip()]
     except ValueError:
         raise click.BadParameter(f"not a comma-separated list of area numbers: {value!r}") from None
+
+
+def _parse_selector(ctx: click.Context, param: click.Parameter, value: str) -> str:
+    """Normalise ``OUTPUT`` (``1``, ``001``, ``D01``, ``F05``) to its selector before any panel is contacted.
+
+    Raises:
+        click.BadParameter: The value is not an output selector (``000``, ``F21`` and ``Z01`` among them).
+    """
+    del ctx, param
+    try:
+        # An unconnected panel's handle lookup applies the library's selector rules; nothing is sent.
+        return DMPPanel().output(int(value) if value.isascii() and value.isdigit() else value).selector
+    except DMPInvalidParameterError as exc:
+        raise click.BadParameter(str(exc)) from None
 
 
 @panel_command("arm")
@@ -45,34 +69,12 @@ async def arm(
 
 
 @panel_command("disarm")
-@click.argument("area", type=int)
-async def disarm(panel: DMPPanel, out: Reporter, *, area: int) -> None:
-    """Disarm area."""
-    out.progress(f"Disarming area {area}")
-    await panel.disarm_areas([area])
-    out.done(f"Area {area} disarmed", {"action": "disarm", "area": area})
-
-
-async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zone: int) -> None:
-    """Send ``!X<ZZZ>`` (bypass) or ``!Y<ZZZ>`` (restore) through ``Zone``, without a status fetch.
-
-    The NAK detail is the CLI's only reach into private panel members; PR 5 replaces it with public
-    panel calls.
-
-    Raises:
-        DMPZoneError: The panel answered with a NAK, or the send failed.
-    """
-    target = Zone(panel, zone)
-    try:
-        await (target.bypass() if verb == "bypass" else target.restore())
-    except DMPZoneError as exc:
-        if not isinstance(exc.__cause__, DMPZoneError):  # a send failure, not a panel NAK
-            raise
-        protocol = getattr(panel, "_protocol", None)
-        detail = (protocol.last_nak_detail if protocol else None) or ""
-        reason = " (undefined)" if len(detail) == 2 and detail[1] == "U" else ""
-        letter = "X" if verb == "bypass" else "Y"
-        raise DMPZoneError(f"Panel NAK (-{detail or letter}): {verb} zone {zone}{reason}") from exc
+@click.argument("areas", type=str, callback=_parse_areas)
+async def disarm(panel: DMPPanel, out: Reporter, *, areas: list[int]) -> None:
+    """Disarm one or more areas, e.g. "1,2"."""
+    out.progress(f"Disarming areas {areas}")
+    await panel.disarm_areas(areas)
+    out.done(f"Areas {areas} disarmed", {"action": "disarm", "areas": areas})
 
 
 @panel_command("set-zone-bypass")
@@ -80,7 +82,7 @@ async def _zone_command(panel: DMPPanel, verb: Literal["bypass", "restore"], zon
 async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Bypass a zone."""
     out.progress(f"Bypassing zone {zone}")
-    await _zone_command(panel, "bypass", zone)
+    await panel.bypass_zone(zone)
     out.done(f"Zone {zone} bypassed", {"action": "set-zone-bypass", "zone": zone})
 
 
@@ -89,27 +91,32 @@ async def set_zone_bypass(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
 async def set_zone_restore(panel: DMPPanel, out: Reporter, *, zone: int) -> None:
     """Restore (un-bypass) a zone."""
     out.progress(f"Restoring zone {zone}")
-    await _zone_command(panel, "restore", zone)
+    await panel.restore_zone(zone)
     out.done(f"Zone {zone} restored", {"action": "set-zone-restore", "zone": zone})
 
 
 @panel_command("set-output")
-@click.argument("output", type=int)
-@click.argument("action", type=click.Choice(["on", "off", "pulse", "toggle"]))
-async def set_output(panel: DMPPanel, out: Reporter, *, output: int, action: str) -> None:
-    """Control an output."""
-    output_obj = await panel.get_output(output)
-    out.progress(f"Setting output {output} to {action}")
-    match action:
-        case "on":
-            await output_obj.turn_on()
-        case "off":
-            await output_obj.turn_off()
-        case "pulse":
-            await output_obj.pulse()
-        case _:
-            await output_obj.toggle()
-    out.done(f"Output {output} set to {action}", {"action": "output", "output": output, "mode": action})
+@click.argument("output", type=str, callback=_parse_selector)
+@click.argument("action", type=click.Choice([*_OUTPUT_MODES, "toggle"]))
+async def set_output(panel: DMPPanel, out: Reporter, *, output: str, action: str) -> None:
+    """Control an output: a number (1, 001), a door (D01) or a favorite (F05)."""
+    handle = panel.output(output)
+    out.progress(f"Setting output {handle.selector} to {action}")
+    if action == "toggle":
+        await panel.get_outputs()  # toggle needs the state the panel reads back
+        await handle.toggle()
+    else:
+        await handle.set_mode(_OUTPUT_MODES[action])
+    payload = {"action": "output", "output": handle.selector, "mode": action}
+    out.done(f"Output {handle.selector} set to {action}", payload)
+
+
+@panel_command("silence-alarm")
+async def silence_alarm(panel: DMPPanel, out: Reporter) -> None:
+    """Silence the alarm (!Q000O; unconfirmed, docs/protocol.md open item 6)."""
+    out.progress("Silencing the alarm")
+    await panel.silence_alarm()
+    out.done("Alarm silenced", {"action": "silence-alarm"})
 
 
 @panel_command("sensor-reset")
@@ -126,5 +133,6 @@ COMMANDS: Final[tuple[click.Command, ...]] = (
     set_zone_bypass,
     set_zone_restore,
     set_output,
+    silence_alarm,
     sensor_reset,
 )

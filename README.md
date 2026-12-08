@@ -5,88 +5,38 @@
 [![Checks](https://github.com/amattas/pydmp/actions/workflows/checks.yml/badge.svg)](https://github.com/amattas/pydmp/actions/workflows/checks.yml)
 [![Docs Workflow](https://github.com/amattas/pydmp/actions/workflows/docs.yml/badge.svg)](https://github.com/amattas/pydmp/actions/workflows/docs.yml)
 [![Pages](https://img.shields.io/badge/docs-GitHub%20Pages-0A7ACC)](https://amattas.github.io/pydmp/)
-[![Python](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
+[![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](https://github.com/amattas/pydmp/blob/main/LICENSE)
 
-PyDMP is a standalone, platform-agnostic Python library for interfacing with DMP alarm panels via TCP/IP. It provides both asynchronous and synchronous APIs with full type hints, comprehensive error handling, and automatic rate limiting.
-
-> Status: Work in progress — under active development. Interfaces and CLI commands may change between releases.
+PyDMP is a standalone, platform-agnostic Python library for DMP XR-series alarm panels over TCP/IP. It is
+async-first (`DMPPanel`) with a blocking facade (`DMPPanelSync`), fully typed (`py.typed`, mypy strict), has no
+runtime dependencies, and sends one request at a time as the panel requires.
 
 ## Features
 
-- Low-level protocol communication with DMP panels
-- High-level abstractions (panels, areas, zones, outputs)
-- Both sync and async APIs with automatic rate limiting
-- Full type hints and comprehensive error handling
-- LFSR encryption for user codes
-- CLI tool for command-line control
-- Platform-independent — not tied to any home automation system
+- Async and sync panel APIs: areas, zones, outputs, arming, bypass, sensor reset, alarm silence
+- Typed replies: every panel refusal raises a typed exception carrying the panel's reply code
+- Keep-alive and an optional reconnecting supervisor (`PanelSupervisor`)
+- Realtime Serial 3 events (CRC-checked listener, typed events, event-to-state mapping)
+- Panel discovery over SDDP
+- User codes and profiles, with the panel's obfuscation decoded and secrets redacted in logs
+- `pydmp.testing.FakePanel`: a protocol-accurate fake panel for your own tests
+- CLI tool (`pydmp[cli]`)
+- Platform-independent: not tied to any home automation system
 
 ## Panel Compatibility
 
-PyDMP has been fully tested with the **DMP XR150** panel. Other DMP panels using the same TCP/IP protocol should work, but have not been extensively tested.
-
-**For detailed compatibility information**, see the [Panel Compatibility](https://amattas.github.io/pydmp/latest/compatibility/) documentation, which includes:
-- Tested panel models and firmware versions
-- Feature compatibility matrices
-- Network topology compatibility
-- Community compatibility reports
-- How to report compatibility with your panel
+PyDMP is validated against XR150 v213 firmware evidence; bench confirmation for 2.0 is pending (see
+[Panel compatibility](https://github.com/amattas/pydmp/blob/2.0.0/docs/compatibility.md)). The same firmware image serves the XR350 and XR550.
 
 ## Installation
 
 ```bash
 pip install pydmp
+pip install "pydmp[cli]"   # the command-line tool
 ```
 
-### CLI Tool Installation
-
-For the command-line interface:
-
-```bash
-pip install pydmp[cli]
-```
-
-### Development Installation
-
-For development with tests:
-
-```bash
-pip install -e ".[dev]"
-```
-
-## CLI Overview
-
-PyDMP includes a CLI for common operations. See the [full guide](https://amattas.github.io/pydmp/latest/guide/cli/).
-
-- Global options
-  - `--config, -c PATH` — path to YAML file (default: `config.yaml`)
-  - `--quiet, -q` — reduced logging (WARNING)
-  - `--debug, -d` — debug logging (overrides other flags)
-  - `--version, -v` — show version and exit
-  - `--help, -h` — show help
-
-- Common option
-  - `--json, -j` — JSON output where supported (for `listen`, outputs NDJSON)
-
-- Command sections
-  - Panel Control: `arm`, `disarm`, `sensor-reset`
-  - Status & Query: `get-areas`, `get-zones`, `get-outputs`, `get-users`, `get-profiles`, `check-code`
-  - Zones: `set-zone-bypass`, `set-zone-restore`
-  - Outputs: `output`, `set-output`
-  - Realtime: `listen`
-
-## Development: Formatting with pre-commit
-
-This repository uses Ruff for linting and formatting (`ruff check` + `ruff format`). To avoid formatting failures in CI, install and enable pre‑commit hooks:
-
-```bash
-pip install -e ".[dev]"           # installs ruff and pre-commit
-pre-commit install                 # installs the git hook
-pre-commit run -a                  # optional: format all files once
-```
-
-Ruff reads its configuration from `ruff.toml` (`line-length = 120`, `target-version = "py312"`).
+PyDMP needs Python 3.12 or newer.
 
 ## Quick Start
 
@@ -94,30 +44,30 @@ Ruff reads its configuration from `ruff.toml` (`line-length = 120`, `target-vers
 
 ```python
 import asyncio
-from pydmp import DMPPanel
+
+from pydmp import AreaState, DMPPanel
 
 
 async def main():
     panel = DMPPanel()
-    await panel.connect("192.168.1.100", "00001", "YOUR_KEY")
+    await panel.connect("192.168.1.100", "1", "YOUR_KEY")
+    try:
+        snapshot = await panel.refresh()  # areas (?WA), zones (?WB), outputs (?WQ), system status (?WS)
+        for area in snapshot.areas:
+            print(area.number, area.name, area.state)
 
-    # Arm/disarm area
-    areas = await panel.get_areas()
-    await areas[0].arm(bypass_faulted=True)  # Optional flags; instant can be set too
-    await areas[0].disarm()
+        result = await panel.arm_areas([1], bypass_faulted=True)
+        print("armed", result.areas, "bypassed" if result.bypassed else "")
+        await panel.disarm_areas([1])
 
-    # Check status (raw codes: A/D/S)
-    state = await areas[0].get_state()
-    if state == "A":
-        print("Armed (Away)")
+        for zone in panel.zones.values():
+            if zone.is_open:
+                print(f"Open zone: {zone.number} - {zone.name}")
 
-    # Check zones (raw codes: N/O/S/X/L/M)
-    zones = await panel.get_zones()
-    for zone in zones:
-        if zone.is_open:
-            print(f"Open zone: {zone.number} - {zone.name}")
-
-    await panel.disconnect()
+        if panel.area(1).state is AreaState.ARMED:
+            print("Area 1 is armed")
+    finally:
+        await panel.disconnect()
 
 
 asyncio.run(main())
@@ -126,266 +76,192 @@ asyncio.run(main())
 ### Sync API (Simple Scripts)
 
 ```python
-from pydmp import DMPPanelSync
+from pydmp import AreaState, DMPPanelSync
 
-panel = DMPPanelSync()
-panel.connect("192.168.1.100", "00001", "YOUR_KEY")
-
-areas = panel.get_areas()
-areas[0].arm_sync()
-
-state = areas[0].get_state_sync()
-if state == "A":
-    print("Armed (Away)")
-
-panel.disconnect()
+with DMPPanelSync() as panel:  # leaving the block disconnects and stops its thread
+    panel.connect("192.168.1.100", "1", "YOUR_KEY")
+    panel.arm_areas([1])
+    panel.refresh()
+    if panel.get_area(1).state is AreaState.ARMED:
+        print("Area 1 is armed")
 ```
 
-## API Documentation
+`DMPPanelSync` has every `DMPPanel` method except the `area()`/`zone()`/`output()` handle getters (use `get_area()`/`get_zone()`/`get_output()`) as a blocking call. The 1.x `areas[0].arm_sync()` style still
+works in 2.x but is deprecated; see [Upgrading to 2.0](https://github.com/amattas/pydmp/blob/2.0.0/docs/guide/migration.md).
 
-### Panel Control
+## API Overview
+
+### Panel
 
 ```python
-# Connect to panel (side-effect free)
-await panel.connect(host, account, remote_key)
-
-# Get entities
-areas = await panel.get_areas()  # List[Area]
-zones = await panel.get_zones()  # List[Zone]
-outputs = await panel.get_outputs()  # List[Output]
-
-# Update status (explicit)
-await panel.update_status()
-
-# Disconnect
+await panel.connect(host, account, remote_key)  # logs in, reads the panel's version and identity
+snapshot = await panel.refresh()  # PanelSnapshot; also updates the live Area/Zone/Output handles
+identity = panel.identity  # PanelIdentity: mac, serial, model, firmware_level, build_date
+await panel.start_keepalive(on_disconnect=print)
 await panel.disconnect()
 ```
 
-### Area Control
+### Areas, zones and outputs
 
 ```python
-area = await panel.get_area(1)
+from pydmp import OutputState
 
-# Arming (no user code required)
-await area.arm()
-await area.arm(bypass_faulted=True)  # Bypass faulted zones
-await area.arm(force_arm=True)  # Force arm bad zones
-await area.disarm()  # No user code sent to panel
+result = await panel.arm_areas([1, 2], bypass_faulted=False, force_arm=False, instant=False)  # ArmResult
+await panel.disarm_areas([1, 2])
+await panel.bypass_zone(5)
+await panel.restore_zone(5)
+await panel.set_output("D01", OutputState.PULSE)  # 3-digit output, door Dnn ([bench], open item 6) or favorite F01-F20
+await panel.silence_alarm()
+await panel.sensor_reset()
 
-# Status
-state = area.state  # AreaState enum
-is_armed = area.is_armed
-is_disarmed = area.is_disarmed
+area = panel.area(1)  # one live handle per number, updated by every refresh()
+zone = panel.zone(5)
+print(area.state, zone.state, zone.is_bypassed)  # AreaState / ZoneState, None until the first refresh()
 ```
 
-### Zone Control
+`AreaState` is `ARMED` (`"A"`) or `DISARMED` (`"D"`); the panel reports no away/stay state. On a panel whose
+System Arming Type is HSA, Home, Sleep and Away are just the area lists you pass to `arm_areas()` (Home `01`,
+Sleep `0102`, Away `010203`); the All/Perimeter mapping is **[bench]** (protocol open item 8).
 
-```python
-zone = await panel.get_zone(1)
+## Error Handling
 
-# Zone operations
-await zone.bypass()
-await zone.restore()
+Every library error derives from `DMPError`; the tree is:
 
-# Status
-state = zone.state  # ZoneState enum
-is_open = zone.is_open
-is_bypassed = zone.is_bypassed
-has_fault = zone.has_fault
+```
+DMPError
+├── DMPConnectionError
+│   ├── DMPAuthenticationError(reason: AuthFailure)      .requires_reauth -> reason is WRONG_KEY
+│   ├── DMPSessionExpiredError                           unsolicited or answered +V
+│   └── DMPTimeoutError
+├── DMPCommandError(command: str, reply: Reply)          base for every refused command
+│   ├── DMPCommandRejectedError                          "--"
+│   └── DMPCommandNAKError(code: NakCode)                .text = Remote Link text
+│       ├── DMPAreaError
+│       │   └── DMPArmRefusedError(faulted_zones)        -CS / -CL
+│       ├── DMPZoneError
+│       └── DMPOutputError
+├── DMPProtocolError
+│   ├── DMPInvalidResponseError                          malformed reply/row/frame
+│   └── DMPUnsupportedFirmwareError(level)
+├── DMPInvalidParameterError(DMPError, ValueError)       field validation, allow-list rejects
+├── DMPHazardousDisabledError                            hazardous method without allow_hazardous=True
+└── DMPDiscoveryError                                    cannot bind or join the SDDP group
 ```
 
-### Output Control
+All of them are importable from `pydmp` (and `pydmp.exceptions`).
 
-```python
-output = await panel.get_output(1)
+## CLI Overview
 
-# Output operations
-await output.turn_on()
-await output.turn_off()
-await output.pulse()
-await output.toggle()
-
-# Status
-state = output.state  # OutputState enum
-is_on = output.is_on
-```
-
-## Breaking Changes
-
-Recent cleanup removed temporary compatibility aliases and shims. Update your code as follows:
-
-- Replace `DMPConnection` with `DMPTransport`.
-- Replace `DMPConnectionSync` with `DMPTransportSync`.
-- Use `DMPCommandNAKError` (the `DMPCommandNAK` alias was removed).
-- `DMPPanel` no longer falls back to a connection object that implements `send_command`. Tests or callers that injected a stub connection should either:
-  - Patch `panel._send_command` directly to your async stub, or
-  - Provide a proper `DMPTransport` + `DMPProtocol` if exercising the full path.
-
-Examples (tests):
-
-```python
-panel = DMPPanel()
-panel._connection = FakeConnection()
-panel._send_command = panel._connection.send_command  # route through fake
-```
-
-## CLI Usage
-
-### Configuration
-
-Create a `config.yaml` file:
+`pip install "pydmp[cli]"` installs the `pydmp` command. See the [CLI guide](https://github.com/amattas/pydmp/blob/2.0.0/docs/guide/cli.md).
 
 ```yaml
+# config.yaml
 panel:
   host: 192.168.1.100
-  account: "00001"
+  account: "1"
   remote_key: "YOUR_KEY"
 ```
 
-JSON output
-
-- Most commands support `--json` to emit machine-readable JSON. The default output is a human-friendly table/message format. The `listen` command streams newline-delimited JSON (NDJSON) when `--json` is provided.
-
-### Commands
-
 ```bash
-# Get areas and zones
 pydmp get-areas
-pydmp get-zones
-
-# Arm area(s)
-pydmp arm "1,2"
-
-# Disarm area (no user code needed)
-pydmp disarm 1
-
-# Zone control
+pydmp get-zones --json
+pydmp arm "1,2" --bypass-faulted
+pydmp disarm "1,2"
 pydmp set-zone-bypass 5
-pydmp set-zone-restore 5
-
-# Output control
-pydmp output 1 on
-pydmp output 2 off
-pydmp output 3 pulse
-pydmp output 4 toggle
-
-# JSON output examples
-pydmp get-areas --json
-pydmp get-users --json
-pydmp get-profiles --json
-pydmp listen --json --duration 10 | jq
+pydmp set-output D01 pulse         # door output: [bench] (open item 6)
+pydmp silence-alarm
+pydmp system identity
+pydmp discover
+pydmp listen --json --duration 10
 ```
 
 ## DMP Protocol Details
 
-### Connection
-- **Protocol**: TCP/IP
-- **Port**: 2011 (default)
-- **Format**: `@[ACCOUNT][COMMAND]\r`
-- **Account**: 5 digits, left-padded (e.g., `00001`)
-- **Rate Limit**: 0.3s minimum between commands
+PyDMP speaks the panel's command protocol on TCP port 2011 (the panel also listens on 2001 and 8011). The
+validated wire reference is the [wire protocol](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md); this section
+only summarises it.
 
-### Command Format Notes
-- **[AA]**: 2-digit area number (01-08)
-- **[ZZZ]**: 3-digit zone number (001-999)
-- **[NNN]**: 3-digit output number (001-999)
-- **[B]**: Bypass faulted zones (Y/N)
-- **[F]**: Force arm (Y/N)
-- **[M]**: Output mode (O=Off, P=Pulse, S=Steady, M=Momentary)
+- A request is `@AAAAA<command>` + CR. The account is exactly 5 characters, right-justified; a space reads as
+  `0`, so `    1` and `00001` are equivalent.
+- The library sends one request at a time and waits for its reply.
+- Areas are `01`–`32` by model (XR150 8, XR350 16, XR550 32).
+- `!C` always carries three flags, bypass, force and instant (`!C01,NNN`); the instant flag's effect is
+  **[bench]** (open item 3).
+- There is no `!S` command: status is read with `?WA` (areas) and `?WB` (zones).
+- PyDMP refuses everything the reference lists under "Do not send" and every `=` programming write.
 
-### Core Commands
-
-| Command | Description | Format |
-|---------|-------------|--------|
-| `!V2[KEY]` | Authenticate | `@[ACCT]!V2[KEY]\r` |
-| `!V0` | Drop connection | `@[ACCT]!V0\r` |
-| `!S` | Get status | `@[ACCT]!S\r` |
-| `?WB**Y001` | Get zone/area status | `@[ACCT]?WB**Y001\r` |
-| `!O[AA]` | Disarm area | `@[ACCT]!O01\r` |
-| `!C[AA],[B][F]` | Arm area | `@[ACCT]!C01,NN\r` |
-| `!X[ZZZ]` | Bypass zone | `@[ACCT]!X005\r` |
-| `!Y[ZZZ]` | Restore zone | `@[ACCT]!Y005\r` |
-| `!Q[NNN][M]` | Set output | `@[ACCT]!Q001P\r` |
+| Wire (after `@AAAAA`) | Purpose | Replies | Reference |
+|---|---|---|---|
+| `!V2<KEY8>` | Log in (key right-padded with spaces to 8) | `+V0…`/`+V1…`; `-VC` `-VA` `-VB` `-VU` | [Login `!V2`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#login-v2) |
+| `!V0` | Log out | `+V` | [Logout `!V0`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#logout-v0) |
+| `!H` | Keep-alive | `*H` | [Keep-alive `!H`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#keep-alive-h) |
+| `? ` | Firmware version and model | `* …` | [Version](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#version--) |
+| `?ZX1` | MAC and serial | `*ZX1…` | [Identity `?ZX1`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#identity-zx1) |
+| `?WS` | System status | `*WS…` | [System status `?WS`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#system-status-ws) |
+| `?WX` | Programmed object counts (slow) | `*WX1…` | [Inventory `?WX`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#inventory-wx) |
+| `?WA<aa>` | Areas, from `01` | `*WA` rows `--`; done at `*WA--` | [Areas `?WA<aa>`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#areas-waaa) |
+| `?WB**Y001`, then `?WB` | Zones | `*WB` records `-`; done at `*WB-` | [Zones `?WB`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#zones-wb) |
+| `?WQ<sss>` | Outputs, from `001` | `*WQ` rows `---` | [Outputs `?WQ<sss>`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#outputs-wqsss) |
+| `!C<AA>[<AA>…],<B><F><I>` | Arm | `+C` `+CB` `+CF`; `-CA`; `-CS`/`-CL` + faulted zones; `--` (status gate, meaning not established **[bench]**) | [Arm `!C`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#arm-c) |
+| `!O<AA>[<AA>…]` | Disarm | `+O`; `-OA`; `-OO` | [Disarm `!O`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#disarm-o) |
+| `!X<ZZZ>` | Bypass zone | `+X`; `-XU`; `-XP` | [Zone bypass / reset](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#zone-bypass--reset-x-y) |
+| `!Y<ZZZ>` | Reset (restore) zone | `+Y`; `-YU` | [Zone bypass / reset](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#zone-bypass--reset-x-y) |
+| `!Q<SSS><M>` | Set output (`M` = `O` `S` `P` `M` `T`) | `+Q`; `-Q` invalid selector; door selectors `Dnn` **[bench]** (open item 6) | [Outputs `!Q`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#outputs-q) |
+| `!Q000O` | Silence alarm | `+Q` **[bench]** (open item 6) | [Outputs `!Q`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#outputs-q) |
+| `!E001` | Sensor reset | `+E` | [Sensor reset `!E001`](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#sensor-reset-e001) |
+| `?P=<NNNN>` | User codes (obfuscated rows) | `*P=` rows `----` | [`?P=` user codes](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#pnnnn-user-codes) |
+| `?U<NNN>` | Profiles 000–100 | `*U` rows `----` | [`?U` profiles](https://github.com/amattas/pydmp/blob/2.0.0/docs/protocol.md#unnn-profiles) |
 
 ## Architecture
 
 ```
 pydmp/
-├── transport.py         # Async TCP transport (raw bytes I/O)
-├── transport_sync.py    # Sync wrapper (transport + protocol)
-├── protocol.py          # DMP protocol encoder/decoder
-├── crypto.py            # LFSR encryption
-├── panel.py             # Async panel controller
-├── panel_sync.py        # Sync panel controller
-├── status_server.py     # Serial 3 (S3) realtime listener
-├── status_parser.py     # Parse S3 Z-frames to typed events
-├── user.py              # User code model
-├── profile.py           # User profile model
-├── area.py              # Area abstraction
-├── zone.py              # Zone abstraction
-├── output.py            # Output abstraction
-├── const/               # Constants (states, types, commands)
-├── exceptions.py        # Exception hierarchy
-└── cli.py               # CLI tool
-```
-
-## Error Handling
-
-PyDMP provides a comprehensive exception hierarchy:
-
-```python
-from pydmp.exceptions import (
-    DMPError,  # Base exception
-    DMPConnectionError,  # Connection issues
-    DMPAuthenticationError,  # Auth failed
-    DMPTimeoutError,  # Operation timeout
-    DMPProtocolError,  # Protocol errors
-    DMPCommandNAKError,  # Command rejected
-    DMPAreaError,  # Area-specific errors
-    DMPZoneError,  # Zone-specific errors
-    DMPOutputError,  # Output-specific errors
-)
+├── wire/          # Pure: request specs (the allow-list registry), framing, typed replies, page decoders
+├── session/       # TCP transport, Session (one request at a time, cursor locks), keep-alive, PanelSupervisor
+├── panel/         # DMPPanel: connect, refresh, control, users, events
+├── entities/      # Area, Zone and Output handles and the registry
+├── model/         # Frozen values: states, snapshots, identity, results, user records
+├── events/        # Serial 3: frame check, typed events, DMPStatusServer, apply_event
+├── discovery/     # SDDP: discover(), SddpListener, DiscoveredPanel
+├── sync/          # DMPPanelSync, DMPTransportSync, DMPStatusServerSync; deprecated *Sync shims
+├── testing/       # FakePanel, Scenario, S3Client, FakeSddpPanel
+├── cli/           # The pydmp command (pydmp[cli])
+├── const/         # Event types and display strings
+├── crypto.py      # ?P= row obfuscation
+├── safety.py      # @hazardous / @sensitive tiers
+├── exceptions.py  # The DMPError tree
+└── _compat.py     # The deprecation decorator
 ```
 
 ## Security Considerations
 
-- Never log credentials or keys
-- Validate all inputs (account: 5 digits, zone: 1-999, code: 4-6 digits)
-- Don't expose sensitive info in errors
-- Support TLS if panel allows
-- Rate limit commands (0.3s minimum)
+- The remote key, user codes and PINs are never logged; DEBUG frame logs redact them.
+- Every request is built from a validated, allow-listed command spec; nothing else reaches the panel.
+- Hazardous commands need `allow_hazardous=True` (CLI: `--allow-hazardous`); see the
+  [safety guide](https://github.com/amattas/pydmp/blob/2.0.0/docs/guide/safety.md).
+- Serial 3 frames are not authenticated (the CRC only detects corruption): restrict the listener with firewall
+  rules or bind it to the interface facing the panel.
 
 ## Development
 
 ```bash
-# Clone repository
 git clone https://github.com/amattas/pydmp.git
 cd pydmp
-
-# Install dev dependencies
 pip install -e ".[dev]"
+pre-commit install
 
-# Run tests
-pytest
-
-# Coverage: every pytest run reports it and enforces fail_under from pyproject.toml
-
-# Format code
-ruff format .
-
-# Type checking
+ruff check . && ruff format --check .
 python -m mypy
-
-# Linting
-ruff check .
+python -m pytest -q               # enforces the branch-coverage floor in pyproject.toml
+python -m pytest -q --no-cov tests/test_entities.py   # a partial run without the coverage gate
 ```
+
+Ruff reads its configuration from `ruff.toml` (`line-length = 120`, `target-version = "py312"`).
 
 ## Documentation
 
-Online docs (Zensical) include concepts, realtime status (S3), encryption details, and full API reference.
-Hosted: https://amattas.github.io/pydmp/
-
-- Build locally:
+Hosted at https://amattas.github.io/pydmp/: getting started, CLI, realtime status, discovery, safety tiers,
+user data, [upgrading to 2.0](https://github.com/amattas/pydmp/blob/2.0.0/docs/guide/migration.md), the wire protocol and the API reference.
 
 ```bash
 pip install -e ".[docs]" -r requirements-docs.txt
@@ -393,49 +269,31 @@ pydoc-markdown -I src -p pydmp > docs/api/reference.md
 zensical serve
 ```
 
-- Versioned docs are rebuilt from `main` and the release tags and pushed to the `gh-pages` branch (served by GitHub Pages) on every push to `main` and after each release: `dev` tracks `main`, each `X.Y` shows the newest stable `X.Y.Z` release, and `latest` (the default) points at the highest stable release.
-
-## Testing
-
-PyDMP includes comprehensive unit tests for core functionality:
-
-```bash
-# Run all tests
-pytest
-
-# Run specific test file
-pytest tests/test_protocol.py
-
-# Skip the coverage gate for a partial run
-pytest --no-cov tests/test_protocol.py
-```
+Versioned docs are rebuilt from `main` and the release tags and pushed to the `gh-pages` branch (served by
+GitHub Pages) on every push to `main` and after each release: `dev` tracks `main`, each `X.Y` shows the newest
+stable `X.Y.Z` release, and `latest` (the default) points at the highest stable release.
 
 ## Contributing
 
-Contributions are welcome! Please:
-
-1. Fork the repository
-2. Create a feature branch
-3. Write tests for new functionality
-4. Ensure all tests pass
-5. Submit a pull request
+Contributions are welcome. Please fork the repository, create a feature branch, write a failing test first,
+make sure all checks pass and open a pull request.
 
 ## License
 
-Apache License 2.0 - see [LICENSE](LICENSE) file for details.
+Apache License 2.0 - see [LICENSE](https://github.com/amattas/pydmp/blob/main/LICENSE) file for details.
 
 ## Future Enhancements
 
 ### Emergency Triggers
-Emergency events (Panic, Fire, Police, Medical) are not yet implemented. In the reference implementation, these are triggered by pulsing configurable output relays rather than sending dedicated panel commands. For example:
-- Configure which output number corresponds to each emergency type
-- Trigger emergency by pulsing that output: `!Q[output]P`
-
-This functionality may be added in a future version.
+Emergency events (Panic, Fire, Police, Medical) are not implemented. In the reference implementation they are
+triggered by pulsing configurable output relays rather than by dedicated panel commands: configure which
+output corresponds to each emergency type and pulse it (`!Q<SSS>P`, `panel.set_output(selector,
+OutputState.PULSE)`). This may be added in a future version.
 
 ## Disclaimer
 
-This is an independent project and is not affiliated with, endorsed by, or associated with Digital Monitoring Products (DMP).
+This is an independent project and is not affiliated with, endorsed by, or associated with Digital Monitoring
+Products (DMP).
 
 ## Support
 

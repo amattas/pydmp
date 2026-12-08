@@ -1,21 +1,20 @@
-"""DMP event types and codes.
+"""DMP Serial 3 event categories and type codes (docs/protocol.md "Realtime events (Serial 3 / PC Log)").
 
-Derived from DMP LT-1959 "SCS‑VR Reference Guide: Panel Messages".
-This file defines:
-- Event categories (Zx "Event Definition" field)
-- Event type codes (tXX "Event Type" field), grouped by category
+Derived from DMP LT-1959 "SCS-VR Reference Guide: Panel Messages". This file defines:
 
-Note: Some codes (e.g., AD, IN, PR) are reused across categories by the
-protocol. To avoid ambiguity in Python Enums, category-specific enums are
-provided below. The legacy DMPEvent enum remains for common codes but is
-not exhaustive. Prefer category enums for precise handling.
+- Event categories (the ``Z<e>`` event definition)
+- Event type codes (the ``t "XX`` type field), grouped by category
+
+Some codes (e.g. ``AD``, ``IN``, ``PR``) are reused across categories, so each category has its own enum;
+the legacy :class:`DMPEvent` keeps common codes but is not exhaustive. ``parse_s3_message`` sets
+``code_enum`` from the category's enum.
 """
 
 from enum import StrEnum
 
 
 class DMPEventType(StrEnum):
-    """Event Definition categories (Zx)."""
+    """Event definition categories (``Z<e>``)."""
 
     ZONE_ALARM = "Za"
     ZONE_FORCE_ARM = "Zb"
@@ -30,6 +29,7 @@ class DMPEventType(StrEnum):
     WALK_TEST_VERIFY = "Zk"
     SCHEDULES = "Zl"
     SERVICE_CODE = "Zm"
+    LOCKDOWN = "Zn"
     ZONE_TRIP_COUNT = "Zp"
     ARMING_STATUS = "Zq"
     ZONE_RESTORE = "Zr"
@@ -43,13 +43,12 @@ class DMPEventType(StrEnum):
 
 
 class DMPEvent(StrEnum):
-    """Common event type codes (legacy/unscoped).
+    """Common event type codes (legacy, unscoped).
 
     Prefer the category-specific enums below for full coverage and to avoid
     ambiguity where the same code is reused across categories.
     """
 
-    # Zone types
     BLANK = "BL"
     FIRE = "FI"
     BURGLARY = "BU"
@@ -61,7 +60,6 @@ class DMPEvent(StrEnum):
     CARBON_MONOXIDE = "CO"
     VIDEO_ALARM = "VA"
 
-    # Access events (subset)
     DOOR_ACCESS_GRANTED = "DA"
     DOOR_ACCESS_DENIED_ARMED = "AA"
     DOOR_ACCESS_DENIED_INVALID_AREA = "IA"
@@ -71,7 +69,6 @@ class DMPEvent(StrEnum):
     DOOR_ACCESS_DENIED_INVALID_LEVEL = "IL"
     DOOR_ACCESS_DENIED_WRONG_PIN = "WP"
 
-    # Real-time status (door/output)
     DOOR_OPEN = "DO"
     DOOR_CLOSED = "DC"
     DOOR_HELD_OPEN = "HO"
@@ -82,24 +79,20 @@ class DMPEvent(StrEnum):
     OUTPUT_TEMPORAL = "TP"
     OUTPUT_MOMENTARY = "MO"
 
-    # Equipment (subset)
     EQUIPMENT_REPAIR = "RP"
     EQUIPMENT_REPLACE = "RL"
     EQUIPMENT_REMOVE = "RM"
     EQUIPMENT_ADJUST = "AJ"
     EQUIPMENT_TEST = "TS"
 
-    # Arming
     AREA_DISARMED = "OP"
     AREA_ARMED = "CL"
     AREA_LATE_TO_ARM = "LA"
 
-    # User codes (subset)
     USER_CODE_CHANGED = "CH"
     USER_CODE_DELETED = "DE"
     USER_CODE_ADDED = "AD"
 
-    # Service / Qualifiers (subset)
     SERVICE_START = "ST"
     SERVICE_STOP = "SP"
     SERVICE = "DT"
@@ -107,10 +100,9 @@ class DMPEvent(StrEnum):
     LOCAL_ALARM_OR_RESTORE = "LC"
 
 
-# Category‑specific event type codes (tXX)
-
-
 class DMPZoneEvent(StrEnum):
+    """Zone type of a zone event (``Za Zr Zt Zw Zx Zy Zb``): ``BL FI BU SV PN EM A1 A2 CO``."""
+
     BLANK = "BL"
     FIRE = "FI"
     BURGLARY = "BU"
@@ -124,6 +116,8 @@ class DMPZoneEvent(StrEnum):
 
 
 class DMPScheduleEvent(StrEnum):
+    """Schedule change type (``Zl``)."""
+
     PERMANENT = "PE"
     TEMPORARY = "TE"
     PRIMARY = "PR"
@@ -135,12 +129,16 @@ class DMPScheduleEvent(StrEnum):
 
 
 class DMPHolidayEvent(StrEnum):
+    """Holiday change type (``Zg``)."""
+
     HOLIDAY_A = "HA"
     HOLIDAY_B = "HB"
     HOLIDAY_C = "HC"
 
 
 class DMPUserCodeEvent(StrEnum):
+    """User code change type (``Zu``)."""
+
     ADDED = "AD"
     CHANGED = "CH"
     DELETED = "DE"
@@ -148,12 +146,16 @@ class DMPUserCodeEvent(StrEnum):
 
 
 class DMPArmingEvent(StrEnum):
+    """Arming status (``Zq``): ``OP`` disarmed, ``CL`` armed, ``LA`` late to arm."""
+
     DISARMED = "OP"
     ARMED = "CL"
     LATE_TO_ARM = "LA"
 
 
 class DMPAccessEvent(StrEnum):
+    """Door access result (``Zj``): ``DA`` granted, the rest denied."""
+
     ACCESS_GRANTED = "DA"
     DENIED_ARMED = "AA"
     DENIED_INVALID_AREA = "IA"
@@ -166,6 +168,8 @@ class DMPAccessEvent(StrEnum):
 
 
 class DMPRealTimeStatusEvent(StrEnum):
+    """Realtime status (``Zc``): zone or door ``DO DC HO FO``, output ``ON OF PL TP MO``."""
+
     DOOR_OPEN = "DO"
     DOOR_CLOSED = "DC"
     DOOR_HELD_OPEN = "HO"
@@ -178,6 +182,8 @@ class DMPRealTimeStatusEvent(StrEnum):
 
 
 class DMPEquipmentEvent(StrEnum):
+    """Equipment event type (``Ze``)."""
+
     REPAIR = "RP"
     REPLACE = "RL"
     ADD = "AD"
@@ -196,11 +202,15 @@ class DMPEquipmentEvent(StrEnum):
 
 
 class DMPServiceUserEvent(StrEnum):
+    """Service user start or stop (``Zm``)."""
+
     START = "ST"
     STOP = "SP"
 
 
 class DMPQualifierEvent(StrEnum):
+    """Qualifier codes (``e "XX``); also the ``code_enum`` fallback for categories without type codes."""
+
     SERVICE = "DT"
     ALL_AREAS_ARMED = "AC"
     LOCAL_ALARM_OR_RESTORE = "LC"

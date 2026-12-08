@@ -21,6 +21,8 @@ Global options:
 - `--config, -c PATH` - path to YAML file (default: `config.yaml`)
 - `--quiet, -q` - reduce logs (WARNING)
 - `--debug, -d` - debug logs (overrides other flags)
+- `--allow-hazardous` - allow hazardous commands; without it they are refused before anything is sent (exit 18, see [Safety](safety.md))
+- `--show-secrets` - print user codes and PINs instead of `****` (`get-users`, `check-code`)
 - `--version, -v` - show version and exit
 - `--help, -h` - show help
 
@@ -39,9 +41,11 @@ Print areas and zones separately.
 ### Arm/Disarm
 ```bash
 pydmp arm "1,2,3" [--bypass-faulted|-b] [--force-arm|-f] [--instant|-i/--no-instant] [--json|-j]
-pydmp disarm <AREA> [--json|-j]
+pydmp disarm "1,2" [--json|-j]
 ```
-`arm` accepts a comma-separated list of areas and sends a single `!C` command. When `--instant` is provided, a third `Y/N` flag is appended to `!C`. `disarm` takes a single area and sends `!O`.
+`arm` and `disarm` accept a comma-separated list of areas and send a single `!C` or `!O` command. `arm` always sends three flags; `--instant` sets the third to `Y` (it takes effect only if the panel's Instant Arm option allows it, **[bench]**, protocol open item 3). With `--json`, both report the areas as a list (`{"ok": true, "action": "disarm", "areas": [1, 2]}`).
+
+Keep-alive and status-server attachment are library-only (`DMPPanel`/`DMPPanelSync.start_keepalive`, `attach_status_server`): each CLI command is a one-shot session. Use `pydmp listen` for realtime events.
 
 ### Zones
 ```bash
@@ -52,9 +56,18 @@ Sends `!X` or `!Y` for a 3-digit zone number (e.g., `005`).
 
 ### Outputs
 ```bash
-pydmp output <OUTPUT> on|off|pulse|toggle [--json|-j]
+pydmp set-output <OUTPUT> on|off|pulse|momentary|temporal|toggle [--json|-j]
+pydmp silence-alarm [--json|-j]
+pydmp get-outputs [--json|-j]
 ```
-Controls a 3-digit output (`!Q001S`, `!Q001O`, `!Q001P`). Toggle flips between on and off.
+`OUTPUT` is an output number (`1` or `001`), a door (`D01`) or a favorite (`F01`-`F20`). `on`, `off`, `pulse`,
+`momentary` and `temporal` send one `!Q` mode (`S`, `O`, `P`, `M`, `T`, e.g. `!QD01P`); `toggle` reads the outputs
+once first (`?WQ`), then turns an off output on (steady) or an active one off; it fails when the state is unknown
+or a panic state. The JSON `output` field is the selector string (`"output": "001"`). `get-outputs --json` rows
+carry `selector`, `number`, `name`, `state` (the panel's letter), `is_on` and `is_off`.
+
+`silence-alarm` sends `!Q000O`; the reply on a real panel is still **[bench]** (docs/protocol.md open
+item 6).
 
 ### Sensor Reset
 ```bash
@@ -67,7 +80,46 @@ Sends `!E001`.
 pydmp get-users [--json|-j]
 pydmp get-profiles [--json|-j]
 ```
-Fetches and prints decrypted user codes and user profiles. User code decryption uses the LFSR algorithm. See [Encryption & User Data](encryption.md) for details on the decryption process.
+Reads every user (`?P=`) and profile (`?U`) and prints them with named fields; codes and PINs are deobfuscated.
+See [Encryption & User Data](encryption.md). Codes and PINs are printed as `****` (also in `check-code --json`)
+unless the global `--show-secrets` flag is given: `pydmp --show-secrets get-users`.
+
+`pydmp check-code [--json|-j]` asks for the code or PIN at a hidden prompt. Omit `--code`: a value given as
+`--code <value>` is visible in the process list and shell history.
+
+### System
+```bash
+pydmp system identity [--json|-j]
+pydmp system status [--json|-j]
+pydmp system inventory [--json|-j]
+```
+`identity` shows the MAC, serial, model, firmware level and build date the panel reported at connect (`? ` and
+`?ZX1`); `status` shows the `?WS` items (telephone lines, AC power, battery, tamper, printer, wireless) as
+Normal, Trouble or Not used; `inventory` shows the counts of programmed areas, zones and users (`?WX`, slow).
+With `--json` each prints `{"ok": true, "identity"|"system"|"inventory": {...}}`.
+
+### Discovery
+```bash
+pydmp discover [--timeout|-t 3] [--bind|-b 0.0.0.0] [--target HOST[:PORT]] [--json|-j]
+```
+Finds DMP panels on the local network over SDDP (see [Discovery](discovery.md)); it needs no config file and
+never connects to a panel. The text form is a table:
+
+```text
+                          DMP panels
+┏━━━━━━━━━━━━━━┳━━━━━━━━━━━━━━┳━━━━━━━┳━━━━━━━━━━━━━━━━━━━━┳━━━━━━━━━┓
+┃ Host         ┃ MAC          ┃ Model ┃ Type               ┃ Max-Age ┃
+┡━━━━━━━━━━━━━━╇━━━━━━━━━━━━━━╇━━━━━━━╇━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━━┩
+│ 192.168.1.50 │ 000b9402c5a9 │ XR150 │ dmp:security:XR150 │ 90      │
+└──────────────┴──────────────┴───────┴────────────────────┴─────────┘
+```
+
+With `--json` it prints `{"ok": true, "panels": [{"host": …, "mac": …, "model": …, "sddp_type": …, "max_age":
+…, "last_seen": …}]}`. When nothing answers within `--timeout` seconds it prints `No panels found` (`{"ok":
+true, "panels": []}`) and exits 0. `--bind` picks the local address (and multicast interface) on a host with
+several interfaces. `--target` sends the search to one IPv4 address (port 1902 unless `:PORT` is given) instead of
+the multicast group; a host name or a bad port is a usage error (exit 2). Whether a panel
+answers a unicast search is **[bench]** (unconfirmed). A socket that cannot be set up exits 19.
 
 ### Realtime Status Listener
 ```bash
@@ -88,7 +140,7 @@ pydmp arm "1,2" --instant
 
 # Bypass zone 5, pulse output 3
 pydmp set-zone-bypass 5
-pydmp output 3 pulse
+pydmp set-output 3 pulse
 
 # Fetch users and profiles (JSON)
 pydmp get-users --json
@@ -97,11 +149,43 @@ pydmp get-profiles --json
 # Listen for realtime events on port 6001 for 5 minutes
 pydmp listen --port 6001 --duration 300
 
+# Find panels on this network segment
+pydmp discover --timeout 5
+
 # JSON stream of events (pipe to jq)
 pydmp listen --json --duration 10 | jq
 ```
 
 ## Notes
+- Once the config file has loaded, every panel command reports failures as `{"ok": false, "error": "…"}` with `--json` and exits with the code for the failure (see [Exit codes](#exit-codes)); a panel refusal also carries its status token as `code`, e.g. `{"ok": false, "error": "bypass_zone refused by panel (-XU): Unused zone.", "code": "XU"}`. The panel is always disconnected, and `Ctrl+C` stops `listen` cleanly. A config file that exists but cannot be read, parsed or understood prints `Error: …` as text (even with `--json`) and exits 1; usage errors exit 2.
 - The CLI uses the same async APIs. Commands serialize on a single connection with built-in rate limiting.
 - Some panels accept a blank/placeholder key for `!V2` auth; otherwise configure a valid `remote_key`.
 - Only user-code replies (`*P=`) are obfuscated; normal commands/status are plain ASCII.
+
+## Exit codes
+
+| Code | Meaning |
+|-----:|---------|
+| 0 | Success |
+| 1 | Any other failure: a config error, an unexpected error, or a `DMPError` subclass without its own code |
+| 2 | Usage error (click), never a library error |
+| 3 | `DMPConnectionError` |
+| 4 | `DMPAuthenticationError` |
+| 5 | `DMPSessionExpiredError` (the panel answered `+V`: session not logged in) |
+| 6 | `DMPTimeoutError` |
+| 7 | `DMPProtocolError` |
+| 8 | `DMPInvalidResponseError` |
+| 9 | `DMPCommandError` |
+| 10 | `DMPCommandRejectedError` (the panel answered `--`) |
+| 11 | `DMPCommandNAKError` |
+| 12 | `DMPAreaError` |
+| 13 | `DMPArmRefusedError` (faulted zones stopped the arm) |
+| 14 | `DMPZoneError` |
+| 15 | `DMPOutputError` |
+| 16 | `DMPInvalidParameterError` |
+| 17 | `DMPUnsupportedFirmwareError` (no row layout for the panel's firmware level) |
+| 18 | `DMPHazardousDisabledError`: a hazardous command was refused before anything was sent; the error reads `refused: <command> is hazardous; re-run with --allow-hazardous` |
+| 19 | `DMPDiscoveryError`: `discover` could not create, bind or configure its socket, or send the search |
+
+The most specific class wins: an arm refused for faulted zones exits 13, not 12. Codes are never
+renumbered; new exception classes get new codes.

@@ -1,6 +1,0 @@
-NOTIFY ALIVE SDDP/1.0
-from: 192.168.1.50:1902
-host: xr150-000B9402C5A9
-max-age: 90
-type: dmp:security:XR150
-manufacturer: DMP

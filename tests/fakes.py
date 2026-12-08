@@ -3,23 +3,38 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import cast
 
-from pydmp.model.users import UserCode
+import pytest
 
-if TYPE_CHECKING:
-    from pydmp.panel import DMPPanel
+from pydmp.panel import DMPPanel
+from pydmp.protocol import (
+    DMPProtocol,
+    OutputsResponse,
+    StatusResponse,
+    UserCodesResponse,
+    UserProfilesResponse,
+)
+from pydmp.transport import DMPTransport
+from pydmp.user import UserCode
 
 ConfigFactory = Callable[..., Path]
-CliPanel = Callable[[type[object]], None]
+PanelResponse = str | StatusResponse | OutputsResponse | UserCodesResponse | UserProfilesResponse | None
 
-IDENTITY_READ: Final = (b"@    1? \r", b"@    1?ZX1\r")
-"""What ``DMPPanel.connect()`` sends to account 1 after the ``!V2`` login: Version ``? ``, then Identity ``?ZX1``."""
-CONNECT_FRAMES: Final = 1 + len(IDENTITY_READ)
-"""Requests ``DMPPanel.connect()`` sends: the login and the identity read; a command's frames follow them."""
+
+class FakeReader:
+    """Minimal async reader that yields pre-chunked byte payloads."""
+
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = list(chunks)
+
+    async def read(self, n: int = -1) -> bytes:
+        del n
+        if not self._chunks:
+            return b""
+        return self._chunks.pop(0)
 
 
 class FakeWriter:
@@ -42,82 +57,85 @@ class FakeWriter:
     def close(self) -> None:
         self.closed = True
 
-    def is_closing(self) -> bool:
-        return self.closed
-
     async def wait_closed(self) -> None:
         await asyncio.sleep(0)
 
 
-class ManualClock:
-    """A ``pydmp.session.keepalive.Clock`` whose time moves only when it is read or slept on.
-
-    ``monotonic()`` advances ``step`` per call; ``sleep(d)`` records ``d``, advances by it and yields to the
-    loop once, so keep-alive and backoff paths take milliseconds. With ``gated=True`` time does not step:
-    ``sleep(d)`` records ``d``, then blocks until :meth:`advance` moves time to its deadline, or until
-    cancelled (a reconnect stopped mid-backoff). With ``fail`` set, every later sleep raises it when awaited.
-    """
-
-    def __init__(self, *, step: float = 0.25, gated: bool = False) -> None:
-        self.now = 0.0
-        self.step = 0.0 if gated else step
-        self.gated = gated
-        self.sleeps: list[float] = []
-        self.fail: Exception | None = None
-        self._moved = asyncio.Event()
-
-    def monotonic(self) -> float:
-        self.now += self.step
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        """Move time forward and wake every gated sleep whose deadline it reaches."""
-        self.now += seconds
-        moved, self._moved = self._moved, asyncio.Event()
-        moved.set()
-
-    def sleep(self, seconds: float) -> Coroutine[object, object, None]:
-        # Not ``async def``: a gated deadline counts from the call, not from when the sleep task first runs.
-        self.sleeps.append(seconds)
-        if self.fail is not None:
-            return self._raise(self.fail)
-        return self._until(self.now + seconds) if self.gated else self._step(seconds)
-
-    @staticmethod
-    async def _raise(exc: Exception) -> None:
-        raise exc
-
-    async def _until(self, deadline: float) -> None:
-        while self.now < deadline:
-            await self._moved.wait()
-
-    async def _step(self, seconds: float) -> None:
-        self.now += seconds
-        await asyncio.sleep(0)
+def as_stream_reader(fake: FakeReader) -> asyncio.StreamReader:
+    """Cast a structurally compatible fake at a stream-reader boundary."""
+    return cast(asyncio.StreamReader, fake)
 
 
 def as_stream_writer(fake: FakeWriter) -> asyncio.StreamWriter:
     """Cast a structurally compatible fake at a stream-writer boundary."""
-    return cast("asyncio.StreamWriter", fake)
+    return cast(asyncio.StreamWriter, fake)
 
 
-def wait_until(predicate: Callable[[], object], *, timeout: float = 5.0) -> None:
-    """Block until ``predicate()`` is truthy; fail the test after ``timeout`` seconds."""
-    deadline = time.monotonic() + timeout
-    while not predicate():
-        assert time.monotonic() < deadline, f"condition not met within {timeout} s"
-        time.sleep(0.01)
+def frame_with_header(account: bytes, z_body: bytes) -> bytes:
+    """Build a real-panel-shaped S3 frame."""
+    header = b"\x02\x00\x00\x00\x00\x00\x00"
+    return header + account + z_body + b"\r"
+
+
+class FakePanelConnection:
+    """Scriptable stand-in for a live panel connection."""
+
+    def __init__(
+        self,
+        responses: list[PanelResponse] | None = None,
+        *,
+        host: str = "h",
+        port: int = 0,
+        account: str = "a",
+    ) -> None:
+        self.is_connected = True
+        self._responses = list(responses or [])
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.host = host
+        self.port = port
+        self.account = account
+
+    async def send_command(self, cmd: str, **kwargs: object) -> PanelResponse:
+        self.calls.append((cmd, kwargs))
+        if self._responses:
+            return self._responses.pop(0)
+        return "ACK"
+
+    async def keep_alive(self) -> None:
+        self.calls.append(("!H", {}))
+
+
+def cast_transport(fake: object) -> DMPTransport:
+    """Cast a structurally compatible test transport at an injection boundary."""
+    return cast(DMPTransport, fake)
+
+
+def cast_protocol(fake: object) -> DMPProtocol:
+    """Cast a structurally compatible test protocol at an injection boundary."""
+    return cast(DMPProtocol, fake)
 
 
 def cast_panel(fake: object) -> DMPPanel:
     """Cast a structurally compatible test panel at an injection boundary."""
-    return cast("DMPPanel", fake)
+    return cast(DMPPanel, fake)
+
+
+def install_fake_transport(
+    monkeypatch: pytest.MonkeyPatch,
+    fake_transport_cls: type[object],
+    fake_protocol_cls: type[object],
+) -> None:
+    """Patch pydmp.panel transport/protocol classes with test doubles."""
+    import pydmp.panel as panel_mod
+
+    monkeypatch.setattr(panel_mod, "DMPTransport", fake_transport_cls)
+    monkeypatch.setattr(panel_mod, "DMPProtocol", fake_protocol_cls)
 
 
 def make_user_code(
     code: str = "1234",
     pin: str = "",
-    number: int = 1,
+    number: str = "0001",
     name: str = "USER",
 ) -> UserCode:
     """Build a UserCode with sensible defaults."""
@@ -125,12 +143,9 @@ def make_user_code(
         number=number,
         code=code,
         pin=pin,
-        profiles=(1, 2, 3, 4),
-        expiration_date="010125",
-        start_date=None,
-        active=None,
-        send_code_to_locks=None,
-        temporary=None,
+        profiles=("001", "002", "003", "004"),
+        temp_date="010125",
+        exp_date="0900",
         name=name,
     )
 
@@ -138,13 +153,16 @@ def make_user_code(
 class MinimalPanel:
     """Minimal no-op DMPPanel-compatible fake for CLI tests."""
 
-    def __init__(self, port: int = 2011, timeout: float = 10.0, *, allow_hazardous: bool = False) -> None:
+    def __init__(self, port: int = 2011, timeout: float = 10.0) -> None:
         self.port = port
         self.timeout = timeout
-        self.allow_hazardous = allow_hazardous
 
     async def connect(self, host: str, account_number: str, remote_key: str) -> None:
         del host, account_number, remote_key
 
     async def disconnect(self) -> None:
         return None
+
+    async def _send_command(self, command: str, **kwargs: object) -> PanelResponse:
+        del command, kwargs
+        return "ACK"

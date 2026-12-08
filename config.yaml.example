@@ -13,48 +13,9 @@ panel:
   # 5-digit account number (left-padded with spaces or zeros)
   account: "00001"
 
-  # Remote key for authentication, provided by your alarm installer or the DMP panel configuration.
-  # Read it from an environment variable ({env: NAME}) or a file ({file: /path}) rather than writing it here;
-  # a literal string also works.
-  remote_key: {env: PYDMP_REMOTE_KEY}
+  # Remote key for authentication
+  # This is provided by your alarm installer or DMP panel configuration
+  remote_key: "YOUR_REMOTE_KEY_HERE"
 
   # Connection timeout in seconds (default: 10.0)
   timeout: 10.0
-
-# MQTT bridge (`pydmp mqtt` or `pydmp-mqtt`, needs `pip install pydmp[mqtt]`). Other commands ignore it.
-# mqtt:
-#   broker:
-#     host: mqtt.example.lan
-#     port: 1883                          # default 1883, or 8883 with tls
-#     username: pydmp                     # optional; required with a password
-#     password: {env: PYDMP_MQTT_PASSWORD}  # {env: NAME} or {file: /path}; a literal password is refused
-#                                         # without tls: the password crosses the network in clear text
-#   tls:                                  # optional; omit for plain TCP
-#     ca_file: /etc/ssl/certs/mqtt-ca.pem
-#     cert_file: /etc/pydmp/client.pem    # optional client certificate
-#     key_file: /etc/pydmp/client.key     # unencrypted key
-#   client_id: pydmp-00001                # default pydmp-<account>; at most 23 characters
-#   base_topic: pydmp/00001               # default pydmp/<account>; no + or # wildcards
-#   qos: 1                                # 0, 1 or 2
-#   retain: true                          # state topics are retained
-#   poll:
-#     refresh: 30                         # seconds between status polls (at least 10)
-#   # Serial 3 realtime events (omit to poll only). Serial 3 has no authentication: bind host to the
-#   # panel-facing interface and firewall the port to the panel's IP address.
-#   listener:
-#     host: 127.0.0.1
-#     port: 5001
-#   # Command topics <base_topic>/command/<name> (arm, disarm, ...), off by default. Anyone who can publish
-#   # there can disarm the panel: use TLS and broker credentials, and a broker ACL that lets only trusted
-#   # clients publish to <base_topic>/command/#.
-#   commands:
-#     enabled: false
-#     hazardous: []                       # hazardous commands to allow, by name, e.g. [set_clock]
-#     queue_size: 16                      # commands waiting while one runs; more are answered "busy"
-#   # Home Assistant MQTT discovery (docs/guide/mqtt.md), off by default. Controls appear only with commands.
-#   ha_discovery:
-#     enabled: false
-#     prefix: homeassistant               # HA's discovery prefix
-#     jitter: 5                           # most seconds of random delay before a republish on HA's birth
-#     zone_device_classes: {1: door}      # optional HA device class per zone number
-#     alarm_panels: []                    # only for area sets you configure; needs commands.enabled

@@ -1,73 +1,48 @@
 # Encryption & User Data
 
-`get_user_codes()` and `get_user_profiles()` read the panel's users (`?P=`) and profiles (`?U`). The user rows
-carry each user's code, PIN and profiles obfuscated with a weak keystream; pydmp removes it inside
-`get_user_codes()`. The wire details are in the protocol reference,
-[User codes and profiles](../protocol.md#user-codes-and-profiles).
+Some user data returned by the panel (e.g., `?P=` user codes) is obfuscated with a weak LFSR algorithm. PyDMP implements the same logic used by the reference Lua driver.
+
+## Modes
+
+- Entrée (no remote key):
+  - Seed = (account + first 4 digits of user code) & 0xFF
+  - `system_seed = 0`
+- Remote link (remote key present):
+  - `system_seed = XOR(int(remote_key[0:2],16), int(remote_key[6:8],16))`
+  - Final seed = base_seed XOR system_seed
+
+PyDMP uses remote-link mixing when a remote key is supplied and hex-parsable; otherwise, it falls back to Entrée mode.
+
+## Fetching Users & Profiles
 
 ```python
-users = await panel.get_user_codes()  # list[UserCode], deobfuscated
-profiles = await panel.get_user_profiles()  # list[UserProfile]
-user = await panel.check_code("1234")  # UserCode | None, from a cache read with get_user_codes()
+users = await panel.get_user_codes()  # Decrypts *P= replies into UserCode objects
+profiles = await panel.get_user_profiles()  # Parses *U replies into UserProfile objects
 ```
 
-## The obfuscation
+`get_user_codes()` and `get_user_profiles()` handle paging until completion.
 
-It is not encryption: anyone with the account number and the remote key can undo it. pydmp reads user rows
-only after its `!V2` login and seeds them from that key.
+### User Codes Record Layout (*P=)
 
-- Each row is reseeded from its clear user **number** (not the user code):
-  `seed = ((account & 0xFF) + user_number) ^ h(K[0],K[1]) ^ h(K[6],K[7])`, modulo 256.
-- `K` is the 8-byte `!V2` remote key exactly as sent: a shorter key is padded with spaces. `h(a, b)` combines
-  two key bytes as hex digits, where only **uppercase** `0`-`9` and `A`-`F` count; any other byte (lowercase, a
-  space, punctuation) reads as `0xFF`. A blank key contributes nothing.
-- The keystream is an 8-bit LFSR that starts one step after the seed. 13 bytes are obfuscated per row: 6 code
-  bytes and 3 PIN bytes (each sent as 2 hex digits) and the 4 profile numbers (each sent as 3 decimal digits).
-  Firmware below 103 sends a 10-digit code, so 12 bytes.
+After decryption, each user record exposes:
 
-How the seed behaves with short, lowercase and non-hex keys is taken from the panel firmware and is not yet
-checked against a real panel **[bench]** (protocol reference, open item 5).
+- `number` (str): 4-digit user number
+- `code` (str): up to 12 chars ("F" padding removed)
+- `pin` (str): up to 6 chars ("F" padding removed)
+- `profiles` (tuple[str,str,str,str]): 3-digit profile numbers ("255" = unused)
+- `end_date` (str|None): 6 digits DDMMYY - end of access window
+- `start_date` (str|None): 6 digits DDMMYY - start of access window (from trailing plaintext)
+- `flags` (str|None): 3 letters (Y/N) - additional authorization flags
+- `name` (str): user name
 
-The hazardous `write_user()` and `delete_user()` ([Safety](safety.md#user-and-profile-writes)) write the same
-row shape with the same seed and keystream, so the panel reads back what was written. Unused code and PIN digits
-are `F` and empty profile slots 255; a delete writes the code and PIN all `F`.
+For backward compatibility, two legacy fields are retained:
 
-## User codes (`?P=`)
+- `temp_date` (str): same as `end_date`
+- `exp_date` (str): legacy 4-char field (often "----")
 
-pydmp reads `?P=0000`, then `?P=<last + 1>`, until a page has no row or the last user is 9999. Every reply ends in
-`----`, which is fill, not a "more" marker. Each `UserCode` has:
+Example tail parsing: a segment like `NNY310725HARDWOOD FLOORING` is split as
+`flags=NNY`, `start_date=310725 (31 Jul 2025)`, `name=HARDWOOD FLOORING`.
 
-| Field | Meaning |
-|---|---|
-| `number` | User number (0-9999) |
-| `code`, `pin` | Hex digits with the `F` fill removed; `""` when none. Never in `repr()` or the default `to_dict()` |
-| `profiles` | Assigned profile numbers, in slot order (empty slots, 255, are dropped) |
-| `expiration_date`, `start_date` | 6 digits as the panel sends them; their calendar format is not established |
-| `active`, `send_code_to_locks`, `temporary` | `Y`/`N` flags |
-| `name` | User name |
+## Auth Note (`!V2`)
 
-The row layout depends on the panel's firmware level (`panel.identity.firmware_level`): `start_date` and
-`temporary` appear above level 190, `send_code_to_locks` above 181 and `active` above 171; on older firmware they
-are `None`.
-
-## Profiles (`?U`)
-
-pydmp reads `?U000`, then `?U<last + 1>`, up to profile 100. Each `UserProfile` has `number`,
-`arm_disarm_areas` and `access_areas` (area numbers decoded from the panel's bit masks), `output_group`,
-`menu_options` (four masks), `schedules`, `rearm_delay`, `inactive_audit_days` (above firmware 171, else `None`),
-`private_doors` (above 201, else `None`) and `name`. The name starts at a different offset on each of those
-firmware ranges; pydmp picks the layout from the panel's level. Which area each mask bit stands for (bit `a-1` =
-area `a`) is taken from the panel firmware and not yet checked against a real panel **[bench]** (protocol
-reference, open item 5).
-
-## Errors and secrets
-
-- A page the panel rejects (`--`) raises `DMPCommandRejectedError`, a NAK raises `DMPCommandNAKError` and a reply
-  for another command raises `DMPInvalidResponseError`; no partial list is returned. `check_code()` raises the
-  same errors when it has to read the users.
-- A malformed row is skipped; one WARNING per read gives the number skipped. No code, PIN or row text is ever
-  logged or put in an exception message.
-- `UserCode.to_dict()` leaves out `code` and `pin` unless called with `include_secrets=True`;
-  `UserCode.redacted()` returns a copy whose code and PIN read `****`.
-- The CLI's `get-users` and `check-code` print codes and PINs as `****` unless `--show-secrets` is given;
-  `write-user` reads a new code or PIN only at a hidden prompt.
+Authentication uses `!V2{remote_key}`. If you don't have a key, your panel may still accept a blank/placeholder key; otherwise configure the correct key for your installation.

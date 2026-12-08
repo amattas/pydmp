@@ -1,0 +1,1903 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Python library for controlling DMP alarm systems over TCP&#x2f;IP">
+      
+      
+        <meta name="author" content="Anthony Mattas">
+      
+      
+        <link rel="canonical" href="https://amattas.github.io/pydmp/dev/guide/migration/">
+      
+      
+      
+      
+        <link rel="prev" href="../encryption/">
+      
+      
+        <link rel="next" href="../../compatibility/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/favicon.svg">
+      <meta name="generator" content="zensical-0.1.3">
+    
+    
+      
+        <title>Upgrading to 2.0 - PyDMP</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.e2cf241e.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+      <div data-md-color-scheme="default" data-md-component="outdated" hidden>
+        
+      </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="PyDMP" class="md-header__button md-logo" aria-label="PyDMP" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="PyDMP">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PyDMP
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Upgrading to 2.0
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/amattas/pydmp" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="PyDMP" class="md-nav__button md-logo" aria-label="PyDMP" data-md-component="logo">
+      
+  <img src="../../assets/logo.svg" alt="PyDMP">
+
+    </a>
+    PyDMP
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/amattas/pydmp" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Overview
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guide
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guide
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Getting started
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  CLI
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../realtime-status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Realtime status (S3)
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Discovery
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../safety/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Safety tiers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../encryption/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Encryption & user data
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrading to 2.0
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Upgrading to 2.0
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#checklist-and-deprecations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checklist and deprecations
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checklist and deprecations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#upgrading-hass-dmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Upgrading hass-dmp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deprecated-in-20-removed-in-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Deprecated in 2.0, removed in 3.0
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#breaking-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Breaking changes
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Breaking changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-authentication-and-sessions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Authentication and sessions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-area-and-zone-state-scans-and-the-entity-registry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Area and zone state, scans and the entity registry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-serial-3-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Serial 3 events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-replies-and-exceptions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Replies and exceptions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Outputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-sync-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Sync API
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-users-and-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Users and profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-safety-tiers-and-redaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        9. Safety tiers and redaction
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-cli-the-hidden-output-command-is-removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        10. CLI: the hidden <code>output</code> command is removed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-older-changes-1x" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        11. Older changes (1.x)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Reference
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compatibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Panel compatibility
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../protocol/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Wire protocol
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../api/reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#checklist-and-deprecations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checklist and deprecations
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Checklist and deprecations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#upgrading-hass-dmp" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Upgrading hass-dmp
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deprecated-in-20-removed-in-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Deprecated in 2.0, removed in 3.0
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#breaking-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Breaking changes
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Breaking changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#1-authentication-and-sessions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        1. Authentication and sessions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#2-area-and-zone-state-scans-and-the-entity-registry" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        2. Area and zone state, scans and the entity registry
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#3-serial-3-events" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        3. Serial 3 events
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#4-replies-and-exceptions" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        4. Replies and exceptions
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#5-commands" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        5. Commands
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#6-outputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        6. Outputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#7-sync-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        7. Sync API
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#8-users-and-profiles" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        8. Users and profiles
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#9-safety-tiers-and-redaction" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        9. Safety tiers and redaction
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#10-cli-the-hidden-output-command-is-removed" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        10. CLI: the hidden <code>output</code> command is removed
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#11-older-changes-1x" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        11. Older changes (1.x)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Overview
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../getting-started/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Guide
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="upgrading-to-20">Upgrading to 2.0<a class="headerlink" href="#upgrading-to-20" title="Permanent link">&para;</a></h1>
+<p>pydmp 2.0 is the only breaking release of the 2.x line. Every change below shipped in 2.0.0; later 2.x releases
+are additive. Sections are ordered by how likely they are to affect an integration such as hass-dmp. Each section
+shows the 1.x code, the 2.0 code, and the exception or value that changed.</p>
+<h2 id="checklist-and-deprecations">Checklist and deprecations<a class="headerlink" href="#checklist-and-deprecations" title="Permanent link">&para;</a></h2>
+<h3 id="upgrading-hass-dmp">Upgrading hass-dmp<a class="headerlink" href="#upgrading-hass-dmp" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Start reauth only when <code>exc.requires_reauth</code> is true; treat <code>AuthFailure.BUSY</code> and <code>AuthFailure.NOT_ALLOWED</code> as
+  not-ready and <code>AuthFailure.ACCOUNT_MISMATCH</code> as a repair issue.</li>
+<li>Validate the remote key to at most 8 characters after trailing spaces are stripped (<code>vol.Length</code>) in the user,
+  reauth and reconfigure schemas, and map <code>DMPInvalidParameterError</code> from <code>connect()</code> to <code>invalid_auth</code> /
+  <code>ConfigEntryAuthFailed</code>.</li>
+<li>Remove <code>S</code> from area-state maps; areas are <code>A</code> (armed) or <code>D</code> (disarmed).</li>
+<li>Map zone state <code>-</code> (<code>ZoneState.UNUSED</code>).</li>
+<li>Replace <code>panel._zones</code> with <code>panel.zone(n)</code> and <code>panel.zones</code>.</li>
+<li>Replace <code>update_status()</code> + <code>get_zones()</code> + <code>get_areas()</code> with <code>snapshot = await panel.refresh()</code> (or keep
+  the getters after <code>refresh()</code>); <code>update_status()</code> warns in every 2.x release and is removed in 3.0.</li>
+<li>Build area lists from <code>get_areas()</code> (<code>?WA</code>) instead of <code>[1, 2, 3]</code>.</li>
+<li><code>arm_areas()</code> now returns <code>ArmResult</code> (1.x: <code>None</code>): wrap it where a callback is typed <code>Awaitable[None]</code>
+  (<code>async def _arm() -&gt; None: await panel.arm_areas(...)</code>) in <code>alarm_control_panel.py</code>, or widen
+  <code>_async_command</code> (defined in <code>entity.py</code>) to <code>Awaitable[object]</code>.</li>
+<li>Fix the <code>S</code> area-state fixture in <code>tests/test_init_dmp_listener.py:470</code>.</li>
+<li>In tests, build <code>DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)</code>: <code>reason</code> is now required, so
+  <code>DMPAuthenticationError("rejected")</code> raises <code>TypeError</code> (the module-level parametrize lists, from
+  <code>tests/test_config_flow.py:117</code> and <code>CONNECTION_ERRORS</code> at <code>:183</code>, make all of that module fail at collection;
+  also <code>tests/test_connection_loss.py</code> and <code>tests/test_init_async_setup_and_unload.py</code>).</li>
+<li>Rewrite <code>test_bypass_zone_not_cached</code> in <code>tests/test_init_dmp_panel.py</code>: <code>Zone.bypass()</code> awaits
+  <code>panel.bypass_zone()</code> and wraps nothing, so a bare <code>Mock</code> panel gives <code>TypeError</code>. <code>DMPZoneError</code> comes only
+  from a panel refusal, e.g. <code>fake.script("!X001", "-XU")</code> on <code>pydmp.testing.FakePanel</code>.</li>
+<li><code>Area.state</code>/<code>Zone.state</code> are <code>None</code> until the first <code>refresh()</code> (1.x: <code>"unknown"</code>); handle <code>None</code> wherever a
+  state is looked up or formatted: attributes, and the <code>sensor.py</code> native value, where
+  <code>ZONE_STATE_TO_STATUS.get(None, "ready")</code> would report an unread zone as ready.</li>
+<li><code>connect()</code> also reads <code>?</code> and <code>?ZX1</code>; a refused, malformed or timed-out reply fails it with
+  <code>DMPConnectionError</code> whose <code>__cause__</code> is the typed error (<code>DMPCommandRejectedError</code>, <code>DMPInvalidResponseError</code>
+  or <code>DMPTimeoutError</code>), so the existing <code>except DMPConnectionError</code> in setup and the config flow keeps working.</li>
+<li>Ignore events with <code>is_replay</code>; add <code>Zn</code> and the newly typed categories to the ignore list.</li>
+<li>Drop the <code>Zf</code>→<code>S</code> zone mapping (<code>Zf</code> is walk-test fail, not a zone trouble).</li>
+<li>Replace the deprecated <code>register_callback()</code> (removed in 3.0) with <code>subscribe()</code>; optionally replace the
+  event-to-state code with <code>panel.apply_event()</code> and the reconnect loop with <code>PanelSupervisor</code>.</li>
+<li>With <code>PanelSupervisor</code>, <code>Availability.AUTH_FAILED</code> covers both <code>WRONG_KEY</code> and <code>ACCOUNT_MISMATCH</code>: start reauth
+  only when <code>supervisor.last_error</code> is a <code>DMPAuthenticationError</code> with <code>requires_reauth</code> true, otherwise raise a
+  repair issue.</li>
+<li>If you adopt discovery: treat <code>DiscoveredPanel</code> results as unauthenticated, match panels by <code>mac</code> only
+  (<code>PanelIdentity.model</code> <code>X150</code> is not SDDP's <code>XR150</code>), and confirm a host change for a configured panel before
+  the remote key is sent.</li>
+<li>Pin <code>pydmp==2.0.0</code>.</li>
+</ul>
+<h3 id="deprecated-in-20-removed-in-30">Deprecated in 2.0, removed in 3.0<a class="headerlink" href="#deprecated-in-20-removed-in-30" title="Permanent link">&para;</a></h3>
+<p>Everything in this table still works in every 2.x release and emits a <code>DeprecationWarning</code> at your call that
+names the replacement. It is removed in 3.0. Run <code>python -W error::DeprecationWarning</code> or read pytest's warning
+summary to find each use. Reading properties (<code>area.state</code>, <code>zone.is_bypassed</code>, <code>output.is_on</code>, …) is not
+deprecated: from 3.0 the same getters return <code>Area</code>, <code>Zone</code> and <code>Output</code>, which have the same properties.</p>
+<table>
+<thead>
+<tr>
+<th>1.x (deprecated in 2.0)</th>
+<th>Replacement</th>
+<th>Removed in</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>AreaSync</code> (constructing it)</td>
+<td><code>Area</code> with <code>DMPPanelSync.arm_areas()</code>/<code>disarm_areas()</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>AreaSync.arm_sync()</code></td>
+<td><code>DMPPanelSync.arm_areas([n])</code> (<code>bypass_faulted=</code>, <code>force_arm=</code>, <code>instant=</code> as keywords)</td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>AreaSync.disarm_sync()</code></td>
+<td><code>DMPPanelSync.disarm_areas([n])</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>AreaSync.get_state_sync()</code></td>
+<td><code>DMPPanelSync.refresh()</code> (also reads outputs, and a <code>?WQ</code> failure fails it; no sync <code>?WA</code> + <code>?WB</code> re-read exists yet, so keep this call for that scope until a scoped refresh lands), then read <code>.state</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>ZoneSync</code> (constructing it)</td>
+<td><code>Zone</code> with <code>DMPPanelSync.bypass_zone()</code>/<code>restore_zone()</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>ZoneSync.bypass_sync()</code></td>
+<td><code>DMPPanelSync.bypass_zone(n)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>ZoneSync.restore_sync()</code></td>
+<td><code>DMPPanelSync.restore_zone(n)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>ZoneSync.get_state_sync()</code></td>
+<td><code>DMPPanelSync.refresh()</code> (also reads outputs, and a <code>?WQ</code> failure fails it; no sync <code>?WA</code> + <code>?WB</code> re-read exists yet, so keep this call for that scope until a scoped refresh lands), then read <code>.state</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync</code> (constructing it)</td>
+<td><code>Output</code> with <code>DMPPanelSync.set_output()</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync.turn_on_sync()</code></td>
+<td><code>DMPPanelSync.set_output(selector, OutputState.STEADY)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync.turn_off_sync()</code></td>
+<td><code>DMPPanelSync.set_output(selector, OutputState.OFF)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync.pulse_sync()</code></td>
+<td><code>DMPPanelSync.set_output(selector, OutputState.PULSE)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync.toggle_sync()</code></td>
+<td><code>DMPPanelSync.set_output(selector, …)</code> with the mode chosen from <code>output.state</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>OutputSync.set_mode_sync()</code> (added in 2.0 to close a 1.x gap, deprecated on arrival)</td>
+<td><code>DMPPanelSync.set_output(selector, mode)</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>DMPPanel.update_status()</code> (still a coroutine, returns <code>None</code>)</td>
+<td><code>DMPPanel.refresh()</code> (also reads outputs, and a <code>?WQ</code> failure fails it); the 1.x scope is <code>Area.get_state()</code></td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>DMPPanelSync.update_status()</code></td>
+<td><code>DMPPanelSync.refresh()</code> (also reads outputs, and a <code>?WQ</code> failure fails it; no sync <code>?WA</code> + <code>?WB</code> re-read exists yet, so keep this call for that scope until a scoped refresh lands)</td>
+<td>3.0</td>
+</tr>
+<tr>
+<td><code>DMPStatusServer.register_callback()</code> (still passes <code>S3Message</code>; now returns the unsubscribe function)</td>
+<td><code>DMPStatusServer.subscribe()</code></td>
+<td>3.0</td>
+</tr>
+</tbody>
+</table>
+<p>The <code>OutputSync</code> actions still update the output's local state as in 1.x, and so does their replacement:
+once the panel accepts <code>DMPPanelSync.set_output()</code>, the output's live handle takes the read-back state
+(<code>MOMENTARY</code> reads back <code>OFF</code>). Call <code>get_outputs()</code> or <code>refresh()</code> to read what the panel reports.</p>
+<p><code>AreaSync.arm_sync()</code> also gains a keyword-only <code>instant=</code> in 2.0. A 1.x script keeps running, with one
+warning per deprecated call:</p>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">areas</span> <span class="o">=</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_areas</span><span class="p">()</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">areas</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">arm_sync</span><span class="p">()</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">state</span> <span class="o">=</span> <span class="n">areas</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">get_state_sync</span><span class="p">()</span>
+</span></code></pre></div>
+<p>The same steps without deprecated calls:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">panel</span><span class="o">.</span><span class="n">arm_areas</span><span class="p">([</span><span class="mi">1</span><span class="p">])</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">panel</span><span class="o">.</span><span class="n">refresh</span><span class="p">()</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">state</span> <span class="o">=</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_area</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">state</span>
+</span></code></pre></div>
+<h2 id="breaking-changes">Breaking changes<a class="headerlink" href="#breaking-changes" title="Permanent link">&para;</a></h2>
+<h3 id="1-authentication-and-sessions">1. Authentication and sessions<a class="headerlink" href="#1-authentication-and-sessions" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">try</span><span class="p">:</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">host</span><span class="p">,</span> <span class="n">account</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>  <span class="c1"># a wrong key could still "succeed"</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="k">except</span> <span class="n">DMPConnectionError</span><span class="p">:</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="n">start_reauth</span><span class="p">()</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">try</span><span class="p">:</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>    <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">host</span><span class="p">,</span> <span class="n">account</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">except</span> <span class="n">DMPAuthenticationError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>  <span class="c1"># still a DMPConnectionError</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="k">if</span> <span class="n">exc</span><span class="o">.</span><span class="n">requires_reauth</span><span class="p">:</span>  <span class="c1"># AuthFailure.WRONG_KEY</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>        <span class="o">...</span>  <span class="c1"># ask for a new key</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>        <span class="o">...</span>  <span class="c1"># BUSY / NOT_ALLOWED: retry later; ACCOUNT_MISMATCH: configuration error</span>
+</span></code></pre></div>
+<ol>
+<li><strong>A refused login now fails <code>connect()</code>.</strong> <code>DMPPanel.connect()</code> and <code>DMPTransportSync.connect()</code>
+   succeed only on the panel's <code>+V0</code>/<code>+V1</code> reply. <code>-VC</code>, <code>-VA</code>, <code>-VB</code> (<code>-VB</code> on a double login is
+   <strong>[bench]</strong>, open item 2 of the <a href="../../protocol/">protocol reference</a>) and <code>-VU</code> raise
+   <code>DMPAuthenticationError</code> with <code>reason</code> set to <code>AuthFailure.WRONG_KEY</code>, <code>NOT_ALLOWED</code>, <code>BUSY</code> or
+   <code>ACCOUNT_MISMATCH</code>. Start a re-authentication only when <code>exc.requires_reauth</code> is true (wrong key);
+   treat <code>BUSY</code> and <code>NOT_ALLOWED</code> as "retry later" and <code>ACCOUNT_MISMATCH</code> as a configuration error.</li>
+<li><strong>Other login replies are connection errors.</strong> An empty reply, <code>--</code>, <code>+V</code> or any unexpected reply raises
+   <code>DMPConnectionError</code>; no reply raises <code>DMPTimeoutError</code>. The socket is closed and <code>connect()</code> can be
+   called again on the same instance (1.x counted such a reply as a successful login).
+   <code>DMPTransportSync.connect()</code> follows the same rules and, as in 1.x, does nothing when already connected.</li>
+<li><strong>The remote key is sent as exactly 8 bytes.</strong> Trailing spaces are stripped, then the key is
+   right-padded with spaces; a key longer than 8 characters or holding a control or non-ASCII character
+   (including a trailing tab, CR or newline) raises <code>DMPInvalidParameterError</code> (a <code>ValueError</code>, not a
+   <code>DMPConnectionError</code>) when <code>DMPPanel.connect()</code> or <code>DMPTransportSync(...)</code> is called, before any connection
+   is opened; 1.x sent it to the panel as is. A blank key of any length becomes 8 spaces. Integrations that
+   stored a longer key must validate it at input and treat this error as an authentication failure.</li>
+<li><strong>Session expiry is reported.</strong> When the panel ends an idle session (unsolicited <code>+V</code>, open item 2
+   <strong>[bench]</strong> of the <a href="../../protocol/">protocol reference</a>), the
+   keep-alive disconnects and calls <code>on_disconnect</code> with <code>DMPSessionExpiredError</code> (a
+   <code>DMPConnectionError</code>); a command sent on an expired session raises it without reaching the panel.
+   <code>is_connected</code> is False from the <code>+V</code> on, and <code>connect()</code> logs in again on a new socket.</li>
+<li><strong>The keep-alive checks the panel's answer.</strong> <code>start_keepalive()</code> now requires <code>*H</code>; after 3
+   consecutive missing or wrong replies it disconnects and calls <code>on_disconnect</code> with
+   <code>DMPTimeoutError</code>. The interval is measured from send to send. <code>stop_keepalive()</code> now lets a <code>!H</code>
+   already sent finish (up to <code>timeout</code>); to tear down at once, call <code>disconnect()</code> alone, which stops
+   the keep-alive without that wait.</li>
+<li><strong><code>DMPAuthenticationError</code> now requires <code>reason=</code>.</strong> Construct it as
+   <code>DMPAuthenticationError("...", reason=AuthFailure.WRONG_KEY)</code> (for example in tests that simulate a
+   refused login); <code>DMPAuthenticationError("rejected")</code> raises <code>TypeError</code>. <code>requires_reauth</code> is true
+   only for <code>AuthFailure.WRONG_KEY</code>.</li>
+<li><strong>Panel identity: <code>connect()</code> also reads the panel's identity.</strong> After login it reads the version (<code>?</code>)
+   and identity (<code>?ZX1</code>) and exposes them as <code>panel.identity</code> (<code>PanelIdentity</code>). A panel that refuses either
+   query, returns a malformed reply or times out fails <code>connect()</code> with <code>DMPConnectionError</code> (the typed cause,
+   <code>DMPCommandRejectedError</code>, <code>DMPInvalidResponseError</code> or <code>DMPTimeoutError</code>, is its <code>__cause__</code>); the
+   connection is closed and can be retried, and existing <code>except DMPConnectionError</code> handlers keep working.
+   <code>PanelSnapshot</code> gains <code>system: SystemStatus | None</code> (filled by <code>refresh()</code>, <code>None</code> for <code>update_status()</code>),
+   and <code>refresh()</code> sends one more query (<code>?WS</code>).</li>
+<li><strong>Internal:</strong> the private <code>_ACTIVE_CONNECTIONS</code> set is gone. Accounts <code>"1"</code> and <code>"00001"</code> now count
+   as the same panel for the one-connection-per-panel rule. The low-level
+   <code>pydmp.session.transport.Transport.exchange()</code> is replaced by <code>send()</code> and <code>read_frame()</code>; the session
+   runs the only reader.</li>
+</ol>
+<p>New in 2.0: <code>PanelSupervisor</code>, <code>PanelCredentials</code>, <code>Backoff</code>, <code>Availability</code>, <code>Clock</code> and <code>MonotonicClock</code>
+keep a panel connected for you (see <a href="../getting-started/#staying-connected">Staying connected</a>). Adopt either
+the supervisor or your own reconnect loop, not both.</p>
+<p>New in 2.0: <code>panel.identity</code>, <code>get_system_status()</code>, <code>get_inventory()</code> (and their <code>DMPPanelSync</code> mirrors),
+<code>PanelIdentity</code>, <code>SystemStatus</code>, <code>SystemItemState</code>, <code>Inventory</code>, and the CLI group <code>pydmp system
+identity|status|inventory</code>. See <a href="../getting-started/#panel-identity-and-system-status">Panel identity and system status</a>.
+<code>DMPUnsupportedFirmwareError</code> (a <code>DMPProtocolError</code>; its <code>level</code> is the panel's firmware level) is raised when a
+reply's row layout depends on the firmware and the panel's level is older than every layout pydmp knows.</p>
+<p>New in 2.0: panel discovery: <code>pydmp.discover()</code>, <code>discover_sync()</code>, <code>SddpListener</code> and <code>DiscoveredPanel</code> find
+Ethernet-connected panels on the local network over SDDP; match a result to a configured panel with
+<code>DiscoveredPanel.mac == panel.identity.mac</code>. A <code>DiscoveredPanel</code> is hashable and equal to another when <code>host</code>,
+<code>mac</code>, <code>model</code> and <code>sddp_type</code> are (<code>max_age</code> and <code>last_seen</code> are left out). Iterating an <code>SddpListener</code> yields
+<code>pydmp.discovery.DiscoveryChange</code> values (<code>kind</code>, <code>panel</code>) whose <code>kind</code> is a <code>pydmp.discovery.ChangeKind</code>
+(<code>JOINED</code>, <code>CHANGED</code>, <code>EXPIRED</code>); <code>listener.address</code> is the bound address and <code>pydmp.discovery.SDDP_GROUP</code> /
+<code>SDDP_PORT</code> are the multicast group and port. Socket failures raise the new <code>DMPDiscoveryError</code> (a <code>DMPError</code>
+exported from <code>pydmp</code> and <code>pydmp.exceptions</code>); the CLI adds <code>pydmp discover</code> (exit code 19 for that error).
+See <a href="../discovery/">Discovery</a>.</p>
+<h3 id="2-area-and-zone-state-scans-and-the-entity-registry">2. Area and zone state, scans and the entity registry<a class="headerlink" href="#2-area-and-zone-state-scans-and-the-entity-registry" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">update_status</span><span class="p">()</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">area</span> <span class="o">=</span> <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_area</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="k">if</span> <span class="n">area</span><span class="o">.</span><span class="n">state</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"A"</span><span class="p">,</span> <span class="s2">"S"</span><span class="p">):</span>  <span class="c1"># "Armed (Away)" / "Armed (Stay)"</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>    <span class="o">...</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">snapshot</span> <span class="o">=</span> <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">refresh</span><span class="p">()</span>  <span class="c1"># PanelSnapshot</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="k">if</span> <span class="n">panel</span><span class="o">.</span><span class="n">area</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">state</span> <span class="ow">is</span> <span class="n">AreaState</span><span class="o">.</span><span class="n">ARMED</span><span class="p">:</span>  <span class="c1"># None until the first refresh()</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>    <span class="o">...</span>
+</span></code></pre></div>
+<ol>
+<li><strong>Area state is armed or disarmed only.</strong> <code>Area.state</code> is <code>AreaState.ARMED</code> (<code>"A"</code>) or
+   <code>AreaState.DISARMED</code> (<code>"D"</code>); the letter <code>S</code> and the "Armed (Away)"/"Armed (Stay)" texts are gone, because
+   the panel reports no away/stay state. On a panel whose System Arming Type is HSA, Home, Sleep and Away
+   are just <code>arm_areas()</code> area lists (Home <code>01</code>, Sleep <code>0102</code>, Away <code>010203</code>); derive them in your
+   application. The All/Perimeter mapping is <strong>[bench]</strong> (protocol open item 8). <code>pydmp.const.AREA_STATUS</code> now maps the two states
+   to <code>"Armed"</code> and <code>"Disarmed"</code>.</li>
+<li><strong>Removed constants.</strong> <code>pydmp.const.responses</code> is removed with <code>AREA_STATUS_ARMED_AWAY</code>,
+   <code>AREA_STATUS_ARMED_STAY</code>, <code>AREA_STATUS_DISARMED</code>, <code>ZONE_STATUS_*</code> and <code>DMPResponse</code>, and so are their
+   <code>pydmp.const</code> re-exports. Use <code>pydmp.AreaState</code> and <code>pydmp.ZoneState</code>; both are <code>StrEnum</code>s, so comparisons
+   with <code>"A"</code>, <code>"D"</code>, <code>"N"</code> … and letter-keyed dicts still work.</li>
+<li><strong>No invented states.</strong> <code>arm()</code>/<code>disarm()</code> no longer set <code>"arming"</code>/<code>"disarming"</code>; the state changes on the
+   next <code>refresh()</code> or event. Before the first read <code>state</code> is <code>None</code> (was <code>"unknown"</code>), so handle <code>None</code>
+   before looking a state up in a dict. <code>update_state()</code> and the <code>Area</code>/<code>Zone</code> constructors accept a member or
+   its letter and raise <code>DMPInvalidParameterError</code> for any other letter.</li>
+<li><strong>New zone state.</strong> <code>ZoneState.UNUSED</code> (<code>"-"</code>) is reported for a zone in the panel's fourth electrical
+   state; <code>pydmp.const.ZONE_STATUS</code> names it <code>"Unused"</code>.</li>
+<li><strong><code>update_status()</code> is deprecated, but <code>refresh()</code> is not a drop-in for it.</strong> <code>snapshot = await
+   panel.refresh()</code> returns a <code>PanelSnapshot</code> (frozen <code>AreaInfo</code>, <code>ZoneInfo</code> and <code>OutputInfo</code> values) and
+   updates the live entities, but it is a wider read: it also walks the outputs (<code>?WQ</code>), and a <code>?WQ</code> failure
+   fails the whole call (no handle is updated). <code>update_status()</code> keeps the 1.x <code>?WA</code> + <code>?WB</code> scope, still
+   works, warns and is removed in 3.0 (see the table above).</li>
+<li>Async callers: <code>await panel.area(n).get_state()</code> (or <code>zone(n)</code>) is the non-deprecated read with the
+     1.x scope, and it updates every area and zone handle.</li>
+<li>Sync callers (<code>DMPPanelSync</code>, <code>AreaSync.get_state_sync()</code>, <code>ZoneSync.get_state_sync()</code>): there is no
+     non-deprecated area/zone-only re-read yet. <code>refresh()</code> is the only non-deprecated re-read and it
+     needs <code>?WQ</code> to succeed; <code>get_areas()</code>/<code>get_zones()</code> read the panel only before the first refresh. Keep
+     calling <code>update_status()</code> (and accept its warning) where a <code>?WQ</code> failure must not stop the area and zone
+     read, until a scoped refresh lands.</li>
+</ol>
+<p><code>PanelSupervisor(..., resync=panel.refresh)</code>
+   resyncs outputs too, so a <code>?WQ</code> failure is a failed reconnect attempt (disconnect, <code>UNAVAILABLE</code>,
+   back-off); the <code>?WQ</code> re-send paging is still <strong>[bench]</strong> (docs/protocol.md open item 4).
+6. <strong>Entity registry.</strong> The private <code>_areas</code>/<code>_zones</code>/<code>_outputs</code> dicts are gone. Use <code>panel.zone(n)</code> /
+   <code>panel.area(n)</code> / <code>panel.output(n)</code> (get-or-create, one instance per number, updated in place by every
+   refresh) and the read-only <code>panel.zones</code> / <code>panel.areas</code> / <code>panel.outputs</code> mappings. Each read of a
+   mapping returns a point-in-time view: a view you keep does not gain numbers added later by <code>zone(n)</code> or
+   <code>refresh()</code>, so read the property again instead of caching it. <code>get_areas()</code> and
+   <code>get_zones()</code> read the panel only when this connection has not refreshed yet, then return the entities the
+   last refresh listed.
+7. <strong>Areas come from <code>?WA</code>.</strong> <code>get_areas()</code> lists every enabled area, including areas without zones, and
+   areas carry <code>in_alarm</code>, <code>in_schedule</code> and <code>late</code>, read from the XR150 v213 row layout (other firmware
+   levels return narrower rows; unverified). Area numbers 1-32 are accepted. <code>pydmp get-areas</code> shows
+   the alarm and late flags, and its <code>--json</code> rows carry all three.
+8. <strong>Complete zone scan.</strong> <code>refresh()</code> reads every <code>?WB</code> page until the panel's end page, so panels with many
+   zones report all of them (1.x stopped after 11 pages). A scan that does not end within 1033 pages raises
+   <code>DMPInvalidResponseError</code>.</p>
+<h3 id="3-serial-3-events">3. Serial 3 events<a class="headerlink" href="#3-serial-3-events" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="n">server</span><span class="o">.</span><span class="n">register_callback</span><span class="p">(</span><span class="n">on_message</span><span class="p">)</span>  <span class="c1"># S3Message</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">unsubscribe</span> <span class="o">=</span> <span class="n">server</span><span class="o">.</span><span class="n">subscribe</span><span class="p">(</span><span class="n">on_event</span><span class="p">)</span>  <span class="c1"># ParsedEvent; call unsubscribe() to stop</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">panel</span><span class="o">.</span><span class="n">attach_status_server</span><span class="p">(</span><span class="n">server</span><span class="p">)</span>  <span class="c1"># or panel.apply_event(event) in your own callback</span>
+</span></code></pre></div>
+<ol>
+<li><code>pydmp.status_server</code> and <code>pydmp.status_parser</code> are removed. Import <code>DMPStatusServer</code>, <code>S3Message</code>,
+   <code>ParsedEvent</code> and <code>parse_s3_message</code> from <code>pydmp</code> (unchanged) or from <code>pydmp.events.server</code>,
+   <code>pydmp.events.model</code> and <code>pydmp.events.parser</code>.</li>
+<li><code>DMPStatusServer</code> now verifies each frame's CRC-16/ARC. A frame with a bad CRC is answered with NAK
+   (<code>STX &lt;account&gt; 0x15 CR</code>) and is not delivered; a line that is not a Serial 3 frame gets no reply. Each
+   is logged as a WARNING at most once a minute (DEBUG otherwise), so frames that never verify are visible.
+   Before 2.0 every line with an account was ACKed and delivered.</li>
+<li>Callbacks run after the ACK from a bounded queue (256 events by default, <code>queue_size=</code>); when it is
+   full the oldest event is dropped and one WARNING is logged. A raising callback is logged with its
+   traceback and the other callbacks still run. At most <code>max_connections</code> (default 8) panel connections are
+   accepted at once, and a connection that sends no valid frame for <code>idle_timeout</code> seconds (default 300)
+   is closed; the panel is expected to reconnect for its next event <strong>[bench]</strong>. A limit below 1 (or
+   <code>idle_timeout</code> not above 0) raises <code>DMPInvalidParameterError</code>. Serial 3 frames are not authenticated (the CRC only
+   detects corruption): restrict the listener with firewall rules or bind it to the interface facing the
+   panel.</li>
+<li><code>DMPStatusServer.register_callback()</code> is deprecated and will be removed in 3.0. Use
+   <code>subscribe(callback)</code>: the callback receives a <code>ParsedEvent</code> and the call returns a function that
+   unsubscribes (<code>pydmp.Unsubscribe</code>). <code>register_callback()</code> still passes <code>S3Message</code> and now returns that
+   function too.</li>
+<li><code>DMPStatusServer.remove_callback()</code> is removed. Call the function returned by <code>subscribe()</code> or
+   <code>register_callback()</code>.</li>
+<li><code>ParsedEvent.system_code</code> is now the <code>Zs</code> system-message number from the type field (for example
+   <code>"070"</code>); it was always <code>None</code> for real frames.</li>
+<li><code>DMPEventType.LOCKDOWN</code> (<code>Zn</code>) is new, and <code>Zb</code>, <code>Zj</code> and <code>Zm</code> events now set <code>code_enum</code>. Code that
+   warns on unhandled categories should handle or ignore <code>Zn</code>.</li>
+<li>Names in <code>ParsedEvent</code> have their 16-character padding removed and are otherwise kept as received. A <code>\</code>
+   or <code>"</code> in a programmed name arrives as <code>/</code> or <code>'</code> and cannot be told apart from a real <code>/</code> or <code>'</code>. New
+   fields: <code>area_number</code>, <code>zone_number</code>, <code>user</code>, <code>user_name</code>, <code>qualifiers</code>, <code>minutes_ago</code>, <code>is_replay</code>.</li>
+<li>Events with <code>is_replay=True</code> happened <code>minutes_ago</code> minutes earlier and were re-sent by the panel.
+   Skip them when updating live state, as <code>apply_event()</code> does unless <code>include_replays=True</code>.</li>
+<li><code>DMPPanel.attach_status_server()</code> takes a <code>DMPStatusServer</code> or <code>DMPStatusServerSync</code>, must be called
+    from the panel's event loop, and now also applies each event to the panel's zones and areas. Events
+    whose account differs from the account of the panel's last successful <code>connect()</code> are ignored (all of
+    them before the first one), events are applied while the command session is down, and a user-code change
+    (<code>Zu</code>) refreshes an already-loaded user list at most once a minute.</li>
+<li><code>S3Message</code> and <code>ParsedEvent</code> are now frozen, slotted dataclasses: their fields can no longer be
+    assigned, and they have no <code>__dict__</code>. Use <code>dataclasses.replace()</code> to derive a changed copy.</li>
+</ol>
+<p>New in 2.0: <code>DMPStatusServerSync</code> (the listener for synchronous code), <code>DMPPanel.apply_event()</code> /
+<code>DMPPanelSync.apply_event()</code> and <code>account_matches()</code>. See <a href="../realtime-status/">Realtime Status</a>.</p>
+<h3 id="4-replies-and-exceptions">4. Replies and exceptions<a class="headerlink" href="#4-replies-and-exceptions" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">bypass_zone</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">detail</span> <span class="o">=</span> <span class="n">panel</span><span class="o">.</span><span class="n">_protocol</span><span class="o">.</span><span class="n">last_nak_detail</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">try</span><span class="p">:</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>    <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">bypass_zone</span><span class="p">(</span><span class="mi">5</span><span class="p">)</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="k">except</span> <span class="n">DMPZoneError</span> <span class="k">as</span> <span class="n">exc</span><span class="p">:</span>  <span class="c1"># a DMPCommandNAKError</span>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">exc</span><span class="o">.</span><span class="n">code</span><span class="p">,</span> <span class="n">exc</span><span class="o">.</span><span class="n">text</span><span class="p">)</span>  <span class="c1"># NakCode.XU, "Unused zone."</span>
+</span></code></pre></div>
+<ol>
+<li><strong><code>pydmp.protocol</code> is removed</strong> (<code>DMPProtocol</code>, <code>decode_response</code>, <code>last_nak_detail</code> and the <code>*Response</code>
+   dataclasses). Send commands through <code>DMPPanel</code>; a refusal raises a <code>DMPCommandNAKError</code> subclass whose
+   <code>code</code> (<code>NakCode</code>) and <code>text</code> replace <code>last_nak_detail</code>.</li>
+<li><strong><code>DMPTransport</code> and <code>pydmp.transport</code> are removed.</strong> Use <code>DMPPanel</code> (or <code>DMPTransportSync</code>, whose
+   <code>request()</code> returns a typed reply from <code>pydmp.wire.replies</code>, e.g. <code>KeepAlive()</code> for <code>!H</code>). Before its
+   removal the transport already read exactly one reply frame per request, ending at its CR (an optional
+   trailing NUL is discarded), instead of every byte received until the line went quiet; requests no longer
+   wait an extra second each, so a full status scan is several times faster.</li>
+<li><strong><code>DMPAreaError</code>, <code>DMPZoneError</code> and <code>DMPOutputError</code> now derive from <code>DMPCommandNAKError</code></strong> and are raised
+   only when the panel refuses a command. Connection failures during <code>Area</code>/<code>Zone</code>/<code>Output</code> commands now
+   raise <code>DMPConnectionError</code> unwrapped. <code>arm_areas</code>/<code>disarm_areas</code> refusals raise <code>DMPAreaError</code>
+   (previously <code>DMPConnectionError</code>); an arm refused because of faulted zones raises <code>DMPArmRefusedError</code>
+   with <code>faulted_zones</code>. Catching <code>DMPError</code> still catches all of them. Command error constructors now take
+   <code>(command, reply)</code>, e.g. <code>DMPZoneError("bypass_zone", Nak(NakCode.XU))</code> with <code>Nak</code> from
+   <code>pydmp.wire.replies</code>; tests can instead script the refusal on <code>pydmp.testing.FakePanel</code>.</li>
+<li><strong>Replies the library cannot decode raise <code>DMPInvalidResponseError</code></strong>; <code>--</code> raises
+   <code>DMPCommandRejectedError</code>; <code>+V</code> raises <code>DMPSessionExpiredError</code> (a <code>DMPConnectionError</code>); a bare <code>+V</code>
+   means the session is not logged in: the panel ended it (open item 2 <strong>[bench]</strong>) or the request was
+   sent before login on a listener that requires it (open item 1 <strong>[bench]</strong>). Previously all
+   three counted as success. A reply that answers a different command (for example <code>+X</code> to an arm) also
+   raises <code>DMPInvalidResponseError</code>; after an undecodable or foreign reply the connection is closed (the real
+   reply may still be queued). The keep-alive's <code>on_disconnect</code> also fires when a desync, timeout or
+   cancellation closed the session, at the next keep-alive. <code>update_status()</code> now stops at the <code>*WB-</code> end
+   page instead of always sending ten bare <code>?WB</code> continuations. A panel that does not answer within <code>timeout</code> raises <code>DMPTimeoutError</code>
+   (1.x returned an empty reply), a closed socket raises <code>DMPConnectionError</code>, and a reply longer than 4096
+   bytes raises <code>DMPInvalidResponseError</code>; in each case the connection is closed, so reconnect and log in
+   again.</li>
+<li><strong><code>DMPPanel.arm_areas</code> returns <code>ArmResult</code></strong> (<code>areas</code>, and <code>bypassed</code>/<code>forced</code> for <code>+CB</code>/<code>+CF</code>) instead
+   of <code>None</code>. <code>DMPPanel</code> also gains <code>bypass_zone(zone)</code>, <code>restore_zone(zone)</code> and <code>set_output(selector, mode)</code>.</li>
+<li><strong><code>pydmp.area</code>, <code>pydmp.zone</code>, <code>pydmp.output</code> and <code>pydmp.const.protocol</code> are removed</strong>; import <code>Area</code>,
+   <code>Zone</code>, <code>Output</code> (and <code>AreaSync</code>, <code>ZoneSync</code>, <code>OutputSync</code>) from <code>pydmp</code>. <code>DEFAULT_PORT</code> is now
+   <code>pydmp.DEFAULT_PORT</code>. <code>DMPResponse</code> is removed (and <code>pydmp.const.responses</code> with it, see section 2). The
+   exceptions, <code>ArmResult</code>, <code>FaultedZone</code>, <code>AuthFailure</code> and <code>NakCode</code> are importable from <code>pydmp</code>.</li>
+<li><strong>CLI:</strong> <code>set-zone-bypass</code>/<code>set-zone-restore</code> error text now reads
+   <code>bypass_zone refused by panel (-XU): Unused zone.</code>, and <code>--json</code> errors for a panel refusal add a <code>code</code>
+   field (<code>{"ok": false, "error": "…", "code": "XU"}</code>).</li>
+<li><strong>CLI exit codes:</strong> each <code>DMPError</code> subclass now exits with its own code ≥ 3 (table in the
+   <a href="../cli/#exit-codes">CLI guide</a>); 1 remains the fallback for any other failure; 2 is click's usage error
+   and is never used for a library error. Scripts that tested for exit 1 should test for non-zero or the
+   specific code.</li>
+</ol>
+<p>The whole exception tree is in the <a href="../../api/reference/">API reference</a>.</p>
+<h3 id="5-commands">5. Commands<a class="headerlink" href="#5-commands" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>DMPCommand</code> and <code>pydmp.const.commands</code> removed.</strong> Commands are frozen <code>CommandSpec</code>s in
+  <code>pydmp.wire.registry</code>; build a request with <code>SPEC.build(**values)</code>. <code>DMPPanel</code>, its entities and
+  <code>DMPTransportSync.request</code> send only registry requests; hand-written command strings are rejected there.</li>
+<li><strong><code>DMPProtocol.encode_command</code> removed.</strong> Framing is <code>pydmp.wire.framing.encode_request</code>; the panel and
+  sync facade take bodies only from <code>CommandSpec.build</code>.</li>
+<li><strong><code>DMPPanel._send_command</code> is removed.</strong> Test stubs that replaced it should run the panel against
+  <code>pydmp.testing.FakePanel</code> instead (see section 11, "Testing against a panel").</li>
+<li><strong>Arming always sends three flags.</strong> <code>!C&lt;areas&gt;,&lt;B&gt;&lt;F&gt;&lt;I&gt;</code>; <code>instant=None</code> now sends <code>N</code> (no instant
+  arm). 1.x sent two flags, and the panel then read the CR as the third byte; whether <code>N</code> and a missing
+  flag behave the same is unconfirmed <strong>[bench]</strong> (protocol open item 3).</li>
+<li><strong>Arm flags must be <code>bool</code>.</strong> <code>bypass_faulted</code>, <code>force_arm</code> and <code>instant</code> (which may also be <code>None</code>)
+  raise <code>DMPInvalidParameterError</code> for any other value, before anything is sent; 1.x sent <code>Y</code>/<code>N</code> by
+  truthiness.</li>
+<li><strong>Areas are validated as 1-32.</strong> <code>arm_areas</code>/<code>disarm_areas</code> accept integer areas 1-32 (XR550 maximum)
+  with no duplicates and raise <code>DMPInvalidParameterError</code> (a <code>ValueError</code>) otherwise; <code>Area(panel, n)</code>
+  accepts 1-32.</li>
+<li><strong>Unsafe values are rejected client-side.</strong> <code>!E</code> selectors other than <code>001</code>, output favorites outside
+  <code>F01</code>-<code>F20</code>, door <code>D00</code>, user numbers above 9999, profiles above 100 and output modes other than
+  <code>O S P M T</code> raise <code>DMPInvalidParameterError</code>, also from <code>Output.set_mode</code>, <code>Area.arm</code> and
+  <code>Area.disarm</code> (validation runs before their <code>DMPOutputError</code>/<code>DMPAreaError</code> wrapping).</li>
+</ul>
+<h3 id="6-outputs">6. Outputs<a class="headerlink" href="#6-outputs" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="n">outputs</span> <span class="o">=</span> <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_outputs</span><span class="p">()</span>  <span class="c1"># always outputs 1-4</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="k">await</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">turn_on</span><span class="p">()</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">formatted_number</span><span class="p">,</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">state</span><span class="p">)</span>  <span class="c1"># "001", "ON"</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="n">outputs</span> <span class="o">=</span> <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_outputs</span><span class="p">()</span>  <span class="c1"># what the panel lists (?WQ)</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">set_output</span><span class="p">(</span><span class="s2">"D01"</span><span class="p">,</span> <span class="n">OutputState</span><span class="o">.</span><span class="n">STEADY</span><span class="p">)</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">selector</span><span class="p">,</span> <span class="n">outputs</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">state</span><span class="p">)</span>  <span class="c1"># "001", OutputState.STEADY ("S")</span>
+</span></code></pre></div>
+<ol>
+<li><strong>Outputs are read from the panel.</strong> <code>get_outputs()</code> no longer returns outputs 1-4 unconditionally.
+   It pages <code>?WQ</code> and returns every output the panel lists, in panel order: on-board 001-006, wireless
+   450-474 and 480-499, LX-Bus 500+, doors <code>D01</code>-<code>D96</code>. A panel with no outputs returns <code>[]</code>. It needs
+   a connection and raises <code>DMPConnectionError</code> before <code>connect()</code> (1.x returned outputs 1-4 without
+   one). Only <code>get_outputs()</code> and <code>refresh()</code> send <code>?WQ</code>; <code>get_areas()</code>/<code>get_zones()</code> on a new
+   connection, <code>Area.get_state()</code>/<code>Zone.get_state()</code> (and their deprecated <code>get_state_sync()</code> shims), the
+   CLI's <code>get-areas</code>/<code>get-zones</code> and the deprecated <code>update_status()</code> keep the 1.x <code>?WA</code> + <code>?WB</code> scope.
+   A <code>?WQ</code> failure fails <code>refresh()</code> as a whole, and with it a <code>PanelSupervisor</code> resync of <code>panel.refresh</code>.
+   The <code>?WQ</code> re-send-last paging is still <strong>[bench]</strong> (docs/protocol.md open item 4).</li>
+<li><strong><code>update_output_status()</code> is removed.</strong> Call <code>get_outputs()</code>, or <code>refresh()</code> and read
+   <code>snapshot.outputs</code>. <code>DMPPanelSync.update_output_status</code> is removed too.</li>
+<li><strong>One output state vocabulary.</strong> <code>Output.state</code> is an <code>OutputState</code> (or <code>None</code> before the first read)
+   whose values are the panel letters: <code>O</code> off, <code>S</code> steady, <code>P</code> pulse, <code>T</code> temporal, <code>W</code> wink, <code>a</code>/<code>t</code>
+   panic alarm/test. <code>M</code> (momentary) is a command mode only; the panel reads it back as <code>O</code>. The values
+   <code>ON</code>, <code>OF</code>, <code>PL</code>, <code>TP</code>, <code>MO</code> and <code>"unknown"</code> are gone; <code>const.strings.OUTPUT_STATUS</code> is keyed by <code>OutputState</code>.
+   After an accepted <code>set_output()</code> or <code>set_mode()</code> the live handle takes the read-back letter.</li>
+<li><strong>Selectors.</strong> <code>panel.output()</code> and <code>set_output()</code> take an <code>int</code> 1-999 or a selector string <code>"001"</code>,
+   <code>"D01"</code> (door) or <code>"F05"</code> (favorite, 01-20). <code>Output.selector</code> is the canonical string and
+   <code>Output.number</code> is <code>None</code> for doors and favorites. An invalid selector raises
+   <code>DMPInvalidParameterError</code>, a <code>ValueError</code> (<code>get_output()</code> raised <code>KeyError</code> in 1.x). The parameter of
+   <code>get_output()</code> (async and sync) and the second parameter of the <code>Output</code> constructor are named <code>selector</code>
+   (was <code>number</code>), <code>Output.formatted_number</code> is removed (use <code>Output.selector</code>), and <code>panel.outputs</code> is keyed
+   by the selector string, not an <code>int</code>.</li>
+<li><strong>Modes are validated before sending.</strong> <code>set_output()</code>/<code>set_mode()</code> accept <code>OFF</code>, <code>STEADY</code>, <code>PULSE</code>,
+   <code>MOMENTARY</code> and <code>TEMPORAL</code>; anything else raises <code>DMPInvalidParameterError</code>. The panel itself accepts
+   any letter. <code>mode</code> is typed <code>OutputState</code>: a letter string such as <code>"S"</code> still works at run time
+   (<code>OutputState</code> is a <code>StrEnum</code>), but a strictly type-checked caller passes <code>OutputState.STEADY</code>.</li>
+<li><strong><code>toggle()</code> needs a known state.</strong> It raises <code>DMPInvalidParameterError</code> when the state is <code>None</code> or a
+   panic state instead of turning the output on. Call <code>get_outputs()</code> first.</li>
+<li><strong>CLI.</strong> <code>pydmp set-output</code> takes a selector (<code>1</code>, <code>001</code>, <code>D01</code>, <code>F05</code>) and <code>on</code>, <code>off</code>, <code>pulse</code>,
+   <code>momentary</code>, <code>temporal</code> or <code>toggle</code>. Its JSON <code>output</code> field is the selector string. <code>get-outputs
+   --json</code> rows carry <code>selector</code>, <code>number</code>, <code>name</code>, <code>state</code> (a letter), <code>is_on</code>, <code>is_off</code>. New:
+   <code>pydmp silence-alarm</code> (<code>!Q000O</code>; <strong>[bench]</strong>, docs/protocol.md open item 6).</li>
+</ol>
+<p>New in 2.0: <code>DMPPanel.silence_alarm()</code> (<code>!Q000O</code>) and <code>Output.temporal()</code>.</p>
+<h3 id="7-sync-api">7. Sync API<a class="headerlink" href="#7-sync-api" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pydmp.panel_sync</span><span class="w"> </span><span class="kn">import</span> <span class="n">DMPPanelSync</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pydmp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DMPPanelSync</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="k">with</span> <span class="n">DMPPanelSync</span><span class="p">()</span> <span class="k">as</span> <span class="n">panel</span><span class="p">:</span>  <span class="c1"># its own event loop on a daemon thread</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a>    <span class="n">panel</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="s2">"192.168.1.100"</span><span class="p">,</span> <span class="s2">"1"</span><span class="p">,</span> <span class="s2">"YOURKEY"</span><span class="p">)</span>
+</span></code></pre></div>
+<ol>
+<li><strong><code>DMPTransportSync.send_command()</code> is removed.</strong> Build a request from the command registry and call
+   <code>transport.request(request)</code> (or <code>expect_ack</code>/<code>expect_data</code>, which raise on a refusal). A <code>?WA</code>, <code>?WB</code>
+   or <code>?WX</code> request holds the status cursor for that call only, as <code>send_command</code> did. The ignored
+   <code>encrypt_user_code</code> and <code>user_code</code> parameters are gone: no command carries a user code on a remote-key
+   session.</li>
+<li><strong>The modules <code>pydmp.panel_sync</code> and <code>pydmp.transport_sync</code> are removed.</strong> Import <code>DMPPanelSync</code> and
+   <code>DMPTransportSync</code> from <code>pydmp</code> (or <code>pydmp.sync</code>).</li>
+<li><strong>The sync API runs on its own thread.</strong> Each <code>DMPPanelSync</code>/<code>DMPTransportSync</code> owns a private event
+   loop on a daemon thread, so it now works inside a running event loop and keeps keep-alive running
+   between calls. Callbacks you pass (<code>on_disconnect</code>) run on that thread and must not call the sync
+   object (doing so raises <code>RuntimeError</code>). Call <code>close()</code> or use <code>with</code> to stop the thread:
+   <code>DMPPanelSync.close()</code> also detaches status listeners and disconnects (<code>!V0</code>), and
+   <code>DMPTransportSync.close()</code> closes the connection without logging out. <code>DMPPanelSync.__init__</code> takes the
+   same arguments as <code>DMPPanel.__init__</code>. <code>DMPPanelSync</code> now has every <code>DMPPanel</code> method (<code>arm_areas</code>,
+   <code>disarm_areas</code>, <code>bypass_zone</code>, <code>start_keepalive</code>, <code>get_user_codes</code>, …) except the
+   <code>area()</code>/<code>zone()</code>/<code>output()</code> handle getters; use <code>get_area()</code>/<code>get_zone()</code>/<code>get_output()</code>.</li>
+<li><strong>Leaving a <code>with</code> block closes the sync object.</strong> A <code>DMPPanelSync</code> or <code>DMPTransportSync</code> cannot be
+   reused after its <code>with</code> block (every call raises <code>DMPConnectionError</code>); create a new one. In 1.x the
+   block only disconnected. <code>DMPTransportSync.disconnect()</code> no longer hides a malformed logout reply: it
+   raises <code>DMPInvalidResponseError</code> after closing the connection.</li>
+<li><strong>CLI:</strong> <code>pydmp disarm</code> accepts a comma-separated area list (<code>pydmp disarm 1,2</code>), and its <code>--json</code>
+   result reports <code>"areas": [1, 2]</code> instead of <code>"area": 1</code>, like <code>arm</code>.</li>
+</ol>
+<p>The 1.x entity wrappers <code>AreaSync</code>, <code>ZoneSync</code> and <code>OutputSync</code> still work; their <code>*_sync</code> methods are in the
+deprecation table above.</p>
+<h3 id="8-users-and-profiles">8. Users and profiles<a class="headerlink" href="#8-users-and-profiles" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><span class="filename">1.x</span><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="n">user</span> <span class="o">=</span> <span class="p">(</span><span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_user_codes</span><span class="p">())[</span><span class="mi">0</span><span class="p">]</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="nb">print</span><span class="p">(</span><span class="n">user</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">user</span><span class="o">.</span><span class="n">temp_date</span><span class="p">,</span> <span class="n">user</span><span class="o">.</span><span class="n">flags</span><span class="p">)</span>
+</span></code></pre></div>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">user</span> <span class="o">=</span> <span class="p">(</span><span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">get_user_codes</span><span class="p">())[</span><span class="mi">0</span><span class="p">]</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="nb">print</span><span class="p">(</span><span class="n">user</span><span class="o">.</span><span class="n">number</span><span class="p">,</span> <span class="n">user</span><span class="o">.</span><span class="n">expiration_date</span><span class="p">,</span> <span class="n">user</span><span class="o">.</span><span class="n">active</span><span class="p">)</span>  <span class="c1"># number is an int</span>
+</span></code></pre></div>
+<ol>
+<li><code>UserCode</code> and <code>UserProfile</code> are frozen and exported from <code>pydmp</code>. <code>pydmp.user</code> and <code>pydmp.profile</code> are
+   removed. <code>UserCode.number</code> is an <code>int</code>; <code>profiles</code> lists assigned profile numbers; <code>temp_date</code>, <code>exp_date</code>,
+   <code>end_date</code> and <code>flags</code> are replaced by <code>expiration_date</code>, <code>start_date</code>, <code>active</code>, <code>send_code_to_locks</code> and
+   <code>temporary</code>. <code>UserProfile</code> masks are decoded to <code>arm_disarm_areas</code> and <code>access_areas</code> (area numbers), and it
+   gains <code>schedules</code>, <code>inactive_audit_days</code> and <code>private_doors</code>.</li>
+<li><code>DMPCrypto</code> is removed, including <code>encrypt_user_code()</code>: no command carries a user code on a remote-key
+   session. User rows are deobfuscated inside <code>get_user_codes()</code>.</li>
+<li><code>get_user_codes()</code>/<code>get_user_profiles()</code> now read every populated record and raise
+   <code>DMPCommandRejectedError</code> when the panel rejects a page (<code>--</code>), <code>DMPCommandNAKError</code> on a NAK token and
+   <code>DMPInvalidResponseError</code> on an unexpected reply, instead of returning a partial list.</li>
+<li><code>check_code()</code> raises the underlying <code>DMPError</code> when it cannot refresh the user cache; it used to return
+   <code>None</code>. <code>connect()</code> and <code>disconnect()</code> now empty the cache, so after <code>disconnect()</code> it raises
+   <code>DMPConnectionError</code> instead of answering from the previous connection's users.</li>
+<li>CLI: <code>get-users</code>, <code>get-profiles</code> and <code>check-code --json</code> use the new field names.</li>
+</ol>
+<h3 id="9-safety-tiers-and-redaction">9. Safety tiers and redaction<a class="headerlink" href="#9-safety-tiers-and-redaction" title="Permanent link">&para;</a></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="n">panel</span> <span class="o">=</span> <span class="n">DMPPanel</span><span class="p">(</span><span class="n">allow_hazardous</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>  <span class="c1"># keyword-only; the default False refuses @hazardous methods</span>
+</span></code></pre></div>
+<ol>
+<li><strong>Hazardous commands need an explicit opt-in.</strong> <code>DMPPanel</code>, <code>DMPPanelSync</code> and <code>Session</code> accept the
+   keyword-only <code>allow_hazardous: bool = False</code> (read back through the read-only <code>allow_hazardous</code> property).
+   Methods marked <code>@hazardous</code> (the first is <code>set_clock()</code> in 2.1) raise <code>DMPHazardousDisabledError</code> before
+   sending anything unless it is <code>True</code>, and <code>Session.request</code> refuses a hazardous request on its own as well.
+   The new exception <code>DMPHazardousDisabledError</code> is a <code>DMPError</code> exported from <code>pydmp</code>; its <code>command</code> attribute
+   names the refused command. <code>Session.request</code> and <code>DMPTransportSync.request</code> accept only command-registry
+   specs: a hand-built <code>CommandSpec</code>, or a copy of a registry spec, raises <code>DMPInvalidParameterError</code>. No 1.x
+   method is hazardous, so existing code is unaffected. See <a href="../safety/">Safety</a>; the CLI equivalent is the
+   global <code>--allow-hazardous</code> flag, and a refusal exits with its own code (18), never 2.</li>
+<li><strong>CLI hides secrets by default.</strong> <code>pydmp get-users</code> and <code>pydmp check-code</code> print user codes and PINs as
+   <code>****</code> in table and <code>--json</code> output. Pass the global flag <code>--show-secrets</code> (<code>pydmp --show-secrets
+   get-users</code>) to print them.</li>
+<li><strong>DEBUG wire logging redacts more.</strong> <code>!P=</code>/<code>!U</code> request bodies are now replaced by the redaction marker, as
+   the <code>!V2</code> key and the <code>*P=</code>, <code>*U</code>, <code>*ZZ</code>, <code>*ZI</code> and <code>*Zn</code> payloads already are. During <code>get_user_codes()</code>,
+   <code>get_user_profiles()</code> and <code>check_code()</code>, for every secret-bearing command (<code>!V2</code>, <code>?P=</code>, <code>?U</code>) and for a
+   dropped frame no request owns, only the command root and frame length are logged (<code>&gt;&gt;&gt; ?P= [14 bytes,
+   sensitive]</code>); the panel's unsolicited <code>+V</code> is logged in full, redacted. Anything that parsed pydmp's
+   DEBUG output must stop relying on these payloads.</li>
+</ol>
+<h3 id="10-cli-the-hidden-output-command-is-removed">10. CLI: the hidden <code>output</code> command is removed<a class="headerlink" href="#10-cli-the-hidden-output-command-is-removed" title="Permanent link">&para;</a></h3>
+<p><code>pydmp output &lt;OUTPUT&gt; on|off|pulse|toggle</code>, hidden and deprecated since 1.x, no longer exists. Use
+<code>pydmp set-output &lt;SELECTOR&gt; &lt;ACTION&gt;</code> with <code>--json/-j</code>; it takes a selector and more actions, and its JSON
+<code>output</code> field is the selector string (<code>{"ok": true, "action": "output", "output": "003", "mode": "pulse"}</code>):
+see section 6, entry 7. Scripts that still call <code>pydmp output</code> now exit with status 2 and
+<code>No such command 'output'</code>.</p>
+<h3 id="11-older-changes-1x">11. Older changes (1.x)<a class="headerlink" href="#11-older-changes-1x" title="Permanent link">&para;</a></h3>
+<p><strong>Removed aliases.</strong> These transitional names were kept during 1.x refactors and are removed to keep the public
+API consistent:</p>
+<ul>
+<li><code>DMPConnection</code> - use <code>DMPPanel</code> (or <code>DMPTransportSync</code> for one raw session)</li>
+<li><code>DMPConnectionSync</code> - use <code>DMPTransportSync</code></li>
+<li><code>DMPCommandNAK</code> - use <code>DMPCommandNAKError</code></li>
+</ul>
+<p><strong>Testing against a panel.</strong> <code>DMPPanel</code> has no connection fallback and no private send hook to patch. To exercise
+the panel in tests, run it against <code>pydmp.testing.FakePanel</code>, a protocol-accurate fake panel on a loopback
+socket, and script the replies you need:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pydmp</span><span class="w"> </span><span class="kn">import</span> <span class="n">DMPPanel</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">pydmp.testing</span><span class="w"> </span><span class="kn">import</span> <span class="n">FakePanel</span>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="k">with</span> <span class="n">FakePanel</span><span class="p">()</span> <span class="k">as</span> <span class="n">fake</span><span class="p">:</span>
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>    <span class="n">fake</span><span class="o">.</span><span class="n">script</span><span class="p">(</span><span class="s2">"!X005"</span><span class="p">,</span> <span class="s2">"-XU"</span><span class="p">)</span>  <span class="c1"># the next !X005 is refused: Unused zone</span>
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>    <span class="n">panel</span> <span class="o">=</span> <span class="n">DMPPanel</span><span class="p">(</span><span class="n">port</span><span class="o">=</span><span class="n">fake</span><span class="o">.</span><span class="n">port</span><span class="p">)</span>
+</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>    <span class="k">await</span> <span class="n">panel</span><span class="o">.</span><span class="n">connect</span><span class="p">(</span><span class="n">fake</span><span class="o">.</span><span class="n">host</span><span class="p">,</span> <span class="n">fake</span><span class="o">.</span><span class="n">scenario</span><span class="o">.</span><span class="n">account</span><span class="p">,</span> <span class="n">fake</span><span class="o">.</span><span class="n">scenario</span><span class="o">.</span><span class="n">key</span><span class="p">)</span>
+</span></code></pre></div>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../encryption/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Encryption &amp; user data">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Encryption & user data
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../compatibility/" class="md-footer__link md-footer__link--next" aria-label="Next: Panel compatibility">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Panel compatibility
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; Anthony Mattas
+    </div>
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/amattas/pydmp" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M216.5 362.5c-66-8-112.5-55.5-112.5-117 0-25 9-52 24-70-6.5-16.5-5.5-51.5 2-66 20-2.5 47 8 63 22.5 19-6 39-9 63.5-9s44.5 3 62.5 8.5c15.5-14 43-24.5 63-22 7 13.5 8 48.5 1.5 65.5 16 19 24.5 44.5 24.5 70.5 0 61.5-46.5 108-113.5 116.5 17 11 28.5 35 28.5 62.5v52c0 15 12.5 23.5 27.5 17.5C441 459.5 512 369 512 257 512 115.5 397 0 255.5 0S0 115.5 0 257c0 111 70.5 203 165.5 237.5 13.5 5 26.5-4 26.5-17.5v-40c-7 3-16 5-24 5-33 0-52.5-18-66.5-51.5-5.5-13.5-11.5-21.5-23-23-6-.5-8-3-8-6 0-6 10-10.5 20-10.5 14.5 0 27 9 40 27.5 10 14.5 20.5 21 33 21s20.5-4.5 32-16c8.5-8.5 15-16 21-21"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["content.code.annotate","content.code.copy","content.footnote.tooltips","content.tooltips","navigation.footer","navigation.indexes","navigation.instant","navigation.instant.prefetch","navigation.path","navigation.sections","navigation.top","navigation.tracking","search.highlight"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":{"alias":true,"default":"latest","provider":"mike"}}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.9e76c64c.min.js"></script>
+      
+      
+    
+  </body>
+</html>

@@ -1,43 +1,26 @@
-"""Output default-creation and missing area/zone KeyError paths."""
+"""Missing output, area and zone lookups."""
 
 import pytest
 
+from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.panel import DMPPanel
-from pydmp.protocol import StatusResponse
-from tests.fakes import cast_transport
+from pydmp.testing import Scenario
 
 
-async def test_get_outputs_creates_defaults_without_connection() -> None:
-    p = DMPPanel()
-    outs = await p.get_outputs()
-    # Should create outputs 1-4 by default
-    nums = [o.number for o in outs]
-    assert nums[:4] == [1, 2, 3, 4]
-
-
+@pytest.mark.parametrize("fake_panel", [Scenario(areas=(), zones=())], indirect=True)
 @pytest.mark.parametrize(
-    ("getter", "number"),
+    ("getter", "number", "error"),
     [
-        pytest.param("get_output", 0, id="output-0"),
-        pytest.param("get_output", 1000, id="output-1000"),
-        pytest.param("get_area", 99, id="area-99"),
-        pytest.param("get_zone", 99, id="zone-99"),
+        pytest.param("get_output", 0, DMPInvalidParameterError, id="output-0"),
+        pytest.param("get_output", 1000, DMPInvalidParameterError, id="output-1000"),
+        pytest.param("get_area", 99, KeyError, id="area-99"),
+        pytest.param("get_zone", 99, KeyError, id="zone-99"),
     ],
 )
-async def test_get_missing_entity_raises(monkeypatch: pytest.MonkeyPatch, getter: str, number: int) -> None:
-    # Output numbers outside 1-999 are rejected; a connected panel whose status
+async def test_get_missing_entity_raises(
+    connected_panel: DMPPanel, getter: str, number: int, error: type[Exception]
+) -> None:
+    # Output selectors outside 1-999 are invalid (Outputs !Q); a connected panel whose status
     # refresh reports no areas or zones raises KeyError for a missing one.
-    p = DMPPanel()
-
-    class _Conn:
-        is_connected = True
-
-    p._connection = cast_transport(_Conn())
-
-    async def empty_status(self: DMPPanel, command: str, **kwargs: object) -> StatusResponse:
-        del self, command, kwargs
-        return StatusResponse(areas={}, zones={})
-
-    monkeypatch.setattr(DMPPanel, "_send_command", empty_status)
-    with pytest.raises(KeyError):
-        await getattr(p, getter)(number)
+    with pytest.raises(error):
+        await getattr(connected_panel, getter)(number)

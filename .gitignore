@@ -41,3 +41,8 @@ docs/api/reference.md
 .claude/
 .codex/
 /panel/
+
+# MQTT Compose example: local secret files, never committed
+examples/mqtt/private/*
+!examples/mqtt/private/.gitkeep
+!examples/mqtt/config.yaml

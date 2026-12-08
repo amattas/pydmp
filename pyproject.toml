@@ -31,7 +31,7 @@ dev = [
     "pytest-cov==7.1.0",
     # Property tests for the line parsers (tests/test_fuzz.py); the atheris targets in fuzz/
     # run only in the ClusterFuzzLite image, so atheris is not a dev dependency.
-    "hypothesis==6.170.17",
+    "hypothesis==6.170.27",
     "mypy==2.4.1",
     "ruff==0.17.6",
     "bandit==1.9.4",
@@ -62,7 +62,7 @@ mqtt = [
     "pyyaml==6.0.4",
 ]
 docs = [
-    "zensical==0.1.3",
+    "zensical==0.1.4",
     "pydoc-markdown==4.8.2",
 ]
 

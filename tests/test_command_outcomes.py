@@ -8,6 +8,7 @@ answered by the fake itself (or, under ``--bench``, by the bench panel) and name
 from __future__ import annotations
 
 import contextlib
+from dataclasses import replace
 from datetime import datetime
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ from pydmp.exceptions import (
     DMPCommandNAKError,
     DMPCommandRejectedError,
     DMPConnectionError,
+    DMPInvalidParameterError,
     DMPInvalidResponseError,
     DMPOutputError,
     DMPSessionExpiredError,
@@ -29,7 +31,8 @@ from pydmp.model.history import HistoryWindow
 from pydmp.model.programming import ZoneType
 from pydmp.model.results import ArmResult, FaultedZone
 from pydmp.model.state import OutputState
-from pydmp.testing.obfuscation import KAT_ROWS
+from pydmp.model.users import UserCode, UserProfile
+from pydmp.testing.obfuscation import KAT_ROWS, render_user_row
 from pydmp.wire.codes import NakCode
 from tests.fakes import CONNECT_FRAMES
 
@@ -190,6 +193,62 @@ def _get_clock(panel: DMPPanel) -> Awaitable[object]:
 
 def _event_history(panel: DMPPanel) -> Awaitable[object]:
     return panel.get_event_history(HistoryWindow(older_minutes=60))
+
+
+# Writes (hazardous): a new user 9990 with profile 99, and profile 99 with no rights (the B3 bench values; the
+# bench user copies its dates from an existing user, as "000000" for a blank date is not established: open item 9).
+_NEW_USER = UserCode(
+    number=9990,
+    code="482913",
+    pin="",
+    profiles=(99,),
+    expiration_date="000000",
+    start_date="000000",
+    active=True,
+    send_code_to_locks=False,
+    temporary=False,
+    name="PYDMP TEST",
+)
+_NEW_PROFILE = UserProfile(
+    number=99,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=999,
+    private_doors=(),
+    name="PYDMP TEST",
+)
+# The rows as the fake's own oracle renders them (default scenario: account 1, key ABCD1234, v213), never the
+# encoder under test; "?U": number, two masks, group, menu, schedules, re-arm, audit days, doors, name.
+_NEW_USER_ROW = render_user_row(_NEW_USER, level=213, account=1, key="ABCD1234") + "\x1e"
+_NEW_PROFILE_ROW = "099" + "00000000" * 2 + "000" + "00000000" + "-" * 16 + "000" + "999" + "0" * 12 + "PYDMP TEST\x1e"
+
+
+def _write_user(panel: DMPPanel) -> Awaitable[object]:
+    return panel.write_user(_NEW_USER)
+
+
+def _write_user_bad_pin(panel: DMPPanel) -> Awaitable[object]:
+    return panel.write_user(replace(_NEW_USER, pin="12"))
+
+
+def _write_profile(panel: DMPPanel) -> Awaitable[object]:
+    return panel.write_profile(_NEW_PROFILE)
+
+
+def _forgive_user(panel: DMPPanel) -> Awaitable[object]:
+    return panel.forgive_user(1)
+
+
+def _delete_user_5(panel: DMPPanel) -> Awaitable[object]:
+    return panel.delete_user(5)
+
+
+def _delete_user_0(panel: DMPPanel) -> Awaitable[object]:
+    return panel.delete_user(0)
 
 
 _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
@@ -364,6 +423,35 @@ _FAULTED = "003" + "HALL MOTION".ljust(16) + "005" + "GARAGE".ljust(16)
             ("!D810000120526705",),
             id="set-time-saturday-w7 (Set time !D: 13:00 -> 81, Saturday = 7)",
         ),
+        # Writes (hazardous), answered by the fake: write_user reads every user (duplicate check), then !P= -> +P;
+        # !U -> +U; Do not send > !E009: +E forgiven, -E refused [L].
+        pytest.param(
+            _write_user,
+            None,
+            None,
+            {},
+            ("?P=0000", "?P=0002", "!P=" + _NEW_USER_ROW + "----"),
+            id="write-user-P (Writes: !P= -> +P)",
+        ),
+        # A user that cannot be encoded or validated is refused before the ?P= scan: nothing is sent.
+        pytest.param(_write_user_bad_pin, None, DMPInvalidParameterError, {}, None, id="write-user-bad-pin (no scan)"),
+        pytest.param(
+            _write_profile, None, None, {}, ("!U" + _NEW_PROFILE_ROW + "---",), id="write-profile-U (Writes: !U -> +U)"
+        ),
+        pytest.param(_forgive_user, None, None, {}, ("!E00910001",), id="forgive-user-E (!E009<p><uuuu> -> +E)"),
+        # delete_user reads the user's row first: no row for it (or user 0, never a user) writes nothing.
+        pytest.param(
+            _delete_user_5, None, DMPInvalidParameterError, {}, ("?P=0005",), id="delete-user-no-such-user (?P=0005)"
+        ),
+        pytest.param(_delete_user_0, None, DMPInvalidParameterError, {}, None, id="delete-user-0 (users 0001-9999)"),
+        pytest.param(
+            _forgive_user,
+            ("!E00910001", "-E"),
+            DMPCommandNAKError,
+            {"code": NakCode.E, "command": "forgive_user"},
+            None,
+            id="forgive-user-refused (!E009 -> -E [L]: Remote Link's failure text; v213 emits only +E)",
+        ),
         # Get time / event history: a refused clock read or window raises under its own name; no ?EI is sent.
         pytest.param(
             _get_clock,
@@ -410,8 +498,9 @@ async def test_command_outcomes(
     sent: tuple[str, ...] | None,
 ) -> None:
     fake = panel_target.fake
-    # Hazardous allowed for the set_clock rows; no other row's command is hazardous (test_registry_is_the_allow_list).
-    panel = DMPPanel(port=panel_target.port, timeout=2.0, allow_hazardous=True)
+    # Hazardous rows (set_clock, the writes, forgive) run on the fake only: on the bench panel the @hazardous gate
+    # refuses them, whatever the row's marks (bench writes go through bench(hazardous=True) tests).
+    panel = DMPPanel(port=panel_target.port, timeout=2.0, allow_hazardous=panel_target.fake is not None)
     await panel.connect(panel_target.host, panel_target.account, panel_target.key)
     try:
         if fake is not None and script is not None:

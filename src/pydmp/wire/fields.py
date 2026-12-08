@@ -21,6 +21,8 @@ _SELECTOR_RANGES: Final = {"D": (1, 96), "F": (1, 20)}
 _NOON: Final = 12
 _HOURS: Final = 24
 _PM_FLAG: Final = 80  # set time !D: 81-91 are 1-11 PM, 92 is noon
+RECORD_END: Final = "\x1e"
+"""Ends every name in a data reply and in a write row (docs/protocol.md "Framing" > "Reply", "Writes")."""
 
 
 class Field(Protocol):

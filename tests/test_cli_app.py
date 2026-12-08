@@ -74,6 +74,10 @@ _PANEL_COMMANDS = [
     ("program", ["key-fobs"]),
     ("program", ["holidays"]),
     ("program", ["output-options"]),
+    ("write-user", ["9990"]),
+    ("delete-user", ["9990"]),
+    ("write-profile", ["99"]),
+    ("forgive-user", ["9990"]),
 ]
 
 
@@ -301,6 +305,11 @@ def test_cli_config_errors(
     [
         pytest.param(None, "pydmp group", id="outside-group"),
         pytest.param(["arm", "1,x"], "not a comma-separated list of area numbers", id="arm-bad-areas"),
+        pytest.param(
+            ["--allow-hazardous", "write-profile", "1", "--arm-areas", "1,x"],
+            "not a comma-separated list of area numbers",
+            id="write-profile-bad-areas",
+        ),
     ],
 )
 def test_cli_usage_errors_never_build_a_panel(

@@ -28,6 +28,10 @@ only after its `!V2` login and seeds them from that key.
 How the seed behaves with short, lowercase and non-hex keys is taken from the panel firmware and is not yet
 checked against a real panel **[bench]** (protocol reference, open item 5).
 
+The hazardous `write_user()` and `delete_user()` ([Safety](safety.md#user-and-profile-writes)) write the same
+row shape with the same seed and keystream, so the panel reads back what was written. Unused code and PIN digits
+are `F` and empty profile slots 255; a delete writes the code and PIN all `F`.
+
 ## User codes (`?P=`)
 
 pydmp reads `?P=0000`, then `?P=<last + 1>`, until a page has no row or the last user is 9999. Every reply ends in
@@ -65,4 +69,5 @@ reference, open item 5).
   logged or put in an exception message.
 - `UserCode.to_dict()` leaves out `code` and `pin` unless called with `include_secrets=True`;
   `UserCode.redacted()` returns a copy whose code and PIN read `****`.
-- The CLI's `get-users` and `check-code` print codes and PINs.
+- The CLI's `get-users` and `check-code` print codes and PINs as `****` unless `--show-secrets` is given;
+  `write-user` reads a new code or PIN only at a hidden prompt.

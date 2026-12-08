@@ -306,7 +306,11 @@ async def test_connection_after_stop_is_closed_unanswered() -> None:
         await asyncio.wait_for(server._handle_client(reader, writer), 1)
         await writer.wait_closed()
         panel.settimeout(1)
-        assert panel.recv(64) == b""
+        try:
+            answer = panel.recv(64)
+        except ConnectionResetError:  # Linux resets the peer of a socket closed with its frame unread
+            answer = b""
+        assert answer == b""
 
 
 async def test_stop_does_not_wait_for_a_peer_that_never_reads() -> None:

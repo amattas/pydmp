@@ -198,6 +198,76 @@ PLUS_Q, MINUS_Q = b"\x02@     1+Q\r\x00", b"\x02@     1-Q\r\x00"
             0,
             id="Framing/Request: CR on empty ignored, STX discards a partial request, LF ignored",
         ),
+        # Writes (hazardous): before login a write gets +V; rows the panel would misparse are violations.
+        pytest.param(ONE_AREA, True, [b"@    1!E00910001\r"], [PLUS_V], 0, id="Writes: pre-login write -> +V"),
+        pytest.param(
+            replace(ONE_AREA, login_required=False),
+            True,
+            [b"@    1!E00910001\r"],
+            [b"\x02@     1+E\r\x00"],
+            0,
+            id="Writes [bench] open item 1: no login required, a pre-login write is served",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!P=X\x1e----\r", b"@    1!U" + b"X\x1e" * 7 + b"---\r", b"@    1!UX\r"],
+            [BANNER, b"\x02@     1+P\r\x00", b"\x02@     1+U\r\x00", b"\x02@     1+U\r\x00"],
+            9,
+            id="Writes: misfit rows, more than 6 rows, missing tail -> violations",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [
+                LOGIN,
+                b"@    1!U101" + b"0" * 61 + b"N\x1e---\r",
+                b"@    1!U000" + b"0" * 61 + b"N\x1e---\r",
+                b"@    1!U097" + b"0" * 49 + b"017" + b"0" * 9 + b"N\x1e---\r",
+            ],
+            [BANNER, b"\x02@     1+U\r\x00", b"\x02@     1+U\r\x00", b"\x02@     1+U\r\x00"],
+            3,
+            id="Writes: profile above 100 or 000 (read as all-zero), private door above 16 (wireless) -> violation",
+        ),
+        # "?U" [F]: a profile with no area, no menu bit (0x40 aside) and no audit days is unpopulated; !U stores it
+        # with menu byte 3 = 0x40 and no schedules, and ?U skips it (the output group does not count). A schedule
+        # cell of 00 is stored as none (cell 2 here, so the packed read-back holds whether or not positions matter).
+        pytest.param(
+            ONE_AREA,
+            True,
+            [
+                LOGIN,
+                b"@    1!U099"
+                + b"0" * 16
+                + b"005"
+                + b"0" * 8
+                + b"01"
+                + b"-" * 14
+                + b"000000"
+                + b"0" * 12
+                + b"Z\x1e---\r",
+                b"@    1?U099\r",
+                b"@    1!U098" + b"0" * 27 + b"0100" + b"-" * 12 + b"000030" + b"0" * 12 + b"A\x1e---\r",
+                b"@    1?U098\r",
+            ],
+            [
+                BANNER,
+                b"\x02@     1+U\r\x00",
+                b"\x02@     1*U----\r\x00",
+                b"\x02@     1+U\r\x00",
+                b"\x02@     1*U098" + b"0" * 27 + b"01" + b"-" * 14 + b"000030" + b"0" * 12 + b"A\x1e----\r\x00",
+            ],
+            0,
+            id="?U/Writes [F]: an unpopulated profile is stored cleared and skipped; a 00 schedule is none",
+        ),
+        pytest.param(
+            ONE_AREA,
+            True,
+            [LOGIN, b"@    1!E00910000\r", b"@    1!E009X\r"],
+            [BANNER, b"\x02@     1+E\r\x00", b"\x02@     1+E\r\x00"],
+            2,
+            id="Do not send > !E009: user 0000 or no 4 user digits -> violation (v213's handler emits only +E)",
+        ),
         pytest.param(
             replace(ONE_AREA, firmware=214),
             True,
@@ -385,10 +455,15 @@ BENCH_ENV = {"PYDMP_BENCH_HOST": "192.0.2.10", "PYDMP_BENCH_ACCOUNT": "1", "PYDM
     ],
 )
 def test_bench_target_selection(
-    *, bench: bool, marked: bool, environ: dict[str, str], expected: PanelTarget | type[BaseException] | None
+    *,
+    bench: bool,
+    marked: bool,
+    environ: dict[str, str],
+    expected: PanelTarget | type[BaseException] | None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     if isinstance(expected, type):
         with pytest.raises(expected):
-            select_bench_target(bench=bench, marked=marked, environ=environ)
+            select_bench_target(bench=bench, marked=marked, environ=environ, monkeypatch=monkeypatch)
         return
-    assert select_bench_target(bench=bench, marked=marked, environ=environ) == expected
+    assert select_bench_target(bench=bench, marked=marked, environ=environ, monkeypatch=monkeypatch) == expected

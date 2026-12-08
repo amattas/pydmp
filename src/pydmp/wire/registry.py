@@ -12,6 +12,7 @@ from ..model.state import OUTPUT_COMMAND_MODES
 from . import _programming_specs as _programming
 from .fields import AreaList, Choice, Digits, Flag, Hour12, Key8, OutputSelector, Text, calendar_date
 from .replies import Ack, Data, KeepAlive, LoginAccepted, LoginRefused, SessionClosed
+from .rows import Row
 from .spec import CommandSpec, CursorGroup, Request, Tier
 
 _AREAS: Final = AreaList()
@@ -212,6 +213,37 @@ USER_PROFILES: Final = CommandSpec(
     length=5,
 )
 """``?U<NNN>`` profiles; never send above 100."""
+WRITE_USER: Final = CommandSpec(
+    name="write_user",
+    template="!P={row}----",
+    fields=(Row("row", "user"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("P"),
+)
+"""User write ``!P=<row>----`` (Writes): one encoder-made ``?P=``-shaped row; hazardous, carries a code."""
+WRITE_PROFILE: Final = CommandSpec(
+    name="write_profile",
+    template="!U{row}---",
+    fields=(Row("row", "profile"),),
+    tier=Tier.HAZARDOUS,
+    sensitive=True,
+    expects=_ACK,
+    reply_codes=_codes("U"),
+)
+"""Profile write ``!U<row>---`` (Writes): one encoder-made ``?U``-shaped row; hazardous."""
+FORGIVE_USER: Final = CommandSpec(
+    name="forgive_user",
+    template="!E0091{user}",
+    fields=(Digits("user", 4, 1, 9999),),
+    tier=Tier.HAZARDOUS,
+    expects=_ACK,
+    reply_codes=_codes("E"),
+    length=10,
+)
+"""Forgive user ``!E009<p><uuuu>`` (Do not send): ``<p>`` is Remote Link's unpadded partition, sent as ``1`` (v213
+ignores the byte); the user is 0001-9999, never ``0000`` (which clears every user). Hazardous."""
 
 # Programming pages: read-only, defined (with their docstrings) in _programming_specs.
 ZONE_PROGRAMMING: Final = _programming.ZONE_PROGRAMMING
@@ -304,6 +336,9 @@ ALL_SPECS: Final[tuple[CommandSpec, ...]] = (
     KEYPAD_CLEAR,
     USER_CODES,
     USER_PROFILES,
+    WRITE_USER,
+    WRITE_PROFILE,
+    FORGIVE_USER,
     ZONE_PROGRAMMING,
     ZONE_PROGRAMMING_LIST,
     AREA_PROGRAMMING,

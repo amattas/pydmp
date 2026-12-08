@@ -275,6 +275,7 @@ class Scenario:
             served verbatim, so a row may be malformed on purpose; only its age (characters 7-11) is read, to
             fill an ``?EM`` window.
         door_history_rows: The same for the door-access buffer (``?EMD…``).
+        forgiven: The users ``!E009`` forgave, in order (the effect is not modelled; open item 10 **[bench]**).
 
     Raises:
         ValueError: If the account, key, object numbers, identity fields, clock or device count are invalid.
@@ -303,6 +304,7 @@ class Scenario:
     programming: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
     history_rows: tuple[str, ...] = ()
     door_history_rows: tuple[str, ...] = ()
+    forgiven: tuple[int, ...] = ()
 
     def __post_init__(self) -> None:
         """Validate the scenario."""

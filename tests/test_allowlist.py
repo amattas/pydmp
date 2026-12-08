@@ -16,30 +16,42 @@ from hypothesis import strategies as st
 from pydmp import DMPPanel
 from pydmp.exceptions import DMPInvalidParameterError
 from pydmp.model.history import HistoryWindow
+from pydmp.model.snapshot import FirmwareLevel
+from pydmp.model.users import UserProfile
 from pydmp.testing import FakePanel
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import fields, registry
+from pydmp.wire.encoders.profiles import encode_areas_mask, encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row, validate_user_write
 from pydmp.wire.fields import AreaList, Choice, Digits
 from pydmp.wire.spec import CommandSpec, Request, Tier
 from tests.fakes import CONNECT_FRAMES
 
 # docs/protocol.md "Do not send", "Session commands > Not for general use" and the never-logged
 # programming pages ("Programming pages"): no spec template may start with any of these, at any tier.
+# Tier 3 (D3: initialize !E004-!E007, !E010, every = write) is banned at every tier; !E014 lockdown stays banned
+# until a bench capture exists (docs/protocol.md open item 10).
 _NEVER_SEND = (
-    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!P=", "!U", "!I", "!N", "!S", "!Z",
-    "!K", "!B", "?ZZ", "?ZI", "?Zn",
+    "=", "!!", "!RU", "!RZ", "!RL", "!G", "!T", "!V3", "!I", "!N", "!S", "!Z",
+    "!K", "!B", "?ZZ", "?ZI", "?Zn", "!E004", "!E005", "!E006", "!E007", "!E010", "!E014",
 )  # fmt: skip
-# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00), keypad message and
-# set time ("!D only with every field validated client-side").
-_GATED_PREFIXES = ("!J", "!M", "!D")
-HAZARDOUS_ONLY_PREFIXES: frozenset[str] = frozenset({"!D"})
+# Prefixes only the exact specs of APPROVED_GATED_SPECS may use: door access (never !J00), keypad message, set
+# time ("!D only with every field validated client-side") and the hazardous writes ("Writes", "Do not send").
+_GATED_PREFIXES = ("!J", "!M", "!D", "!P=", "!U", "!E009")
+HAZARDOUS_ONLY_PREFIXES: frozenset[str] = frozenset({"!D", "!P=", "!U", "!E009"})
 """A spec is ``Tier.HAZARDOUS`` exactly when its template starts with one of these."""
 APPROVED_GATED_SPECS: dict[str, tuple[str, Tier]] = {
     "DOOR_ACCESS": ("!J{door}", Tier.NORMAL),
     "KEYPAD_MESSAGE": ("!M{keypad}{length}{text}", Tier.NORMAL),
     "KEYPAD_CLEAR": ("!M{keypad}01^" + " " * 15, Tier.NORMAL),
     "SET_CLOCK": ("!D{hh}{mm}{ss}{month}{day}{yy}{w}{zz}", Tier.HAZARDOUS),
+    "WRITE_USER": ("!P={row}----", Tier.HAZARDOUS),
+    "WRITE_PROFILE": ("!U{row}---", Tier.HAZARDOUS),
+    "FORGIVE_USER": ("!E0091{user}", Tier.HAZARDOUS),
 }
 """Registry constant name -> its exact template and tier; the relaxation is by spec, never by tier."""
+_E_TEMPLATES = frozenset({"!E{selector}", APPROVED_GATED_SPECS["FORGIVE_USER"][0]})
+"""Every ``!E`` template: sensor reset's (selector field fixed to ``001``) and forgive user's, selectors literal."""
 
 
 def _placeholders(template: str) -> list[str]:
@@ -81,6 +93,9 @@ def _registry_offenders() -> dict[str, list[str]]:
             if s.template.startswith("!E")
             and not (s is registry.SENSOR_RESET and s.fields == sensor_reset_fields)
             and not (s.tier is Tier.HAZARDOUS and s.template[2:5].isdigit())
+        ],
+        "!E template off the allow-list": [
+            s.name for s in specs if s.template.startswith("!E") and s.template not in _E_TEMPLATES
         ],
         "placeholders != fields": [s.name for s in specs if _placeholders(s.template) != [f.name for f in s.fields]],
         "duplicate names": sorted({name for name in names if names.count(name) > 1}),
@@ -142,6 +157,35 @@ def _naming(field: str, attempt: Callable[[], object]) -> Callable[[], object]:
 
 _NO_FLAGS: dict[str, object] = {"bypass": False, "force": False}
 _SET_TIME: dict[str, object] = {"hh": 0, "mm": 0, "ss": 0, "month": 1, "day": 1, "yy": 26, "w": 1}
+_V213: FirmwareLevel = FirmwareLevel(213)
+_WRITE_USER = KAT_ROWS[1].user
+_WRITE_PROFILE = UserProfile(
+    number=99,
+    arm_disarm_areas=(),
+    access_areas=(),
+    output_group=0,
+    menu_options=(0, 0, 0, 0),
+    schedules=(),
+    rearm_delay=0,
+    inactive_audit_days=0,
+    private_doors=(),
+    name="PYDMP TEST",
+)
+
+
+def _encode_user(**changes: Any) -> Callable[[], object]:
+    user = dataclasses.replace(_WRITE_USER, **changes)
+    return lambda: encode_user_row(user, level=_V213, account=1, key_term=0)
+
+
+def _encode_profile(**changes: Any) -> Callable[[], object]:
+    return lambda: encode_profile_row(dataclasses.replace(_WRITE_PROFILE, **changes), level=_V213)
+
+
+def _forged_row(text: str) -> object:
+    row = encode_user_row(_WRITE_USER, level=_V213, account=1, key_term=0)
+    object.__setattr__(row, "text", text)  # the forgery under test: past the frozen dataclass
+    return row
 
 
 class _SpoofedSelector(str):
@@ -175,6 +219,45 @@ class _SpoofedSelector(str):
         # send a profile above 100.
         pytest.param(_build("USER_CODES", user=10000), DMPInvalidParameterError, "10000", id="user-10000"),
         pytest.param(_build("USER_PROFILES", profile=101), DMPInvalidParameterError, "101", id="profile-101"),
+        # Write rows are encoded before any Request exists: "Writes" (a user above 9999 hangs the parse loop, a
+        # profile above 100 desynchronises it), "Panel prerequisites and limits" (users 0001-9999), "?P=" (profiles
+        # 1-4), "?U" (32-area masks), "Framing > Reply" (a name ends at 0x1E: one inside would start the next row).
+        pytest.param(_encode_user(number=10000), DMPInvalidParameterError, "10000", id="write-user-10000"),
+        pytest.param(_encode_user(number=0), DMPInvalidParameterError, None, id="write-user-0"),
+        pytest.param(_encode_profile(number=101), DMPInvalidParameterError, "101", id="write-profile-101"),
+        # "?U": profile 000 is made on read as all-zero, so a written one never reads back; pydmp writes 001-100.
+        pytest.param(_encode_profile(number=0), DMPInvalidParameterError, None, id="write-profile-0"),
+        # A write row is taken only as an encoded row of its own kind: a profile row is never sent as !P=.
+        pytest.param(
+            _build("WRITE_USER", row=encode_profile_row(_WRITE_PROFILE, level=_V213)),
+            DMPInvalidParameterError,
+            None,
+            id="row-wrong-kind",
+        ),
+        pytest.param(_encode_user(profiles=(1, 2, 3, 4, 5)), DMPInvalidParameterError, None, id="profile-slot-5"),
+        pytest.param(lambda: encode_areas_mask([1, 33]), DMPInvalidParameterError, "33", id="mask-area-33"),
+        pytest.param(_encode_user(name="AB\x1e0002"), DMPInvalidParameterError, "AB\x1e0002", id="name-with-1e"),
+        # "Writes": a name is read up to 32 bytes, so a 33rd would make the panel take 0x1E as the next row's start.
+        pytest.param(_encode_user(name="A" * 33), DMPInvalidParameterError, None, id="name-33"),
+        # "?U" private doors: !U stores 1-16 as bus devices and sends any other value through a wireless mapping whose
+        # inverse is not established (open item 9 [bench]), so only 001-016 are written.
+        pytest.param(_encode_profile(private_doors=(17,)), DMPInvalidParameterError, None, id="door-17"),
+        # "Writes": a decoded code of AA... keeps the old code and all F deletes it, so a written code is 4-6 digits
+        # (project rule); the panel's forbidden values (0, 984, 6653, 2313, 8144) are refused by the client.
+        pytest.param(
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="AAAAAA"), ()),
+            DMPInvalidParameterError,
+            "AAAAAA",
+            id="code-non-digit",
+        ),
+        pytest.param(
+            lambda: validate_user_write(dataclasses.replace(_WRITE_USER, code="0984"), ()),
+            DMPInvalidParameterError,
+            "0984",
+            id="code-forbidden",
+        ),
+        # Do not send > !E009<p><uuuu>: user 0000 clears every user.
+        pytest.param(_build("FORGIVE_USER", user=0), DMPInvalidParameterError, None, id="forgive-0000"),
         # "Outputs !Q": favorites F01-F20 (above alias wireless outputs); doors are D01-D96.
         pytest.param(_build("SET_OUTPUT", output="F21", mode="S"), DMPInvalidParameterError, "F21", id="favorite-F21"),
         pytest.param(_build("SET_OUTPUT", output="D00", mode="S"), DMPInvalidParameterError, "D00", id="door-D00"),
@@ -219,6 +302,23 @@ class _SpoofedSelector(str):
             DMPInvalidParameterError,
             "260",
             id="request-replace-values",
+        ),
+        # ... nor around the encoders: a copy of an encoded row cannot swap its text (user 10000 hangs "Writes").
+        # The missing InitVar raises ValueError before Python 3.13 and TypeError since, with the same message.
+        pytest.param(
+            lambda: dataclasses.replace(  # type: ignore[call-arg]  # the forgery under test
+                encode_user_row(_WRITE_USER, level=_V213, account=1, key_term=0), text="10000" + "Z" * 40 + "\x1e"
+            ),
+            (ValueError, TypeError),
+            "InitVar '_token'",
+            id="row-replace-text",
+        ),
+        # ... and Row re-checks the bytes when it renders: a row mutated past its frozen slots never reaches the wire.
+        pytest.param(
+            lambda: registry.WRITE_USER.build(row=_forged_row("\x1e0002\x1e")),
+            DMPInvalidParameterError,
+            None,
+            id="row-mutated-text",
         ),
         # "Get time / event history": window bounds are 0-65535 minutes, buffer S or D; ?EI takes 5 digits.
         pytest.param(
@@ -309,6 +409,13 @@ class _SpoofedSelector(str):
             DMPInvalidParameterError,
             None,
             id="set-time-over-length (Set time !D: fixed width)",
+        ),
+        # "Do not send": !E009<p><uuuu> is fixed-width too; a wider user field would run on past <uuuu>.
+        pytest.param(
+            lambda: dataclasses.replace(registry.FORGIVE_USER, fields=(Digits("user", 5, 1, 9999),)).build(user=1),
+            DMPInvalidParameterError,
+            None,
+            id="forgive-over-length (Do not send: !E009<p><uuuu> fixed width)",
         ),
         # Panel path, hazardous allowed, nothing sent (not even ?EM): wall time must be naive and in 2000-2099 (YY).
         pytest.param(

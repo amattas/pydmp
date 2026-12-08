@@ -10,12 +10,27 @@ from enum import Enum
 
 import pytest
 
+from pydmp.crypto import key_term
+from pydmp.model.snapshot import FirmwareLevel
 from pydmp.model.state import OutputState
+from pydmp.testing.obfuscation import KAT_ROWS
 from pydmp.wire import registry
+from pydmp.wire.encoders.profiles import encode_profile_row
+from pydmp.wire.encoders.users import encode_user_row
 from pydmp.wire.framing import encode_request
+from pydmp.wire.pages.profiles import decode_profile_row
 
 _CLOCK: dict[str, object] = {"mm": 5, "ss": 9, "month": 12, "day": 6, "yy": 26, "w": 1, "zz": 5}
 """Set time ``!D`` fields besides ``hh`` (``w`` is an input here: no weekday claim)."""
+_KAT = KAT_ROWS[1]
+_USER_ROW = encode_user_row(
+    _KAT.user, level=FirmwareLevel(_KAT.level), account=_KAT.account, key_term=key_term(_KAT.key)
+)
+"""The hand-derived ``ABCD1234`` known-answer row (pydmp.testing.obfuscation), as an ``!P=`` row."""
+_PROFILE_TEXT = (
+    "004" + "C8000001" + "0F000000" + "000" + "00000000" + "-" * 16 + "000" + "000" + "000000000000" + "MASKS"
+)
+_PROFILE_ROW = encode_profile_row(decode_profile_row(_PROFILE_TEXT, level=FirmwareLevel(213)), level=FirmwareLevel(213))
 
 
 # (str, Enum), not StrEnum: its members format as 'Mode.STEADY', the case the fields must normalise.
@@ -189,6 +204,22 @@ class _ForgedKey(str):
         # User codes and profiles
         pytest.param("USER_CODES", {"user": 9999}, b"@    1?P=9999\r", id="user-codes-9999 (?P=<NNNN>)"),
         pytest.param("USER_PROFILES", {"profile": 100}, b"@    1?U100\r", id="profiles-100 (?U<NNN>)"),
+        # Writes (hazardous): the read row, its name ending in 0x1E, then the 4-dash (!P=) or 3-dash (!U) tail.
+        pytest.param(
+            "WRITE_USER",
+            {"row": _USER_ROW},
+            b"@    1!P=" + _KAT.row.encode() + b"\x1e----\r",
+            id="write-user-kat-row (Writes: !P=<rows>----)",
+        ),
+        pytest.param(
+            "WRITE_PROFILE",
+            {"row": _PROFILE_ROW},
+            b"@    1!U" + _PROFILE_TEXT.encode() + b"\x1e---\r",
+            id="write-profile-masks-row (Writes: !U<rows>---)",
+        ),
+        # Do not send > !E009<p><uuuu>: Remote Link's unpadded partition, a one-digit 1 (v213 ignores it), then
+        # the user as 4 digits.
+        pytest.param("FORGIVE_USER", {"user": 5}, b"@    1!E00910005\r", id="forgive-user-0005 (!E009<p><uuuu>)"),
         # Programming pages ?Z… (the page letter is case-sensitive)
         pytest.param("ZONE_PROGRAMMING", {"zone": 5}, b"@    1?ZL005\r", id="zone-programming-005 (?ZL<NNN>)"),
         pytest.param("ZONE_PROGRAMMING_LIST", {"start": 1}, b"@    1?Zl001\r", id="zone-list-001 (?Zl<NNN>)"),

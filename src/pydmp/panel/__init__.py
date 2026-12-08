@@ -9,14 +9,12 @@ from .history import HistoryMixin
 from .programming import ProgrammingMixin
 from .status import StatusMixin, update_status_body
 from .system import SystemMixin
-from .users import UsersMixin
 
 
 class DMPPanel(
     StatusMixin,
     SystemMixin,
     ControlMixin,
-    UsersMixin,
     ActionsMixin,
     HazardousMixin,
     ProgrammingMixin,

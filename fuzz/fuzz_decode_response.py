@@ -1,7 +1,7 @@
-"""atheris target: FrameReader over raw panel reply bytes, then decode_reply per frame.
+"""atheris target: FrameReader over raw panel reply bytes, then decode_reply per frame; redact over the bytes.
 
 Contract: ``FrameReader.feed`` and ``decode_reply`` raise only ``DMPInvalidResponseError`` (frame
-overflow, undecodable reply). Any other exception is a finding.
+overflow, undecodable reply); ``redact`` never raises. Any other exception is a finding.
 """
 
 import contextlib
@@ -9,11 +9,13 @@ import sys
 
 from pydmp.exceptions import DMPInvalidResponseError
 from pydmp.wire.framing import FrameReader
+from pydmp.wire.redact import redact
 from pydmp.wire.replies import decode_reply
 
 
 def test_one_input(data: bytes) -> None:
-    """Split ``data`` into frames and decode each one."""
+    """Redact ``data`` (every logged frame passes through it), then split it into frames and decode each one."""
+    redact(data)
     with contextlib.suppress(DMPInvalidResponseError):
         for frame in FrameReader().feed(data):
             decode_reply(frame)

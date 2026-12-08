@@ -7,9 +7,10 @@ warning, the ``.. deprecated::`` docstring note and the migration guide carry th
 """
 
 import functools
+import inspect
 import types
 import warnings
-from collections.abc import Callable, Iterator
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from dataclasses import dataclass
 from typing import Final, final, overload
 
@@ -62,6 +63,23 @@ def _warning[**P, R](target: Callable[P, R], deprecation: Deprecation) -> Callab
     return wrapper
 
 
+def _async_warning[**P, R](
+    target: Callable[P, Awaitable[R]], deprecation: Deprecation
+) -> Callable[P, Coroutine[object, object, R]]:
+    """Wrap the coroutine function ``target`` in one, so it stays a coroutine function.
+
+    The warning fires when the coroutine runs; its caller frame is then the awaiting coroutine, so
+    ``stacklevel=2`` still names the line that awaited it.
+    """
+
+    @functools.wraps(target)
+    async def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        warnings.warn(deprecation.message, DeprecationWarning, stacklevel=2)
+        return await target(*args, **kwargs)
+
+    return wrapper
+
+
 @final
 class _Mark:
     """The decorator returned by :func:`deprecated`."""
@@ -94,6 +112,8 @@ class _Mark:
             init: Callable[..., None] = getattr(target, "__init__")  # noqa: B009
             setattr(target, "__init__", _warning(init, deprecation))  # noqa: B010
             marked: Callable[..., object] = target
+        elif inspect.iscoroutinefunction(target):
+            marked = _async_warning(target, deprecation)
         else:
             marked = _warning(target, deprecation)
         marked.__doc__ = (target.__doc__ or "") + deprecation.note
@@ -105,7 +125,8 @@ def deprecated(replacement: str, *, since: str = "2.0", removed_in: str = "3.0")
     """Mark a function or class as deprecated.
 
     Calling the function, or constructing the class, warns ``DeprecationWarning`` at the caller's line with
-    "``<name>`` is deprecated; use ``<replacement>``. Removed in ``<removed_in>``." The object gains a
+    "``<name>`` is deprecated; use ``<replacement>``. Removed in ``<removed_in>``." A coroutine function stays
+    a coroutine function and warns when its coroutine runs, at the line that awaits it. The object gains a
     ``.. deprecated::`` docstring note and the ``__pydmp_deprecated__`` attribute that
     :func:`iter_deprecated` reads. Decorate each deprecated member where it is defined, so its
     ``__qualname__`` is the name users call.

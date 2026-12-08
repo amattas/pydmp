@@ -11,6 +11,8 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
+__all__ = ["AckCode", "AuthFailure", "NakCode"]
+
 
 class AckCode(StrEnum):
     """``+`` tokens answering an allow-listed command."""
@@ -93,6 +95,17 @@ class NakCode(StrEnum):
         """The human-readable reason for this refusal."""
         return _NAK_TEXT.get(self, _RIGHTS_TEXT if self in _RIGHTS_FAILURES else _GENERIC_TEXT)
 
+    def text_for(self, command: str) -> str:
+        """The reason for this refusal of ``command``, where Remote Link words it per command.
+
+        Args:
+            command: Registry name of the refused command.
+
+        Returns:
+            The per-command text (``-Q`` to ``silence_alarm``: "Unable to silence alarm."), else :attr:`text`.
+        """
+        return _NAK_TEXT_BY_COMMAND.get((command, self), self.text)
+
 
 class AuthFailure(StrEnum):
     """Login (``!V2``) refusals."""
@@ -105,6 +118,11 @@ class AuthFailure(StrEnum):
     """Busy, or a session is already logged in (double login **[bench]**, docs/protocol.md open item 2)."""
     ACCOUNT_MISMATCH = "VU"
     """Wrong account information."""
+
+    @property
+    def text(self) -> str:
+        """Remote Link's text for this refusal (docs/protocol.md "Status tokens")."""
+        return _AUTH_TEXT[self]
 
 
 ARM_REFUSALS: Final = frozenset({NakCode.CS, NakCode.CL})
@@ -146,6 +164,19 @@ _NAK_TEXT: Final[Mapping[NakCode, str]] = MappingProxyType(
         NakCode.MB: "No room in panel for message.",
     }
 )
+_NAK_TEXT_BY_COMMAND: Final[Mapping[tuple[str, NakCode], str]] = MappingProxyType(
+    {("silence_alarm", NakCode.Q): "Unable to silence alarm."}
+)
+"""docs/protocol.md "Status tokens": ``-Q`` reads "Unable to silence alarm." when it refuses ``!Q000O``."""
+
+_AUTH_TEXT: Final[Mapping[AuthFailure, str]] = MappingProxyType(
+    {
+        AuthFailure.WRONG_KEY: "Invalid remote key.",
+        AuthFailure.ACCOUNT_MISMATCH: "Wrong account information.",
+        AuthFailure.BUSY: "Panel busy with other communication.",
+        AuthFailure.NOT_ALLOWED: "Receiver not authorized to connect.",
+    }
+)
 
 SPECIAL_TOKENS: Final[Mapping[str, str]] = MappingProxyType(
     {
@@ -153,6 +184,7 @@ SPECIAL_TOKENS: Final[Mapping[str, str]] = MappingProxyType(
         "*H": "KeepAlive: keep-alive reply",
         "+V": "SessionClosed: logout reply, or the session is not logged in",
         "+V0": "LoginAccepted: the +V0…/+V1… login banner",
+        "+EM": "Data: the ?EM get-time header, root EM (not Ack +E)",
     }
 )
 """Tokens ``pydmp.wire.replies.decode_reply`` decodes to a reply kind of their own."""
@@ -173,7 +205,6 @@ NOT_MODELLED: Final[Mapping[str, str]] = MappingProxyType(
         "+Ec": "answers an !E selector outside the allow-list",
         "+Ed": "answers an !E selector outside the allow-list",
         "+E213": "built inline by the firmware; meaning not established",
-        "+EM": "?EM (get time) is not decoded yet",
         "+EI": "?EI (event history) is not decoded yet",
     }
 )

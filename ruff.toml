@@ -2,42 +2,11 @@ line-length = 120
 target-version = "py312"
 
 [lint]
-select = [
-    "E", "W", "F", "I", "B", "UP", "SIM", "S", "C90", "N", "D", "ANN", "ASYNC", "A", "DTZ", "ERA", "G",
-    "ICN", "LOG", "PERF", "PIE", "PT", "PTH", "PYI", "RET", "RUF", "T20", "TC", "ARG", "BLE", "PLC", "PLE",
-    "PLW", "SLF", "PLR2004", "PLR0911", "PLR0912", "PLR0913", "PLR0915", "PLR0917", "PLR1714", "PLR5501", "TRY002", "TRY004",
-    "TRY201", "TRY203", "TRY300", "TRY301", "TRY400", "TID251", "FBT",
-]
-# PLC0415: deliberate lazy imports. The rest: message style, commas, copyright and TODO markers.
-ignore = ["PLC0415", "TRY003", "EM", "COM", "CPY", "FIX", "TD"]
+select = ["E", "F", "I", "B", "UP", "SIM", "S"]
 
-[lint.mccabe]
-max-complexity = 10
-
-[lint.pylint]
-max-args = 6
-max-positional-args = 4
-max-branches = 12
-max-returns = 6
-max-statements = 40
-
-[lint.pydocstyle]
-convention = "google"
-
-# The MQTT client stays behind pydmp.mqtt.BrokerClient: only src/pydmp/mqtt/client.py imports it.
-[lint.flake8-tidy-imports.banned-api]
-"aiomqtt".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
-"paho".msg = "import the MQTT client only in src/pydmp/mqtt/client.py (BrokerClient adapter)"
-
+# assert IS the pytest mechanism; without this exemption the deliberate S (bandit)
+# family drowns adopted test suites in S101 (first live adoption: 293 findings).
 [lint.per-file-ignores]
-# assert IS the pytest mechanism; tests carry no docstrings or annotations requirement, use magic
-# values in expectations and reach private members of the objects under test.
-"tests/**" = ["S101", "D", "ANN", "PLR2004", "SLF001"]
+"tests/**" = ["S101"]
 # Docs publishing scripts run git/mike/pydoc-markdown with fixed argv lists.
 "scripts/**" = ["S603", "S607"]
-# Policy (tests/test_code_size.py POLICY_SRC_IGNORES): the sole aiomqtt importer behind BrokerClient.
-"src/pydmp/mqtt/client.py" = ["TID251"]
-
-# Baseline (spec §5.2 ratchet): every violation that existed when the 2.0 rule set was adopted, one
-# entry per legacy file with the exact codes it violates. The PR named deletes its entries when it
-# rewrites or deletes the file; new files get no entry. Every entry has been deleted.

@@ -1,34 +1,48 @@
-"""atheris target: Serial 3 frames as the panel pushes them, through the listener's public entry points.
+"""atheris target: the S3 status listener's frame handling on panel-pushed bytes.
 
-Splits the stream on CR as ``DMPStatusServer`` does, checks each line with ``parse_frame`` and, for a frame
-with a valid CRC, builds the message with ``message_from_body`` and parses it with ``parse_s3_message``.
+Drives the same path as DMPStatusServer._handle_client without a socket: split the stream
+on CR exactly as the listener does, hand each frame to _process_line (account extraction,
+ACK, Z-body parse, dispatch), then run parse_s3_message on every dispatched message.
 
-Contract: ``parse_frame`` raises only ``DMPInvalidResponseError`` (a line that is not a frame, which the
-listener ignores without a reply); ``message_from_body`` and ``parse_s3_message`` never raise. Any other
-exception is a finding.
+Contract: none of these raise. _handle_client swallows any exception by dropping the
+panel connection (and every frame still buffered), so any exception here is a finding.
 """
 
+import asyncio
 import sys
+from typing import Any
 
-from pydmp.events.frame import message_from_body, parse_frame
-from pydmp.events.parser import parse_s3_message
-from pydmp.exceptions import DMPInvalidResponseError
+from pydmp.status_parser import parse_s3_message
+from pydmp.status_server import DMPStatusServer, S3Message
+
+
+class _Writer:
+    def write(self, data: bytes) -> None:
+        pass
+
+    async def drain(self) -> None:
+        pass
+
+
+_LOOP = asyncio.new_event_loop()
+_SERVER = DMPStatusServer()
+_WRITER: Any = _Writer()
+_MESSAGES: list[S3Message] = []
+_SERVER.register_callback(_MESSAGES.append)
 
 
 def test_one_input(data: bytes) -> None:
-    """Split ``data`` on CR and run every line through the listener's frame and parse path."""
-    for line in data.split(b"\r"):
-        try:
-            frame = parse_frame(line)
-        except DMPInvalidResponseError:
-            continue
-        if frame.crc_valid:
-            account = frame.account_field.decode("ascii")
-            parse_s3_message(message_from_body(account, frame.body, minutes_ago=frame.minutes_ago or 0))
+    _MESSAGES.clear()
+    buf = data
+    while b"\r" in buf:
+        line, buf = buf.split(b"\r", 1)
+        if line:
+            _LOOP.run_until_complete(_SERVER._process_line(line, _WRITER))
+    for msg in _MESSAGES:
+        parse_s3_message(msg)
 
 
 def main() -> None:
-    """Run the target under atheris."""
     import atheris
 
     atheris.instrument_all()

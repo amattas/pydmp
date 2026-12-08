@@ -1,5 +1,2 @@
 # Auto detect text files and perform LF normalization
 * text=auto
-
-# Fuzz seeds are raw bytes: keep CR LF and every other byte as written
-fuzz/corpus/** binary

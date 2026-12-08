@@ -1,28 +1,25 @@
-"""atheris target: FrameReader over raw panel reply bytes, then decode_reply per frame; redact over the bytes.
+"""atheris target: DMPProtocol.decode_response on raw panel reply bytes.
 
-Contract: ``FrameReader.feed`` and ``decode_reply`` raise only ``DMPInvalidResponseError`` (frame
-overflow, undecodable reply); ``redact`` never raises. Any other exception is a finding.
+Contract (decode_response docstring): it returns a decoded value or None and raises only
+DMPInvalidResponseError. Any other exception is a finding.
 """
 
 import contextlib
 import sys
 
 from pydmp.exceptions import DMPInvalidResponseError
-from pydmp.wire.framing import FrameReader
-from pydmp.wire.redact import redact
-from pydmp.wire.replies import decode_reply
+from pydmp.protocol import DMPProtocol
+
+# A remote key long enough to feed the system seed, so user-code decryption runs that path too.
+_PROTOCOL = DMPProtocol("1", "0123456789ABCDEF")
 
 
 def test_one_input(data: bytes) -> None:
-    """Redact ``data`` (every logged frame passes through it), then split it into frames and decode each one."""
-    redact(data)
     with contextlib.suppress(DMPInvalidResponseError):
-        for frame in FrameReader().feed(data):
-            decode_reply(frame)
+        _PROTOCOL.decode_response(data)
 
 
 def main() -> None:
-    """Run the target under atheris."""
     import atheris
 
     atheris.instrument_all()

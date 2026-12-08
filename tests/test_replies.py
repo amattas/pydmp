@@ -23,6 +23,7 @@ from pydmp.wire.replies import (
     SessionClosed,
     decode_reply,
 )
+from tests import history_rows
 
 PROTOCOL_MD: Final = Path(__file__).resolve().parents[1] / "docs" / "protocol.md"
 
@@ -105,6 +106,11 @@ _WB = f"*WBA001DPERIMETER{RECORD_END}L001NFRONT DOOR{RECORD_END}-"
         pytest.param(reply("1", "*P=0A1B2C" + RECORD_END + "----"), Data("P=", "0A1B2C\x1e----"), id="*P="),
         # Status tokens: +EM… is built inline; it is the Get time / event history ?EM header, not Ack(+E).
         pytest.param(reply("1", "+EM00000143005120426605"), Data("EM", "00000143005120426605"), id="+EM-get-time"),
+        # Status tokens: +EI… is built inline too (Get time / event history ?EI): the last row's index, then rows.
+        pytest.param(
+            reply("1", "+EI00000" + history_rows.ALARM), Data("EI", "00000" + history_rows.ALARM), id="+EI-page"
+        ),
+        pytest.param(reply("1", "+EI-----"), Data("EI", "-----"), id="+EI-no-rows"),
         pytest.param(reply("1", "+ZZ"), "ZZ", id="raises-unknown-ack"),
         pytest.param(reply("1", "*ZZSECRET"), "SECRET", id="raises-unknown-data"),
         pytest.param(reply("1", ""), None, id="raises-empty-body"),

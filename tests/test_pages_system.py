@@ -125,6 +125,12 @@ def _em_header(data: Data) -> tuple[int, dict[str, object]]:
             (0, {"local_time": datetime.fromisoformat("2026-12-04T14:30:05"), "weekday": 6, "offset_code": 5}),
             id="em-clock (Get time / event history ?EM ?EI: count 0, 24-hour HHMMSS, MMDDYY, w, zz)",
         ),
+        pytest.param(
+            "+EM00003143005120426605",
+            _em_header,
+            (3, {"local_time": datetime.fromisoformat("2026-12-04T14:30:05"), "weekday": 6, "offset_code": 5}),
+            id="em-window (Get time / event history ?EM: the window's record count, then the clock)",
+        ),
     ],
 )
 def test_decode_query_reply(body: str, decode: Callable[[Data], object], expected: object) -> None:

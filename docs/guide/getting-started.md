@@ -71,7 +71,7 @@ print(identity.mac, identity.serial, identity.model, identity.firmware_level, id
 hex digits, and `model` the version reply's token (`X150`, not the `XR150` of discovery), so match panels by `mac`,
 compared case-insensitively. A panel newer than
 firmware 213 (the newest the protocol reference proves) logs one WARNING per connection and is read with the
-newest row layouts.
+newest row layouts, except the programming pages, which refuse levels 600 and up.
 
 `refresh()` also reads the system status (`?WS`) into `snapshot.system`; `get_system_status()` reads it alone:
 
@@ -136,6 +136,37 @@ first and sends it back unchanged, so the time is written as given. The panel ne
 you pass: a value other than its own shifts the hour written (protocol reference "Set time `!D`"). Every field is
 checked before anything is sent, because the panel answers `+D` to every `!D`, even one it ignored (**[bench]**,
 open item 6): confirm the change with `get_clock()`.
+
+## Zone types and other programming
+
+The programming pages are the only source of a zone's **type** (night, exit, fire, …). They are read-only:
+
+```python
+from pydmp import ZoneType
+
+scan = await panel.get_zone_programming()  # ?Zl001, ?Zl003, … (numbers with a zone slot): every programmed zone
+for zone in scan.records:
+    print(zone.number, zone.name, zone.zone_type.name, zone.area)
+print(panel.zone(1).zone_type)  # the read also sets each zone handle's type
+one = await panel.get_zone_programming(zone=5)  # ?ZL005: one zone (no row for a number with no zone slot)
+unused = one.skipped == 0 and [zone.zone_type for zone in one.records] == [ZoneType.UNUSED]
+```
+
+`get_area_programming()`, `get_output_programming()` and `get_device_programming()` return the same
+`ProgrammingScan`: `records` in panel order and `skipped`, the number of malformed rows that were dropped. A
+zone missing from `records` is not proof that it was removed, because its row may have been skipped: treat a
+zone as stale only when it reads `ZoneType.UNUSED`, and only in a scan with `skipped == 0`; a read that returns
+no row at all proves nothing. Each record keeps every field of its row as sent in `fields`; `to_dict()` leaves
+the area account number out unless `include_secrets=True`. The rows' layout depends on the panel's firmware
+level; `?Za` needs level 100 or later. Field meanings are not yet checked against known programming, and the
+area lists (`armed_areas`, `access_areas`, `egress_areas`) read mask bit `a-1` as area `a` (**[bench]**, open
+items 5 and 7).
+
+`get_output_groups()`, `get_key_fobs()` and `get_holidays()` return a `ProgrammingScan` too (`OutputGroup`,
+`KeyFob` with four `KeyFobButton`s, `Holiday` slots 1-40; empty `A0000` slots are left out), and
+`get_output_options()` returns the one `OutputOptions` record, whose `assignments` name the output for each panel
+condition (`None` when none is assigned or the firmware level does not send that role). Codes such as a button's
+`action` stay as sent; the protocol reference lists them.
 
 ## Realtime Status
 

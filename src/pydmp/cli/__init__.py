@@ -12,8 +12,8 @@ _CLI_DEPENDENCIES: Final = frozenset({"click", "rich", "yaml"})
 try:
     import click
 
-    from . import actions, control, discover, events, status, system, users
-    from ._config import ConfigError, ConfigNotFoundError, load_settings
+    from .._config import ConfigError, ConfigNotFoundError, load_settings
+    from . import actions, control, discover, events, mqtt, program, status, system, users
     from ._render import SectionedGroup
     from ._runner import CliState
 except ImportError as exc:
@@ -28,12 +28,17 @@ _LOG = logging.getLogger(__name__)
 class _PydmpGroup(SectionedGroup):
     sections = (
         ("Panel Control", ("arm", "disarm", "sensor-reset")),
-        ("Status & Query", ("get-areas", "get-zones", "get-outputs", "get-users", "get-profiles", "check-code")),
+        (
+            "Status & Query",
+            ("get-areas", "get-zones", "get-outputs", "get-users", "get-profiles", "check-code", "event-history"),
+        ),
+        ("User Writes (hazardous)", ("write-user", "delete-user", "write-profile", "forgive-user")),
         ("Zones", ("set-zone-bypass", "set-zone-restore")),
         ("Outputs", ("set-output", "silence-alarm")),
         ("Doors, Keypads & Clock", ("door-access", "keypad-message", "get-clock", "set-clock")),
-        ("Realtime", ("listen",)),
+        ("Realtime", ("listen", "mqtt")),
         ("System", ("system",)),
+        ("Programming", ("program",)),
         ("Discovery", ("discover",)),
     )
 
@@ -43,7 +48,7 @@ class _PydmpGroup(SectionedGroup):
 @click.option(
     "--config",
     "-c",
-    # Not required to exist: 'listen' and 'discover' run without a config file.
+    # Not required to exist: 'listen' and 'discover' run without a config file ('mqtt' reports it itself).
     type=click.Path(path_type=Path),
     default="config.yaml",
     help="Configuration file path",
@@ -51,7 +56,11 @@ class _PydmpGroup(SectionedGroup):
 @click.option("--quiet", "-q", is_flag=True, help="Reduce output (WARNING)")
 @click.option("--debug", "-d", is_flag=True, help="Enable debug logging (overrides other flags)")
 @click.option("--allow-hazardous", is_flag=True, help="Allow hazardous commands (see the Safety guide)")
-@click.option("--show-secrets", is_flag=True, help="Show user codes and PINs instead of ****")
+@click.option(
+    "--show-secrets",
+    is_flag=True,
+    help="Show user codes, PINs and area account numbers (masked or left out by default)",
+)
 @click.pass_context
 def cli(
     ctx: click.Context, *, config: Path, quiet: bool, debug: bool, allow_hazardous: bool, show_secrets: bool
@@ -60,15 +69,20 @@ def cli(
     level = logging.DEBUG if debug else logging.WARNING if quiet else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     _LOG.debug("CLI initialized (debug=%s, quiet=%s)", debug, quiet)
-    settings = None  # a missing file is fine here: 'listen' needs none, panel verbs report it
+    # A missing or invalid file is fine here: 'listen' and 'discover' need none; panel verbs report it.
+    settings, error = None, None
     try:
         settings = load_settings(config)
     except ConfigNotFoundError:
         pass
     except ConfigError as exc:
-        raise click.ClickException(str(exc)) from exc
+        error = exc
     ctx.obj = CliState(
-        config_path=config, settings=settings, allow_hazardous=allow_hazardous, show_secrets=show_secrets
+        config_path=config,
+        settings=settings,
+        settings_error=error,
+        allow_hazardous=allow_hazardous,
+        show_secrets=show_secrets,
     )
 
 
@@ -78,7 +92,9 @@ for _command in (
     *status.COMMANDS,
     *users.COMMANDS,
     *events.COMMANDS,
+    *mqtt.COMMANDS,
     *system.COMMANDS,
+    *program.COMMANDS,
     *discover.COMMANDS,
 ):
     cli.add_command(_command)

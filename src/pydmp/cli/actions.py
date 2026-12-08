@@ -1,4 +1,4 @@
-"""Panel action commands of the PyDMP CLI: door access, keypad messages and the panel clock."""
+"""Panel action commands of the PyDMP CLI: door access, keypad messages, the panel clock and forgive user."""
 
 from datetime import UTC, datetime
 from typing import Final
@@ -65,4 +65,12 @@ async def set_clock(panel: DMPPanel, out: Reporter, *, when: datetime | None, of
     )
 
 
-COMMANDS: Final[tuple[click.Command, ...]] = (door_access, keypad_message, get_clock, set_clock)
+@panel_command("forgive-user")
+@click.argument("number", type=int)
+async def forgive_user(panel: DMPPanel, out: Reporter, *, number: int) -> None:
+    """Forgive a user (hazardous: !E009; the firmware reads it as a volatile mask clear)."""
+    await panel.forgive_user(number)
+    out.done(f"User {number} forgiven", {"action": "forgive-user", "user": number})
+
+
+COMMANDS: Final[tuple[click.Command, ...]] = (door_access, keypad_message, get_clock, set_clock, forgive_user)

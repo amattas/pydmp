@@ -31,10 +31,31 @@ __all__ = [
 
 _LOGGER = logging.getLogger(__name__)
 
-DATA_ROOTS: Final = ("WB", "WA", "WQ", "WS", "WX", "ZX1", "P=", "U", " ")
+DATA_ROOTS: Final = (
+    "WB",
+    "WA",
+    "WQ",
+    "WS",
+    "WX",
+    "ZX1",
+    "P=",
+    "U",
+    "ZL",
+    "Zl",
+    "Za",
+    "Zi",
+    "ZF",
+    "ZG",
+    "ZK",
+    "ZH1",
+    "ZH2",
+    "ZQ",
+    " ",
+)
 """Roots of the ``*`` data replies pydmp decodes (the version reply's root is a space)."""
-_EM_HEADER: Final = "+EM"
-"""The ``?EM`` reply, built inline as a ``+`` token with a data payload ("Status tokens"); decoded as ``Data("EM")``."""
+_INLINE_DATA: Final = ("EM", "EI")
+"""The ``?EM`` and ``?EI`` replies, built inline as ``+`` tokens with a data payload ("Status tokens"); decoded as
+``Data("EM")``/``Data("EI")``, never as the ``+E`` ack."""
 
 _FAULT_CHUNK: Final = 19  # zzz + 16-character name ("Arm !C": -CS + rows)
 _ZONE_DIGITS: Final = 3
@@ -76,7 +97,8 @@ class Data:
     """A ``*`` data reply.
 
     Attributes:
-        root: The reply root from :data:`DATA_ROOTS`, e.g. ``"WB"``, or ``"EM"`` for the ``+EM`` get-time header.
+        root: The reply root from :data:`DATA_ROOTS`, e.g. ``"WB"``, or ``"EM"``/``"EI"`` for the inline ``+EM``
+            window header and ``+EI`` history page.
         payload: Everything after the root, tail included; never shown in ``repr``.
     """
 
@@ -158,8 +180,8 @@ def _status(body: str) -> Reply:
         return SessionClosed()
     if body[:2] == "+V" and body[2:3] in _LOGIN_FLAGS:
         return _login(body)
-    if body.startswith(_EM_HEADER):
-        return Data("EM", body[len(_EM_HEADER) :])
+    if token[:2] in _INLINE_DATA:
+        return Data(token[:2], token[2:])
     if token in AckCode:
         return Ack(AckCode(token))
     raise _invalid("status", body)

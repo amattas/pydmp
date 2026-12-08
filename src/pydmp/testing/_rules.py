@@ -9,21 +9,23 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
 
+from ._history import EMPTY_EI, ei_page, window_rows
 from ._pages import (
     EMPTY_WB,
     identity_reply,
     inventory_reply,
-    profile_page,
+    programming_page,
+    record_page,
     user_page,
     version_reply,
     wa_page,
     wb_pages,
     wq_page,
 )
+from ._profiles import profile_page
 from .frames import page
 from .scenario import Scenario, fixed_digits
 
-_CLOCK_READ: Final = "?EMS0000000001"
 _DOOR_LAST: Final = 96
 _DOOR_BAND: Final = range(17, _DOOR_LAST + 1)  # Door access !J<NN>: 17-96 answer +J on any panel
 
@@ -39,15 +41,21 @@ class Connection:
     Attributes:
         logged_in: Whether the session is logged in.
         wb_pages: Pages left in the current ``?WB`` scan; ``None`` once ``*WB-`` was sent.
+        history: The rows of the open ``?EM`` window; ``None`` before the first ``?EM``.
+        history_open: Whether a ``?EI`` walk has started and not yet sent the window's last row.
     """
 
     logged_in: bool = False
     wb_pages: deque[str] | None = None
+    history: tuple[str, ...] | None = None
+    history_open: bool = False
 
     def reset(self) -> None:
-        """Log out and forget the ``?WB`` cursor (``-VA``, ``-VC``, ``!V0``, idle expiry)."""
+        """Log out and forget the ``?WB`` cursor and the event window (``-VA``, ``-VC``, ``!V0``, idle expiry)."""
         self.logged_in = False
         self.wb_pages = None
+        self.history = None
+        self.history_open = False
 
 
 def answer(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
@@ -175,16 +183,42 @@ def _keypad_message(scenario: Scenario, session: Connection, body: str, violate:
     return ["-MC" if body[2:4] == "00" else "+M"]
 
 
-def _get_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
-    """``?EMS0000000001``: ``+EM`` + count ``00000`` + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time ``?EM``).
+def _event_window(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``?EM<m><UUUUU><LLLLL>``: ``+EM`` + count + ``HHMMSS`` + ``MMDDYY`` + ``w`` + ``zz`` (Get time / event history).
 
-    Event windows (any other ``?EM`` argument) are not modelled: ``--``. The clock read is the ``!D`` + ``?EM``
-    round trip's second half (open item 6 **[bench]**).
+    ``m`` = ``D`` selects the door-access buffer, any other letter the standard one. The window holds the
+    buffer's rows aged ``L``..``U`` minutes (``?EMS0000000001`` holds none: a clock read) and replaces the
+    session's window. ``?EM`` while a ``?EI`` walk is open is a violation; malformed bounds are answered ``--``
+    (fake-only strictness: the reference states no reply for them).
+    The clock read is the ``!D`` + ``?EM`` round trip's second half (open item 6 **[bench]**).
     """
-    del session, violate
+    if session.history_open:
+        violate("?EM sent inside a ?EI walk (before its last row)")
+    older, newer = fixed_digits(body[4:9], 5), fixed_digits(body[9:], 5)
+    if older is None or newer is None:
+        return ["--"]
+    buffer = scenario.door_history_rows if body[3] == "D" else scenario.history_rows
+    session.history = window_rows(buffer, older=older, newer=newer)
+    session.history_open = False
     clock = scenario.clock
     fields = clock.local_time.strftime("%H%M%S%m%d%y") + str(clock.weekday) + str(clock.offset_code).zfill(2)
-    return ["+EM00000" + fields if body == _CLOCK_READ else "--"]
+    return [f"+EM{len(session.history):05d}{fields}"]
+
+
+def _event_rows(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    """``?EI<NNNNN>``: ``+EI`` + the index of the last row sent + rows, or ``+EI-----`` (event history ``?EI``).
+
+    ``?EI`` with no ``?EM`` window is a violation.
+    """
+    del scenario
+    index = fixed_digits(body[3:], 5)
+    if index is None:
+        return ["--"]
+    if session.history is None:
+        violate("?EI sent with no ?EM window")
+        return [EMPTY_EI]
+    reply, session.history_open = ei_page(session.history, index)
+    return [reply]
 
 
 def _set_time(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
@@ -216,6 +250,16 @@ def _profiles(scenario: Scenario, session: Connection, body: str, violate: Viola
     return [profile_page(scenario, body[2:]) or "--"]
 
 
+def _programming(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [programming_page(scenario, body[1:3], body[3:]) or "--"]
+
+
+def _records(scenario: Scenario, session: Connection, body: str, violate: Violate) -> list[str]:
+    del session, violate
+    return [record_page(scenario, body[1:3], body[3:]) or "--"]
+
+
 _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[str]]]] = {
     "? ": _version,
     "?ZX": _identity,
@@ -230,8 +274,11 @@ _HANDLERS: Final[dict[str, Callable[[Scenario, Connection, str, Violate], list[s
     "!Q": _set_output,
     "!J": _door_access,
     "!M": _keypad_message,
-    "?EM": _get_time,
+    "?EM": _event_window,
+    "?EI": _event_rows,
     "!D": _set_time,
     "?P=": _users,
     "?U": _profiles,
+    **dict.fromkeys(("?ZL", "?Zl", "?Za", "?Zi", "?ZF", "?ZG"), _programming),
+    **dict.fromkeys(("?ZK", "?ZH", "?ZQ"), _records),
 }

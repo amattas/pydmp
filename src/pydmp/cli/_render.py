@@ -78,12 +78,25 @@ class Reporter:
         else:
             console.print(text, style=style, markup=False)
 
-    def table(self, table: Table, key: str, rows: Sequence[Mapping[str, object]]) -> None:
-        """Report a listing: ``table`` in text mode, ``{"ok": true, key: rows}`` in JSON mode."""
+    def table(
+        self, table: Table, key: str, rows: Sequence[Mapping[str, object]], *, skipped: int | None = None
+    ) -> None:
+        """Report a listing: ``table`` in text mode, ``{"ok": true, key: rows}`` in JSON mode.
+
+        Args:
+            table: The text-mode table.
+            key: The JSON key of the rows.
+            rows: The records (each a value type's ``to_dict()``).
+            skipped: Malformed rows the read dropped: a ``skipped`` JSON key, and a text line when non-zero;
+                ``None`` for a listing that does not count them.
+        """
         if self.as_json:
-            click.echo(json.dumps({"ok": True, key: list(rows)}))
-        else:
-            console.print(table)
+            extra = {} if skipped is None else {"skipped": skipped}
+            click.echo(json.dumps({"ok": True, key: list(rows), **extra}))
+            return
+        console.print(table)
+        if skipped:
+            console.print(f"{table.title}: skipped {skipped} malformed rows", style="yellow", markup=False)
 
     def details(
         self, title: str, key: str, values: Mapping[str, object], *, text: Mapping[str, str] | None = None
@@ -112,7 +125,7 @@ class Reporter:
         Args:
             exc: The failure; its text is shown, never its traceback (``-d`` logs that). A panel refusal
                 (``DMPCommandNAKError``) also reports its token as ``code`` in JSON mode.
-            exit_code: The process exit status (``pydmp.cli._runner.exit_code_for``).
+            exit_code: The process exit status (``pydmp._config.exit_code_for``).
             text: The text to report instead of ``str(exc)`` (``pydmp.cli._runner.failure_text``).
 
         Raises:

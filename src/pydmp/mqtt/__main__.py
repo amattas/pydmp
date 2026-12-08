@@ -1,4 +1,8 @@
-"""``pydmp-mqtt``: run the MQTT bridge from a config file until SIGTERM or SIGINT (``python -m pydmp.mqtt``)."""
+"""``pydmp-mqtt``: run the MQTT bridge from a config file until SIGTERM or SIGINT (``python -m pydmp.mqtt``).
+
+``--purge-ha-discovery`` instead deletes the panel's Home Assistant device (an empty retained discovery
+payload) and exits.
+"""
 
 import argparse
 import asyncio
@@ -12,6 +16,7 @@ from pathlib import Path
 from .. import DMPError
 from .._config import ConfigError, exit_code_for
 from .bridge import MqttBridge
+from .client import BrokerConnectionError
 from .config import MqttConfig, load_bridge_config
 
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
@@ -31,12 +36,18 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="pydmp-mqtt", description="Publish a DMP panel to an MQTT broker.")
     parser.add_argument("--config", "-c", type=Path, default=Path("config.yaml"), help="configuration file path")
     parser.add_argument("--debug", "-d", action="store_true", help="enable debug logging")
+    parser.add_argument(
+        "--purge-ha-discovery",
+        action="store_true",
+        help="delete the panel's Home Assistant device (stop the bridge first), then exit",
+    )
     args = parser.parse_args(argv)
     level = logging.DEBUG if args.debug else logging.INFO
     logging.basicConfig(level=level, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        asyncio.run(_serve(load_bridge_config(args.config)))
-    except (ConfigError, DMPError) as exc:
+        config = load_bridge_config(args.config)
+        asyncio.run(MqttBridge(config).purge_ha_discovery() if args.purge_ha_discovery else _serve(config))
+    except (ConfigError, DMPError, BrokerConnectionError) as exc:
         sys.stderr.write(f"Error: {exc}\n")
         raise SystemExit(exit_code_for(exc)) from None
     except KeyboardInterrupt:  # asyncio.run cancelled the bridge first, so it has already stopped cleanly

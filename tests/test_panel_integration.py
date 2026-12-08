@@ -7,7 +7,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pydmp.exceptions import DMPCommandRejectedError, DMPConnectionError, DMPSessionExpiredError, DMPTimeoutError
+from pydmp.exceptions import (
+    DMPCommandRejectedError,
+    DMPConnectionError,
+    DMPInvalidResponseError,
+    DMPSessionExpiredError,
+    DMPTimeoutError,
+)
 from pydmp.model.snapshot import Inventory
 from pydmp.panel import DMPPanel
 from pydmp.session.keepalive import KeepAlive
@@ -22,6 +28,7 @@ from tests.fakes import ManualClock
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pydmp.model.users import UserCode
     from pydmp.testing import FakePanel
 
 
@@ -165,6 +172,22 @@ async def _concurrent_refresh_no_empty_window(panel: DMPPanel, fake: FakePanel) 
     assert await panel.check_code(TEST_USER.code, refresh_if_missing=False) is old
 
 
+async def _every_read_invalidated(panel: DMPPanel, fake: FakePanel) -> None:
+    # A write that lands during every read of the users (each one drops the cache) makes the lookup an error after
+    # a bounded number of reads, never "not found".
+    read = panel.get_user_codes
+
+    async def read_then_write() -> list[UserCode]:
+        users = await read()
+        panel._drop_user_cache()
+        return users
+
+    setattr(panel, "get_user_codes", read_then_write)  # noqa: B010 - an instance override of a method
+    with pytest.raises(DMPInvalidResponseError, match="user cache"):
+        await panel.check_code(TEST_USER.code)
+    assert _user_scans(fake) == 3
+
+
 def _identity_reads(fake: FakePanel) -> int:
     return sum(frame[6:-1] == b"? " for frame in fake.requests)
 
@@ -251,6 +274,7 @@ async def _superseded_connect_installs_nothing(panel: DMPPanel, fake: FakePanel)
         pytest.param(_disconnect_during_refresh, id="disconnect-during-refresh"),
         pytest.param(_miss_no_refresh, id="miss-no-refresh"),
         pytest.param(_refresh_raises, id="refresh-raises"),
+        pytest.param(_every_read_invalidated, id="every-read-invalidated"),
         pytest.param(_concurrent_refresh_no_empty_window, id="concurrent-refresh-no-empty-window"),
     ],
 )

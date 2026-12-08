@@ -6,7 +6,8 @@ from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Final, override
 
-from ..exceptions import DMPConnectionError
+from ..exceptions import DMPConnectionError, DMPInvalidResponseError
+from ..model.snapshot import FirmwareLevel
 from ..model.users import UserCode, UserProfile
 from ..safety import sensitive
 from ..session.paging import iter_numbered_rows
@@ -23,17 +24,31 @@ _LOGGER = logging.getLogger(__name__)
 
 _LAST_USER: Final = 9999
 _LAST_PROFILE: Final = 100
+_CACHE_READS: Final = 3
+"""Reads of the users a cache refresh makes before giving up when a write invalidates each one."""
 
 
 async def _scan[T](
-    session: Session, spec: CommandSpec, limit: int, decode: Callable[[Data], NumberedPage[T]]
+    session: Session,
+    spec: CommandSpec,
+    limit: int,
+    decode: Callable[[Data], NumberedPage[T]],
+    *,
+    refuse_skips: str | None = None,
 ) -> list[T]:
-    """Every record of a numbered query from 0; one count-only WARNING when rows were skipped."""
+    """Every record of a numbered query from 0; one count-only WARNING when rows were skipped.
+
+    Raises:
+        DMPInvalidResponseError: If rows were skipped and ``refuse_skips`` names the caller that cannot use a
+            partial list.
+    """
     records: list[T] = []
     skipped = 0
     async for page in iter_numbered_rows(session, spec, 0, limit=limit, decode=decode):
         records.extend(page.records)
         skipped += page.skipped
+    if skipped and refuse_skips is not None:
+        raise DMPInvalidResponseError(f"{refuse_skips}: {skipped} row(s) could not be read; refusing a partial list")
     if skipped:
         _LOGGER.warning("%s scan skipped %d malformed rows", "*" + min(spec.reply_codes), skipped)
     return records
@@ -78,14 +93,20 @@ class UsersMixin(_PanelCore):
             DMPInvalidResponseError: If a reply is not a ``*P=`` page or the pager does not advance.
             DMPUnsupportedFirmwareError: If no row layout covers the panel's firmware level.
         """
+        return await self._user_codes()
+
+    async def _user_codes(self, *, refuse_skips: str | None = None) -> list[UserCode]:
+        """:meth:`get_user_codes`; with ``refuse_skips``, an unreadable row raises instead of being skipped."""
         session, term = self._require_ready()
-        decode = functools.partial(
-            decode_user_page,
-            level=self.identity.firmware_level,
-            account=self._account_number,
-            key_term=term,
-        )
-        return await _scan(session, registry.USER_CODES, _LAST_USER, decode)
+        level, account = self.identity.firmware_level, self._account_number
+        decode = functools.partial(decode_user_page, level=level, account=account, key_term=term)
+        return await _scan(session, registry.USER_CODES, _LAST_USER, decode, refuse_skips=refuse_skips)
+
+    def _row_seed_inputs(self) -> tuple[FirmwareLevel, int, int]:
+        """The firmware level, account number and key term a ``?P=``/``!P=`` row is coded with."""
+        if self._key_term is None:
+            raise DMPConnectionError("Not connected to panel")
+        return self.identity.firmware_level, self._account_number, self._key_term
 
     @sensitive
     async def get_user_profiles(self) -> list[UserProfile]:
@@ -108,23 +129,44 @@ class UsersMixin(_PanelCore):
     async def _refresh_user_cache(self) -> None:
         """Refresh internal user code cache from panel.
 
+        A read that a write invalidated while it ran (:meth:`_drop_user_cache`) is discarded and the users are
+        read again, up to :data:`_CACHE_READS` reads, so a caller never takes an unloaded cache as "no such user".
+
         Raises:
             DMPConnectionError: If the connection the users were read on is no longer the panel's (a
                 ``disconnect()`` or reconnect ran during the read); the cache stays
                 as that call left it.
+            DMPInvalidResponseError: If a write invalidated every read; the cache stays unloaded.
         """
         async with self._user_cache_lock:
-            session = self._session
-            users = await self.get_user_codes()
-            if self._session is not session:
-                raise DMPConnectionError("Not connected to panel")
-            # Build the replacement maps fully, then swap the references atomically so a concurrent
-            # check_code() never observes a partially-populated (or emptied) cache.
-            self._user_cache_by_code, self._user_cache_by_pin = (
-                {user.code: user for user in users if user.code},
-                {user.pin: user for user in users if user.pin},
-            )
-            self._user_cache_loaded = True
+            for _ in range(_CACHE_READS):
+                session, generation = self._session, self._user_cache_generation
+                users = await self.get_user_codes()
+                if self._session is not session:
+                    raise DMPConnectionError("Not connected to panel")
+                if self._user_cache_generation == generation:
+                    # Build the replacement maps fully, then swap the references atomically so a concurrent
+                    # check_code() never observes a partially-populated (or emptied) cache.
+                    self._user_cache_by_code, self._user_cache_by_pin = (
+                        {user.code: user for user in users if user.code},
+                        {user.pin: user for user in users if user.pin},
+                    )
+                    self._user_cache_loaded = True
+                    return
+        raise DMPInvalidResponseError(f"user cache: a write changed the users during each of {_CACHE_READS} reads")
+
+    def _drop_user_cache(self) -> None:
+        """Forget the cached users after a write; the next :meth:`check_code` reads them again.
+
+        Synchronous, so a cancelled writer cannot skip it; a refresh already reading the users when it runs
+        discards what it read instead of installing it.
+        """
+        self._user_cache_generation += 1
+        self._forget_users()
+
+    def _forget_users(self) -> None:
+        self._user_cache_by_code, self._user_cache_by_pin = {}, {}
+        self._user_cache_loaded = False
 
     def _cached(self, code: str, *, include_pin: bool) -> UserCode | None:
         user = self._user_cache_by_code.get(code)
@@ -153,6 +195,9 @@ class UsersMixin(_PanelCore):
         Raises:
             DMPError: Whatever :meth:`get_user_codes` raises when the cache must be read (for example
                 ``DMPCommandRejectedError`` or ``DMPTimeoutError``); a failed read leaves the cache as it was.
+            DMPConnectionError: If a ``disconnect()`` or reconnect ran during the read.
+            DMPInvalidResponseError: If a user write (``write_user()``, ``delete_user()``) landed during each of
+                its three reads; the cache is then left unloaded, so the next call reads the users again.
         """
         refreshed = not self._user_cache_loaded
         if refreshed:

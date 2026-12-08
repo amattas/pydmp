@@ -12,6 +12,14 @@ from pydmp.mqtt.config import load_bridge_config
 _PANEL = "panel:\n  host: 10.0.0.5\n  account: '1'\n  remote_key: {key}\n"
 _SENTINELS = tuple(f"s3cr3t-{row}" for row in range(1, 12))
 _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    hazardous: [{name}]\n"
+_HA = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: {on}\n  ha_discovery:\n    enabled: true\n    {extra}\n"
+_P = "{id: house, name: House, areas: [1, 2]"  # an alarm panel; each row closes it with its own keys
+_P0 = "'mqtt.ha_discovery.alarm_panels[0]"
+_EXAMPLE = Path(__file__).parents[2] / "examples" / "mqtt" / "config.yaml"
+
+
+def _ha(extra: str, *, commands: bool = True) -> str:
+    return _HA.format(on=str(commands).lower(), extra=extra)
 
 
 @pytest.mark.parametrize(
@@ -55,7 +63,13 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             0,
             id="panel-key-file",
         ),
-        pytest.param("s3cr3t-4", "mqtt:\n  broker:\n    port: 1883\n", "mqtt.broker.host", 0, id="missing-broker-host"),
+        pytest.param(
+            "s3cr3t-4",
+            "mqtt:\n  broker:\n    port: 1883\n",
+            "mqtt.broker.host",
+            0,
+            id="missing-broker-host",
+        ),
         pytest.param(
             "K",
             "mqtt:\n  broker:\n    host: b\n    password: s3cr3t-5\n",
@@ -71,7 +85,11 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             id="wildcard-base-topic",
         ),
         pytest.param(
-            "s3cr3t-7", "mqtt:\n  broker:\n    host: b\n  retian: false\n", "mqtt.retian", 0, id="unknown-key"
+            "s3cr3t-7",
+            "mqtt:\n  broker:\n    host: b\n  retian: false\n",
+            "mqtt.retian",
+            0,
+            id="unknown-key",
         ),
         pytest.param(
             "s3cr3t-8",
@@ -90,10 +108,28 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
         ),
         # A normal command needs no opt-in: naming one is a mistake, not a no-op.
         pytest.param(
-            "K", _COMMANDS.format(name="arm"), "arm is a normal command", 0, id="commands-hazardous-normal-tier"
+            "K",
+            _COMMANDS.format(name="arm"),
+            "arm is a normal command",
+            0,
+            id="commands-hazardous-normal-tier",
         ),
         # Neither a bound hazardous command nor a command at all: the message lists the valid names.
-        pytest.param("K", _COMMANDS.format(name="initialize"), "valid: set_clock", 0, id="commands-hazardous-unknown"),
+        pytest.param(
+            "K",
+            _COMMANDS.format(name="initialize"),
+            "valid: set_clock",
+            0,
+            id="commands-hazardous-unknown",
+        ),
+        # A hazardous member listed as not exposed (NOT_EXPOSED) is no command either.
+        pytest.param(
+            "K",
+            _COMMANDS.format(name="write_user"),
+            "valid: set_clock",
+            0,
+            id="commands-hazardous-not-exposed",
+        ),
         # Commands on a broker with neither TLS nor credentials: anyone who can publish could disarm.
         pytest.param(
             "K",
@@ -101,6 +137,91 @@ _COMMANDS = "mqtt:\n  broker:\n    host: b\n  commands:\n    enabled: true\n    
             {"commands.enabled": True, "commands.hazardous": frozenset()},
             1,
             id="commands-insecure-warning",
+        ),
+        # mqtt.ha_discovery: each rule names its key path. Area numbers: protocol.md "Panel prerequisites and
+        # limits" (XR550: 32 areas). Rows with commands on and no TLS or credentials log the insecure warning.
+        pytest.param(
+            "K",
+            _ha("alarm_panels: [{id: house, name: House, areas: [1, 33]}]"),
+            f"{_P0}.areas' must be unique area numbers 1-32",
+            1,
+            id="area-1-32",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_away: [1, 3]}}, fallback_state: armed_custom_bypass}}]"),
+            f"{_P0}.modes.armed_away' must be a subset of its areas",
+            1,
+            id="mode-subset",
+        ),
+        # Two modes with one area set could never be shown: the state would always be the fallback.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_home: [1], armed_night: [1]}}, fallback_state: armed_away}}]"),
+            f"{_P0}.modes.armed_night' must differ from every other mode's areas",
+            1,
+            id="duplicate-mode-areas",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_party: [1]}}, fallback_state: armed_custom_bypass}}]"),
+            f"{_P0}.modes' keys must be armed_away, armed_custom_bypass, armed_home, armed_night or armed_vacation",
+            1,
+            id="ha-arm-state",
+        ),
+        pytest.param(
+            "K",
+            _ha("alarm_panels: [{id: House, name: House, areas: [1]}]"),
+            f"{_P0}.id' must be 1-32 of a-z 0-9 _",
+            1,
+            id="slug",
+        ),
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}, modes: {{armed_home: [1]}}}}]"),
+            "missing required key 'mqtt.ha_discovery.alarm_panels[0].fallback_state'",
+            1,
+            id="fallback-required",
+        ),
+        # Two panels with one id would share their state and command topics.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}}}, {_P}}}]"),
+            "'mqtt.ha_discovery.alarm_panels[1].id' must be unique",
+            1,
+            id="duplicate-panel-id",
+        ),
+        # An alarm panel is a command surface: the read-only default (mqtt.commands off) wins.
+        pytest.param(
+            "K",
+            _ha(f"alarm_panels: [{_P}}}]", commands=False),
+            "'mqtt.ha_discovery.alarm_panels' needs 'mqtt.commands.enabled: true'",
+            0,
+            id="alarm-panels-need-commands",
+        ),
+        # A wildcard prefix would turn the <prefix>/status subscription into a broker-wide filter.
+        pytest.param(
+            "K",
+            _ha("prefix: 'ha/#'", commands=False),
+            "'mqtt.ha_discovery.prefix' must be a non-empty topic without '+', '#' or NUL",
+            0,
+            id="ha-prefix-wildcard",
+        ),
+        # The shipped Compose example loads, its /run/secrets files read from tmp_path.
+        pytest.param(
+            "EXAMPLE",
+            "",
+            {
+                "panel.remote_key": "s3cr3t-3",
+                "broker.host": "mosquitto",
+                "broker.username": "pydmp",
+                "broker.password": "s3cr3t-2",
+                "listener.host": "0.0.0.0",  # noqa: S104 - inside the container; compose maps the port
+                "commands.enabled": False,
+                "ha_discovery.enabled": True,
+            },
+            1,  # the password without TLS warning: the example's broker is on the Compose network only
+            id="example-config-loads",
         ),
         # Credentials without TLS: the password and every command cross the network in cleartext.
         pytest.param(
@@ -150,7 +271,12 @@ def test_config(  # noqa: PLR0913 - three fixtures plus the four row columns
     ref_file.write_text("s3cr3t-3\n")
     monkeypatch.setenv("PYDMP_TEST_MQTT_PASSWORD", "s3cr3t-2")
     config_file = tmp_path / "config.yaml"
-    config_file.write_text(_PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt)
+    text = _PANEL.format(key=key.replace("REF_FILE", str(ref_file))) + mqtt
+    if key == "EXAMPLE":
+        (tmp_path / "pydmp_remote_key").write_text("s3cr3t-3\n")
+        (tmp_path / "mqtt_password").write_text("s3cr3t-2\n")
+        text = _EXAMPLE.read_text().replace("/run/secrets/", f"{tmp_path}/")
+    config_file.write_text(text)
     caplog.set_level(logging.DEBUG)
 
     if isinstance(expected, str):

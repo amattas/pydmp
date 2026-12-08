@@ -51,6 +51,20 @@ def key_term(key8: str) -> int:
     return _pair(key8[0], key8[1]) ^ _pair(key8[6], key8[7])
 
 
+def key_term_proven(key8: str) -> bool:
+    """Whether :func:`key_term` is proven for ``key8``: 8 uppercase hex bytes, no padding.
+
+    Short, lowercase and non-hex keys are docs/protocol.md open item 5 **[bench]**.
+
+    Args:
+        key8: The key exactly as ``!V2`` sends it.
+
+    Returns:
+        True only when every byte is one of ``0123456789ABCDEF``.
+    """
+    return len(key8) == _KEY_BYTES and all(char in _HEX for char in key8)
+
+
 def row_seed(account: int, user_number: int, key_term: int) -> int:
     """The keystream seed of one row.
 

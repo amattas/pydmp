@@ -161,6 +161,8 @@ DOCUMENTED_ALL: Final = frozenset(
         *("BadZones", "DualAuthority", "ZoneType"),
         # 2.3 (additive, release notes): output group, key fob, holiday and output options records.
         *("OutputGroup", "KeyFob", "KeyFobButton", "FobButton", "Holiday", "OutputOptions", "OutputAssignments"),
+        # 2.5 (additive, release notes): the get_event_history() window and result.
+        *("EventHistory", "HistoryBuffer", "HistoryWindow"),
     }
 )
 

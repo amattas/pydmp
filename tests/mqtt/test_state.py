@@ -17,7 +17,6 @@ from pydmp import Backoff, PanelSnapshot
 from pydmp.events.frame import message_from_body
 from pydmp.events.parser import parse_s3_message
 from pydmp.mqtt import bridge as bridge_mod
-from pydmp.mqtt.client import Will
 from pydmp.mqtt.inbox import EVENT_QUEUE, RefreshOverlay
 from pydmp.testing import FakeArea, FakeOutput, FakeZone, Scenario
 from pydmp.testing.s3 import s3_body, s3_frame
@@ -32,7 +31,7 @@ async def _idle(h: Harness) -> None:
 
 
 async def _state_before_online(h: Harness) -> None:
-    assert h.broker.settings[0].will == Will(f"{BASE}/availability", b"offline", 1, retain=True)
+    # The last will of every connect, this first one included, is test_resilience's broker-drop row.
     topics = [message.topic for message in h.broker.publishes]
     online = h.broker.publishes.index(Published(f"{BASE}/availability", b"online", 1, retain=True))
     assert {f"{BASE}/identity", f"{BASE}/system", f"{BASE}/area/1", f"{BASE}/zone/3", f"{BASE}/output/D01"} <= set(

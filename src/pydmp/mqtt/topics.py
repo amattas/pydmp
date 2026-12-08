@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from typing import Final, final
 
+HA_PREFIX: Final = "homeassistant"
+"""Home Assistant's default MQTT discovery prefix."""
 _FORBIDDEN: Final = frozenset("+#\x00")
+_ZONE_DIGITS: Final = 3
 
 
 def validate_topic_prefix(prefix: str) -> str:
@@ -35,9 +38,11 @@ class Topics:
 
     Attributes:
         base: The base topic, e.g. ``"pydmp/00001"``.
+        ha_prefix: Home Assistant's discovery prefix (checked the same way).
     """
 
     base: str
+    ha_prefix: str = HA_PREFIX
 
     @property
     def availability(self) -> str:
@@ -88,3 +93,39 @@ class Topics:
     def result_topic(self, name: str) -> str:
         """``<base>/command/<name>/result``: one JSON result per command, never retained."""
         return f"{self.command_topic(name)}/result"
+
+    @property
+    def ha_birth(self) -> str:
+        """``<ha_prefix>/status``: Home Assistant's birth (``online``) and last will (``offline``)."""
+        return f"{self.ha_prefix}/status"
+
+    def ha_device_config(self, node_id: str) -> str:
+        """``<ha_prefix>/device/<node_id>/config``: the HA discovery payload of the whole device."""
+        return f"{self.ha_prefix}/device/{node_id}/config"
+
+    def ha_alarm_state(self, panel_id: str) -> str:
+        """``<base>/ha/alarm/<id>/state``: the derived state of a configured HA alarm panel, retained."""
+        return f"{self.base}/ha/alarm/{panel_id}/state"
+
+    def ha_alarm_command(self, panel_id: str) -> str:
+        """``<base>/ha/alarm/<id>/set``: HA alarm-panel commands (outside the ``<base>/command/+`` filter)."""
+        return f"{self.base}/ha/alarm/{panel_id}/set"
+
+    def ha_zone_bypass_command(self, zone: int) -> str:
+        """``<base>/ha/zone/<n>/bypass/set``: an HA bypass switch's ``ON``/``OFF`` (one topic, two commands)."""
+        return f"{self.base}/ha/zone/{zone}/bypass/set"
+
+    def ha_zone_bypass_filter(self) -> str:
+        """``<base>/ha/zone/+/bypass/set``: the one subscription of every HA bypass switch."""
+        return f"{self.base}/ha/zone/+/bypass/set"
+
+    def is_ha_command(self, topic: str) -> bool:
+        """Whether ``topic`` is under ``<base>/ha/``, the bridge-owned HA command topics."""
+        return topic.startswith(f"{self.base}/ha/")
+
+    def ha_bypass_zone(self, topic: str) -> int | None:
+        """The ``<n>`` of a ``<base>/ha/zone/<n>/bypass/set`` topic (1-3 digits); ``None`` for any other topic."""
+        head, tail = f"{self.base}/ha/zone/", "/bypass/set"
+        level = topic.removeprefix(head).removesuffix(tail)
+        matched = topic.startswith(head) and topic.endswith(tail) and len(level) <= _ZONE_DIGITS
+        return int(level) if matched and level.isascii() and level.isdigit() else None

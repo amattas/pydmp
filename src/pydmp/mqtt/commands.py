@@ -178,7 +178,12 @@ BINDINGS: Final[Mapping[CommandName, Binding]] = {
 }
 """Every command a broker client may send, by name."""
 
-NOT_EXPOSED: Final[Mapping[str, str]] = {}
+NOT_EXPOSED: Final[Mapping[str, str]] = {
+    "write_user": "@sensitive: carries or reads user codes",
+    "delete_user": "@sensitive: carries or reads user codes",
+    "write_profile": "grants arm/disarm rights; no MQTT payload schema for UserProfile",
+    "forgive_user": "firmware reading: volatile mask clear (do not expose)",
+}
 """Hazardous ``DMPPanel`` members with no command, and why (``tests/test_safety.py`` row ``mqtt-bindings``)."""
 
 

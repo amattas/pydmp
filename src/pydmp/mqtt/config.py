@@ -17,7 +17,9 @@ from typing import Final, Literal
 from .. import DMPPanel
 from .._config import ConfigError, PanelSettings, load_mapping, resolve_secret, settings_from
 from ..safety import Tier, iter_tiered
+from ._validate import boolean, check_keys, integer, mapping, text
 from .commands import BINDINGS, CommandName
+from .ha_config import HaDiscoveryConfig, parse_ha_discovery
 from .topics import validate_topic_prefix
 
 _LOG = logging.getLogger(__name__)
@@ -35,7 +37,7 @@ MAX_QUEUE: Final = 256
 _QOS: Final[Mapping[object, QoS]] = {0: 0, 1: 1, 2: 2}
 _MAX_PORT: Final = 65535
 _MQTT_KEYS: Final = frozenset(
-    {"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener", "commands"}
+    {"broker", "tls", "client_id", "base_topic", "qos", "retain", "poll", "listener", "commands", "ha_discovery"}
 )
 _BROKER_KEYS: Final = frozenset({"host", "port", "username", "password"})
 _TLS_KEYS: Final = frozenset({"ca_file", "cert_file", "key_file"})
@@ -105,6 +107,7 @@ class MqttConfig:
     poll: PollConfig
     listener: ListenerConfig | None
     commands: CommandsConfig = CommandsConfig()
+    ha_discovery: HaDiscoveryConfig = field(default_factory=HaDiscoveryConfig)
 
 
 def load_bridge_config(path: Path) -> MqttConfig:
@@ -122,11 +125,13 @@ def load_bridge_config(path: Path) -> MqttConfig:
     """
     raw = load_mapping(path)
     panel = settings_from(raw)
-    section = _mapping(raw.get("mqtt"), "mqtt", required=True)
-    _check_keys(section, _MQTT_KEYS, "mqtt")
-    tls = None if "tls" not in section else _tls(_mapping(section["tls"], "mqtt.tls"))
+    section = mapping(raw.get("mqtt"), "mqtt", required=True)
+    check_keys(section, _MQTT_KEYS, "mqtt")
+    tls = None if "tls" not in section else _tls(mapping(section["tls"], "mqtt.tls"))
     digits = panel.account.strip().zfill(5)
-    broker = _broker(_mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
+    broker = _broker(mapping(section.get("broker"), "mqtt.broker", required=True), tls=tls is not None)
+    commands = _commands(mapping(section.get("commands"), "mqtt.commands"), tls=tls is not None, broker=broker)
+    ha_section = mapping(section.get("ha_discovery"), "mqtt.ha_discovery")
     return MqttConfig(
         panel=panel,
         broker=broker,
@@ -134,69 +139,38 @@ def load_bridge_config(path: Path) -> MqttConfig:
         client_id=_client_id(section.get("client_id", f"pydmp-{digits}")),
         base_topic=_base_topic(section.get("base_topic", f"pydmp/{digits}")),
         qos=_qos(section.get("qos", 1)),
-        retain=_bool(section.get("retain", True), "mqtt.retain"),
-        poll=_poll(_mapping(section.get("poll"), "mqtt.poll")),
-        listener=None if "listener" not in section else _listener(_mapping(section["listener"], "mqtt.listener")),
-        commands=_commands(_mapping(section.get("commands"), "mqtt.commands"), tls=tls is not None, broker=broker),
+        retain=boolean(section.get("retain", True), "mqtt.retain"),
+        poll=_poll(mapping(section.get("poll"), "mqtt.poll")),
+        listener=None if "listener" not in section else _listener(mapping(section["listener"], "mqtt.listener")),
+        commands=commands,
+        ha_discovery=parse_ha_discovery(ha_section, commands_enabled=commands.enabled),
     )
 
 
-def _mapping(value: object, path: str, *, required: bool = False) -> Mapping[object, object]:
-    if value is None and not required:
-        return {}
-    if not isinstance(value, Mapping):
-        raise ConfigError(f"Invalid config: '{path}' must be a mapping")
-    return value
-
-
-def _check_keys(mapping: Mapping[object, object], allowed: frozenset[str], path: str) -> None:
-    unknown = sorted(f"{path}.{key}" for key in mapping if key not in allowed)
-    if unknown:
-        raise ConfigError(f"Invalid config: unknown key {', '.join(unknown)}")
-
-
-def _text(value: object, path: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise ConfigError(f"Invalid config: '{path}' must be a non-empty string")
-    return value
-
-
-def _int(value: object, path: str, low: int, high: int) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
-        raise ConfigError(f"Invalid config: '{path}' must be an integer {low}-{high}")
-    return value
-
-
-def _bool(value: object, path: str) -> bool:
-    if not isinstance(value, bool):
-        raise ConfigError(f"Invalid config: '{path}' must be true or false")
-    return value
-
-
-def _broker(mapping: Mapping[object, object], *, tls: bool) -> BrokerConfig:
-    _check_keys(mapping, _BROKER_KEYS, "mqtt.broker")
-    if mapping.get("host") is None:
+def _broker(section: Mapping[object, object], *, tls: bool) -> BrokerConfig:
+    check_keys(section, _BROKER_KEYS, "mqtt.broker")
+    if section.get("host") is None:
         raise ConfigError("Invalid config: missing required key 'mqtt.broker.host'")
-    password = mapping.get("password")
+    password = section.get("password")
     if password is not None and not isinstance(password, Mapping):
         raise ConfigError("Invalid config: 'mqtt.broker.password' must be {env: NAME} or {file: PATH}, not a literal")
-    username = mapping.get("username")
+    username = section.get("username")
     if password is not None and username is None:
         raise ConfigError("Invalid config: 'mqtt.broker.password' needs 'mqtt.broker.username'")
     if password is not None and not tls:
         _LOG.warning("Config: the MQTT broker password is sent without TLS; add an 'mqtt.tls' section")
     return BrokerConfig(
-        host=_text(mapping["host"], "mqtt.broker.host"),
-        port=_int(mapping.get("port", MQTTS_PORT if tls else MQTT_PORT), "mqtt.broker.port", 1, _MAX_PORT),
+        host=text(section["host"], "mqtt.broker.host"),
+        port=integer(section.get("port", MQTTS_PORT if tls else MQTT_PORT), "mqtt.broker.port", 1, _MAX_PORT),
         username=None if username is None else resolve_secret(username, key="mqtt.broker.username"),
         password=None if password is None else resolve_secret(password, key="mqtt.broker.password"),
     )
 
 
-def _tls(mapping: Mapping[object, object]) -> TlsConfig:
-    _check_keys(mapping, _TLS_KEYS, "mqtt.tls")
+def _tls(section: Mapping[object, object]) -> TlsConfig:
+    check_keys(section, _TLS_KEYS, "mqtt.tls")
     ca_file, cert_file, key_file = (
-        _file(mapping.get(key), f"mqtt.tls.{key}") for key in ("ca_file", "cert_file", "key_file")
+        _file(section.get(key), f"mqtt.tls.{key}") for key in ("ca_file", "cert_file", "key_file")
     )
     if key_file is not None and cert_file is None:
         raise ConfigError("Invalid config: 'mqtt.tls.key_file' needs 'mqtt.tls.cert_file'")
@@ -219,7 +193,7 @@ def _file(value: object, path: str) -> Path | None:
 
 
 def _client_id(value: object) -> str:
-    client_id = _text(value, "mqtt.client_id")
+    client_id = text(value, "mqtt.client_id")
     if len(client_id) > MAX_CLIENT_ID:
         raise ConfigError(f"Invalid config: 'mqtt.client_id' must be at most {MAX_CLIENT_ID} characters")
     return client_id
@@ -227,7 +201,7 @@ def _client_id(value: object) -> str:
 
 def _base_topic(value: object) -> str:
     try:
-        return validate_topic_prefix(_text(value, "mqtt.base_topic"))
+        return validate_topic_prefix(text(value, "mqtt.base_topic"))
     except ValueError as exc:
         raise ConfigError(f"Invalid config: 'mqtt.base_topic' {exc}") from None
 
@@ -238,21 +212,21 @@ def _qos(value: object) -> QoS:
     return _QOS[value]
 
 
-def _poll(mapping: Mapping[object, object]) -> PollConfig:
-    _check_keys(mapping, frozenset({"refresh"}), "mqtt.poll")
-    refresh = mapping.get("refresh", DEFAULT_POLL)
+def _poll(section: Mapping[object, object]) -> PollConfig:
+    check_keys(section, frozenset({"refresh"}), "mqtt.poll")
+    refresh = section.get("refresh", DEFAULT_POLL)
     # The chained bound is False for NaN (every comparison is) and for infinity, so both are refused.
     if isinstance(refresh, bool) or not isinstance(refresh, int | float) or not MIN_POLL <= refresh < math.inf:
         raise ConfigError(f"Invalid config: 'mqtt.poll.refresh' must be a number of seconds, at least {MIN_POLL:g}")
     return PollConfig(refresh=float(refresh))
 
 
-def _commands(mapping: Mapping[object, object], *, tls: bool, broker: BrokerConfig) -> CommandsConfig:
-    _check_keys(mapping, frozenset({"enabled", "hazardous", "queue_size"}), "mqtt.commands")
+def _commands(section: Mapping[object, object], *, tls: bool, broker: BrokerConfig) -> CommandsConfig:
+    check_keys(section, frozenset({"enabled", "hazardous", "queue_size"}), "mqtt.commands")
     commands = CommandsConfig(
-        enabled=_bool(mapping.get("enabled", False), "mqtt.commands.enabled"),
-        hazardous=_hazardous(mapping.get("hazardous", [])),
-        queue_size=_int(mapping.get("queue_size", DEFAULT_QUEUE), "mqtt.commands.queue_size", 1, MAX_QUEUE),
+        enabled=boolean(section.get("enabled", False), "mqtt.commands.enabled"),
+        hazardous=_hazardous(section.get("hazardous", [])),
+        queue_size=integer(section.get("queue_size", DEFAULT_QUEUE), "mqtt.commands.queue_size", 1, MAX_QUEUE),
     )
     if commands.enabled and not tls:
         if broker.username is None:
@@ -280,10 +254,10 @@ def _hazardous(value: object) -> frozenset[CommandName]:
     return frozenset(CommandName(name) for name in value)
 
 
-def _listener(mapping: Mapping[object, object]) -> ListenerConfig:
-    _check_keys(mapping, frozenset({"host", "port"}), "mqtt.listener")
+def _listener(section: Mapping[object, object]) -> ListenerConfig:
+    check_keys(section, frozenset({"host", "port"}), "mqtt.listener")
     defaults = ListenerConfig()
     return ListenerConfig(
-        host=_text(mapping.get("host", defaults.host), "mqtt.listener.host"),
-        port=_int(mapping.get("port", defaults.port), "mqtt.listener.port", 1, _MAX_PORT),
+        host=text(section.get("host", defaults.host), "mqtt.listener.host"),
+        port=integer(section.get("port", defaults.port), "mqtt.listener.port", 1, _MAX_PORT),
     )

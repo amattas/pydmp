@@ -81,7 +81,15 @@ class ZoneView(Protocol):
         ...
 
 
-def _json(value: object) -> bytes:
+def encode_json(value: object) -> bytes:
+    """The bridge's one JSON encoding: sorted keys, no spaces, so equal values give equal bytes.
+
+    Args:
+        value: A JSON-serialisable value.
+
+    Returns:
+        The UTF-8 JSON bytes.
+    """
     return json.dumps(value, sort_keys=True, separators=(",", ":")).encode()
 
 
@@ -91,17 +99,17 @@ def _name(member: Enum | None) -> str | None:
 
 def encode_identity(identity: PanelIdentity) -> bytes:
     """``<base>/identity`` payload: ``PanelIdentity.to_dict()``."""
-    return _json(identity.to_dict())
+    return encode_json(identity.to_dict())
 
 
 def encode_system(status: SystemStatus) -> bytes:
     """``<base>/system`` payload: each item ``normal``, ``trouble`` or ``null`` (not used)."""
-    return _json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
+    return encode_json({item.name: _name(getattr(status, item.name)) for item in fields(status)})
 
 
 def encode_area(area: AreaView) -> bytes:
     """``<base>/area/<n>`` payload: ``{number, name, state, alarm, late, schedule}``."""
-    return _json(
+    return encode_json(
         {
             "number": area.number,
             "name": area.name,
@@ -115,7 +123,7 @@ def encode_area(area: AreaView) -> bytes:
 
 def encode_zone(zone: ZoneView) -> bytes:
     """``<base>/zone/<n>`` payload: ``{number, name, state, bypassed}``."""
-    return _json(
+    return encode_json(
         {
             "number": zone.number,
             "name": zone.name,
@@ -127,7 +135,7 @@ def encode_zone(zone: ZoneView) -> bytes:
 
 def encode_output(output: OutputInfo) -> bytes:
     """``<base>/output/<selector>`` payload: ``{selector, name, state}``."""
-    return _json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
+    return encode_json({"selector": output.selector, "name": output.name, "state": _name(output.state)})
 
 
 def snapshot_payloads(
@@ -172,12 +180,12 @@ def encode_result(command: str, request_id: str | None, outcome: Mapping[str, ob
     Returns:
         The JSON bytes.
     """
-    return _json({**outcome, "command": command, "id": request_id})
+    return encode_json({**outcome, "command": command, "id": request_id})
 
 
 def encode_event(event: ParsedEvent) -> bytes:
     """``<base>/event`` payload: the event's category, codes, area, zone, user, age and qualifiers."""
-    return _json(
+    return encode_json(
         {
             "category": event.category,
             "type_code": event.type_code,

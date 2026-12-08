@@ -1,11 +1,13 @@
 """``CommandDispatcher``: command messages from the broker, run one at a time, one JSON result each.
 
-Per message, in :meth:`CommandDispatcher.submit` (never blocks): a retained message is dropped (it would run
-again on every reconnect); a topic level that names no command is dropped (no result topic is built from it);
-a full queue answers ``busy``. The single worker then parses the payload and calls the bound ``DMPPanel``
-method, which builds and checks the request. The worker plus the session's wire lock keep one request on the
-wire at a time (docs/protocol.md "Framing"). No payload byte is ever logged: a client may put a user code in
-it, and a result carries structured fields only, never an exception's text.
+Per message, in :meth:`CommandDispatcher.submit` (never blocks): a message delivered with the retain flag (a
+replay from the broker's retained store at subscribe or reconnect) is dropped, since it would run again on every
+reconnect; a retained publish delivered live arrives with the flag cleared and runs once. A topic level that
+names no command is dropped (no result topic is built from it); a full queue answers ``busy``. The single worker
+then parses the payload and calls the bound ``DMPPanel`` method, which builds and checks the request. The worker
+plus the session's wire lock keep one request on the wire at a time (docs/protocol.md "Framing"). No payload
+byte is ever logged: a client may put a user code in it, and a result carries structured fields only, never an
+exception's text.
 """
 
 import asyncio
@@ -100,6 +102,7 @@ class CommandDispatcher:
         topics: Topics,
         config: CommandsConfig,
         is_available: Callable[[], bool],
+        on_success: Callable[[], None] | None = None,
     ) -> None:
         """Create an idle dispatcher (``run`` starts its worker).
 
@@ -109,6 +112,7 @@ class CommandDispatcher:
             topics: The bridge's topics.
             config: The ``mqtt.commands`` settings.
             is_available: Whether the panel session is up.
+            on_success: Called after each command the panel accepted (the bridge then refreshes its state).
 
         Raises:
             TypeError: If a binding names a ``@sensitive`` member (its result carries secrets: never published).
@@ -117,7 +121,7 @@ class CommandDispatcher:
         if sensitive:
             raise TypeError(f"MQTT bindings target @sensitive members: {', '.join(sensitive)}")
         self._panel, self._publisher, self._topics = panel, publisher, topics
-        self._hazardous, self._is_available = config.hazardous, is_available
+        self._hazardous, self._is_available, self._on_success = config.hazardous, is_available, on_success
         self._queue: asyncio.Queue[tuple[CommandName, bytes]] = asyncio.Queue(config.queue_size)
         self._busy: asyncio.Queue[tuple[CommandName, str | None]] = asyncio.Queue(config.queue_size)
         self._running: asyncio.Future[PanelResult] | None = None
@@ -179,12 +183,15 @@ class CommandDispatcher:
         # Shielded: a request whose caller is cancelled closes the session (fail-closed); the bridge's shutdown ends it.
         self._running = asyncio.ensure_future(invoke(method))
         try:
-            return _succeeded(await asyncio.shield(self._running))
+            result = await asyncio.shield(self._running)
         except DMPError as exc:
             return _refused(exc)
         except Exception:  # noqa: BLE001 - task boundary: one bad command must not stop the worker
             _LOG.exception("mqtt command %s failed", name)
             return _failed(ResultError.UNAVAILABLE)
+        if self._on_success is not None:
+            self._on_success()
+        return _succeeded(result)
 
     async def _publish(self, name: CommandName, request_id: str | None, outcome: Outcome) -> None:
         _LOG.info("mqtt command %s id=%s -> %s", name, request_id, outcome.get("error", "ok"))

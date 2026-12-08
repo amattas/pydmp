@@ -1,4 +1,4 @@
-"""``?WB``, ``?WA`` and ``?WQ`` pagers of the fake panel (docs/protocol.md "Status queries").
+"""``?WB``, ``?WA``, ``?WQ`` and ``?P=`` pagers of the fake panel (docs/protocol.md); ``?U`` is in ``_profiles``.
 
 Interpretations where the reference is approximate or unconfirmed:
 
@@ -11,11 +11,14 @@ Interpretations where the reference is approximate or unconfirmed:
   bound.
 - ``?WQ`` re-sent with the last selector restarts at that selector, so its first row repeats (open
   item 4 **[bench]**).
+- An unprogrammed zone's ``?ZL`` row writes area ``01`` and ``-`` in every other position after its
+  type ``UN``; the reference states only the type.
 """
 
 from typing import Final
 
 from .frames import page
+from .obfuscation import render_user_row
 from .scenario import (
     ZONE_TYPES_24H,
     FakeArea,
@@ -33,6 +36,10 @@ EMPTY_WB: Final = page("WB", (), "-")
 _WB_RECORDS: Final = 11
 _WA_ROWS: Final = 10
 _WQ_ROWS: Final = 11
+_NUMBERED_ROWS: Final = 2
+_FOB_ROWS: Final = 2
+_HOLIDAY_SLOTS: Final = 20
+_EMPTY_HOLIDAY: Final = "A0000"
 
 
 def _zone_record(zone: FakeZone) -> str:
@@ -60,7 +67,10 @@ def wb_pages(scenario: Scenario, args: str) -> list[str] | None:
         return None
     if not start or not is_zone_number(start):
         return []
-    zones = sorted((zone for zone in scenario.zones if zone.number >= start), key=lambda zone: zone.number)
+    zones = sorted(
+        (zone for zone in scenario.zones if zone.number >= start),
+        key=lambda zone: zone.number,
+    )
     groups = [[_zone_record(zone) for zone in zones if zone.zone_type in ZONE_TYPES_24H]] if args[2:3] == "Y" else []
     for area in sorted(scenario.areas, key=lambda area: area.number):
         listed = [zone for zone in zones if zone.area == area.number and zone.zone_type not in ZONE_TYPES_24H]
@@ -82,7 +92,10 @@ def wa_page(scenario: Scenario, args: str) -> str | None:
     start = fixed_digits(args, 2)
     if start is None:
         return None
-    areas = sorted((area for area in scenario.areas if area.number >= start), key=lambda area: area.number)
+    areas = sorted(
+        (area for area in scenario.areas if area.number >= start),
+        key=lambda area: area.number,
+    )
     return page("WA", (_area_row(area) for area in areas[:_WA_ROWS]), "--")
 
 
@@ -108,12 +121,18 @@ def wq_page(scenario: Scenario, args: str) -> str | None:
     start = selector_key(args)
     if start is None:
         return None
-    outputs = sorted((output for output in scenario.outputs if _walk_key(output) >= start), key=_walk_key)
+    outputs = sorted(
+        (output for output in scenario.outputs if _walk_key(output) >= start),
+        key=_walk_key,
+    )
     return page("WQ", (_output_row(output) for output in outputs[:_WQ_ROWS]), "---")
 
 
 def _walk_key(output: FakeOutput) -> tuple[int, int]:
-    return selector_key(output.selector) or (0, 0)  # never None: FakeOutput validated the selector
+    return selector_key(output.selector) or (
+        0,
+        0,
+    )  # never None: FakeOutput validated the selector
 
 
 def _output_row(output: FakeOutput) -> str:
@@ -132,7 +151,11 @@ def version_reply(scenario: Scenario) -> str:
         The reply body.
     """
     built = f"{scenario.build_date:%m/%d/%y}"
-    return page(" ", (), f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ")
+    return page(
+        " ",
+        (),
+        f"{scenario.firmware:03d} {scenario.model}{built}{scenario.data_version:03d} ",
+    )
 
 
 def identity_reply(scenario: Scenario) -> str:
@@ -159,3 +182,147 @@ def inventory_reply(scenario: Scenario) -> str:
     users, first, second = scenario.inventory
     areas, zones = len(scenario.areas), len(scenario.zones)
     return page("WX", (), f"1{areas:02d}{zones:03d}{users:04d}{first:03d}000{second:03d}")
+
+
+def user_page(scenario: Scenario, args: str) -> str | None:
+    """Render ``?P=<NNNN>``: up to 2 users from ``NNNN`` inclusive, obfuscated, + the ``----`` fill.
+
+    At most 2 rows per page (docs/protocol.md "``?P=<NNNN>`` user codes": 0..2 rows).
+
+    Args:
+        scenario: Panel state.
+        args: The arguments after ``?P``.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is not ``=`` + 4 digits.
+    """
+    start = fixed_digits(args[1:], 4) if args[:1] == "=" else None
+    if start is None:
+        return None
+    users = sorted(
+        (user for user in scenario.users if user.number >= start),
+        key=lambda user: user.number,
+    )
+    account, level = int(scenario.account_digits), scenario.firmware
+    rows = (render_user_row(user, level=level, account=account, key=scenario.key) for user in users[:_NUMBERED_ROWS])
+    return page("P=", rows, "----")
+
+
+_PROGRAMMING: Final = {
+    # request root: (scenario page, number width, rows a page, fill); docs/protocol.md "Programming pages".
+    "ZL": ("ZL", 3, 1, ""),
+    "Zl": ("ZL", 3, 2, "---"),
+    "Za": ("Za", 2, 6, "--"),
+    "Zi": ("Zi", 3, 3, "----"),
+    "ZF": ("ZF", 2, 4, "--"),
+    # ?ZG: a 4-byte tail whose last byte is an unlisted group's first output character (here of 000).
+    "ZG": ("ZG", 3, 2, "---0"),
+}
+
+
+# ?ZF: dense devices 1..device count (at most 16), then the separate 17-96 table.
+_LAST_DENSE_DEVICE: Final = 16
+_FIRST_SECONDARY_DEVICE: Final = 17
+_LAST_ROW_NUMBER: Final = 999
+
+# ?ZL/?Zl fixed width by firmware level, newest first (docs/protocol.md "Programming pages").
+_ZONE_WIDTHS: Final = (
+    (213, 98),
+    (211, 88),
+    (191, 87),
+    (181, 86),
+    (172, 85),
+    (109, 83),
+    (1, 82),
+)
+
+
+def _unprogrammed_zone(zone: int, firmware: int) -> str:
+    """An unprogrammed zone's ``?ZL`` row: type ``UN``, area ``01``, every other position ``-``, no name."""
+    width = next(
+        (width for level, width in _ZONE_WIDTHS if firmware >= level),
+        _ZONE_WIDTHS[-1][1],
+    )
+    return f"{zone:03d}UN01".ljust(width, "-")
+
+
+def programming_page(scenario: Scenario, root: str, args: str) -> str | None:
+    """Render a programming page from the scenario's rows, then the page's fill.
+
+    ``?ZL<NNN>`` serves zone ``NNN``'s row, or an unprogrammed (``UN``) row when the scenario has none; a
+    number with no zone slot (outside 1-10, ``k1``-``k4`` of the ``device_count`` keypad-bus devices, and
+    500-999) serves no row, and ``?Zl`` from one an empty page. ``?Zi<NNN>`` serves rows from output ``NNN``'s
+    row, none when ``NNN`` is not listed; its 150-byte budget is modelled as 3 rows, so a re-sent last number
+    repeats that row first. ``?ZF<NN>`` follows :func:`_device_rows`. The other pages serve rows numbered from
+    ``NNN`` on.
+
+    Args:
+        scenario: Panel state.
+        root: The page root, ``ZL``, ``Zl``, ``Za``, ``Zi``, ``ZF`` or ``ZG``.
+        args: The arguments after the root.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is not the page's number width (or ``?ZL000``), or for the
+        ``?ZF`` short reply.
+    """
+    key, width, rows, fill = _PROGRAMMING[root]
+    start = fixed_digits(args, width)
+    if start is None or (root == "ZL" and not start):
+        return None
+    listed = scenario.programming.get(key, ())
+    numbers = [fixed_digits(row[:width], width) for row in listed]
+    if key == "ZL" and not is_zone_number(start, scenario.device_count):
+        return page(root, (), fill)
+    if root == "ZL":
+        served = [row for row, number in zip(listed, numbers, strict=True) if number == start]
+        return page(root, served or [_unprogrammed_zone(start, scenario.firmware)], fill)
+    if root == "Zi":
+        return page(
+            root,
+            listed[numbers.index(start) :][:rows] if start in numbers else [],
+            fill,
+        )
+    if root == "ZF" and scenario.device_count < start < _FIRST_SECONDARY_DEVICE:
+        return None
+    high = _page_end(scenario, root, start)
+    served = [row for row, number in zip(listed, numbers, strict=True) if start <= (number or 0) <= high]
+    return page(root, served[:rows], fill)
+
+
+def _page_end(scenario: Scenario, root: str, start: int) -> int:
+    """The highest row number a page from ``start`` serves.
+
+    ``?ZF`` (docs/protocol.md "``?ZF<NN>`` device setup") from inside a dense range of fewer than 16 devices
+    stops at its last device; with all 16 configured it runs on into the separate 17-96 table.
+    """
+    if root == "ZF" and start <= scenario.device_count < _LAST_DENSE_DEVICE:
+        return scenario.device_count
+    return _LAST_ROW_NUMBER
+
+
+def record_page(scenario: Scenario, root: str, args: str) -> str | None:
+    """Render a page whose records carry no ``0x1E``: ``?ZK`` key fobs, a ``?ZH`` holiday half or ``?ZQ``.
+
+    ``?ZK<NNN>`` serves up to 2 fixed-width records numbered from ``NNN`` on, then ``---``. ``?ZH1`` serves
+    holiday cells 1-20 and any other one-character variant (``?ZH2``) cells 21-40, echoing the variant (an
+    unlisted cell reads ``A0000``), no fill; the fake answers a request with no variant or a longer one ``--``,
+    which the reference does not state. ``?ZQ`` serves the scenario's one record, no fill.
+
+    Args:
+        scenario: Panel state.
+        root: The page root, ``ZK``, ``ZH`` or ``ZQ``.
+        args: The arguments after the root.
+
+    Returns:
+        The page body, or ``None`` when ``args`` is malformed or there is no ``?ZQ`` record.
+    """
+    listed = scenario.programming.get(root, ())
+    if root == "ZK":
+        start = fixed_digits(args, 3)
+        fobs = [row for row in listed if start is not None and (fixed_digits(row[:3], 3) or 0) >= start]
+        return None if start is None else "*ZK" + "".join(fobs[:_FOB_ROWS]) + "---"
+    if root == "ZH":
+        first = 0 if args == "1" else _HOLIDAY_SLOTS
+        cells = (*listed, *(_EMPTY_HOLIDAY,) * (2 * _HOLIDAY_SLOTS))
+        return f"*ZH{args}" + "".join(cells[first : first + _HOLIDAY_SLOTS]) if len(args) == 1 else None
+    return "*ZQ" + listed[0] if listed and not args else None

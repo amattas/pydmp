@@ -10,7 +10,7 @@ import pytest
 from click.testing import CliRunner
 
 import pydmp.cli as cli
-from pydmp.cli._runner import EXIT_CODES
+from pydmp._config import EXIT_CODES
 from pydmp.exceptions import DMPOutputError, DMPZoneError
 from pydmp.testing import Scenario
 from pydmp.wire.codes import NakCode

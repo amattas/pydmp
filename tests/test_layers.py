@@ -55,10 +55,13 @@ _ORCHESTRATION: Final = (
     "pydmp.panel",
     "pydmp.events.server",
     "pydmp.events.apply",
+    "pydmp.discovery",
     "pydmp.discovery.scanner",
 )
 _SYNC: Final = ("pydmp.sync",)
-_FRONT: Final = ("pydmp.cli", "pydmp.mqtt")
+# ``pydmp._config`` is the click- and MQTT-free config and exit-code module both front ends share
+# (``cli, mqtt -> pydmp._config``); it reads the facade's ``DEFAULT_PORT``, so it sits in the front row.
+_FRONT: Final = ("pydmp.cli", "pydmp.mqtt", "pydmp._config")
 _TESTING: Final = ("pydmp.testing",)
 
 LAYERS: Final[tuple[Layer, ...]] = (
@@ -83,12 +86,7 @@ LAYERS: Final[tuple[Layer, ...]] = (
 )
 
 # Exact module name -> number of the PR that rewrites it into a layer row. Shrink-only.
-LEGACY_MODULES: Final[dict[str, int]] = {
-    "pydmp.panel.users": 12,
-    "pydmp.profile": 12,
-    "pydmp.user": 12,
-    "pydmp.wire.pages._legacy": 12,
-}
+LEGACY_MODULES: Final[dict[str, int]] = {}
 
 # Importer -> modules it may import only under ``if TYPE_CHECKING:`` (spec §3.3 typing edge: the exception
 # attributes are typed with ``wire`` types, while ``wire.replies`` imports ``exceptions`` at runtime).

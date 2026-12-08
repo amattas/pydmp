@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from pydmp import DMPPanel
     from pydmp.session.transport import ConnectionFactory
     from pydmp.testing import FakePanel
+    from pydmp.wire.spec import Request
 
     from .bench import PanelTarget
 
@@ -112,17 +113,27 @@ async def test_close_always_closes_the_socket(row: str) -> None:
     await asyncio.wait([first])
 
 
-@pytest.mark.parametrize("case", ["unregistered-spec", "cursor-without-lock"])
-async def test_request_refused_before_send(fake_panel: FakePanel, case: str) -> None:
-    # "Do not send": a spec outside wire.registry (here !E004, initialise) can never reach the wire.
-    # Session: ?WA/?WB/?WX share cursor state, so a cursor command is sent only inside session.cursor().
+@pytest.mark.parametrize(
+    ("make_request", "raises"),
+    [
+        # "Do not send": a spec outside wire.registry (here !E004, initialise) can never reach the wire.
+        pytest.param(
+            lambda: CommandSpec(name="initialise_users", template="!E004").build(),
+            DMPInvalidParameterError,
+            id="unregistered-spec",
+        ),
+        # Session: ?WA/?WB/?WX share cursor state, so a cursor command is sent only inside session.cursor().
+        pytest.param(registry.ZONE_SCAN_NEXT.build, RuntimeError, id="cursor-without-lock"),
+        # Get time ?EM: the event window lives in the session, so a clock read never interleaves with ?EI.
+        pytest.param(registry.GET_CLOCK.build, RuntimeError, id="cursor-without-lock-get-clock (?EM)"),
+    ],
+)
+async def test_request_refused_before_send(
+    fake_panel: FakePanel, make_request: Callable[[], Request], raises: type[Exception]
+) -> None:
     session = await _session(fake_panel, login=False)
-    if case == "unregistered-spec":
-        with pytest.raises(DMPInvalidParameterError):
-            await session.request(CommandSpec(name="initialise_users", template="!E004").build())
-    else:
-        with pytest.raises(RuntimeError):
-            await session.request(registry.ZONE_SCAN_NEXT.build())
+    with pytest.raises(raises):
+        await session.request(make_request())
     assert fake_panel.requests == ()
     await session.close()
 
@@ -131,12 +142,9 @@ async def test_concurrent_scans_do_not_interleave(fake_panel: FakePanel, connect
     # Session: a ?WB scan owns the cursor from its seed to its last page; a control command may run
     # between pages (it shares only the wire).
     fake_panel.script("!X001", "+X")
-    await asyncio.gather(
-        connected_panel.update_status(),
-        connected_panel.update_status(),
-        connected_panel.bypass_zone(1),
-    )
+    await asyncio.gather(connected_panel.refresh(), connected_panel.refresh(), connected_panel.bypass_zone(1))
     scans = [request[6:-1] for request in fake_panel.requests[1:] if request[6:9] == b"?WB"]
+    # The default scenario's scan: one page per area, then *WB-; each scan runs whole before the other.
     assert scans == [b"?WB**Y001", b"?WB", b"?WB"] * 2
     assert b"@    1!X001\r" in fake_panel.requests
     assert [zone.number for zone in await connected_panel.get_zones()] == [1, 2, 3]

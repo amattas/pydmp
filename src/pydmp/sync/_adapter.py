@@ -17,6 +17,11 @@ class SyncFacade[T](Protocol):
     def _target(self) -> T: ...
 
 
+async def _on_loop[**P, R](fn: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    """Run the plain (non-coroutine) callable ``fn`` as a coroutine, so ``LoopThread.run`` calls it on the loop."""
+    return fn(*args, **kwargs)
+
+
 def _sync[T, **P, R](
     fn: Callable[Concatenate[T, P], Coroutine[object, object, R]],
 ) -> Callable[Concatenate[SyncFacade[T], P], R]:
@@ -31,7 +36,13 @@ def _sync[T, **P, R](
 
     Returns:
         The sync method.
+
+    Raises:
+        TypeError: If ``fn`` is deprecated: its copied ``__qualname__`` would name the async member and the
+            warning would fire on the loop thread, so write the deprecated sync member by hand.
     """
+    if getattr(fn, "__pydmp_deprecated__", None) is not None:
+        raise TypeError(f"{fn.__qualname__} is deprecated: write its sync member by hand")
 
     @functools.wraps(fn)
     def wrapper(self: SyncFacade[T], /, *args: P.args, **kwargs: P.kwargs) -> R:

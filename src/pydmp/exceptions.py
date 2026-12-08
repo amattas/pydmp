@@ -13,6 +13,27 @@ if TYPE_CHECKING:
     from .wire.codes import AuthFailure, NakCode
     from .wire.replies import Nak, Reply
 
+__all__ = [
+    "DMPAreaError",
+    "DMPArmRefusedError",
+    "DMPAuthenticationError",
+    "DMPCommandError",
+    "DMPCommandNAKError",
+    "DMPCommandRejectedError",
+    "DMPConnectionError",
+    "DMPDiscoveryError",
+    "DMPError",
+    "DMPHazardousDisabledError",
+    "DMPInvalidParameterError",
+    "DMPInvalidResponseError",
+    "DMPOutputError",
+    "DMPProtocolError",
+    "DMPSessionExpiredError",
+    "DMPTimeoutError",
+    "DMPUnsupportedFirmwareError",
+    "DMPZoneError",
+]
+
 
 class DMPError(Exception):
     """Base exception for DMP errors."""
@@ -72,6 +93,31 @@ class DMPInvalidResponseError(DMPProtocolError):
     """Invalid or unexpected response from panel."""
 
 
+class DMPUnsupportedFirmwareError(DMPProtocolError):
+    """No row layout pydmp knows covers the panel's firmware level for a page (older than every layout).
+
+    Attributes:
+        level: The panel's firmware level; the message names it and nothing else.
+    """
+
+    def __init__(self, level: int) -> None:
+        """Create the error.
+
+        Args:
+            level: The panel's firmware level.
+        """
+        self.level = level
+        super().__init__(f"unsupported panel firmware level {level}")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the level, not the message.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return type(self), (self.level,)
+
+
 class DMPCommandError(DMPError):
     """The panel did not carry out a command.
 
@@ -122,7 +168,7 @@ class DMPCommandNAKError(DMPCommandError):
             reply: The refusal.
         """
         self.code: NakCode = reply.code
-        self.text: str = reply.code.text
+        self.text: str = reply.code.text_for(command)
         super().__init__(command, reply)
 
     def _message(self) -> str:
@@ -131,6 +177,36 @@ class DMPCommandNAKError(DMPCommandError):
 
 class DMPInvalidParameterError(DMPError, ValueError):
     """Invalid parameter provided; also a ``ValueError``."""
+
+
+class DMPHazardousDisabledError(DMPError):
+    """A hazardous command was refused before anything was sent: the panel was built without ``allow_hazardous``.
+
+    Attributes:
+        command: Registry name of the refused command; the message names it and nothing else (never an
+            argument or a body).
+    """
+
+    def __init__(self, command: str) -> None:
+        """Create the error.
+
+        Args:
+            command: Registry name of the refused command.
+        """
+        self.command = command
+        super().__init__(f"{command} is hazardous; construct the panel with allow_hazardous=True")
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Pickle with the command name, not the message.
+
+        Returns:
+            The reconstruction recipe.
+        """
+        return type(self), (self.command,)
+
+
+class DMPDiscoveryError(DMPError):
+    """An SDDP discovery socket could not be opened, bound, joined to the group or sent on."""
 
 
 class DMPAreaError(DMPCommandNAKError):

@@ -9,6 +9,7 @@ send or read failure closes the socket before it is raised.
 import asyncio
 import contextlib
 import logging
+import re
 from collections import deque
 from collections.abc import Awaitable
 from typing import Final, Protocol, Self, final
@@ -25,6 +26,12 @@ RATE_LIMIT_SECONDS: Final = 0.3
 """Default send-to-send spacing (``IntervalPacer``)."""
 
 _READ_SIZE: Final = 4096
+# An optional "@ AAAAA" (reply) or "@AAAAA" (request) header, then a class character and up to two root
+# characters: a letter, then a letter or "=" (no digit, which would be the argument's first digit, as in
+# ?U005); "V2" is the one root ending in a digit. Matched on the redacted text, so a secret marker keeps its
+# root and loses its payload.
+_ROOT: Final = re.compile(r"(?:@ ?[ 0-9]{5})?([!?*+=-](?:V2|[A-Za-z][A-Za-z=]?)?)")
+_NO_ROOT: Final = "<no root>"
 
 __all__ = [
     "DEFAULT_PORT",
@@ -37,26 +44,33 @@ __all__ = [
 ]
 
 
+def _root(frame: bytes) -> str:
+    """The command root of a whole frame (e.g. ``*P=``), or ``<no root>``; no other frame text is shown."""
+    match = _ROOT.match(redact(frame))
+    return match.group(1) if match else _NO_ROOT
+
+
 def log_frame(direction: str, frame: bytes, *, sensitive: bool, nul: bool | None = None) -> None:
-    """Log one whole frame at DEBUG, redacted: the only frame logger in pydmp.
+    """Log one whole frame at DEBUG: the only frame logger in pydmp.
 
     Args:
-        direction: ``">>>"`` (request), ``"<<<"`` (reply) or ``"<<< dropped"`` (a frame no request owns).
+        direction: ``">>>"`` (request), ``"<<<"`` (reply or unsolicited ``+V``) or ``"<<< dropped"`` (a
+            frame no request owns).
         frame: The whole frame, never a raw socket chunk (a secret split across reads could not be redacted).
-        sensitive: The command's request or reply may carry a secret; a frame without a redaction marker is
-            then logged by length only.
+        sensitive: The frame belongs to a secret-bearing command or a ``@sensitive`` call, or is a
+            dropped frame: only its root and length are logged, e.g. ``>>> ?P= [14 bytes, sensitive]``
+            (``<no root>`` when the frame does not start with one). Otherwise the frame is logged
+            through :func:`~pydmp.wire.redact.redact`.
         nul: Whether a NUL (the optional trailing NUL after CR, open item 1 **[bench]**) was skipped in
             the read that completed this reply; ``None`` for requests.
     """
     if not _LOGGER.isEnabledFor(logging.DEBUG):
         return
-    text = redact(frame)
-    if sensitive and "<redacted>" not in text:
-        text = f"<{len(frame)} bytes>"
+    shown = f"{_root(frame)} [{len(frame)} bytes, sensitive]" if sensitive else repr(redact(frame))
     if nul is None:
-        _LOGGER.debug("%s %r", direction, text)
+        _LOGGER.debug("%s %s", direction, shown)
     else:
-        _LOGGER.debug("%s %r (nul=%s)", direction, text, nul)
+        _LOGGER.debug("%s %s (nul=%s)", direction, shown, nul)
 
 
 class Pacer(Protocol):

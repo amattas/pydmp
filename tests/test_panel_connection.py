@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import pickle
+from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,6 +14,7 @@ import pytest
 from pydmp import AuthFailure, DMPTransportSync
 from pydmp.exceptions import (
     DMPAuthenticationError,
+    DMPCommandRejectedError,
     DMPConnectionError,
     DMPError,
     DMPInvalidParameterError,
@@ -19,7 +22,10 @@ from pydmp.exceptions import (
     DMPSessionExpiredError,
     DMPTimeoutError,
 )
+from pydmp.model.snapshot import FirmwareLevel, PanelIdentity
 from pydmp.panel import DMPPanel
+from pydmp.testing import Scenario
+from tests.fakes import IDENTITY_READ
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -96,6 +102,16 @@ async def _connect_once(
             id="implicit-login-listener",
             marks=pytest.mark.bench,
         ),
+        # The identity read after login (Version "? ", Identity "?ZX1"): a refused or malformed reply fails
+        # connect() with DMPConnectionError (the 1.x contract), the typed reply error as its __cause__.
+        pytest.param("async", ("? ", "--"), "", (DMPConnectionError, DMPCommandRejectedError), id="identity-refused"),
+        pytest.param(
+            "async",
+            ("?ZX1", "*ZX1000B9402C5AZ00035FE1"),
+            "",
+            (DMPConnectionError, DMPInvalidResponseError),
+            id="identity-malformed",
+        ),
     ],
 )
 async def test_login_outcomes(
@@ -103,12 +119,14 @@ async def test_login_outcomes(
     caplog: pytest.LogCaptureFixture,
     *,
     via: str,
-    script: str | None,
+    script: str | tuple[str, str] | None,
     wrong: str,
-    expected: AuthFailure | type[DMPError] | None,
+    expected: AuthFailure | type[DMPError] | tuple[type[DMPError], type[BaseException]] | None,
 ) -> None:
     # Login !V2: only +V0/+V1 log in; -VC/-VA/-VB/-VU are typed refusals; anything else is a connection
     # error. The key never reaches a message or a log line, and a failed connect() leaves nothing behind.
+    # A tuple script is (request prefix, reply) instead of the !V2 reply; a tuple expectation is
+    # (error type, type of its __cause__).
     fake = panel_target.fake
     if via == "implicit":
         # Framing/Session [bench] open item 1: what port 2011 answers to the first !V2 is panel
@@ -122,7 +140,7 @@ async def test_login_outcomes(
         logging.getLogger(__name__).warning("implicit-login listener: connect() -> %r", type(outcome).__name__)
         return
     if fake is not None and script is not None:
-        fake.hold() if script == "hold" else fake.script("!V2", script)
+        fake.hold() if script == "hold" else fake.script(*(script if isinstance(script, tuple) else ("!V2", script)))
     account = str(int(panel_target.account) + 1) if wrong == "account" else panel_target.account
     key = panel_target.key[::-1] if wrong == "key" else panel_target.key
     with caplog.at_level(logging.DEBUG, logger="pydmp"):
@@ -133,11 +151,18 @@ async def test_login_outcomes(
             via=via,
             timeout=0.2 if script == "hold" else 2.0,
         )
+    if fake is not None and isinstance(script, tuple):
+        # A failed identity read logs out (!V0) before closing, like disconnect(): whether closing the socket
+        # frees a logged-in session is [bench] open item 2.
+        assert fake.requests[-1][6:-1] == b"!V0"
     if isinstance(expected, AuthFailure):
         assert type(error) is DMPAuthenticationError
         assert error.reason is expected
         assert error.requires_reauth is (expected is AuthFailure.WRONG_KEY)
         assert pickle.loads(pickle.dumps(error)).reason is expected  # noqa: S301 - our own object
+    elif isinstance(expected, tuple):
+        assert error is not None, "connect() did not raise"
+        assert (type(error), type(error.__cause__)) == expected
     else:
         assert type(error) is expected if expected is not None else error is None
     for secret in {key, panel_target.key}:
@@ -145,6 +170,55 @@ async def test_login_outcomes(
     if error is not None and script != "hold":
         # The socket and the one-connection guard are released: a retry with the right key logs in.
         assert await _connect_once(panel_target, panel_target.account, panel_target.key) is None
+
+
+@pytest.mark.usefixtures("rate_limit_off")
+@pytest.mark.parametrize(
+    ("firmware", "warns"),
+    [
+        pytest.param(213, False, id="213-verified (Sources and confidence: firmware evidence is v213)"),
+        pytest.param(214, True, id="214-newer-warns-once (newest layouts, one WARNING per connection)"),
+    ],
+)
+async def test_identity_cached_and_selects_layout(
+    make_fake_panel: Callable[..., FakePanel], caplog: pytest.LogCaptureFixture, *, firmware: int, warns: bool
+) -> None:
+    # connect() reads Version "? " and Identity "?ZX1" once, after login; identity is then a cached read,
+    # stays readable after disconnect(), is gone after a failed connect() (it may have been another panel) and
+    # is read again on the next connect().
+    fake = make_fake_panel(Scenario(firmware=firmware))
+    panel = DMPPanel(port=fake.port, timeout=2.0)
+    with pytest.raises(DMPConnectionError):
+        _ = panel.identity  # never connected
+    with caplog.at_level(logging.WARNING, logger="pydmp"):
+        await panel.connect(fake.host, "1", "ABCD1234")
+    identity = panel.identity
+    assert identity == PanelIdentity(
+        mac="000b9402c5a9",
+        serial="00035FE1",
+        model="X150",
+        firmware_level=FirmwareLevel(firmware),
+        build_date=date(2021, 12, 17),
+    )
+    assert panel.identity is identity
+    assert [frame[6:-1] for frame in fake.requests] == [b"!V2ABCD1234", b"? ", b"?ZX1"]
+    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert len(warnings) == warns
+    # The two levels, and the programming pages' refusal of the 6xx line (no newest-layout fallback there).
+    assert all("214" in message and "213" in message and "600" in message for message in warnings)
+    await panel.disconnect()
+    assert panel.identity is identity
+    fake.script("? ", "--")
+    with pytest.raises(DMPConnectionError):
+        await panel.connect(fake.host, "1", "ABCD1234")
+    with pytest.raises(DMPConnectionError):
+        _ = panel.identity
+    fake.scenario = dataclasses.replace(fake.scenario, mac="0123456789AB")
+    await panel.connect(fake.host, "1", "ABCD1234")
+    try:
+        assert panel.identity.mac == "0123456789ab"
+    finally:
+        await panel.disconnect()
 
 
 async def _until(condition: Callable[[], bool]) -> None:
@@ -372,7 +446,8 @@ async def test_second_live_instance_same_key_rejected(fake_panel: FakePanel, sec
         p2 = DMPPanel(port=fake_panel.port)
         with pytest.raises(DMPConnectionError):
             await p2.connect(fake_panel.host, second_account, "ABCD1234")
-        assert fake_panel.requests == (b"@    1!V2ABCD1234\r",)  # refused before any socket opened
+        # p1 logged in and read the identity; p2 was refused before any socket opened.
+        assert fake_panel.requests == (b"@    1!V2ABCD1234\r", *IDENTITY_READ)
     finally:
         await p1.disconnect()
 

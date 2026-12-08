@@ -21,6 +21,7 @@ from .fakes import ManualClock
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from pydmp.model.snapshot import PanelSnapshot
     from pydmp.testing import FakePanel
 
 A, U, F, S = Availability.AVAILABLE, Availability.UNAVAILABLE, Availability.AUTH_FAILED, Availability.STOPPED
@@ -82,6 +83,12 @@ def _logins(fake: FakePanel) -> int:
     return sum(frame[6:9] == b"!V2" for frame in fake.requests)
 
 
+def _since_last_login(fake: FakePanel) -> tuple[bytes, ...]:
+    requests = tuple(fake.requests)
+    last = max(i for i, frame in enumerate(requests) if frame[6:9] == b"!V2")
+    return requests[last + 1 :]
+
+
 @dataclass
 class _Observer:
     """Records availability and resyncs, and injects the row's fault through them."""
@@ -97,8 +104,10 @@ class _Observer:
     released: asyncio.Event = field(default_factory=asyncio.Event)
     resync_ended: bool = False
 
-    async def resync(self) -> None:
+    async def resync(self) -> PanelSnapshot:
+        # The documented resync is panel.refresh (it returns the snapshot).
         self.resyncs += 1
+        snapshot = await self.panel.refresh()
         try:
             await self._resync_fault()
         except asyncio.CancelledError:
@@ -111,6 +120,7 @@ class _Observer:
             await self.released.wait()  # still running after stop() returned
             self.resync_ended = True
             raise RuntimeError("resync bug after its cancel") from None
+        return snapshot
 
     async def _resync_fault(self) -> None:
         if self.resyncs == 1 and self.row.fault == "drop-in-resync":
@@ -122,8 +132,9 @@ class _Observer:
             self.fake.script("!E001")  # recorded, never answered
             await self.panel.sensor_reset()
         if self.resyncs == 1 and self.row.fault == "slow-in-resync":
-            # After the new keep-alive's first !H (a !H on the wire at disconnect is cancelled, with no !V0).
-            await _until(lambda: self.fake.requests[-1] == b"@    1!H\r")
+            # After the new keep-alive's first !H (a !H on the wire at disconnect is cancelled, with no !V0);
+            # refresh() may have sent its scans after it, so look for an !H since the reconnect's login.
+            await _until(lambda: b"@    1!H\r" in _since_last_login(self.fake))
             await self.panel.sensor_reset()  # its send lingers 0.2 s after the frame is on the wire
         if self.resyncs == 1 and self.row.fault in {"hang-in-resync", "swallow-in-resync"}:
             await asyncio.Event().wait()  # never returns

@@ -55,7 +55,7 @@ firmware-proven (XR150 v213), **[F+L]** firmware and DMP Remote Link agree, **[L
 - The account may be sent space- or zero-padded; `    1` and `00001` are equivalent.
 - For realtime events: PC Log reports with NET comm type, realtime status per zone and area open/close reports.
 
-A bench session (B1) runs on `2.0.0-rc1`; its results are recorded here when it completes.
+A bench session (B1) runs on `main` before the 2.0.0 release; its results are recorded here when it completes.
 
 ---
 

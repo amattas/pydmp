@@ -9,8 +9,8 @@ the dangerous ones hard to reach by accident.
 1. **Normal.** Everything the panel API exposes by default: status, arming, zone bypass, outputs, sensor
    reset, user and profile reads.
 2. **Hazardous (opt-in).** User and profile writes, forgive user and setting the panel clock. A hazardous
-   method refuses to run unless the panel was built with `allow_hazardous=True`. The set-time `set_clock()`
-   arrived in 2.1; `write_user()`, `delete_user()`, `write_profile()` and `forgive_user()` in 2.6. Lockdown
+   method refuses to run unless the panel was built with `allow_hazardous=True`. The hazardous methods are
+   `set_clock()` (set time), `write_user()`, `delete_user()`, `write_profile()` and `forgive_user()`. Lockdown
    (`!E014`) is in this tier too but is not implemented until a capture from a real panel pins its effect
    (protocol reference, open item 10).
 3. **Never implemented.** Initialize (`!E004`–`!E007`), firmware and Z-Wave transfer, and every `=`
@@ -92,7 +92,7 @@ gated: do not use it directly. The list follows the protocol reference's [Do not
 - `!RU`, `!RZ…`, `!RL…`, `!G0`–`!G3`, `!T0`;
 - `!I`, `!Na`/`!Ne`/`!No`, `!S…`, `!Z…`, `!K`.
 
-`!D` (set time) is sent only by the hazardous `set_clock()` (2.1), with every field validated client-side: the
+`!D` (set time) is sent only by the hazardous `set_clock()`, with every field validated client-side: the
 panel answers `+D` to anything, so read the clock back with `get_clock()`. `!P=`, `!U` and `!E009` are sent
 only by the hazardous writes below, each through one exact registry spec.
 

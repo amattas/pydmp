@@ -1,6 +1,6 @@
 # Upgrading to 2.0
 
-pydmp 2.0 is the only breaking release of the 2.x line. Every change below shipped in 2.0.0; later 2.x releases
+pydmp 2.0 is the only breaking release of the 2.x line. Every change below ships in 2.0.0; later 2.x releases
 are additive. Sections are ordered by how likely they are to affect an integration such as hass-dmp. Each section
 shows the 1.x code, the 2.0 code, and the exception or value that changed.
 
@@ -96,17 +96,50 @@ panel.refresh()
 state = panel.get_area(1).state
 ```
 
-## New in 2.4
+## New in 2.0
 
-MQTT bridge: `pip install pydmp[mqtt]`, run `pydmp-mqtt`; optional Home Assistant MQTT discovery
-(`mqtt.ha_discovery`). See the [MQTT bridge](mqtt.md) guide. Nothing changes for existing code.
+These additions change nothing for existing code. The hazardous ones refuse to run without
+`allow_hazardous=True` (CLI: the global `--allow-hazardous` flag); see [Safety](safety.md).
 
-## New in 2.5
+### Panel actions and the clock
 
-Event history: `DMPPanel.get_event_history(HistoryWindow(...))` (and `DMPPanelSync`, `pydmp event-history`)
-reads a window of the panel's event buffer into an `EventHistory`; `HistoryWindow`, `HistoryBuffer` and
-`EventHistory` are new top-level exports. See the [Event history](event-history.md) guide. Nothing changes for
-existing code; `get_clock()` sends the same `?EMS0000000001`.
+`DMPPanel.door_access()` (`!J<NN>`), `keypad_message()` (`!M`) and `get_clock()` (`?EM`, returning the new
+top-level `PanelClock`), with the CLI verbs `door-access`, `keypad-message` and `get-clock`. The panel answers
+`+M` for a keypad that is not installed too, so success does not prove the message was shown; door access and
+keypad message replies are **[bench]** (open item 6 of the [protocol reference](../protocol.md)). The hazardous
+`set_clock()` (`!D`, CLI `set-clock`) validates every field client-side; the panel answers `+D` to every `!D`
+(**[bench]**, open item 6), so read the clock back with `get_clock()`. See the [CLI guide](cli.md#doors-keypads-clock).
+
+### Programming reads
+
+Read-only access to the programming pages: `get_zone_programming()`, `get_area_programming()`,
+`get_output_programming()` and `get_device_programming()` (`?ZL`/`?Zl`, `?Za`, `?Zi`, `?ZF`), and
+`get_output_groups()`, `get_key_fobs()`, `get_holidays()` and `get_output_options()` (`?ZG`, `?ZK`, `?ZH`,
+`?ZQ`), with the `pydmp program …` verbs. `get_zone_programming()` also sets `Zone.zone_type`. New top-level
+exports: `ProgrammingScan`, `ZoneProgramming`, `AreaProgramming`, `OutputProgramming`, `DeviceProgramming`,
+`ZoneType`, `BadZones`, `DualAuthority`, `OutputGroup`, `KeyFob`, `KeyFobButton`, `FobButton`, `Holiday`,
+`OutputOptions` and `OutputAssignments`. Nothing is written to the panel. Field meanings are not yet checked
+against known programming and the `?Zi` walk is inferred from firmware (**[bench]**, open item 7); area masks
+read bit `a-1` as area `a` (**[bench]**, open items 5 and 7).
+
+### Event history
+
+`DMPPanel.get_event_history(HistoryWindow(...))` (and `DMPPanelSync`, `pydmp event-history`) reads a window of
+the panel's event buffer into an `EventHistory`; `HistoryWindow`, `HistoryBuffer` and `EventHistory` are new
+top-level exports. The row split and paging are **[bench]** (open item 6). `get_clock()` sends the same
+`?EMS0000000001`. See the [Event history](event-history.md) guide.
+
+### User and profile writes (hazardous)
+
+`write_user()`, `delete_user()` and `write_profile()` (`!P=`, `!U`) and `forgive_user()` (`!E009`, sent as
+`!E0091<uuuu>`), all hazardous, with the CLI verbs `write-user`, `delete-user`, `write-profile` and
+`forgive-user`. The write round trip and the listing of deleted users are **[bench]** (open item 9); the effect
+of forgive user is **[bench]** (open item 10). See [Safety](safety.md#user-and-profile-writes).
+
+### MQTT bridge
+
+`pip install pydmp[mqtt]`, run `pydmp-mqtt` (or `pydmp mqtt`); optional Home Assistant MQTT discovery
+(`mqtt.ha_discovery`). See the [MQTT bridge](mqtt.md) guide.
 
 ## Breaking changes
 
@@ -509,8 +542,8 @@ panel = DMPPanel(allow_hazardous=True)  # keyword-only; the default False refuse
 
 1. **Hazardous commands need an explicit opt-in.** `DMPPanel`, `DMPPanelSync` and `Session` accept the
    keyword-only `allow_hazardous: bool = False` (read back through the read-only `allow_hazardous` property).
-   Methods marked `@hazardous` (the first is `set_clock()` in 2.1) raise `DMPHazardousDisabledError` before
-   sending anything unless it is `True`, and `Session.request` refuses a hazardous request on its own as well.
+   Methods marked `@hazardous` (`set_clock()` and the user and profile writes, see [New in 2.0](#new-in-20))
+   raise `DMPHazardousDisabledError` before sending anything unless it is `True`, and `Session.request` refuses a hazardous request on its own as well.
    The new exception `DMPHazardousDisabledError` is a `DMPError` exported from `pydmp`; its `command` attribute
    names the refused command. `Session.request` and `DMPTransportSync.request` accept only command-registry
    specs: a hand-built `CommandSpec`, or a copy of a registry spec, raises `DMPInvalidParameterError`. No 1.x

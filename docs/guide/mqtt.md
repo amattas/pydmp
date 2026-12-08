@@ -232,8 +232,8 @@ and exits. The next bridge start publishes the device again.
   publishes only `homeassistant/status` (a commented block lets it send commands once you enable them).
 - `private/`: the secret files Compose mounts, git-ignored.
 
-The `Dockerfile` installs `pydmp[mqtt]==2.4.0` from PyPI, so the build step of `docker compose up` fails
-("Could not find a version that satisfies the requirement") until pydmp 2.4.0 is published there. The example
+The `Dockerfile` installs `pydmp[mqtt]==2.0.0` from PyPI, so the build step of `docker compose up` fails
+("Could not find a version that satisfies the requirement") until pydmp 2.0.0 is published there. The example
 cannot build from a source checkout; before the release, run the bridge from the checkout instead
 (`pip install -e '.[mqtt]'`, then `pydmp-mqtt --config <file>` with a config that points at your broker and
 files).

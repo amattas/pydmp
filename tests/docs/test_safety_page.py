@@ -39,7 +39,7 @@ def render_tier_table() -> str:
         "",
         "| Method | Command | Wire | CLI verb |",
         "|---|---|---|---|",
-        *(hazardous or ["| none in 2.0; `set_clock` arrives in 2.1 | | | |"]),
+        *hazardous,
         "",
         "**Sensitive** (frames logged by root and length only; secrets masked in `repr` and the CLI):",
         "",

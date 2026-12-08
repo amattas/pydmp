@@ -154,14 +154,14 @@ DOCUMENTED_ALL: Final = frozenset(
         *("DMPArmRefusedError", "DMPZoneError", "DMPOutputError", "DMPProtocolError", "DMPInvalidResponseError"),
         *("DMPUnsupportedFirmwareError", "DMPInvalidParameterError", "DMPHazardousDisabledError"),
         *("DMPDiscoveryError", "const", "exceptions", "__version__"),
-        # 2.1 (additive, release notes): the get_clock() value.
+        # New in 2.0 (additive, migration guide): the get_clock() value.
         "PanelClock",
-        # 2.2 (additive, release notes): programming page records and their enums.
+        # New in 2.0 (additive, migration guide): programming page records and their enums.
         *("AreaProgramming", "DeviceProgramming", "OutputProgramming", "ZoneProgramming", "ProgrammingScan"),
         *("BadZones", "DualAuthority", "ZoneType"),
-        # 2.3 (additive, release notes): output group, key fob, holiday and output options records.
+        # New in 2.0 (additive, migration guide): output group, key fob, holiday and output options records.
         *("OutputGroup", "KeyFob", "KeyFobButton", "FobButton", "Holiday", "OutputOptions", "OutputAssignments"),
-        # 2.5 (additive, release notes): the get_event_history() window and result.
+        # New in 2.0 (additive, migration guide): the get_event_history() window and result.
         *("EventHistory", "HistoryBuffer", "HistoryWindow"),
     }
 )
